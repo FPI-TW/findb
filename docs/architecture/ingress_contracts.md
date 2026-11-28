@@ -278,6 +278,7 @@ TWSE 與 TPEx 每個交易日各發布兩張三大法人表：市場彙總（TWD
   - by-reference：表格是 Raw R2 裡的 JSON 物件 `{"columns": [...], "rows": [[...], ...]}`。
   - 欄位順序公布在 schema 的 `x-findb-row-layout`。
   - 請求帶 `rows_ref`、`rows_sha256`、`rows_bytes`、`row_count`，`rows_format` 為 `json`，`volume_unit` 為 `share`。
+  - `row_count` 最多 50,000，`rows_bytes` 最多 16 MiB。TWSE 的表連權證一起印，2026-10-05 已有 20,926 列。
   - TWSE 沒有印外資合計，自營商合計也只印買賣超，這些欄位為 null。
   - 權證也照收。
 - **DQ（Owner 於 2026-11-24 決定）**

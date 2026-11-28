@@ -28,7 +28,7 @@
       "path": "institutional_flow_stock/v1.schema.json",
       "schema_id": "institutional_flow_stock",
       "schema_version": 1,
-      "sha256": "3e1a39d6bd197968ca43981b3079c9eefc2e3b03651127dfa3bb7c73c76dffdb"
+      "sha256": "68e81a7399d96ee3b27df7d3e1a8bec37cc46b8f5441cfa8ba073cc3d9fcd97b"
     },
     {
       "path": "institutional_flow_summary/v1.schema.json",
