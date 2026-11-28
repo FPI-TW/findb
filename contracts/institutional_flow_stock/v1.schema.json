@@ -153,7 +153,7 @@
           "type": "string"
         },
         "row_count": {
-          "maximum": 20000,
+          "maximum": 50000,
           "minimum": 1,
           "title": "Row Count",
           "type": "integer"

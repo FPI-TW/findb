@@ -1032,7 +1032,8 @@ InstitutionalAmount = Annotated[int, Field(ge=-(10**18), le=10**18)]
 InstitutionalVolume = Annotated[int, Field(ge=0, le=10**18)]
 # Securities of both boards: four- to six-character codes such as 2330, 00631L, 030001.
 INSTITUTIONAL_SECURITY_PATTERN = r"^[0-9A-Z]{4,6}$"
-INSTITUTIONAL_MAX_ROWS = 20_000
+# TWSE prints every warrant too: 2026-10-05 already had 20,926 rows, so leave room to grow.
+INSTITUTIONAL_MAX_ROWS = 50_000
 INSTITUTIONAL_MAX_ROWS_BYTES = 16 * 1024 * 1024
 
 

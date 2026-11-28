@@ -284,6 +284,34 @@ def test_a_summary_request_validates_and_its_table_shape_is_enforced() -> None:
         )
 
 
+def _stock_payload(row_count: int) -> dict[str, Any]:
+    return {
+        "batch": _batch(),
+        "data": [
+            {
+                "symbol": "TWSE",
+                "source_symbol": "T86",
+                "trade_date": DAY.isoformat(),
+                "currency": "TWD",
+                "row_count": row_count,
+                "rows_ref": f"r2://{ACCOUNT}/{RAW_BUCKET}/twse/x/{SHA}.rows.json",
+                "rows_sha256": SHA,
+                "rows_bytes": 2_362_658,
+                "rows_format": "json",
+                "volume_unit": "share",
+            }
+        ],
+    }
+
+
+def test_a_stock_table_with_every_warrant_fits_the_row_limit() -> None:
+    # TWSE's T86 of 2026-10-05 listed 20,926 securities including warrants.
+    validate_ingress_request(_request("stock", "twse", _stock_payload(20_926)))
+    validate_ingress_request(_request("stock", "twse", _stock_payload(50_000)))
+    with pytest.raises(ValidationError, match="row_count"):
+        validate_ingress_request(_request("stock", "twse", _stock_payload(50_001)))
+
+
 async def test_a_summary_is_stored_and_records_its_board_as_written(test_session, datasets) -> None:
     run_id, result = await deliver_summary(test_session)
 
