@@ -35,6 +35,13 @@ def ledger(tmp_path):
     return FullMarketState(tmp_path / "governor.sqlite3", clock=clock), clock
 
 
+def _counts(removed: dict[str, int] | None) -> dict[str, int]:
+    """Deleted rows only; the pages given back to the disk are checked separately."""
+    assert removed is not None
+    assert {"released_bytes", "unreleased_free_bytes"} <= set(removed)
+    return {key: removed[key] for key in ("intents", "quota_windows")}
+
+
 def _intent(db, operation_id, *, account="twelve_data:a", provider="twelve_data", status, at):
     db.execute(
         "INSERT INTO acquisition_intent(operation_id,account,provider,armed_at,status,cooldown_bound,actual_start,completed_at) VALUES(?,?,?,?,?,300,?,?)",
@@ -124,7 +131,7 @@ def test_prune_drops_settled_history_and_keeps_open_debt(ledger):
                 (account, window, blocked),
             )
 
-    assert state.prune_account_ledger() == {"intents": 2, "quota_windows": 2}
+    assert _counts(state.prune_account_ledger()) == {"intents": 2, "quota_windows": 2}
 
     assert _rows(state, "SELECT operation_id FROM acquisition_intent") == {
         ("recent-finalized",),
@@ -145,12 +152,12 @@ def test_prune_drops_settled_history_and_keeps_open_debt(ledger):
 def test_prune_runs_once_per_interval_across_processes(ledger, tmp_path):
     state, clock = ledger
     other = FullMarketState(state.path, clock=clock)
-    assert state.prune_account_ledger() == {"intents": 0, "quota_windows": 0}
+    assert _counts(state.prune_account_ledger()) == {"intents": 0, "quota_windows": 0}
     assert other.prune_account_ledger() is None
     with state.connection() as db:
         _intent(db, "later", status="finalized", at=OLD)
     clock.now += ACCOUNT_LEDGER_PRUNE_INTERVAL_SECONDS
-    assert other.prune_account_ledger() == {"intents": 1, "quota_windows": 0}
+    assert _counts(other.prune_account_ledger()) == {"intents": 1, "quota_windows": 0}
 
 
 def test_prune_batches_until_every_expired_row_is_gone(ledger):
@@ -158,7 +165,7 @@ def test_prune_batches_until_every_expired_row_is_gone(ledger):
     with state.connection() as db:
         for index in range(7):
             _intent(db, f"old-{index}", status="finalized", at=OLD)
-    assert state.prune_account_ledger(batch=3) == {"intents": 7, "quota_windows": 0}
+    assert _counts(state.prune_account_ledger(batch=3)) == {"intents": 7, "quota_windows": 0}
     assert _rows(state, "SELECT COUNT(*) FROM acquisition_intent") == {(0,)}
 
 

@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from findb_fetcher import full_market_cli
+from findb_fetcher import full_market_cli, provider_work
 from findb_fetcher.full_market_state import FullMarketState
 from findb_fetcher.provider_work import WorkJournal, journal_path, prune_closed_journal
 
@@ -189,6 +189,12 @@ def test_retiring_snapshots_does_not_rewrite_the_pages_it_frees(
         return db
 
     monkeypatch.setattr(sqlite3, "connect", image_connect)
+    # Only the delete is measured here; giving pages back is bounded in test_sqlite_space.
+    monkeypatch.setattr(
+        provider_work,
+        "release_free_pages",
+        lambda db: {"released_bytes": 0, "unreleased_free_bytes": 0},
+    )
     # An open connection keeps the WAL file, which records every page the pass wrote.
     holder = connect(path)
     try:
@@ -250,7 +256,9 @@ def test_checkpoint_retires_closed_plans_but_keeps_undelivered_bodies(tmp_path: 
         "finlab", lambda keys: closed_work_times(source, stable_keys=keys)
     )
 
-    assert removed == {"plans": 1, "undelivered": 1}
+    assert removed is not None
+    assert {key: removed[key] for key in ("plans", "undelivered")} == {"plans": 1, "undelivered": 1}
+    assert removed["released_bytes"] >= 0
     with state.connection() as db:
         plans = {row[0] for row in db.execute("SELECT plan_id FROM full_plan")}
         work = {row[0] for row in db.execute("SELECT DISTINCT plan_id FROM full_work")}

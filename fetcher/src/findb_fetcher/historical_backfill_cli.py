@@ -97,6 +97,7 @@ def run_worker(
     relies on the server's expiring lease and immutable delivery identity.
     """
     while not stop_event.is_set():
+        _prune_checkpoint(runner)
         try:
             worked = retry_source(
                 lambda: run_once(control, runner),
@@ -110,6 +111,23 @@ def run_worker(
         if not run_forever:
             return
         stop_event.wait(15)
+
+
+def _prune_checkpoint(runner: HistoricalProviderRunner) -> None:
+    """Daily checkpoint retention of runners that keep one; never stops the worker."""
+    prune = getattr(runner, "prune_completed", None)
+    if prune is None:
+        return
+    try:
+        removed = prune()
+    except Exception as exc:
+        # Housekeeping: name the failure class (and SQLite result code) only.
+        removed = {"failed": re.sub(r"[^A-Za-z0-9_]", "", type(exc).__name__)[:60]}
+        code = getattr(exc, "sqlite_errorname", None)
+        if isinstance(code, str) and re.fullmatch(r"SQLITE_[A-Z_]{1,40}", code):
+            removed["code"] = code
+    if removed is not None:
+        print(json.dumps({"historical_checkpoint_retention": removed}), flush=True)
 
 
 if __name__ == "__main__":

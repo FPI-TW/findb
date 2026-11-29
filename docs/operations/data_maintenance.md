@@ -109,9 +109,25 @@ R2 raw不屬PostgreSQL reset，維持既有lifecycle與bucket lock。舊SQLite�
 - 熱路徑以`acquisition_intent_status(account,status,completed_at)`查armed recovery與unknown liability。
 - Schema初始化（含既有大帳本補建index）以`temp_store=MEMORY`排序；consumer rootfs唯讀、`/tmp`
   僅16 MiB，排序溢出到`/tmp`會以`database or disk is full`讓每次受治理的抓取失敗。
-- 刪除後不自動VACUUM，空間由SQLite重用，檔案不會再變大。governor由主機上全部consumer共用，而部署是逐個consumer輪流更新，
-  沒有全部停止的時段，因此不定期VACUUM；`LocalStateLargestFileBytes`告警（任一本機SQLite檔連同WAL達2 GiB，見
+- 刪除後依[歸還空間](#sqlite-檔歸還空間)把釋放的頁還給硬碟，`account_ledger_retention` 另帶 `released_bytes`
+  與 `unreleased_free_bytes`。governor由主機上全部consumer共用，而部署是逐個consumer輪流更新，沒有全部停止的時段，
+  所以不在部署中VACUUM；`LocalStateLargestFileBytes`告警（任一本機SQLite檔連同WAL達2 GiB，見
   [監控](monitoring.md)）出現時，才在所有provider的controls停止後停掉主機上的全部consumer，再原地VACUUM。
+
+## SQLite 檔歸還空間
+
+SQLite 刪除資料後只把頁留給之後重用，檔案不會自己縮小（#754 PR G2）。Fetcher 本機的 provider-work journal、
+account governor、Full checkpoint 與 TAIFEX historical checkpoint 都改用 `auto_vacuum=INCREMENTAL`：
+
+- 新建的檔案在建立時就開啟（`sqlite_space.prefer_incremental_vacuum`）；只對還沒有任何頁的檔案設定，既有檔案
+  不會在每次連線時等待寫入鎖。
+- 每次每日清理結束後（journal、Full checkpoint、governor、TAIFEX historical checkpoint），
+  `sqlite_space.release_free_pages` 以短 write transaction 逐批歸還，每批 `RELEASE_BATCH_PAGES`（1024 頁，約 4 MiB），
+  每個檔每次最多 `RELEASE_SECONDS`（60 秒），剩下的下次清理再還。WAL 檔每批之後以 passive checkpoint 寫回，
+  所以 WAL 只有約一批的大小；passive checkpoint 不等待讀取中的連線，被擋住時檔案留到之後的 checkpoint 才縮小。
+- 2026-11 以前建立的檔案沒有這個模式：清理只回報 `unreleased_free_bytes`，要在維護窗口停掉主機上所有
+  consumer 後，以 `PRAGMA auto_vacuum=INCREMENTAL; VACUUM;` 轉換一次（會重寫整個檔案，需要與檔案大小相當的
+  可用磁碟空間，暫存檔放在資料目錄而不是 consumer 只有 16 MiB 的 `/tmp`）；轉換後就由上述每日清理處理。
 
 ## 已結案工作的本機保留
 
@@ -157,10 +173,10 @@ journal（`provider-work-<provider>.sqlite3`）；所有 journal 連線與 Full 
   `full_work` 及其 receipt、diagnostic、empty outcome、member repair，以及 plan、reconcile、outage、
   no-data trip／round 與 schedule 列。仍有 prepared body 但沒有 receipt 的 plan 整筆保留。
 - 已結案的工作不會再被領取，因此沒有路徑會再讀這些列；`full_cursor` 與 account governor 不在此範圍。
-- 刪除後不自動 VACUUM，空間由 SQLite 重用，檔案不會再變大但也不會縮小。`closed_work_retention` 的
-  `journal.file_bytes` 與 `journal.free_bytes` 顯示檔案大小與其中已釋放、可重用的部分，`journal.responses`
-  是這次刪除的回應列數，`journal.archived` 是這次寫入 R2 的封存物件數。要縮小檔案時，在該主機所有 provider 的 controls 停止後另行 VACUUM（會重寫整個檔案，
-  需要與檔案大小相當的可用磁碟空間）。
+- 刪除後依[歸還空間](#sqlite-檔歸還空間)把釋放的頁還給硬碟。`closed_work_retention` 的
+  `journal.file_bytes` 與 `journal.free_bytes` 是清理後的檔案大小與其中尚未歸還的部分，`released_bytes` 是這次
+  還給硬碟的大小，`journal.responses` 是這次刪除的回應列數，`journal.archived` 是這次寫入 R2 的封存物件數；
+  `plans` 一項同樣帶 `released_bytes`。
 - Journal 的清理連線設定 `secure_delete=OFF`。Image 內的 SQLite 預設會把釋放的每一頁覆寫為零，同一句刪除
   還會把這些頁的原內容暫存到 `/tmp`；單筆工作的官方名單快照約 20 MB，超過 consumer 的 16 MiB `/tmp`，清理會以
   `SQLITE_FULL` 失敗。關閉後釋放的頁不再重寫，不佔 `/tmp`，也不會把刪掉的內容再寫進 WAL 一次。
@@ -389,7 +405,10 @@ canonical；重新抓取沿用 source precedence／fetched_at upsert，可更新
 仍保留完成證據摘要，原 CSV 與 manifest 的 bytes 隨物件刪除。
 
 `findb-historical-taifex` 使用 `/var/lib/findb-taifex-fetcher/historical/state.sqlite3`，與日常
-checkpoint 隔離並共用 account governor。商品 bytes／references、manifest、prepared body、
+checkpoint 隔離並共用 account governor。Source 接受某日期的完成（操作紀錄中 `completion` 為 `success`）滿 7 天後，
+該日期的列由 historical worker 每日清理一次（`prune_completed`，在日期之間執行；有日期正在跑、持有 checkpoint
+鎖時延到下一輪），輸出 `historical_checkpoint_retention`，失敗只記例外類別，不阻擋抓取。未完成的日期保留供重試。
+原始 CSV 與 manifest 在 Raw R2，不受影響。商品 bytes／references、manifest、prepared body、
 receipt 與重試狀態跨重啟／fenced owner recovery 保留；不得刪檔重置工作。Source key／origin／environment
 改變時 checkpoint fail closed，應在排空後另建 request／checkpoint，保留原檔供稽核。
 429、transport、5xx 與暫時 R2／Source 故障最多三次，預設等待 30／120 秒且遵守較晚的

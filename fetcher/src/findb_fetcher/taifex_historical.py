@@ -46,9 +46,15 @@ from findb_fetcher.raw_storage import (
     RawStorageUploadError,
     attach_raw_object,
 )
+from findb_fetcher.sqlite_space import prefer_incremental_vacuum, release_free_pages
 
 # A queued date's run is read again after these delays, the last one repeating.
 TERMINAL_POLL_DELAYS = (0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 15.0)
+# A date's checkpoint row is only read while its item runs. Once Source accepted its
+# completion the CSV and manifest stay in Raw R2, so the row goes after a week (#754).
+CHECKPOINT_RETENTION_SECONDS = 7 * 86400
+CHECKPOINT_PRUNE_INTERVAL_SECONDS = 86400
+CHECKPOINT_PRUNE_BATCH = 64
 
 
 class TaifexHistoricalRunner:
@@ -75,6 +81,7 @@ class TaifexHistoricalRunner:
         if path.is_symlink() or path.parent.is_symlink():
             raise ValueError("historical checkpoint must not be a symlink")
         with sqlite3.connect(path) as db:
+            prefer_incremental_vacuum(db)
             db.execute("CREATE TABLE IF NOT EXISTS identity (value TEXT PRIMARY KEY)")
             rows = db.execute("SELECT value FROM identity").fetchall()
             if rows and rows != [(identity,)]:
@@ -104,6 +111,55 @@ class TaifexHistoricalRunner:
             feed=feed,
             identity=f"{target}:{config.source_api_url}:{sha256(config.source_client_key.encode()).hexdigest()}",
         )
+
+    def prune_completed(self) -> dict[str, int] | None:
+        """Drop the rows of dates whose completion Source accepted a week ago.
+
+        Runs at most once a day, between items: a date still running holds the
+        checkpoint lock, and this pass then waits for the next loop. Rows of dates
+        that never completed stay, as their retries read them.
+        """
+        now = self.clock()
+        with self.path.with_suffix(".lock").open("a+b") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return None
+            db = sqlite3.connect(self.path)
+            try:
+                # Freed pages are not zeroed, so a delete writes only what it changes.
+                db.execute("PRAGMA secure_delete=OFF")
+                with db:
+                    db.execute(
+                        "CREATE TABLE IF NOT EXISTS retention "
+                        "(id INTEGER PRIMARY KEY CHECK(id=1), next_at REAL NOT NULL)"
+                    )
+                    row = db.execute("SELECT next_at FROM retention WHERE id=1").fetchone()
+                    if row is not None and now < row[0]:
+                        return None
+                    db.execute(
+                        "INSERT INTO retention VALUES(1,?) "
+                        "ON CONFLICT(id) DO UPDATE SET next_at=excluded.next_at",
+                        (now + CHECKPOINT_PRUNE_INTERVAL_SECONDS,),
+                    )
+                cutoff = now - CHECKPOINT_RETENTION_SECONDS
+                done = [
+                    str(item_id)
+                    for item_id, body in db.execute("SELECT item_id, body FROM work")
+                    if (completed := _completed_at(json.loads(body))) is not None
+                    and completed < cutoff
+                ]
+                for start in range(0, len(done), CHECKPOINT_PRUNE_BATCH):
+                    with db:
+                        db.executemany(
+                            "DELETE FROM work WHERE item_id=?",
+                            [(key,) for key in done[start : start + CHECKPOINT_PRUNE_BATCH]],
+                        )
+                removed = {"items": len(done)}
+                removed.update(release_free_pages(db))
+                return removed
+            finally:
+                db.close()
 
     def _save(self, item: HistoricalWorkItem, state: dict[str, Any]) -> None:
         with sqlite3.connect(self.path) as db:
@@ -447,3 +503,13 @@ class TaifexHistoricalRunner:
     def close(self) -> None:
         self.http.close()
         self.source.__exit__(None, None, None)
+
+
+def _completed_at(state: dict[str, Any]) -> float | None:
+    """When Source accepted the date's completion, from the operation audit."""
+    accepted = [
+        float(audit["reserved_at"])
+        for audit in state.get("operation_history", ())
+        if audit.get("key") == "completion" and audit.get("outcome") == "success"
+    ]
+    return max(accepted) if accepted else None
