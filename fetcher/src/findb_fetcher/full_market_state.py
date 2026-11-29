@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from findb_fetcher.full_market_universe import canonical_bytes, checksum
+from findb_fetcher.sqlite_space import prefer_incremental_vacuum, release_free_pages
 
 _DIAGNOSTIC_CATEGORY = re.compile(r"^[a-z][a-z0-9_]{0,39}(:[A-Za-z][A-Za-z0-9_]{0,59})?$")
 # Members other than no-data keep their own next_at; a no-data member waits for the plan's
@@ -248,6 +249,8 @@ class FullMarketState:
                     db.execute(f"DELETE FROM {table} WHERE plan_id=?", (plan_id,))
                 db.execute("DELETE FROM full_schedule WHERE scope=?", (plan_id,))
             removed["plans"] += 1
+        with self.connection() as db:
+            removed.update(release_free_pages(db))
         return removed
 
     def prune_account_ledger(
@@ -325,6 +328,8 @@ class FullMarketState:
                 removed["quota_windows"] += len(windows)
                 if len(windows) < batch:
                     break
+        with self.connection() as db:
+            removed.update(release_free_pages(db))
         return removed
 
     def bind_profile(self, profile: str) -> None:
@@ -350,6 +355,7 @@ class FullMarketState:
         db = sqlite3.connect(self.path, timeout=30)
         try:
             db.execute("PRAGMA busy_timeout=30000")
+            prefer_incremental_vacuum(db)
             if db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
                 db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=FULL")

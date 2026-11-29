@@ -27,6 +27,8 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, ParamSpec, TypeVar, cast
 
+from findb_fetcher.sqlite_space import prefer_incremental_vacuum, release_free_pages
+
 _current: ContextVar[ProviderWorkSession | None] = ContextVar("provider_work", default=None)
 _fd: ContextVar[int | None] = ContextVar("provider_work_fd", default=None)
 _fd_identity: ContextVar[tuple[int, int] | None] = ContextVar(
@@ -296,6 +298,7 @@ class WorkJournal:
     def connection(self):
         db = sqlite3.connect(self.path, timeout=JOURNAL_BUSY_SECONDS)
         try:
+            prefer_incremental_vacuum(db)
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=FULL")
             with db:
@@ -1263,8 +1266,6 @@ def _prune_journal_file(
                         (key, len(prefix), prefix),
                     )
             removed["works"] += 1
-        # Deleted pages are reused by later writes; the file itself only shrinks
-        # after an operator VACUUM, so report how much of it is already free.
         if removed["archive_deferred"]:
             # Works left for the archive budget come back within the hour.
             with db:
@@ -1272,6 +1273,9 @@ def _prune_journal_file(
                     "UPDATE work_retention SET next_at=? WHERE provider=?",
                     (now + CLOSED_WORK_PRUNE_RETRY_SECONDS, provider),
                 )
+        # A file with incremental vacuum gives the freed pages back to the disk;
+        # one without it reuses them and reports how much of it is already free.
+        removed.update(release_free_pages(db))
         page_size = db.execute("PRAGMA page_size").fetchone()[0]
         removed["file_bytes"] = db.execute("PRAGMA page_count").fetchone()[0] * page_size
         removed["free_bytes"] = db.execute("PRAGMA freelist_count").fetchone()[0] * page_size

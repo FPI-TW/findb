@@ -698,3 +698,114 @@ def test_provider_invalid_retry_after_uses_durable_default(tmp_path, value):
 
     assert runner(tmp_path, respond, clock=clock).run(item()).run_id == UUID(int=10)
     assert calls == [NOW] + [NOW + 30] * 5
+
+
+def _checkpoint_row(path, item_id: str, completed_at: float | None) -> None:
+    import json
+    import sqlite3
+
+    history = [{"key": "fetch:TX", "outcome": "success", "reserved_at": 1.0}]
+    if completed_at is not None:
+        history.append({"key": "completion", "outcome": "success", "reserved_at": completed_at})
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO work VALUES(?,?)",
+            (item_id, json.dumps({"operation_history": history, "bytes": {"TX": "x" * 4096}})),
+        )
+
+
+def _checkpoint_ids(path) -> set[str]:
+    import sqlite3
+
+    with sqlite3.connect(path) as db:
+        return {row[0] for row in db.execute("SELECT item_id FROM work")}
+
+
+def test_checkpoint_drops_dates_completed_a_week_ago(tmp_path):
+    import sqlite3
+
+    clock = [NOW]
+    runtime = runner(tmp_path, lambda _: pytest.fail("no provider call"), clock=clock)
+    week = 7 * 86400
+    _checkpoint_row(runtime.path, "old", clock[0] - week - 60)
+    _checkpoint_row(runtime.path, "recent", clock[0] - week + 60)
+    _checkpoint_row(runtime.path, "running", None)
+    # A failed completion attempt is not an accepted one.
+    with sqlite3.connect(runtime.path) as db:
+        db.execute(
+            "INSERT INTO work VALUES(?,?)",
+            (
+                "refused",
+                '{"operation_history":[{"key":"completion","outcome":"failed","reserved_at":1}]}',
+            ),
+        )
+
+    removed = runtime.prune_completed()
+
+    assert removed is not None and removed["items"] == 1
+    assert _checkpoint_ids(runtime.path) == {"recent", "running", "refused"}
+    # Once a day.
+    assert runtime.prune_completed() is None
+    clock[0] += 86400
+    assert runtime.prune_completed()["items"] == 1
+    assert _checkpoint_ids(runtime.path) == {"running", "refused"}
+
+
+def test_checkpoint_retention_waits_for_a_running_date(tmp_path):
+    import fcntl
+
+    runtime = runner(tmp_path, lambda _: pytest.fail("no provider call"))
+    with runtime.path.with_suffix(".lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert runtime.prune_completed() is None
+    assert runtime.prune_completed() is not None
+
+
+def test_a_new_checkpoint_gives_freed_pages_back(tmp_path):
+    import sqlite3
+
+    clock = [NOW]
+    runtime = runner(tmp_path, lambda _: pytest.fail("no provider call"), clock=clock)
+    with sqlite3.connect(runtime.path) as db:
+        assert db.execute("PRAGMA auto_vacuum").fetchone()[0] == 2
+    for index in range(200):
+        _checkpoint_row(runtime.path, f"old-{index}", clock[0] - 8 * 86400)
+    before = runtime.path.stat().st_size
+
+    removed = runtime.prune_completed()
+
+    assert removed["items"] == 200 and removed["released_bytes"] > 0
+    assert runtime.path.stat().st_size < before // 4
+
+
+def test_historical_worker_logs_checkpoint_retention_and_keeps_working(monkeypatch, capsys):
+    import json
+
+    from findb_fetcher import historical_backfill_cli as historical
+
+    calls = []
+
+    class Runner:
+        def prune_completed(self):
+            calls.append("prune")
+            if len(calls) == 1:
+                raise OSError("disk")
+            return {"items": 3}
+
+    monkeypatch.setattr(historical, "run_once", lambda *args: calls.append("run") or False)
+
+    class Stop:
+        def is_set(self):
+            return calls.count("run") >= 2
+
+        def wait(self, seconds):
+            return None
+
+    historical.run_worker(None, Runner(), run_forever=True, stop_event=Stop())
+
+    assert calls == ["prune", "run", "prune", "run"]
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert lines == [
+        {"historical_checkpoint_retention": {"failed": "OSError"}},
+        {"historical_checkpoint_retention": {"items": 3}},
+    ]
