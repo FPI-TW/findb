@@ -886,7 +886,9 @@ class FullMarketRuntime:
 
     def prune_closed_state(self) -> dict[str, Any] | None:
         """Daily retention of local journal and checkpoint rows for closed works."""
-        journal = prune_closed_journal(self.source, self.provider, lane=self.lane)
+        journal = prune_closed_journal(
+            self.source, self.provider, lane=self.lane, archive=self.raw_store
+        )
         plans = self.state.prune_closed_plans(
             self.provider,
             lambda keys: closed_work_times(self.source, stable_keys=keys),

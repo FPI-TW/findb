@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import base64
+import gzip
+import hashlib
+import json
+import os
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -402,3 +407,213 @@ def test_work_stopped_partway_keeps_its_manifest_for_the_next_pass(tmp_path: Pat
     removed = prune_closed_journal(source, "twelve_data", root=tmp_path, now=NOW + 3600)
     assert removed is not None and removed["works"] == 1
     assert OLD_WORK not in _keys(path, "work_manifest")
+
+
+class _Archive:
+    """Raw R2 stand-in that keeps each object by its key."""
+
+    def __init__(self, *, max_object_bytes: int = 8 * 1024 * 1024, fail: bool = False) -> None:
+        self.max_object_bytes = max_object_bytes
+        self.fail = fail
+        self.objects: list[dict[str, Any]] = []
+
+    def persist(self, raw_bytes: bytes, **kwargs: Any) -> Any:
+        if self.fail:
+            from findb_fetcher.raw_storage import RawStorageUploadError
+
+            raise RawStorageUploadError("raw provider payload upload failed", retryable=True)
+        assert len(raw_bytes) <= self.max_object_bytes
+        self.objects.append({"body": raw_bytes, **kwargs})
+        return SimpleNamespace(sha256=hashlib.sha256(raw_bytes).hexdigest())
+
+    def records(self) -> list[dict[str, Any]]:
+        return [
+            json.loads(line)
+            for item in self.objects
+            for line in gzip.decompress(item["body"]).splitlines()
+        ]
+
+
+def _observe(path: Path, key: str) -> None:
+    with WorkJournal(path, key).connection() as db:
+        db.execute(
+            "INSERT INTO work_response_observation VALUES(?,?,?,?,?,?)",
+            (key, "r", 1.5, "native", b"rejected", "1" * 64),
+        )
+
+
+@pytest.mark.parametrize("provider", ["finlab", "factset", "taifex"])
+def test_a_provider_without_r2_copies_archives_closed_works_before_deleting_them(
+    tmp_path: Path, provider: str
+) -> None:
+    path = _journal(tmp_path, provider)
+    _observe(path, OLD_WORK)
+    archive = _Archive()
+    source = _Source({OLD_WORK: OLD, UNRECEIPTED: OLD, RECENT_WORK: RECENT, RESPONSE_ONLY: OLD})
+
+    removed = prune_closed_journal(source, provider, root=tmp_path, now=NOW, archive=archive)
+
+    assert removed is not None
+    # One object per closed work; the response-only work held nothing but a snapshot.
+    assert removed["archived"] == 1 and removed["archive_oversized"] == 0
+    [stored] = archive.objects
+    assert stored["provider"] == provider and stored["source_symbol"] == OLD_WORK
+    assert (stored["dataset_key"], stored["payload_format"]) == (
+        "provider_work_journal",
+        "jsonl_gzip",
+    )
+    header, *rows = archive.records()
+    assert header == {
+        "format": "findb_provider_work_journal",
+        "version": 1,
+        "provider": provider,
+        "work_key": OLD_WORK,
+        "part": 1,
+        "parts": 1,
+    }
+    by_table = {row["table"]: row for row in rows}
+    assert set(by_table) == {"work_response", "work_response_observation", "work_manifest"}
+    # The official snapshot already has its own R2 copy, so it is not archived again.
+    assert [row["response_key"] for row in rows if row["table"] == "work_response"] == ["r"]
+    observation = by_table["work_response_observation"]
+    assert (observation["origin"], observation["observed_at"]) == ("native", 1.5)
+    assert base64.b64decode(observation["body"]) == b"rejected"
+    assert json.loads(base64.b64decode(by_table["work_manifest"]["body"])) == {
+        "members": [{"key": "m"}]
+    }
+    # Then every row of the archived work goes, as for an R2-backed provider.
+    kept = {UNRECEIPTED, RECENT_WORK, OPEN_WORK}
+    assert _keys(path, "work_manifest") == kept
+    assert _keys(path, "work_response_observation") == set()
+    assert {key for key, _ in _responses(path)} == kept
+    assert removed["responses"] == 3
+
+
+def test_archive_bytes_are_deterministic(tmp_path: Path) -> None:
+    first, second = _Archive(), _Archive()
+    for root, archive in ((tmp_path / "a", first), (tmp_path / "b", second)):
+        root.mkdir()
+        _journal(root)
+        prune_closed_journal(
+            _Source({OLD_WORK: OLD}), "finlab", root=root, now=NOW, archive=archive
+        )
+    assert [item["body"] for item in first.objects] == [item["body"] for item in second.objects]
+
+
+def test_a_failed_upload_keeps_the_whole_work_and_retries_within_the_hour(tmp_path: Path) -> None:
+    from findb_fetcher.raw_storage import RawStorageUploadError
+
+    path = _journal(tmp_path)
+    source = _Source({OLD_WORK: OLD})
+
+    with pytest.raises(RawStorageUploadError):
+        prune_closed_journal(source, "finlab", root=tmp_path, now=NOW, archive=_Archive(fail=True))
+
+    assert OLD_WORK in _keys(path, "work_delivery")
+    assert OLD_WORK in _keys(path, "work_manifest")
+    assert (OLD_WORK, "r") in _responses(path)
+    archive = _Archive()
+    assert prune_closed_journal(source, "finlab", root=tmp_path, now=NOW + 3600, archive=archive)
+    assert len(archive.objects) == 1 and OLD_WORK not in _keys(path, "work_manifest")
+
+
+def test_a_large_work_is_archived_in_parts(tmp_path: Path) -> None:
+    path = journal_path(tmp_path, "factset")
+    with WorkJournal(path, OLD_WORK).connection() as db:
+        for index in range(6):
+            db.execute(
+                "INSERT INTO work_response VALUES(?,?,?,?)",
+                (OLD_WORK, f"factset-eod:{index}", os.urandom(2048), "0" * 64),
+            )
+    archive = _Archive(max_object_bytes=8 * 1024)
+
+    removed = prune_closed_journal(
+        _Source({OLD_WORK: OLD}), "factset", root=tmp_path, now=NOW, archive=archive
+    )
+
+    assert removed is not None and removed["archived"] == len(archive.objects) > 1
+    headers = [row for row in archive.records() if "format" in row]
+    assert [(row["part"], row["parts"]) for row in headers] == [
+        (index, len(headers)) for index in range(1, len(headers) + 1)
+    ]
+    assert sum(row.get("table") == "work_response" for row in archive.records()) == 6
+    assert _responses(path) == set()
+
+
+def test_a_row_over_the_object_limit_keeps_its_responses(tmp_path: Path) -> None:
+    path = journal_path(tmp_path, "finlab")
+    with WorkJournal(path, OLD_WORK).connection() as db:
+        db.execute(
+            "INSERT INTO work_response VALUES(?,?,?,?)",
+            (OLD_WORK, "finlab_dataset:big", os.urandom(16 * 1024), "0" * 64),
+        )
+        db.execute("INSERT INTO work_budget VALUES(?,?,?)", (OLD_WORK, "op", 1))
+    archive = _Archive(max_object_bytes=8 * 1024)
+
+    removed = prune_closed_journal(
+        _Source({OLD_WORK: OLD}), "finlab", root=tmp_path, now=NOW, archive=archive
+    )
+
+    assert removed is not None and removed["archive_oversized"] == 1
+    assert archive.objects == [] and (OLD_WORK, "finlab_dataset") in _responses(path)
+    # Replay state needs no archive and still goes.
+    assert _keys(path, "work_budget") == set()
+
+
+def test_r2_backed_providers_upload_nothing_more(tmp_path: Path) -> None:
+    _journal(tmp_path, "twelve_data")
+    archive = _Archive()
+    removed = prune_closed_journal(
+        _Source({OLD_WORK: OLD}), "twelve_data", root=tmp_path, now=NOW, archive=archive
+    )
+    assert removed is not None and removed["archived"] == 0 and archive.objects == []
+
+
+def test_full_worker_retention_archives_to_its_raw_store(monkeypatch) -> None:
+    from findb_fetcher import full_market_runtime
+
+    calls: list[dict[str, Any]] = []
+
+    def prune(source: Any, provider: str, **kwargs: Any) -> dict[str, int]:
+        calls.append({"provider": provider, **kwargs})
+        return {"works": 0}
+
+    monkeypatch.setattr(full_market_runtime, "prune_closed_journal", prune)
+    store = object()
+    runtime = SimpleNamespace(
+        source=object(),
+        provider="finlab",
+        lane="default",
+        raw_store=store,
+        execution_profile="full_market",
+        state=SimpleNamespace(prune_closed_plans=lambda *args, **kwargs: None),
+    )
+    full_market_runtime.FullMarketRuntime.prune_closed_state(runtime)  # type: ignore[arg-type]
+    assert calls == [{"provider": "finlab", "lane": "default", "archive": store}]
+
+
+def test_an_archive_backlog_drains_a_bounded_number_of_works_each_hour(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findb_fetcher import provider_work
+
+    monkeypatch.setattr(provider_work, "CLOSED_WORK_ARCHIVE_PER_PASS", 2)
+    path = journal_path(tmp_path, "taifex")
+    works = [f"019a0000-0000-7000-8000-0000000001{index:02d}" for index in range(5)]
+    for key in works:
+        WorkJournal(path, key).freeze({"members": []})
+    source = _Source(dict.fromkeys(works, OLD))
+    archive = _Archive()
+
+    first = prune_closed_journal(source, "taifex", root=tmp_path, now=NOW, archive=archive)
+    assert first is not None and (first["works"], first["archive_deferred"]) == (2, 3)
+    assert len(_keys(path, "work_manifest")) == 3
+    # The rest comes back within the hour, not tomorrow.
+    assert prune_closed_journal(source, "taifex", root=tmp_path, now=NOW + 60) is None
+    second = prune_closed_journal(source, "taifex", root=tmp_path, now=NOW + 3600, archive=archive)
+    assert second is not None and second["archive_deferred"] == 1
+    third = prune_closed_journal(source, "taifex", root=tmp_path, now=NOW + 7200, archive=archive)
+    assert third is not None and third["archive_deferred"] == 0
+    assert _keys(path, "work_manifest") == set() and len(archive.objects) == 5
+    # A finished backlog holds the claim for the whole day again.
+    assert prune_closed_journal(source, "taifex", root=tmp_path, now=NOW + 10800) is None

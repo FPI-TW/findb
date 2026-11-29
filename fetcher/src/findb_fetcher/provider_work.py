@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import fcntl
+import gzip
 import hashlib
 import inspect
 import json
@@ -71,13 +72,22 @@ _JOURNAL_REPLAY_TABLES = (
     "work_cooldown",
     "work_source_error",
 )
-# Response caches retire only where every body is known to have an R2 copy;
-# other formats (SDK datasets, exchange reports) are kept.
+# These providers persist every journaled response body unchanged to Raw R2 while
+# fetching it, so retention deletes the rows. Every other provider's closed work is
+# archived to R2 first (``_archive_work``) and then deleted the same way.
 _R2_BACKED_RESPONSES = frozenset({"twelve_data", "hkex", "fmp", "twse", "tpex"})
 # Responses that are persisted to R2 inside the call that fetches them, so every
 # journaled body has its copy whichever provider owns the work. Official exchange
 # listings are by far the largest rows (one ISIN page is over 10 MB).
 _R2_BACKED_RESPONSE_NAMES = ("official_snapshot",)
+# One archive object holds a closed work's responses, observations and manifest as
+# gzip JSON lines under the Raw R2 lifecycle; a large work is split into parts.
+JOURNAL_ARCHIVE_DATASET = "provider_work_journal"
+JOURNAL_ARCHIVE_FORMAT = "findb_provider_work_journal"
+_DEFAULT_ARCHIVE_OBJECT_BYTES = 8 * 1024 * 1024
+# Archive uploads run inside the Full worker's loop, before its cycle. A backlog
+# (the first pass after this ships) drains this many works per pass, one pass an hour.
+CLOSED_WORK_ARCHIVE_PER_PASS = 300
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -1123,6 +1133,7 @@ def prune_closed_journal(
     lane: str = DEFAULT_LANE,
     root: Path | None = None,
     now: float | None = None,
+    archive: Any | None = None,
 ) -> dict[str, int] | None:
     """Retire journal replay state of this provider's works Source closed a week ago.
 
@@ -1136,6 +1147,10 @@ def prune_closed_journal(
     A non-default lane prunes only its own file: the default lane's consumer
     already retires every provider work left in the older files, whichever lane
     it ran in, since Source answers for the whole provider.
+
+    ``archive`` is the Raw R2 store. A provider whose responses are not already in
+    R2 has each closed work archived there before its responses and manifest are
+    deleted; without a store those rows stay in the journal.
     """
     now = time.time() if now is None else now
     paths = (
@@ -1146,7 +1161,7 @@ def prune_closed_journal(
     passes = [
         removed
         for path in paths
-        if (removed := _prune_journal_file(path, source, provider, now)) is not None
+        if (removed := _prune_journal_file(path, source, provider, now, archive)) is not None
     ]
     if not passes:
         return None
@@ -1154,7 +1169,7 @@ def prune_closed_journal(
 
 
 def _prune_journal_file(
-    path: Path, source: Any, provider: str, now: float
+    path: Path, source: Any, provider: str, now: float, archive: Any | None
 ) -> dict[str, int] | None:
     if not path.is_file():
         return None
@@ -1194,7 +1209,15 @@ def _prune_journal_file(
         )
         closed = closed_work_times(source, work_ids=keys)
         cutoff = now - CLOSED_WORK_RETENTION_SECONDS
-        removed = {"works": 0, "unreceipted": 0, "responses": 0}
+        removed = {
+            "works": 0,
+            "unreceipted": 0,
+            "responses": 0,
+            "archived": 0,
+            "archive_oversized": 0,
+            "archive_deferred": 0,
+        }
+        archived_works = 0
         for key in keys:
             if closed.get(key, now) >= cutoff:
                 continue
@@ -1204,19 +1227,33 @@ def _prune_journal_file(
             ).fetchone():
                 removed["unreceipted"] += 1
                 continue
+            retire_responses = provider in _R2_BACKED_RESPONSES
+            if not retire_responses and archive is not None:
+                if archived_works >= CLOSED_WORK_ARCHIVE_PER_PASS:
+                    removed["archive_deferred"] += 1
+                    continue
+                # The archive is written and verified before any row of the work goes;
+                # a failed upload stops the pass and the next one archives it again.
+                objects = _archive_work(db, archive, provider, key)
+                if objects is None:
+                    removed["archive_oversized"] += 1
+                else:
+                    removed["archived"] += objects
+                    archived_works += 1
+                    retire_responses = True
             # Source closed the work a week ago, so no consumer writes it any more and
             # its rows can go over several transactions. The manifest goes last: a pass
             # stopped partway leaves the work's key for the next pass to find.
             tables = _JOURNAL_REPLAY_TABLES + (
                 ("work_response", "work_response_observation", "work_manifest")
-                if provider in _R2_BACKED_RESPONSES
+                if retire_responses
                 else ()
             )
             for table in tables:
                 deleted = _delete_in_batches(db, table, "work_key=?", (key,))
                 if table == "work_response":
                     removed["responses"] += deleted
-            if provider not in _R2_BACKED_RESPONSES:
+            if not retire_responses:
                 for name in _R2_BACKED_RESPONSE_NAMES:
                     prefix = name + ":"
                     removed["responses"] += _delete_in_batches(
@@ -1228,6 +1265,13 @@ def _prune_journal_file(
             removed["works"] += 1
         # Deleted pages are reused by later writes; the file itself only shrinks
         # after an operator VACUUM, so report how much of it is already free.
+        if removed["archive_deferred"]:
+            # Works left for the archive budget come back within the hour.
+            with db:
+                db.execute(
+                    "UPDATE work_retention SET next_at=? WHERE provider=?",
+                    (now + CLOSED_WORK_PRUNE_RETRY_SECONDS, provider),
+                )
         page_size = db.execute("PRAGMA page_size").fetchone()[0]
         removed["file_bytes"] = db.execute("PRAGMA page_count").fetchone()[0] * page_size
         removed["free_bytes"] = db.execute("PRAGMA freelist_count").fetchone()[0] * page_size
@@ -1247,6 +1291,92 @@ def _prune_journal_file(
         raise
     finally:
         db.close()
+
+
+def _archive_work(db: sqlite3.Connection, archive: Any, provider: str, key: str) -> int | None:
+    """Persist a closed work's responses, observations and manifest to Raw R2.
+
+    Returns how many objects hold them (0 when the work journaled none), or None
+    when one row alone exceeds the object size limit; that work keeps its rows.
+    Official snapshots already have their own R2 copy and are left out. Bytes
+    are deterministic, so a pass repeated after a failure writes the same objects.
+    """
+    snapshots = tuple(name + ":" for name in _R2_BACKED_RESPONSE_NAMES)
+    lines: list[bytes] = []
+    for response_key, body, sha256 in db.execute(
+        "SELECT response_key,body,sha256 FROM work_response WHERE work_key=? ORDER BY rowid",
+        (key,),
+    ):
+        if str(response_key).startswith(snapshots):
+            continue
+        lines.append(
+            _archive_line(
+                table="work_response", response_key=response_key, sha256=sha256, body=body
+            )
+        )
+    for response_key, observed_at, origin, body, sha256 in db.execute(
+        "SELECT response_key,observed_at,origin,body,sha256 FROM work_response_observation "
+        "WHERE work_key=? ORDER BY rowid",
+        (key,),
+    ):
+        lines.append(
+            _archive_line(
+                table="work_response_observation",
+                response_key=response_key,
+                observed_at=observed_at,
+                origin=origin,
+                sha256=sha256,
+                body=body,
+            )
+        )
+    for (body,) in db.execute("SELECT body FROM work_manifest WHERE work_key=?", (key,)):
+        lines.append(_archive_line(table="work_manifest", body=body))
+    if not lines:
+        return 0
+    limit = getattr(archive, "max_object_bytes", _DEFAULT_ARCHIVE_OBJECT_BYTES)
+    # Parts are cut on uncompressed size with room for the header, so every
+    # compressed part fits the store's limit.
+    budget = limit - 1024
+    parts: list[list[bytes]] = [[]]
+    size = 0
+    for line in lines:
+        if len(line) > budget:
+            return None
+        if size + len(line) > budget and parts[-1]:
+            parts.append([])
+            size = 0
+        parts[-1].append(line)
+        size += len(line)
+    for index, part in enumerate(parts, start=1):
+        header = json.dumps(
+            {
+                "format": JOURNAL_ARCHIVE_FORMAT,
+                "version": 1,
+                "provider": provider,
+                "work_key": key,
+                "part": index,
+                "parts": len(parts),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+        data = gzip.compress(b"\n".join([header, *part]) + b"\n", mtime=0)
+        if len(data) > limit:
+            return None
+        archive.persist(
+            data,
+            dataset_key=JOURNAL_ARCHIVE_DATASET,
+            source_symbol=key,
+            provider=provider,
+            payload_format="jsonl_gzip",
+        )
+    return len(parts)
+
+
+def _archive_line(*, table: str, body: Any, **fields: Any) -> bytes:
+    raw = body.encode() if isinstance(body, str) else bytes(body)
+    record = {"table": table, **fields, "body": base64.b64encode(raw).decode()}
+    return json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
 
 
 def work_lane(work: dict[str, Any]) -> str:

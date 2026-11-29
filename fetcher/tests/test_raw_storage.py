@@ -131,7 +131,8 @@ def test_r2_store_keeps_a_gzip_report_as_an_object_not_a_content_encoding() -> N
 
 
 @pytest.mark.parametrize(
-    ("payload_format", "extension"), [("pdf_gzip", "pdf.gz"), ("xlsx_gzip", "xlsx.gz")]
+    ("payload_format", "extension"),
+    [("pdf_gzip", "pdf.gz"), ("xlsx_gzip", "xlsx.gz"), ("jsonl_gzip", "jsonl.gz")],
 )
 def test_r2_store_keeps_a_gzip_publisher_document_by_its_kind(payload_format, extension) -> None:
     raw = gzip.compress(b"%PDF-1.4 document", mtime=0)
@@ -580,3 +581,9 @@ def test_r2_store_keeps_a_parquet_object_under_its_own_type_and_extension() -> N
     assert client.calls[0]["Key"].startswith("finlab/tw_equity_bar_1m/")
     assert client.calls[0]["Key"].endswith(f"/{hashlib.sha256(raw).hexdigest()}.parquet")
     assert stored.sha256 == hashlib.sha256(raw).hexdigest()
+
+
+def test_r2_store_reports_its_object_size_limit() -> None:
+    assert R2RawPayloadStore(_config(), client=FakeR2()).max_object_bytes == (
+        _config().max_object_bytes
+    )
