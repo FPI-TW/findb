@@ -64,7 +64,6 @@ def _run(tmp_path: Path, base: Path, *, apply: bool, containers: str = "", **kwa
         proc=tmp_path / "proc",
         transactions=tmp_path / "transactions",
         docker=docker,
-        as_owner=False,
         emit=lines.append,
         **kwargs,
     )
@@ -175,3 +174,41 @@ def test_discovery_skips_sidecars_caches_links_and_other_files(tmp_path: Path) -
     found = compact.discover(compact.roots("staging", base))
 
     assert found == [real]
+
+
+def test_conversion_keeps_the_file_and_gives_sidecars_back_to_its_owner(tmp_path: Path) -> None:
+    path = tmp_path / "var-lib/findb-full-market/state-twse.sqlite3"
+    _database(path)
+    before = path.stat()
+
+    result = compact.convert(path)
+
+    after = path.stat()
+    assert (after.st_ino, after.st_uid, after.st_mode) == (
+        before.st_ino,
+        before.st_uid,
+        before.st_mode,
+    )
+    assert result["auto_vacuum"] == compact.INCREMENTAL and result["sidecars_chowned"] == []
+    # Run as root, a sidecar another user created is handed to the database's owner.
+    for suffix in ("-wal", "-shm"):
+        Path(f"{path}{suffix}").touch()
+    calls = []
+    owner = (before.st_uid + 1, before.st_gid + 1)
+    fixed = compact.own_sidecars(
+        path,
+        *owner,
+        chown=lambda target, uid, gid, **kw: calls.append((Path(target).name, uid, gid, kw)),
+    )
+    assert fixed == ["state-twse.sqlite3-wal", "state-twse.sqlite3-shm"]
+    assert calls == [(name, *owner, {"follow_symlinks": False}) for name in fixed]
+
+
+def test_a_failed_conversion_reports_the_child_error(tmp_path: Path) -> None:
+    path = tmp_path / "var-lib/findb-full-market/state-twse.sqlite3"
+    _database(path)
+    path.write_bytes(b"SQLite format 3\x00" + b"\x00" * 4080)
+
+    with pytest.raises(RuntimeError, match="conversion failed: .*state-twse.sqlite3 .*Error"):
+        compact.convert(path)
+    assert not (path.parent / ".compact-state-twse.sqlite3").exists()

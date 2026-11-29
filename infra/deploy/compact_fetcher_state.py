@@ -33,9 +33,14 @@ ALREADY_FREE_BYTES = 1 << 20
 # file passes through the WAL as well: room for two copies plus a margin.
 SPACE_MARGIN_BYTES = 1 << 30
 CHILD_TIMEOUT_SECONDS = 1800
+# Files SQLite creates beside a database while it is open or being rewritten.
+SIDECARS = ("-wal", "-shm", "-journal")
 
-# Runs as the file's owner, so the WAL and shared-memory files keep the owner the
-# consumers need. isolation_level=None: VACUUM cannot run inside a transaction.
+# Runs as root: the consumers' directories sit under root-only parents that only the
+# containers' bind mounts make reachable, so the files' owner cannot open them from
+# the host. SQLite gives a WAL, shared-memory or rollback journal it creates as root
+# to the database file's owner; ``own_sidecars`` checks that afterwards.
+# isolation_level=None: VACUUM cannot run inside a transaction.
 CHILD = r"""
 import json, sqlite3, sys
 path = sys.argv[1]
@@ -175,29 +180,65 @@ def refusals(
     return reasons
 
 
-def convert(path: Path, *, as_owner: bool = True) -> dict[str, object]:
-    """VACUUM one file into incremental mode as its owner, with temp files beside it."""
+def own_sidecars(
+    path: Path, uid: int, gid: int, *, chown: Callable[..., None] = os.chown
+) -> list[str]:
+    """Give the file's WAL, shared memory and rollback journal back to the file's owner."""
+    fixed = []
+    for suffix in SIDECARS:
+        sidecar = Path(f"{path}{suffix}")
+        try:
+            info = sidecar.lstat()
+        except FileNotFoundError:
+            continue
+        if (info.st_uid, info.st_gid) != (uid, gid):
+            chown(sidecar, uid, gid, follow_symlinks=False)
+            fixed.append(sidecar.name)
+    return fixed
+
+
+def convert(path: Path, *, chown: Callable[..., None] = os.chown) -> dict[str, object]:
+    """VACUUM one file into incremental mode in place, with temp files beside it.
+
+    VACUUM rewrites the file through its own inode, so the owner and mode the
+    consumers need stay as they were; only the sidecars are checked.
+    """
     info = path.stat()
     temp = path.parent / f".compact-{path.name}"
     temp.mkdir(mode=0o700)
     try:
-        if as_owner:
-            os.chown(temp, info.st_uid, info.st_gid)
         result = subprocess.run(
             [sys.executable, "-I", "-c", CHILD, str(path)],
             capture_output=True,
             text=True,
             timeout=CHILD_TIMEOUT_SECONDS,
             env={"SQLITE_TMPDIR": str(temp), "PATH": "/usr/bin:/bin"},
-            **({"user": info.st_uid, "group": info.st_gid, "extra_groups": []} if as_owner else {}),
         )
     finally:
         shutil.rmtree(temp, ignore_errors=True)
+        fixed = own_sidecars(path, info.st_uid, info.st_gid, chown=chown)
     lines = result.stdout.strip().splitlines()
     outcome = json.loads(lines[-1]) if lines else {}
     if result.returncode != 0 or "error" in outcome:
-        raise RuntimeError(f"conversion failed: {path} {outcome.get('error', result.returncode)}")
-    return {"path": str(path), "bytes_after": path.stat().st_size, **outcome}
+        # The child's own message (an SQLite error, for one) says why; keep it short.
+        detail = (
+            outcome.get("error") or result.stderr.strip().splitlines()[-1:] or result.returncode
+        )
+        raise RuntimeError(f"conversion failed: {path} {detail}")
+    after = path.stat()
+    if (after.st_ino, after.st_uid, after.st_gid, after.st_mode) != (
+        info.st_ino,
+        info.st_uid,
+        info.st_gid,
+        info.st_mode,
+    ):
+        raise RuntimeError(f"conversion changed the file's inode, owner or mode: {path}")
+    return {
+        "path": str(path),
+        "bytes_after": after.st_size,
+        "sidecars_chowned": fixed,
+        **outcome,
+    }
 
 
 def run(
@@ -208,7 +249,6 @@ def run(
     proc: Path = Path("/proc"),
     transactions: Path = Path("/opt/fetcher/transactions"),
     docker: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-    as_owner: bool = True,
     emit: Callable[[str], None] = print,
 ) -> int:
     files = discover(roots(environment, base))
@@ -242,7 +282,7 @@ def run(
     released = 0
     for path in targets:
         before = path.stat().st_size
-        result = convert(path, as_owner=as_owner)
+        result = convert(path)
         released += before - int(result["bytes_after"])
         emit(json.dumps({"converted": {**result, "bytes_before": before}}, sort_keys=True))
     emit(json.dumps({"released_bytes": released}))

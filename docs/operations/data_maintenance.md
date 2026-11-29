@@ -133,8 +133,11 @@ account governor、Full checkpoint 與 TAIFEX historical checkpoint 都改用 `a
   - 只在以下條件都成立時才轉換，否則 `--apply` 以 `fetcher_state_compaction=refused` 結束、不改任何檔：
     沒有部署進行中（與 image 維護相同，持有 `/opt/fetcher/transactions/lock`）、沒有 `findb-*` container 在跑、
     沒有任何程序開著這些檔或它們的 WAL／shm（以 `/proc` 比對 device 與 inode）、可用空間至少是最大檔的兩倍加 1 GiB。
-  - 每個檔以擁有者身分執行 `quick_check`、`PRAGMA auto_vacuum=INCREMENTAL`、`VACUUM`、再一次 `quick_check`，
+  - 每個檔以 root 執行 `quick_check`、`PRAGMA auto_vacuum=INCREMENTAL`、`VACUUM`、再一次 `quick_check`，
     WAL 檔寫回清空；暫存檔放在檔案旁的 `.compact-<檔名>` 目錄（不用 consumer 只有 16 MiB 的 `/tmp`），完成後刪除。
+    不能切換成檔案擁有者執行：資料目錄的上層（例如 `/var/lib/findb-full-market`）是 root 0700，只有 container
+    的掛載能直接進入。VACUUM 原地重寫，檔案的 inode、擁有者與權限不變（有變就報錯）；SQLite 以 root 建立的
+    WAL、shm 與 rollback journal 會交給資料庫檔的擁有者，腳本之後再逐一核對，不符就改回（輸出 `sidecars_chowned`）。
   - 已是 INCREMENTAL 而且可歸還空間不到 1 MiB 的檔案略過；腳本不刪除任何檔。可重複執行。
 
 ## 已結案工作的本機保留
