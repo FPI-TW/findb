@@ -224,25 +224,33 @@ def test_a_feed_may_extend_only_the_production_window(monkeypatch) -> None:
 
 
 def test_catalog_reaches_the_owner_targets_with_a_rolling_margin() -> None:
-    """#754: FinLab back to 2007-04-23, TAIFEX and FMP back to 2000, for about a year more."""
+    """#754: back to 2000, or to the earliest date the source or the accepted format allows."""
     from app.services.provider_metadata import historical_lookback_days
 
     targets = {
+        ("twelve_data", "us_equity_eod"): date(2000, 1, 1),
+        ("factset", "hk_equity_eod"): date(2000, 1, 1),
         ("finlab", "tw_equity_eod"): date(2007, 4, 23),
         ("finlab", "tw_etf_eod"): date(2007, 4, 23),
         ("taifex", "tw_futures_eod"): date(2000, 1, 1),
         ("fmp", "us_index_eod"): date(2000, 1, 1),
         ("fmp", "hk_index_eod"): date(2000, 1, 1),
         ("fmp", "us_dollar_index_eod"): date(2000, 1, 1),
+        ("twse", "tw_twse_index_eod"): date(2000, 1, 1),
+        ("tpex", "tw_tpex_index_eod"): date(2000, 1, 1),
+        # The institutional tables reach back only to their current format.
+        ("twse", "tw_twse_institutional_summary"): date(2017, 12, 18),
+        ("twse", "tw_twse_institutional_stock"): date(2017, 12, 18),
+        ("tpex", "tw_tpex_institutional_summary"): date(2018, 1, 15),
+        ("tpex", "tw_tpex_institutional_stock"): date(2018, 1, 15),
     }
     for (provider, dataset_key), target in targets.items():
         days = historical_lookback_days(provider, dataset_key)
         assert days is not None
         # The target stays inside the rolling window until at least late 2027.
         assert target + timedelta(days=days - 1) >= date(2027, 11, 1), (provider, dataset_key)
-    # One-year feeds keep the production default.
-    assert historical_lookback_days("twelve_data", "us_equity_eod") is None
-    assert historical_lookback_days("factset", "hk_equity_eod") is None
+    # HKEX keeps the production default: its archive starts in 2026-09.
+    assert historical_lookback_days("hkex", "hk_equity_official_eod") is None
 
 
 @pytest.mark.asyncio

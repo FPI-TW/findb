@@ -242,7 +242,7 @@
       },
       "historical_cohort": "dated_release",
       "historical_requests_per_date": "per_member",
-      "historical_lookback_days": null,
+      "historical_lookback_days": 10200,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",
       "calendar_required": false
@@ -288,7 +288,7 @@
       },
       "historical_cohort": "current_release",
       "historical_requests_per_date": 1,
-      "historical_lookback_days": null,
+      "historical_lookback_days": 10200,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",
       "calendar_required": false
@@ -922,7 +922,7 @@
       },
       "historical_cohort": "current_release",
       "historical_requests_per_date": 1,
-      "historical_lookback_days": 731,
+      "historical_lookback_days": 10200,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",
       "calendar_required": true
@@ -967,7 +967,7 @@
       },
       "historical_cohort": "current_release",
       "historical_requests_per_date": 1,
-      "historical_lookback_days": 731,
+      "historical_lookback_days": 10200,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",
       "calendar_required": true
@@ -1012,7 +1012,7 @@
       },
       "historical_cohort": "current_release",
       "historical_requests_per_date": 1,
-      "historical_lookback_days": null,
+      "historical_lookback_days": 3700,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",
       "calendar_required": true
@@ -1057,7 +1057,7 @@
       },
       "historical_cohort": "current_release",
       "historical_requests_per_date": 1,
-      "historical_lookback_days": null,
+      "historical_lookback_days": 3700,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",
       "calendar_required": true
@@ -1102,7 +1102,7 @@
       },
       "historical_cohort": "current_release",
       "historical_requests_per_date": 1,
-      "historical_lookback_days": null,
+      "historical_lookback_days": 3700,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",
       "calendar_required": true
@@ -1147,7 +1147,7 @@
       },
       "historical_cohort": "current_release",
       "historical_requests_per_date": 1,
-      "historical_lookback_days": null,
+      "historical_lookback_days": 3700,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",
       "calendar_required": true

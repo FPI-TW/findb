@@ -1180,7 +1180,7 @@ Catalog 把 FinLab 的四條盤中 feed（`tw_equity_bar_1m`、`tw_etf_bar_1m`�
 
 Catalog 加入第七、第八個 provider `twse` 與 `tpex`（#647），各一條台股指數日線：`tw_twse_index_eod`（`^TWII`
 加權指數）與 `tw_tpex_index_eod`（`^TWOII` 櫃買指數），契約 `market_eod.v2`、`asset_class` 為 `index`、
-台北 14:15 抓當天（期限隔日 02:15）、必須有已發布的 TW 日曆、回補窗口 731 天（`historical_lookback_days`）。
+台北 14:15 抓當天（期限隔日 02:15）、必須有已發布的 TW 日曆、回補窗口 10200 天（`historical_lookback_days`，#754 延長；原為 731 天）。
 與 HKEX 相同：公開資料、沒有 provider credential、使用 Twelve Data image，各自一把 Source key：
 
 - `findb/<environment>/fetcher/api/source/twse` 的 `FETCHER_TWSE_SOURCE_CLIENT_KEY`（credential `fetcher-twse`）。
