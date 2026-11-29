@@ -133,10 +133,21 @@ journal（`provider-work-<provider>.sqlite3`）；所有 journal 連線與 Full 
 - 只清 Source `completed_at` 已超過 7 天的工作。R2 保存 provider bytes 90 天，本機只保留恢復所需。
 - Provider-work journal（各 provider 的 `provider-work-<provider>.sqlite3`，以及仍在排空的主機共用
   `provider-work.sqlite3`）：刪除 `work_delivery`、`work_job`、
-  `work_budget`、`work_cooldown`、`work_source_error`。Twelve Data 的回應已確認有 R2 副本，另刪
-  `work_response`、`work_response_observation` 與 `work_manifest`。官方名單快照
-  （`work_response` 的 `official_snapshot:*`）在下載的同一次呼叫內就寫入 R2，所以不分 provider 一律刪除。其他格式
-  （FinLab dataset、TAIFEX 報表、FactSet 回應、catalogue）的回應、觀測與 manifest 保留，這些列都很小。
+  `work_budget`、`work_cooldown`、`work_source_error`，以及 `work_response`、`work_response_observation`
+  與 `work_manifest`。所有 provider 都一樣，回應的 R2 副本有兩種來源：
+  - Twelve Data、HKEX、FMP、TWSE、TPEx 抓取時就把 journal 裡的回應原樣寫入 Raw R2，直接刪除。
+  - FinLab、FactSet、TAIFEX 的 journal 回應（SDK dataset、FactSet 回應與 catalogue、TAIFEX 報表，以及
+    `member-historical:*`、`factset-eod:*` 等本機重播狀態）沒有原樣副本。刪除前先把這筆工作的回應、觀測與
+    manifest 封存到 Raw R2，寫入成功後才刪除。封存物件是 gzip 的 JSON lines，key 為
+    `<provider>/provider_work_journal/<work 的 digest>/<sha256>.jsonl.gz`。第一行是 header（`format`
+    `findb_provider_work_journal`、`version`、`provider`、`work_key`、`part`、`parts`），之後每列一行，
+    `table` 標示來源表，`body` 是 base64。物件超過 `CLOUDFLARE_R2_MAX_OBJECT_BYTES` 時分成多個 part；
+    單一列就超過上限時，這筆工作的回應與 manifest 留在 journal（`archive_oversized` 計數），重播狀態照常刪除。
+    內容固定，重跑會寫出相同物件。上傳失敗時這筆工作整筆保留，本次清理以失敗結束，一小時後重試。
+    封存在 Full worker 的迴圈內、抓取前執行，每次最多封存 `CLOSED_WORK_ARCHIVE_PER_PASS`（300）筆工作；
+    剩下的計入 `archive_deferred`，一小時後再清下一批，所以第一次上線時累積的舊工作會分幾個小時清完。
+    封存物件和其他 raw 一樣依 R2 lifecycle 保存 90 天。
+  - 官方名單快照（`work_response` 的 `official_snapshot:*`）在下載的同一次呼叫內就寫入 R2，不重複封存。
   任一 delivery 缺 receipt 的工作整筆保留。只寫過回應、沒有 manifest 或 delivery 的工作同樣納入清理。
 - 主機共用的 `provider-work.sqlite3` 只保留 fetcher-v0.1.51 之前開始的工作：已在其中的工作繼續使用它到結束，
   新工作一律寫入自己 provider 的檔，所以共用檔在這些工作結案並清理後就不再有寫入。檔案本身不會自動刪除；
@@ -148,7 +159,7 @@ journal（`provider-work-<provider>.sqlite3`）；所有 journal 連線與 Full 
 - 已結案的工作不會再被領取，因此沒有路徑會再讀這些列；`full_cursor` 與 account governor 不在此範圍。
 - 刪除後不自動 VACUUM，空間由 SQLite 重用，檔案不會再變大但也不會縮小。`closed_work_retention` 的
   `journal.file_bytes` 與 `journal.free_bytes` 顯示檔案大小與其中已釋放、可重用的部分，`journal.responses`
-  是這次刪除的回應列數。要縮小檔案時，在該主機所有 provider 的 controls 停止後另行 VACUUM（會重寫整個檔案，
+  是這次刪除的回應列數，`journal.archived` 是這次寫入 R2 的封存物件數。要縮小檔案時，在該主機所有 provider 的 controls 停止後另行 VACUUM（會重寫整個檔案，
   需要與檔案大小相當的可用磁碟空間）。
 - Journal 的清理連線設定 `secure_delete=OFF`。Image 內的 SQLite 預設會把釋放的每一頁覆寫為零，同一句刪除
   還會把這些頁的原內容暫存到 `/tmp`；單筆工作的官方名單快照約 20 MB，超過 consumer 的 16 MiB `/tmp`，清理會以
