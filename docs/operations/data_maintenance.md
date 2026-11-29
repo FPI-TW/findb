@@ -125,9 +125,17 @@ account governor、Full checkpoint 與 TAIFEX historical checkpoint 都改用 `a
   `sqlite_space.release_free_pages` 以短 write transaction 逐批歸還，每批 `RELEASE_BATCH_PAGES`（1024 頁，約 4 MiB），
   每個檔每次最多 `RELEASE_SECONDS`（60 秒），剩下的下次清理再還。WAL 檔每批之後以 passive checkpoint 寫回，
   所以 WAL 只有約一批的大小；passive checkpoint 不等待讀取中的連線，被擋住時檔案留到之後的 checkpoint 才縮小。
-- 2026-11 以前建立的檔案沒有這個模式：清理只回報 `unreleased_free_bytes`，要在維護窗口停掉主機上所有
-  consumer 後，以 `PRAGMA auto_vacuum=INCREMENTAL; VACUUM;` 轉換一次（會重寫整個檔案，需要與檔案大小相當的
-  可用磁碟空間，暫存檔放在資料目錄而不是 consumer 只有 16 MiB 的 `/tmp`）；轉換後就由上述每日清理處理。
+- 2026-11 以前建立的檔案沒有這個模式：清理只回報 `unreleased_free_bytes`，要在維護窗口轉換一次，之後就由上述
+  每日清理處理。轉換用主機腳本 `infra/deploy/compact_fetcher_state.py`，以 root 在 Fetcher 主機執行：
+  `python3 compact_fetcher_state.py --environment <staging|production>`（預設 dry-run，加 `--apply` 才轉換）。
+  - 找出 `/var/lib/findb-account/<environment>`、`/var/lib/findb-full-market`、`/var/lib/findb-*-fetcher/historical`
+    之下的 SQLite 檔（略過 `cache` 目錄、symlink 與非 SQLite 檔），逐檔列出大小、可歸還空間與模式。
+  - 只在以下條件都成立時才轉換，否則 `--apply` 以 `fetcher_state_compaction=refused` 結束、不改任何檔：
+    沒有部署進行中（與 image 維護相同，持有 `/opt/fetcher/transactions/lock`）、沒有 `findb-*` container 在跑、
+    沒有任何程序開著這些檔或它們的 WAL／shm（以 `/proc` 比對 device 與 inode）、可用空間至少是最大檔的兩倍加 1 GiB。
+  - 每個檔以擁有者身分執行 `quick_check`、`PRAGMA auto_vacuum=INCREMENTAL`、`VACUUM`、再一次 `quick_check`，
+    WAL 檔寫回清空；暫存檔放在檔案旁的 `.compact-<檔名>` 目錄（不用 consumer 只有 16 MiB 的 `/tmp`），完成後刪除。
+  - 已是 INCREMENTAL 而且可歸還空間不到 1 MiB 的檔案略過；腳本不刪除任何檔。可重複執行。
 
 ## 已結案工作的本機保留
 
