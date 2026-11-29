@@ -40,6 +40,7 @@ contracts = manifest.load_contract_manifest(ROOT / "contracts" / "manifest.json"
         (["infra/env/aws_configuration.py"], (True, False, False, False, True)),
         (["infra/monitoring/publish_staging_metrics.py"], (True, False, False, False, True)),
         (["infra/deploy/ensure_swap.sh"], (True, True, True, True, True)),
+        (["infra/deploy/ensure_journald_limit.sh"], (True, True, True, True, True)),
         (
             ["infra/deploy/generated/provider_inventory.v1.json"],
             (True, True, True, True, True),

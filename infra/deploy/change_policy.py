@@ -39,6 +39,7 @@ INFRA_PREFIXES = ("infra/tofu/", "infra/env/")
 # change alters the planned resources, so it must run the plan gate too.
 INFRA_PLAN_INPUTS = frozenset(
     {
+        "infra/deploy/ensure_journald_limit.sh",
         "infra/deploy/ensure_swap.sh",
         "infra/deploy/generated/provider_inventory.v1.json",
         "infra/monitoring/publish_staging_metrics.py",

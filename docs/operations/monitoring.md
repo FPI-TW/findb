@@ -58,7 +58,8 @@ collector hand-maintains current consumer names.
   `release_fetcher_provider.sh`. The only other mounts allowed are Docker anonymous
   volumes at image `VOLUME` paths that no bind covers exactly; tests check that
   allowlist against `fetcher/Dockerfile*`.
-- The inventory, the collector and `infra/deploy/ensure_swap.sh` are read by OpenTofu.
+- The inventory, the collector, `infra/deploy/ensure_swap.sh` and `infra/deploy/ensure_journald_limit.sh`
+  are read by OpenTofu.
   Changing any of them triggers the staging infra plan gate, the same as `infra/tofu/`.
 - The pre-unification identities `findb-fetcher-scheduler`,
   `findb-fetcher-finlab-scheduler` and `findb-fetcher-shioaji-scheduler`, and the
