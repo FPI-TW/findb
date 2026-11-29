@@ -265,7 +265,9 @@ async def _counts(client: AsyncClient, db, headers: dict) -> dict:
 async def test_overview_reads_cost_the_same_for_one_and_many_schedulers(
     client: AsyncClient, test_session, admin_headers: dict
 ):
-    await _environment(test_session, ["finlab"], days=1)
+    # Three days always include a weekday, so the small case also has an expected
+    # date; one day back is a weekend on Sundays and Mondays, which skips the alert read.
+    await _environment(test_session, ["finlab"], days=3)
     small = await _counts(client, test_session, admin_headers)
     await _environment(test_session, ["taifex", "twelve_data", "hkex"], days=30)
     large = await _counts(client, test_session, admin_headers)
