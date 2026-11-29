@@ -1118,6 +1118,17 @@ Migration `208a9707fe3f` 只新增部分索引 `idx_run_retry_exhausted`（`inge
 建立很快，沿用停止 writers 後執行 migration 的部署程序即可。Downgrade 只移除索引、不改資料；與所有
 migration 相同，回退到舊 Backend image 前必須先 downgrade 到 `c7e9a1b3d5f8`。
 
+## ingestion_run 的未完成 run 索引
+
+Migration `6c4672ffadf3` 只新增部分索引 `idx_run_active`（`ingestion_run.run_id`，條件
+`status NOT IN ('completed', 'completed_with_errors', 'failed', 'cancelled')`）。下面三處都要判斷工作是否還有未完成的
+run，而 `NOT IN` 用不到 `idx_run_status`，所以會整表掃描：Fetcher 的 provider work claim、Admin provider-work
+projection，以及 cutover 檢查。2026-11-28 production 約 66 萬列、883 MB，lane 有 daily 工作排隊或 cooldown 時，
+每次 claim 約 0.5 秒（#791）。索引只包含仍在 queued／processing 的少數 run。查詢端以 `run_in_flight()` 把終態
+寫成常數，planner 才能對上索引條件；`TERMINAL_RUNS` 與索引條件必須同步修改。`status` 本來就在索引內，
+完成 run 的更新本來就不是 HOT，寫入成本不變。沿用停止 writers 後執行 migration 的部署程序即可。Downgrade
+只移除索引、不改資料；與所有 migration 相同，回退到舊 Backend image 前必須先 downgrade 到 `21e8f89c680b`。
+
 ## Provider work 執行線（lane）
 
 Migration `36bfabaae072` 為 `provider_work` 與 `provider_work_owner` 新增 `lane`（既有列一律
