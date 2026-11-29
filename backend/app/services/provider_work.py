@@ -17,7 +17,20 @@ from datetime import date, datetime, timedelta
 from typing import Any, TypedDict
 from uuid import UUID
 
-from sqlalchemy import Row, Select, exists, func, insert, literal, or_, select, text, update
+from sqlalchemy import (
+    ColumnElement,
+    Row,
+    Select,
+    bindparam,
+    exists,
+    func,
+    insert,
+    literal,
+    or_,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -43,6 +56,24 @@ from app.utils import ensure_utc, utc_now, uuid7
 
 HEARTBEAT_TTL = timedelta(minutes=2)
 TERMINAL_RUNS = {"completed", "completed_with_errors", "failed", "cancelled"}
+
+
+def run_in_flight() -> ColumnElement[bool]:
+    """A run that is not terminal, in the exact form ``idx_run_active`` indexes.
+
+    The statuses render as literals: a bound array hides the predicate from the
+    planner, which then scans every run instead of the partial index (#791).
+    """
+    return IngestionRun.status.not_in(
+        bindparam(
+            "terminal_runs",
+            sorted(TERMINAL_RUNS),
+            expanding=True,
+            literal_execute=True,
+            unique=True,
+        )
+    )
+
 
 # Same catalog projection as the generated deployment consumer inventory.
 CUTOVER_PROVIDERS = tuple(p.provider for p in provider_catalog().providers if p.consumer_roles)
@@ -591,7 +622,7 @@ async def claim(
                             .join(IngestionRun)
                             .where(
                                 ProviderWorkReceipt.work_id == ProviderWork.work_id,
-                                IngestionRun.status.not_in(TERMINAL_RUNS),
+                                run_in_flight(),
                             )
                         ),
                     ),
@@ -604,7 +635,7 @@ async def claim(
                             .join(IngestionRun)
                             .where(
                                 ProviderWorkReceipt.work_id == ProviderWork.work_id,
-                                IngestionRun.status.not_in(TERMINAL_RUNS),
+                                run_in_flight(),
                             )
                         ),
                         literal(cooldown is None or cooldown <= now),
@@ -618,7 +649,7 @@ async def claim(
                             .join(IngestionRun)
                             .where(
                                 ProviderWorkReceipt.work_id == ProviderWork.work_id,
-                                IngestionRun.status.not_in(TERMINAL_RUNS),
+                                run_in_flight(),
                             )
                         ),
                         exists(
@@ -1631,7 +1662,7 @@ async def projection(db: AsyncSession, *, provider: str | None = None) -> list[d
             .join(IngestionRun)
             .where(
                 ProviderWorkReceipt.work_id == ProviderWork.work_id,
-                IngestionRun.status.not_in(TERMINAL_RUNS),
+                run_in_flight(),
             )
             .correlate(ProviderWork)
             .exists()
@@ -1825,7 +1856,7 @@ async def apply_cutover(db: AsyncSession, proof: dict) -> None:
         select(IngestionRun.run_id)
         .where(
             IngestionRun.source.in_((*providers, *RETIRED_CUTOVER_PROVIDERS)),
-            IngestionRun.status.not_in(TERMINAL_RUNS),
+            run_in_flight(),
         )
         .limit(1)
     ):

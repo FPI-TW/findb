@@ -1298,6 +1298,15 @@ class IngestionRun(Base):
             "failure_code",
             postgresql_where=text("failure_code = 'RETRY_EXHAUSTED'"),
         ),
+        # Provider work claims ask whether a work still has a run in flight; NOT IN
+        # cannot use idx_run_status, so without this every claim scanned all runs (#791).
+        Index(
+            "idx_run_active",
+            "run_id",
+            postgresql_where=text(
+                "status NOT IN ('completed', 'completed_with_errors', 'failed', 'cancelled')"
+            ),
+        ),
         Index(
             "idx_run_minute_sequence_group",
             "dataset_key",

@@ -17,7 +17,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
-from sqlalchemy import func, literal, or_, select, tuple_
+from sqlalchemy import String, cast, func, literal, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -1145,14 +1145,29 @@ async def reconcile_cancelled_queue(
     db: AsyncSession, *, provider: str, now: datetime | None = None
 ) -> None:
     """Defend FIFO eligibility against expiry or a terminal domain transition."""
+    from app.models.provider_work import ProviderWork
+    from app.services.provider_work import environment
+
     await expire_requests(db, provider=provider, now=now or utc_now())
+    # Cancelled dates stay cancelled; only those whose work is still queued need
+    # projecting. Re-checking every one cost a statement each on every claim (#791).
     for item in await db.scalars(
         select(HistoricalBackfillItem)
         .join(HistoricalBackfillRequest)
+        .join(
+            ProviderWork,
+            (ProviderWork.environment == environment())
+            & (ProviderWork.provider == provider)
+            & (
+                ProviderWork.stable_key
+                == func.concat("historical:", cast(HistoricalBackfillItem.item_id, String))
+            ),
+        )
         .where(
             HistoricalBackfillRequest.provider == provider,
             HistoricalBackfillRequest.status.in_(("cancelled", "failed")),
             HistoricalBackfillItem.status == "cancelled",
+            ProviderWork.state == "queued",
         )
     ):
         await _cancel_queued_item_work(db, item, provider=provider, now=utc_now())
