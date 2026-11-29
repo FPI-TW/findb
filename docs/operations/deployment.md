@@ -2025,6 +2025,11 @@ Production 版本落後，運行問題延後處理；先以下列方式降低短
 - 兩環境 fetcher 主機由 OpenTofu `aws_ssm_association.fetcher_swap` 執行
   `infra/deploy/ensure_swap.sh`，維持單一 4 GiB `/swapfile`（寫入 fstab、`vm.swappiness = 10`），
   可重複執行。須在各環境 `tofu apply` 後才生效。
+- 兩環境的 findb 與 fetcher 主機都由 OpenTofu `aws_ssm_association.journald_limit` 執行
+  `infra/deploy/ensure_journald_limit.sh`（#754）：寫入 `/etc/systemd/journald.conf.d/90-findb-size.conf`
+  （`SystemMaxUse=200M`、`SystemKeepFree=1G`），內容變更時才重啟 `systemd-journald`，每次都以
+  `journalctl --vacuum-size=200M` 修剪。Container log 走 Docker json-file，不受影響。可重複執行，須在各環境
+  `tofu apply` 後才生效（2026-11-29 production Fetcher 的 journal 為 546 MB）。
 - 兩環境的 Fetcher consumers 都不設容器記憶體上限；`release_fetcher_provider.sh` 在 candidate 與 activation
   都核對 `HostConfig.Memory` 為 0，帶有上限的容器不會被接受。Staging 的 FinLab consumers 原本有
   `--memory 1g --memory-swap 2g`，已移除：SDK 2.3.11 的每日差異更新在 production 量到的容器尖峰是 940 MiB

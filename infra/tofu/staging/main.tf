@@ -454,6 +454,29 @@ resource "aws_ssm_document" "session_manager_preferences" {
   tags = merge(local.common_tags, { DeploymentUnit = each.key })
 }
 
+# journald keeps at most 200 MiB of host-service logs on every host (#754).
+resource "aws_ssm_association" "journald_limit" {
+  for_each                         = local.unit_config
+  association_name                 = "findb-staging-${each.key}-journald-limit"
+  name                             = "AWS-RunShellScript"
+  apply_only_at_cron_interval      = false
+  compliance_severity              = "MEDIUM"
+  max_concurrency                  = "1"
+  max_errors                       = "0"
+  wait_for_success_timeout_seconds = 300
+
+  parameters = {
+    commands = "printf '%s' '${filebase64("${path.module}/../../deploy/ensure_journald_limit.sh")}' | base64 -d | bash"
+  }
+
+  targets {
+    key    = "InstanceIds"
+    values = [each.value.instance_id]
+  }
+
+  tags = merge(local.common_tags, { DeploymentUnit = each.key })
+}
+
 # A 4 GiB swap file absorbs short memory peaks on the small Fetcher host.
 resource "aws_ssm_association" "fetcher_swap" {
   association_name                 = "findb-staging-fetcher-swap"
