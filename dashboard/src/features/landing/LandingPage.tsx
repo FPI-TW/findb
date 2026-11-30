@@ -82,14 +82,14 @@ export default function LandingPage() {
                 </CardTitle>
                 <CardDescription className="leading-6">
                   僅從 canonical layer 查詢 active canonical 金融商品，並檢視
-                  EOD 與 minute coverage。
+                  EOD 與盤中資料範圍。
                 </CardDescription>
               </CardHeader>
               <CardContent className="grid flex-1 grid-rows-[1fr_auto] gap-4 py-5">
                 <div className="grid gap-2">
                   <Link
                     to="/lookup"
-                    search={DEFAULT_SEARCH}
+                    search={{ ...DEFAULT_SEARCH, ds: "instruments" }}
                     preload="intent"
                     className="group rounded-lg border border-line bg-surface-soft p-3 outline-none transition-colors hover:border-accent/40 hover:bg-accent-soft/55 focus-visible:ring-3 focus-visible:ring-accent/20"
                   >

@@ -30,7 +30,6 @@ import type { ServeDataset } from "./types"
 /** The Serve path each dataset's `operation_id` reads. */
 export const OPERATION_PATHS: Readonly<Record<string, string>> = {
   list_eod: "/eod",
-  list_minute_bars: "/minute",
   list_futures_eod: "/futures/eod",
   list_intraday_bars: "/intraday/bars",
   list_intraday_ticks: "/intraday/ticks",
@@ -182,7 +181,7 @@ export function DatasetsPanel({ active }: { active: boolean }) {
         <CardDescription className="mt-1">
           各資料集已儲存的最早與最新交易日（交易所當地日期），即該端點可查詢的
           start_date／end_date
-          範圍；為所有標的合計的範圍，單一標的的範圍請在「標的」分頁查看。
+          範圍；為所有標的合計的範圍，單一標的的範圍請在「標的」分頁查看。最早交易日是目前已回補到的最早日期，歷史回補持續進行，這個日期會隨之往前。
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 px-4 py-4 sm:px-5">

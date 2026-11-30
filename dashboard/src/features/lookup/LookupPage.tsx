@@ -55,9 +55,9 @@ import { apiSymbol, buildCsv, formatCell, nextDatasetSearch } from "./utils"
 type PersistedPreferences = Partial<Record<DatasetKey, Partial<LookupSearch>>>
 
 const LOOKUP_TABS = [
+  { value: "datasets", label: "資料集時間範圍" },
   { value: "instruments", label: "標的" },
   { value: "indexes", label: "恆生指數成分股" },
-  { value: "datasets", label: "資料集時間範圍" },
 ] as const satisfies readonly { value: DatasetKey; label: string }[]
 
 function readPreferences(): PersistedPreferences {
@@ -407,9 +407,8 @@ export function LookupPage({
             金融商品查詢
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            查詢呼叫 Serve API 所需的參數：標的代號與
-            instrument_id、各端點的資料範圍、各資料集的時間範圍，以及恒生指數與
-            HSICS 行業代碼。
+            查詢呼叫 Serve API 所需的參數：各資料集的時間範圍、標的代號與
+            instrument_id、各端點的資料範圍，以及恒生指數與 HSICS 行業代碼。
           </p>
         </div>
         {response && search.ds === "instruments" && (

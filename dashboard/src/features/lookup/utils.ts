@@ -22,11 +22,11 @@ const sortKeySchema = z.enum([
 ])
 
 export const lookupSearchSchema = z.object({
-  // `.catch()` intentionally normalizes old `?ds=macro` bookmarks.
+  // `.catch()` sends old `?ds=macro` and `?ds=flows` bookmarks to the default tab.
   ds: z
     .enum(["instruments", "indexes", "datasets"])
-    .catch("instruments")
-    .default("instruments"),
+    .catch(DEFAULT_SEARCH.ds)
+    .default(DEFAULT_SEARCH.ds),
   q: z.string().catch("").default(""),
   m: z.string().catch("ALL").default("ALL"),
   ac: z.string().catch("ALL").default("ALL"),

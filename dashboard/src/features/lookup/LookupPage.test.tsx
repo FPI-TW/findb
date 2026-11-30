@@ -18,6 +18,7 @@ import {
   openSelect,
 } from "../../test-utils/select"
 import { DEFAULT_SEARCH } from "./config"
+import type { LookupSearch } from "./types"
 
 const mocks = vi.hoisted(() => ({
   loadAllLookupItems: vi.fn(),
@@ -29,6 +30,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./data", () => mocks)
 
 import { LookupPage } from "./LookupPage"
+
+const INSTRUMENT_SEARCH: LookupSearch = { ...DEFAULT_SEARCH, ds: "instruments" }
 
 const response = {
   success: true as const,
@@ -175,7 +178,7 @@ describe("LookupPage", () => {
   it("uses a pinned detail action and keeps identifier copy separate", async () => {
     const updateSearch = vi.fn()
     renderWithQuery(
-      <LookupPage search={DEFAULT_SEARCH} updateSearch={updateSearch} />
+      <LookupPage search={INSTRUMENT_SEARCH} updateSearch={updateSearch} />
     )
 
     await screen.findByText("台積電")
@@ -195,7 +198,7 @@ describe("LookupPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "查看 2330 詳情" }))
     expect(updateSearch).toHaveBeenCalledWith({
-      ...DEFAULT_SEARCH,
+      ...INSTRUMENT_SEARCH,
       id: "instrument-1",
     })
   })
@@ -203,7 +206,7 @@ describe("LookupPage", () => {
   it("names asset classes in the filter and the table, filtering by key", async () => {
     const updateSearch = vi.fn()
     renderWithQuery(
-      <LookupPage search={DEFAULT_SEARCH} updateSearch={updateSearch} />
+      <LookupPage search={INSTRUMENT_SEARCH} updateSearch={updateSearch} />
     )
 
     expect(
@@ -220,13 +223,13 @@ describe("LookupPage", () => {
   it("maps DataTable sorting and pagination back to the existing API search", async () => {
     const updateSearch = vi.fn()
     renderWithQuery(
-      <LookupPage search={DEFAULT_SEARCH} updateSearch={updateSearch} />
+      <LookupPage search={INSTRUMENT_SEARCH} updateSearch={updateSearch} />
     )
 
     await screen.findByText("台積電")
     fireEvent.click(screen.getByRole("button", { name: /依Name排序/ }))
     expect(updateSearch).toHaveBeenCalledWith({
-      ...DEFAULT_SEARCH,
+      ...INSTRUMENT_SEARCH,
       sb: "name",
       sd: "asc",
       p: 1,
@@ -236,7 +239,7 @@ describe("LookupPage", () => {
     updateSearch.mockClear()
     fireEvent.click(screen.getByRole("button", { name: "下一頁" }))
     expect(updateSearch).toHaveBeenCalledWith({
-      ...DEFAULT_SEARCH,
+      ...INSTRUMENT_SEARCH,
       p: 2,
       id: "",
     })
@@ -251,7 +254,7 @@ describe("LookupPage", () => {
         })
     )
     renderWithQuery(
-      <LookupPage search={DEFAULT_SEARCH} updateSearch={vi.fn()} />
+      <LookupPage search={INSTRUMENT_SEARCH} updateSearch={vi.fn()} />
     )
 
     expect(screen.getByText("正在載入金融商品")).toBeInTheDocument()
@@ -263,11 +266,11 @@ describe("LookupPage", () => {
   it("uses a new query key when the validated search changes", async () => {
     const updateSearch = vi.fn()
     const { rerender } = renderWithQuery(
-      <LookupPage search={DEFAULT_SEARCH} updateSearch={updateSearch} />
+      <LookupPage search={INSTRUMENT_SEARCH} updateSearch={updateSearch} />
     )
     await screen.findByText("台積電")
 
-    const nextSearch = { ...DEFAULT_SEARCH, q: "2330" }
+    const nextSearch = { ...INSTRUMENT_SEARCH, q: "2330" }
     rerender(
       <QueryClientProvider
         client={
@@ -289,7 +292,7 @@ describe("LookupPage", () => {
 
   it("replaces an out-of-range page with the final available page", async () => {
     const updateSearch = vi.fn()
-    const search = { ...DEFAULT_SEARCH, p: 9 }
+    const search = { ...INSTRUMENT_SEARCH, p: 9 }
     renderWithQuery(<LookupPage search={search} updateSearch={updateSearch} />)
 
     await waitFor(() =>
@@ -304,7 +307,7 @@ describe("LookupPage", () => {
   it("switches tabs through the search and does not query instruments elsewhere", async () => {
     const updateSearch = vi.fn()
     const { rerender } = renderWithQuery(
-      <LookupPage search={DEFAULT_SEARCH} updateSearch={updateSearch} />
+      <LookupPage search={INSTRUMENT_SEARCH} updateSearch={updateSearch} />
     )
     await screen.findByText("台積電")
     fireEvent.click(screen.getByRole("tab", { name: "恆生指數成分股" }))
@@ -322,7 +325,7 @@ describe("LookupPage", () => {
         }
       >
         <LookupPage
-          search={{ ...DEFAULT_SEARCH, ds: "indexes" }}
+          search={{ ...INSTRUMENT_SEARCH, ds: "indexes" }}
           updateSearch={updateSearch}
         />
       </QueryClientProvider>
@@ -335,11 +338,16 @@ describe("LookupPage", () => {
 
   it("lists each dataset's stored range, filtered by market and dataset", async () => {
     renderWithQuery(
-      <LookupPage
-        search={{ ...DEFAULT_SEARCH, ds: "datasets" }}
-        updateSearch={vi.fn()}
-      />
+      <LookupPage search={DEFAULT_SEARCH} updateSearch={vi.fn()} />
     )
+    // The time-range tab comes first and is what Lookup opens on.
+    const tabs = screen.getAllByRole("tab")
+    expect(tabs.map(tab => tab.textContent)).toEqual([
+      "資料集時間範圍",
+      "標的",
+      "恆生指數成分股",
+    ])
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true")
     const table = await screen.findByRole("table", { name: "資料集時間範圍" })
     expect(within(table).getAllByRole("row")).toHaveLength(5)
     expect(within(table).getByText("/intraday/bars")).toBeInTheDocument()
