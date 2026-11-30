@@ -341,7 +341,11 @@ class DatasetCoverageResponse(BaseModel):
         ),
     )
     instrument_count: int = Field(
-        description="Number of instruments with stored data.\n\n有已儲存資料的標的數。"
+        description=(
+            "Number of instruments with stored data; for institutional flows by security, "
+            "the securities in the latest table."
+            "\n\n有已儲存資料的標的數；三大法人個股表為最新一天報表的證券數。"
+        )
     )
 
 
