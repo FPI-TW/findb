@@ -521,7 +521,11 @@ export function DetailDrawer({
           </section>
 
           {isFuture ? (
-            <FuturesFeed key={id} productCode={item.symbol} />
+            <FuturesFeed
+              key={id}
+              productCode={item.symbol}
+              latestDate={item.coverage.futures?.latest_date ?? null}
+            />
           ) : (
             <section aria-labelledby="lookup-eod-heading">
               <h3

@@ -184,7 +184,7 @@ describe("DetailDrawer", () => {
     expect(mocks.loadIntradayBars).not.toHaveBeenCalled()
     expect(mocks.loadFuturesContracts).toHaveBeenCalledWith(
       "TX",
-      expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      "2026-10-01",
       expect.any(AbortSignal)
     )
     fireEvent.click(await screen.findByRole("button", { name: "TX:202612" }))

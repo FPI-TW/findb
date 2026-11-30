@@ -18,11 +18,6 @@ import { Skeleton } from "../../components/ui/skeleton"
 import { loadFuturesContracts, loadFuturesEod } from "./data"
 import type { FuturesEodFilters, FuturesEodRow } from "./types"
 
-/** Today's date in Taipei, the TAIFEX trading calendar's timezone. */
-function taipeiToday() {
-  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Taipei" })
-}
-
 const sessionLabel = { regular: "日盤", after_hours: "夜盤" } as const
 const display = (value: string | number | null) => value ?? "—"
 
@@ -73,7 +68,14 @@ const futuresColumns: ColumnDef<FuturesEodRow, unknown>[] = [
   })),
 ]
 
-export function FuturesFeed({ productCode }: { productCode: string }) {
+export function FuturesFeed({
+  productCode,
+  latestDate,
+}: {
+  productCode: string
+  /** The product's latest stored trade date, from its `coverage.futures`. */
+  latestDate: string | null
+}) {
   const [filters, setFilters] = useState<FuturesEodFilters>({
     productCode,
     contractCode: "",
@@ -83,11 +85,13 @@ export function FuturesFeed({ productCode }: { productCode: string }) {
     cursor: "",
   })
   const [cursorHistory, setCursorHistory] = useState<string[]>([])
-  const [activeOn] = useState(taipeiToday)
+  // Quotes land after the close, so today's date has no contracts until then.
+  const activeOn = latestDate ?? ""
   const contractsQuery = useQuery({
     queryKey: ["lookup-detail", "futures-contracts", productCode, activeOn],
     queryFn: ({ signal }) =>
       loadFuturesContracts(productCode, activeOn, signal),
+    enabled: activeOn !== "",
   })
   const query = useQuery({
     queryKey: ["lookup-detail", "futures-eod", filters],
@@ -108,9 +112,12 @@ export function FuturesFeed({ productCode }: { productCode: string }) {
       </p>
       <div className="space-y-2">
         <p className="text-xs font-medium">
-          目前交易中的合約（<code>contract_code</code>，{activeOn}）
+          最新交易日有行情的合約（<code>contract_code</code>，{activeOn || "—"}
+          ）
         </p>
-        {contractsQuery.isPending ? (
+        {activeOn === "" ? (
+          <p className="text-xs text-muted">此商品尚無期貨行情。</p>
+        ) : contractsQuery.isPending ? (
           <div role="status" aria-live="polite">
             <span className="sr-only">正在載入合約清單</span>
             <Skeleton className="h-7 w-full" />
@@ -158,7 +165,7 @@ export function FuturesFeed({ productCode }: { productCode: string }) {
             ))}
           </div>
         ) : (
-          <p className="text-xs text-muted">今天沒有交易中的合約。</p>
+          <p className="text-xs text-muted">該交易日沒有有行情的合約。</p>
         )}
       </div>
       <div className="grid grid-cols-2 gap-3">
