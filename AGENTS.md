@@ -113,9 +113,11 @@ findb/
 - Dependencies 由 `uv` 管理，來源是 `backend/pyproject.toml` 與 `backend/uv.lock`。
 - Schema 變更一律透過 Alembic migrations；runtime `init_db()` 只檢查 Alembic revision 與 required tables，不執行 `create_all()`。
 - 後端保留 `/static` mount 供 generated instrument／macro cache 使用；公開查詢頁位於 Dashboard 的 `/dashboard/lookup`。
+- OpenAPI（`/openapi.json`、`/docs`）的每條 summary 與 description 一律英文在前、繁體中文在後，並列於同一份文件：description 的中文自成段落，接在全部英文段落之後（以空行分隔）；單行 summary 寫成 `English / 繁中`，每個路由都要明確設定 `summary=`。來源包含路由 `summary=`／`description=`、路由函式與 Pydantic model／Enum 的 docstring、`Field`／`Query`／`Path` 的 `description=` 與 `responses` 說明。Serve 的英文是外部 LLM agent 產生 tool 的依據，補中文時不改既有英文措辭。格式見 `backend/app/openapi_text.py`，`backend/tests/test_openapi_bilingual.py` 檢查整份文件。
 
 ## 專案反模式
 
+- 新增或修改 OpenAPI summary／description 時只寫單一語言，或把中文放在英文之前。
 - 在 Serve endpoints 加入寫入行為（`intraday_download_usage` 的下載額度記帳是唯一例外，不得擴及其他表）。
 - 使用 naive datetime 或非 UTC timestamp。
 - 未經明確需求使用 UUIDv4 作為 primary identifier。

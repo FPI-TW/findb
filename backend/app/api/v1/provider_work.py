@@ -101,7 +101,7 @@ def scope(db: AsyncSession) -> tuple[str, list[str]]:
     return provider, datasets
 
 
-@router.post("/enqueue")
+@router.post("/enqueue", summary="Enqueue provider work / 排入供應商工作")
 async def enqueue(body: EnqueueRequest, db: AsyncSession = Depends(get_db)) -> dict:
     provider, datasets = scope(db)
     if body.dataset_key not in datasets:
@@ -155,7 +155,7 @@ async def enqueue(body: EnqueueRequest, db: AsyncSession = Depends(get_db)) -> d
         ) from exc
 
 
-@router.post("/claim")
+@router.post("/claim", summary="Claim provider work / 認領供應商工作")
 async def claim(body: ClaimRequest, db: AsyncSession = Depends(get_db)) -> dict:
     provider, datasets = scope(db)
 
@@ -388,62 +388,75 @@ async def mutate(db: AsyncSession, work_id: UUID, body: FenceRequest, action: st
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.post("/{work_id}/heartbeat")
+@router.post("/{work_id}/heartbeat", summary="Send provider work heartbeat / 回報供應商工作心跳")
 async def heartbeat(
     work_id: UUID, body: HeartbeatRequest, db: AsyncSession = Depends(get_db)
 ) -> dict:
     return await mutate(db, work_id, body, "heartbeat")
 
 
-@router.post("/{work_id}/prepare")
+@router.post(
+    "/{work_id}/prepare", summary="Register a prepared delivery body / 登錄已準備的交付內容"
+)
 async def prepare(work_id: UUID, body: PrepareRequest, db: AsyncSession = Depends(get_db)) -> dict:
     return await mutate(db, work_id, body, "prepare")
 
 
-@router.post("/{work_id}/prepared")
+@router.post("/{work_id}/prepared", summary="Read prepared delivery bodies / 讀取已準備的交付內容")
 async def prepared(work_id: UUID, body: PreparedLookup, db: AsyncSession = Depends(get_db)) -> dict:
     return await mutate(db, work_id, body, "prepared")
 
 
-@router.post("/{work_id}/close")
+@router.post("/{work_id}/close", summary="Close the current work round / 關閉目前的工作輪次")
 async def close(work_id: UUID, body: FenceRequest, db: AsyncSession = Depends(get_db)) -> dict:
     return await mutate(db, work_id, body, "close")
 
 
-@router.post("/{work_id}/authorize")
+@router.post(
+    "/{work_id}/authorize", summary="Authorize provider work acquisition / 授權供應商工作抓取"
+)
 async def authorize(work_id: UUID, body: FenceRequest, db: AsyncSession = Depends(get_db)) -> dict:
     return await mutate(db, work_id, body, "authorize")
 
 
-@router.post("/{work_id}/calendar-status")
+@router.post(
+    "/{work_id}/calendar-status",
+    summary="Get the calendar status of provider work / 取得供應商工作的交易日曆狀態",
+)
 async def calendar_status(
     work_id: UUID, body: FenceRequest, db: AsyncSession = Depends(get_db)
 ) -> dict:
     return await mutate(db, work_id, body, "calendar-status")
 
 
-@router.post("/{work_id}/execute-rerun")
+@router.post(
+    "/{work_id}/execute-rerun",
+    summary="Execute a retained-raw rerun / 執行以保留原始 payload 的重跑",
+)
 async def execute_rerun(
     work_id: UUID, body: FenceRequest, db: AsyncSession = Depends(get_db)
 ) -> dict:
     return await mutate(db, work_id, body, "execute-rerun")
 
 
-@router.post("/{work_id}/manifest")
+@router.post("/{work_id}/manifest", summary="Freeze the work manifest / 凍結工作 manifest")
 async def manifest(
     work_id: UUID, body: ManifestRequest, db: AsyncSession = Depends(get_db)
 ) -> dict:
     return await mutate(db, work_id, body, "manifest")
 
 
-@router.post("/{work_id}/settle")
+@router.post("/{work_id}/settle", summary="Settle provider work / 結算供應商工作")
 async def settle(work_id: UUID, body: SettleRequest, db: AsyncSession = Depends(get_db)) -> dict:
     return await mutate(db, work_id, body, "settle")
 
 
-@router.post("/closed")
+@router.post("/closed", summary="Look up closed provider work / 查詢已結束的供應商工作")
 async def closed(body: ClosedLookup, db: AsyncSession = Depends(get_db)) -> dict:
-    """Read-only: which listed works Source has closed, for local checkpoint retention."""
+    """Read-only: which listed works Source has closed, for local checkpoint retention.
+
+    唯讀：查詢所列工作中哪些已由 Source 結束，供本機 checkpoint 保留判斷使用。
+    """
     provider, datasets = scope(db)
     return {
         "data": await service.closed_works(
@@ -456,7 +469,7 @@ async def closed(body: ClosedLookup, db: AsyncSession = Depends(get_db)) -> dict
     }
 
 
-@router.get("")
+@router.get("", summary="List the provider work queue / 列出供應商工作佇列")
 async def queue(db: AsyncSession = Depends(get_db)) -> dict:
     provider, datasets = scope(db)
     return {

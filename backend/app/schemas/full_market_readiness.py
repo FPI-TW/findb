@@ -155,7 +155,10 @@ class ReadinessReport(FullMarketModel):
 
 
 class EnrollmentVerification(FullMarketModel):
-    """Installed proof identity only; never authorizes provider acquisition."""
+    """Installed proof identity only; never authorizes provider acquisition.
+
+    只記錄已安裝的證明身分；從不授權供應商抓取。
+    """
 
     enrollment_id: UUID
     source_client_id: UUID

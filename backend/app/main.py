@@ -23,6 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.v1 import admin, serve, source
 from app.config import get_settings
 from app.models.base import async_session_maker, init_db
+from app.openapi_text import install_bilingual_openapi
 from app.services.credential_usage import flush_usage, periodic_flush, record_usage
 from app.services.serve_errors import fallback_code
 
@@ -46,13 +47,33 @@ SERVE_API_DESCRIPTION = (
     "`pagination.next_cursor` (or `page` where totals are returned); a null cursor means no "
     "more rows.\n\n"
     '**Errors**: every error body is `{"detail": {"code", "message", "details"}}`; '
-    "branch on `code`. On `429` wait for `Retry-After` seconds."
+    "branch on `code`. On `429` wait for `Retry-After` seconds.\n\n"
+    "唯讀市場資料：標的、日 K、盤中 K 棒與逐筆成交、期交所期貨行情、交易日曆與資料新鮮度。\n\n"
+    "**認證**：在 `X-API-Key` header 送出 Serve API key。Key 依申請核發；每把 key 有各自的"
+    "速率限制與 `page_size` 上限。\n\n"
+    "**建議流程**：先用 `list_datasets` 看有哪些資料；用 `resolve_instruments`（已知市場與"
+    "代號）或 `list_instruments`（搜尋）取得 `instrument_id`；再呼叫其 `coverage` 指名的資料"
+    "端點。要取最新收盤價時，`get_latest_eod` 可直接接受 `MARKET:SYMBOL`。\n\n"
+    "**慣例**：交易日為交易所當地日期，日期範圍包含頭尾；時間戳為 UTC；價格為成交價"
+    "（未還原）。日成交量單位為股，盤中成交量單位為張（1,000 股）。價格與其他小數以 JSON "
+    '字串表示（例如 `"1300.00000000"`），不會損失精度。列表端點以不透明的 '
+    "`pagination.next_cursor` 分頁（回傳總數的端點用 `page`）；游標為 null 表示沒有更多"
+    "資料。\n\n"
+    '**錯誤**：每個錯誤 body 都是 `{"detail": {"code", "message", "details"}}`；請依 '
+    "`code` 分支處理。遇到 `429` 時等待 `Retry-After` 秒。"
 )
 
 OPENAPI_TAGS = [
     {"name": "Serve API", "description": SERVE_API_DESCRIPTION},
-    {"name": "Source API", "description": "需認證的資料寫入與匯入端點。"},
-    {"name": "Admin API", "description": "需認證的系統管理端點。"},
+    {
+        "name": "Source API",
+        "description": "Authenticated endpoints that write and ingest data.\n\n"
+        "需認證的資料寫入與匯入端點。",
+    },
+    {
+        "name": "Admin API",
+        "description": "Authenticated system administration endpoints.\n\n需認證的系統管理端點。",
+    },
 ]
 
 
@@ -108,7 +129,12 @@ app = FastAPI(
     version=settings.APP_VERSION,
     description=(
         "FinDB financial market data. The Serve API is the read-only query surface; see the "
-        "Serve API tag for auth, conventions and error codes."
+        "Serve API tag for auth, conventions and error codes.\n\n"
+        "Look up instruments (symbol, name, instrument_id, coverage) on the "
+        "[instrument lookup page](/dashboard/lookup).\n\n"
+        "FinDB 金融市場資料。Serve API 是唯讀的查詢介面；認證、慣例與錯誤代碼見 Serve API "
+        "tag。\n\n"
+        "可在[標的查詢頁](/dashboard/lookup)確認標的（代號、名稱、instrument_id、資料涵蓋範圍）。"
     ),
     openapi_tags=OPENAPI_TAGS,
     lifespan=lifespan,
@@ -241,18 +267,27 @@ if APP_ROLE in {"ingest", "all"}:
     )
 
 
-@app.get("/health")
+install_bilingual_openapi(app)
+
+
+@app.get("/health", summary="Health check / 健康檢查")
 async def health_check():
-    """健康檢查端點。"""
+    """Health check endpoint.
+
+    健康檢查端點。
+    """
     return {
         "status": "healthy",
         "version": settings.APP_VERSION,
     }
 
 
-@app.get("/")
+@app.get("/", summary="Root / 根端點")
 async def root():
-    """根端點。"""
+    """Root endpoint.
+
+    根端點。
+    """
     return {
         "name": settings.APP_NAME,
         "version": settings.APP_VERSION,

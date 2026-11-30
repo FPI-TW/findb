@@ -200,7 +200,10 @@ class CalendarJsonPreviewRequest(BaseModel):
 
 
 class CalendarCsvPreviewRequest(BaseModel):
-    """Base64 transport avoids retaining multipart uploads and caps request size."""
+    """Base64 transport avoids retaining multipart uploads and caps request size.
+
+    以 Base64 傳送可避免保留 multipart 上傳檔案，並限制請求大小。
+    """
 
     market: str = Field(min_length=1, max_length=10)
     year: int = Field(ge=1900, le=2200)
@@ -306,7 +309,10 @@ class CalendarImportResponse(BaseModel):
 
 
 class PatchEODRequest(BaseModel):
-    """
+    """MarketDataEOD correction request body.
+
+    Only the OHLCV fields that are explicitly provided are updated, and correction_reason is required.
+
     MarketDataEOD 修正請求內容。
 
     只會更新明確提供的 OHLCV 欄位，且必須提供 correction_reason。
@@ -323,7 +329,10 @@ class PatchEODRequest(BaseModel):
 
 
 class PatchEODResponse(BaseModel):
-    """日線資料修正後的回應。"""
+    """Response after a daily bar correction.
+
+    日 K 資料修正後的回應。
+    """
 
     success: bool = True
     correction_id: UUID
@@ -339,7 +348,10 @@ class PatchEODResponse(BaseModel):
 
 
 class DQIssueResponse(BaseModel):
-    """單一資料品質問題紀錄。"""
+    """A single data quality issue record.
+
+    單一資料品質問題紀錄。
+    """
 
     id: UUID
     run_id: Optional[UUID] = None
@@ -367,19 +379,28 @@ class DQIssueResponse(BaseModel):
 
 
 class DQIssueListResponse(PaginatedResponse[DQIssueResponse]):
-    """分頁資料品質問題列表。"""
+    """A paginated list of data quality issues.
+
+    分頁的資料品質問題列表。
+    """
 
     pass
 
 
 class ResolveDQIssueRequest(BaseModel):
-    """資料品質問題標記為已解決的請求內容。"""
+    """Request body that marks a data quality issue resolved.
+
+    將資料品質問題標記為已解決的請求內容。
+    """
 
     correction_reason: str = Field(..., min_length=1, max_length=2000)
 
 
 class ResolveDQIssueResponse(BaseModel):
-    """資料品質問題解決後的回應。"""
+    """Response after a data quality issue is resolved.
+
+    資料品質問題解決後的回應。
+    """
 
     success: bool = True
     correction_id: UUID
@@ -394,7 +415,10 @@ class ResolveDQIssueResponse(BaseModel):
 
 
 class CorrectionResponse(BaseModel):
-    """單一修正稽核紀錄。"""
+    """A single correction audit record.
+
+    單一修正稽核紀錄。
+    """
 
     id: UUID
     table_name: str
@@ -411,7 +435,10 @@ class CorrectionResponse(BaseModel):
 
 
 class CorrectionListResponse(PaginatedResponse[CorrectionResponse]):
-    """分頁修正稽核列表。"""
+    """A paginated list of correction audit records.
+
+    分頁的修正稽核紀錄列表。
+    """
 
     pass
 
@@ -420,7 +447,10 @@ class CorrectionListResponse(PaginatedResponse[CorrectionResponse]):
 
 
 class RawPayloadResponse(BaseModel):
-    """單一原始市場資料紀錄。"""
+    """A single raw market payload record.
+
+    單一原始市場資料紀錄。
+    """
 
     raw_payload_id: UUID
     idempotency_key: str
@@ -439,13 +469,19 @@ class RawPayloadResponse(BaseModel):
 
 
 class RawPayloadListResponse(PaginatedResponse[RawPayloadResponse]):
-    """分頁原始資料列表。"""
+    """A paginated list of raw payloads.
+
+    分頁的原始資料列表。
+    """
 
     pass
 
 
 class BulkRerunResponse(BaseModel):
-    """批次重新執行回應。"""
+    """Result of a bulk rerun.
+
+    批次重新執行的回應。
+    """
 
     queued: int
     skipped: int
@@ -725,7 +761,10 @@ class InstrumentCacheCoverage(BaseModel):
 
 
 class InstrumentCacheItem(BaseModel):
-    """產生後的靜態商品快取單一項目。"""
+    """One item of the generated static instrument cache.
+
+    產生後的靜態標的快取中的單一項目。
+    """
 
     instrument_id: str = Field(..., min_length=1)
     market: Optional[str] = None
@@ -738,7 +777,10 @@ class InstrumentCacheItem(BaseModel):
 
 
 class InstrumentCacheDocument(BaseModel):
-    """完整產生後的 instruments.json 文件。"""
+    """The complete generated instruments.json document.
+
+    完整產生後的 instruments.json 文件。
+    """
 
     generated_at: str
     total: int = Field(..., ge=0)
@@ -748,13 +790,19 @@ class InstrumentCacheDocument(BaseModel):
 
 
 class InstrumentCacheReplaceRequest(InstrumentCacheDocument):
-    """替換 instruments.json 文件的請求內容。"""
+    """Request body that replaces the instruments.json document.
+
+    替換 instruments.json 文件的請求內容。
+    """
 
     pass
 
 
 class InstrumentCacheItemPatchRequest(BaseModel):
-    """編輯單一快取商品的請求內容。"""
+    """Request body that edits one cached instrument.
+
+    編輯單一快取標的的請求內容。
+    """
 
     market: Optional[str] = None
     asset_class: Optional[str] = None
@@ -768,7 +816,10 @@ class InstrumentCacheItemPatchRequest(BaseModel):
 
 
 class InstrumentCacheWriteResponse(BaseModel):
-    """寫入 instruments.json 後的回應。"""
+    """Response after instruments.json is written.
+
+    寫入 instruments.json 後的回應。
+    """
 
     success: bool = True
     message: str
@@ -776,7 +827,10 @@ class InstrumentCacheWriteResponse(BaseModel):
 
 
 class InstrumentCacheItemUpdateResponse(BaseModel):
-    """更新單一快取商品後的回應。"""
+    """Response after one cached instrument is updated.
+
+    更新單一快取標的後的回應。
+    """
 
     success: bool = True
     message: str
@@ -904,7 +958,10 @@ class SuccessResponse(BaseModel):
 
 
 class SchedulerControlLaneResponse(BaseModel):
-    """The latest poll report of one non-default lane's consumer."""
+    """The latest poll report of one non-default lane's consumer.
+
+    單一非預設執行線 consumer 的最新輪詢回報。
+    """
 
     lane: str
     observed_state: Literal["running", "stopped"]
@@ -1078,13 +1135,20 @@ class AdminDeliveryPlanResponse(DeliveryPlanResponse):
 
     List reads never reclassify a plan; the delivery monitor repairs counts that
     drifted, and the per-plan summary read still classifies on demand.
+
+    Admin 列出的交付計畫；已儲存的計數尚未追上時，`counts_synced` 為 false。
+
+    列表讀取從不重新分類交付計畫；delivery monitor 會修復偏移的計數，單一交付計畫的摘要讀取仍會在需要時分類。
     """
 
     counts_synced: bool = True
 
 
 class AdminDeliverySummaryResponse(DeliverySummaryResponse):
-    """A plan summary with gaps filtered and paged; `gaps_total` counts the filtered gaps."""
+    """A plan summary with gaps filtered and paged; `gaps_total` counts the filtered gaps.
+
+    缺口經篩選並分頁的交付計畫摘要；`gaps_total` 是篩選後的缺口數。
+    """
 
     gaps_total: int = 0
 
@@ -1125,7 +1189,10 @@ class CompletenessCounts(BaseModel):
 
 
 class CompletenessCell(BaseModel):
-    """One feed on one exchange-local trade date."""
+    """One feed on one exchange-local trade date.
+
+    單一 feed 在單一交易所當地交易日的狀態。
+    """
 
     trade_date: date
     state: CompletenessState

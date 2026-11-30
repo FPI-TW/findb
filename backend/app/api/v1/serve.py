@@ -1,12 +1,14 @@
 """Thin HTTP routes for canonical read-only Serve queries.
 
-Each route publishes a stable ``operation_id`` and English descriptions: clients
+Each route publishes a stable ``operation_id`` and descriptions written in
+English first, then Traditional Chinese (see ``app/openapi_text.py``): clients
 generate LLM tool definitions from this OpenAPI document, so the operation id
-becomes the tool name and the descriptions become what the agent reads.
+becomes the tool name and the descriptions become what the agent reads. The
+English wording is what agents depend on; change it only on purpose.
 """
 
 from datetime import date, time
-from typing import Annotated, Any, Literal, cast
+from typing import Annotated, Any, Literal, NamedTuple, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query
@@ -65,59 +67,119 @@ router = APIRouter()
 ResponseMap = dict[int | str, dict[str, Any]]
 
 
+class Text(NamedTuple):
+    """One sentence of OpenAPI text, in English and in Traditional Chinese."""
+
+    en: str
+    zh: str
+
+
+def _bilingual(*parts: Text) -> str:
+    """Every English sentence, a blank line, then every Chinese sentence."""
+    return " ".join(part.en for part in parts) + "\n\n" + "".join(part.zh for part in parts)
+
+
 def _errors(
-    extra: dict[int, str] | None = None, *, paginated: bool = False, key_required: bool = False
+    extra: dict[int, Text | list[Text]] | None = None,
+    *,
+    paginated: bool = False,
+    key_required: bool = False,
 ) -> ResponseMap:
     """Document the coded errors a route can return; every body is ``ServeErrorResponse``."""
-    descriptions: dict[int, str] = {
-        401: (
-            "`API_KEY_REQUIRED`: send a Serve API key in the `X-API-Key` header"
-            + ("." if key_required else " (required when the deployment enforces Serve auth).")
-            + " `API_KEY_INVALID`: the key is unknown, revoked, expired or not a Serve key."
-        ),
-        403: "`SCOPE_REQUIRED`: the key lacks the scope named in `details.scope`.",
-        422: (
-            "`INVALID_PARAMETER`: a parameter is malformed or out of range; `details.errors` "
-            "lists each one."
-        ),
-        429: (
-            "`RATE_LIMITED`: the key's request allowance is used up; retry after the "
-            "`Retry-After` header (seconds)."
-        ),
+    descriptions: dict[int, list[Text]] = {
+        401: [
+            Text(
+                "`API_KEY_REQUIRED`: send a Serve API key in the `X-API-Key` header"
+                + ("." if key_required else " (required when the deployment enforces Serve auth).")
+                + " `API_KEY_INVALID`: the key is unknown, revoked, expired or not a Serve key.",
+                "`API_KEY_REQUIRED`：請在 `X-API-Key` header 送出 Serve API key"
+                + ("。" if key_required else "（部署啟用 Serve 認證時必填）。")
+                + "`API_KEY_INVALID`：此 key 不存在、已撤銷、已過期，或不是 Serve key。",
+            )
+        ],
+        403: [
+            Text(
+                "`SCOPE_REQUIRED`: the key lacks the scope named in `details.scope`.",
+                "`SCOPE_REQUIRED`：此 key 缺少 `details.scope` 所列的 scope。",
+            )
+        ],
+        422: [
+            Text(
+                "`INVALID_PARAMETER`: a parameter is malformed or out of range; `details.errors` "
+                "lists each one.",
+                "`INVALID_PARAMETER`：參數格式錯誤或超出範圍；`details.errors` 逐一列出。",
+            )
+        ],
+        429: [
+            Text(
+                "`RATE_LIMITED`: the key's request allowance is used up; retry after the "
+                "`Retry-After` header (seconds).",
+                "`RATE_LIMITED`：此 key 的請求額度已用完；請依 `Retry-After` header（秒）等待後重試。",
+            )
+        ],
     }
     if paginated:
-        descriptions[400] = (
-            "`PAGE_SIZE_EXCEEDS_KEY_LIMIT`: `page_size` is above the key's limit "
-            "(`details.limit`); retry with a smaller `page_size`."
-        )
+        descriptions[400] = [
+            Text(
+                "`PAGE_SIZE_EXCEEDS_KEY_LIMIT`: `page_size` is above the key's limit "
+                "(`details.limit`); retry with a smaller `page_size`.",
+                "`PAGE_SIZE_EXCEEDS_KEY_LIMIT`：`page_size` 超過此 key 的上限"
+                "（`details.limit`）；請改用較小的 `page_size` 重試。",
+            )
+        ]
     for status, text in (extra or {}).items():
-        descriptions[status] = f"{descriptions[status]} {text}" if status in descriptions else text
+        descriptions.setdefault(status, []).extend([text] if isinstance(text, Text) else text)
     return {
-        status: {"model": ServeErrorResponse, "description": text}
-        for status, text in sorted(descriptions.items())
+        status: {"model": ServeErrorResponse, "description": _bilingual(*texts)}
+        for status, texts in sorted(descriptions.items())
     }
 
 
-INSTRUMENT_NOT_FOUND = "`INSTRUMENT_NOT_FOUND`: no instrument has this id."
-DATASET_NOT_AVAILABLE = (
-    "`DATASET_NOT_AVAILABLE`: the instrument or market exists but has no data of this kind."
+INSTRUMENT_NOT_FOUND = Text(
+    "`INSTRUMENT_NOT_FOUND`: no instrument has this id.",
+    "`INSTRUMENT_NOT_FOUND`：沒有此 id 的標的。",
 )
-INVALID_DATE_RANGE = "`INVALID_DATE_RANGE`: dates are reversed or the range is too long."
-INVALID_CURSOR = "`INVALID_CURSOR`: the cursor is malformed or was issued for other parameters."
-INTRADAY_UNAVAILABLE = (
+UNKNOWN_INPUTS = Text(
+    "`details.inputs` lists the unknown values.",
+    "`details.inputs` 列出找不到的值。",
+)
+DATASET_NOT_AVAILABLE = Text(
+    "`DATASET_NOT_AVAILABLE`: the instrument or market exists but has no data of this kind.",
+    "`DATASET_NOT_AVAILABLE`：標的或市場存在，但沒有這類資料。",
+)
+INVALID_DATE_RANGE = Text(
+    "`INVALID_DATE_RANGE`: dates are reversed or the range is too long.",
+    "`INVALID_DATE_RANGE`：日期前後顛倒，或範圍過長。",
+)
+INVALID_CURSOR = Text(
+    "`INVALID_CURSOR`: the cursor is malformed or was issued for other parameters.",
+    "`INVALID_CURSOR`：游標格式錯誤，或是為其他參數發出的。",
+)
+INTRADAY_UNAVAILABLE = Text(
     "`INTRADAY_READS_BUSY`, `INTRADAY_DATA_CHANGING` or `INTRADAY_STORAGE_UNAVAILABLE`: "
-    "temporary; retry later (honour `Retry-After` when present)."
+    "temporary; retry later (honour `Retry-After` when present).",
+    "`INTRADAY_READS_BUSY`、`INTRADAY_DATA_CHANGING` 或 `INTRADAY_STORAGE_UNAVAILABLE`："
+    "暫時性錯誤；請稍後重試（有 `Retry-After` 時依其等待）。",
 )
-CONFIGURATION_INVALID = (
-    "`SERVE_CONFIGURATION_INVALID`: the dataset catalog is misconfigured; retry later."
+CONFIGURATION_INVALID = Text(
+    "`SERVE_CONFIGURATION_INVALID`: the dataset catalog is misconfigured; retry later.",
+    "`SERVE_CONFIGURATION_INVALID`：資料集目錄設定有誤；請稍後重試。",
 )
-CALENDAR_MARKETS = "`TW`, `US`, `HK`, `CN` or `TAIFEX`"
+CALENDAR_MARKETS = Text("`TW`, `US`, `HK`, `CN` or `TAIFEX`", "`TW`、`US`、`HK`、`CN` 或 `TAIFEX`")
+CALENDAR_MARKET_DESCRIPTION = (
+    f"Calendar market: {CALENDAR_MARKETS.en}.\n\n日曆市場：{CALENDAR_MARKETS.zh}。"
+)
+PRODUCT_CODE_DESCRIPTION = (
+    "TAIFEX product, case-insensitive: `TX`, `MTX`, `TMF`, `TE` or `TF`."
+    "\n\n期交所商品，不分大小寫：`TX`、`MTX`、`TMF`、`TE` 或 `TF`。"
+)
 
 InstrumentIdQuery = Annotated[
     UUID,
     Query(
         description=(
             "FinDB instrument UUID. Find it with `list_instruments` (search by symbol or name)."
+            "\n\nFinDB 標的 UUID。可用 `list_instruments`（以代號或名稱搜尋）查得。"
         ),
         examples=["0190a5c8-3f1e-7c2a-9b4d-5e6f7a8b9c0d"],
     ),
@@ -125,14 +187,20 @@ InstrumentIdQuery = Annotated[
 StartDateQuery = Annotated[
     date | None,
     Query(
-        description="First exchange-local trade date to include (YYYY-MM-DD).",
+        description=(
+            "First exchange-local trade date to include (YYYY-MM-DD)."
+            "\n\n要包含的第一個交易所當地交易日（YYYY-MM-DD）。"
+        ),
         examples=["2026-11-02"],
     ),
 ]
 EndDateQuery = Annotated[
     date | None,
     Query(
-        description="Last exchange-local trade date to include (YYYY-MM-DD).",
+        description=(
+            "Last exchange-local trade date to include (YYYY-MM-DD)."
+            "\n\n要包含的最後一個交易所當地交易日（YYYY-MM-DD）。"
+        ),
         examples=["2026-11-20"],
     ),
 ]
@@ -142,9 +210,13 @@ CursorQuery = Annotated[
         description=(
             "Opaque `pagination.next_cursor` from the previous page. Omit for the first page; "
             "keep every other parameter unchanged while paging."
+            "\n\n上一頁回傳的不透明 `pagination.next_cursor`。第一頁省略；翻頁時其他參數保持不變。"
         )
     ),
 ]
+
+
+PAGE_DESCRIPTION = "Page number, starting at 1.\n\n頁碼，從 1 開始。"
 
 
 def _page_size(default: int, maximum: int) -> Any:
@@ -153,6 +225,7 @@ def _page_size(default: int, maximum: int) -> Any:
         le=maximum,
         description=(
             f"Rows per page, 1-{maximum} (default {default}). The API key may set a lower limit."
+            f"\n\n每頁筆數，1-{maximum}（預設 {default}）。API key 可能設定更低的上限。"
         ),
     )
 
@@ -161,11 +234,13 @@ def _page_size(default: int, maximum: int) -> Any:
     "/datasets",
     response_model=DatasetListResponse,
     operation_id="list_datasets",
-    summary="List the datasets FinDB serves",
+    summary="List the datasets FinDB serves / 列出 FinDB 提供的資料集",
     description=(
         "Returns every active dataset with its market, asset class, frequency, the endpoint "
         "that serves it (`data_kind`) and the stored date range. Call this first to learn "
         "which markets and data types exist."
+        "\n\n回傳每個啟用中的資料集，含市場、資產類別、頻率、提供它的端點（`data_kind`）"
+        "與已儲存的日期範圍。請先呼叫此端點，了解有哪些市場與資料類型。"
     ),
     responses=_errors({503: CONFIGURATION_INVALID}),
 )
@@ -180,13 +255,16 @@ async def get_datasets(
     "/instruments",
     response_model=InstrumentListResponse,
     operation_id="list_instruments",
-    summary="Search instruments",
+    summary="Search instruments / 搜尋標的",
     description=(
         "Searches the instruments FinDB holds data for. `q` matches part of the symbol, name "
         "or instrument id; results are ranked so an exact symbol comes first. When you already "
         "know the market and symbol, use `resolve_instruments` instead. Each result's "
         "`coverage` shows the stored date range per endpoint. Uses page-number pagination with "
         "totals."
+        "\n\n搜尋 FinDB 有資料的標的。`q` 比對代號、名稱或標的 id 的一部分；結果排序讓完全相符的"
+        "代號排在最前。已知市場與代號時，改用 `resolve_instruments`。每筆結果的 `coverage` "
+        "顯示各端點已儲存的日期範圍。使用頁碼分頁，並回傳總數。"
     ),
     responses=_errors({503: CONFIGURATION_INVALID}, paginated=True),
 )
@@ -199,31 +277,54 @@ async def get_instruments(
                 "Text to find in the symbol or name (case-insensitive), or a whole "
                 "`instrument_id`. Results rank exact symbol, symbol prefix, name prefix, "
                 "symbol substring, then name substring, unless `sort_by` is given."
+                "\n\n要在代號或名稱中尋找的文字（不分大小寫），或完整的 `instrument_id`。"
+                "除非指定 `sort_by`，結果依完全相符代號、代號前綴、名稱前綴、代號子字串、"
+                "名稱子字串排序。"
             ),
             examples=["2330", "Apple"],
         ),
     ] = None,
     market: Annotated[
-        str | None, Query(description="Only this market, e.g. `TW`, `US`, `HK`.", examples=["TW"])
+        str | None,
+        Query(
+            description="Only this market, e.g. `TW`, `US`, `HK`.\n\n只列此市場，例如 `TW`、`US`、`HK`。",
+            examples=["TW"],
+        ),
     ] = None,
     asset_class: Annotated[
         str | None,
         Query(
-            description="Only this asset class, e.g. `equity`, `etf`, `index`, `future`.",
+            description=(
+                "Only this asset class, e.g. `equity`, `etf`, `index`, `future`."
+                "\n\n只列此資產類別，例如 `equity`、`etf`、`index`、`future`。"
+            ),
             examples=["equity"],
         ),
     ] = None,
     status_filter: Annotated[
         str | None,
-        Query(alias="status", description="Only this listing status, e.g. `active`."),
+        Query(
+            alias="status",
+            description="Only this listing status, e.g. `active`.\n\n只列此上市狀態，例如 `active`。",
+        ),
     ] = None,
     has_eod: Annotated[
         bool | None,
-        Query(description="true: only instruments with daily bars; false: only those without."),
+        Query(
+            description=(
+                "true: only instruments with daily bars; false: only those without."
+                "\n\ntrue：只列有日 K 的標的；false：只列沒有的。"
+            )
+        ),
     ] = None,
     has_minute: Annotated[
         bool | None,
-        Query(description="true: only instruments with legacy minute bars; false: without."),
+        Query(
+            description=(
+                "true: only instruments with legacy minute bars; false: without."
+                "\n\ntrue：只列有舊版分 K 的標的；false：只列沒有的。"
+            )
+        ),
     ] = None,
     sort_by: Annotated[
         InstrumentSort | None,
@@ -232,11 +333,13 @@ async def get_instruments(
                 "Sort field. Default: `relevance` when `q` is given (exact symbol, symbol "
                 "prefix, name prefix, symbol substring, then the rest; shorter symbols first), "
                 "otherwise `market`."
+                "\n\n排序欄位。預設：有 `q` 時為 `relevance`（完全相符代號、代號前綴、名稱前綴、"
+                "代號子字串，再來是其餘；較短的代號在前），否則為 `market`。"
             )
         ),
     ] = None,
-    sort_dir: Annotated[SortDirection, Query(description="Sort direction.")] = "asc",
-    page: Annotated[int, Query(ge=1, description="Page number, starting at 1.")] = 1,
+    sort_dir: Annotated[SortDirection, Query(description="Sort direction.\n\n排序方向。")] = "asc",
+    page: Annotated[int, Query(ge=1, description=PAGE_DESCRIPTION)] = 1,
     page_size: Annotated[int, _page_size(50, 100)] = 50,
     _: str | None = Depends(verify_paginated_serve_api_key(50)),
     db: AsyncSession = Depends(get_db),
@@ -260,19 +363,24 @@ async def get_instruments(
     "/instruments/resolve",
     response_model=InstrumentResolveResponse,
     operation_id="resolve_instruments",
-    summary="Find instruments by exact market and symbol",
+    summary="Find instruments by exact market and symbol / 以市場與代號精確查找標的",
     description=(
         "Turns up to 50 `MARKET:SYMBOL` values (e.g. `TW:2330,US:AAPL,HK:700`) into FinDB "
         "instruments in one call, with each one's `instrument_id` and stored date ranges. "
         "Matching is exact after normalization: case-insensitive, and HK numeric codes are "
         "zero-padded to five digits. Each input gets its own `status`, so unknown symbols do "
         "not fail the request. Use this before the data endpoints whenever the symbol is known."
+        "\n\n一次將最多 50 個 `MARKET:SYMBOL` 值（例如 `TW:2330,US:AAPL,HK:700`）轉成 FinDB "
+        "標的，附上各自的 `instrument_id` 與已儲存的日期範圍。正規化後精確比對：不分大小寫，"
+        "港股數字代號補零至五位。每個輸入有自己的 `status`，找不到的代號不會讓整個請求失敗。"
+        "已知代號時，呼叫資料端點前先用此端點。"
     ),
     responses=_errors(
         {
-            422: (
+            422: Text(
                 "`INVALID_SYMBOLS`: `symbols` is empty, has more than 50 values, or a value "
-                "lacks a market."
+                "lacks a market.",
+                "`INVALID_SYMBOLS`：`symbols` 為空、超過 50 個值，或有值缺少市場。",
             ),
             503: CONFIGURATION_INVALID,
         }
@@ -285,13 +393,19 @@ async def resolve_instruments(
             description=(
                 "Comma-separated `MARKET:SYMBOL` values, at most 50. A value without `MARKET:` "
                 "uses `market`."
+                "\n\n以逗號分隔的 `MARKET:SYMBOL` 值，最多 50 個。沒有 `MARKET:` 的值使用 `market`。"
             ),
             examples=["TW:2330,US:AAPL,HK:700"],
         ),
     ],
     market: Annotated[
         str | None,
-        Query(description="Market for values given without `MARKET:`, e.g. `TW`."),
+        Query(
+            description=(
+                "Market for values given without `MARKET:`, e.g. `TW`."
+                "\n\n沒有 `MARKET:` 的值所用的市場，例如 `TW`。"
+            )
+        ),
     ] = None,
     _: str | None = Depends(verify_serve_api_key),
     db: AsyncSession = Depends(get_db),
@@ -303,12 +417,15 @@ async def resolve_instruments(
     "/instruments/{instrument_id}",
     response_model=InstrumentDetailResponse,
     operation_id="get_instrument",
-    summary="Get one instrument",
-    description="Returns one instrument and the stored date range of each kind of data it has.",
+    summary="Get one instrument / 取得單一標的",
+    description=(
+        "Returns one instrument and the stored date range of each kind of data it has."
+        "\n\n回傳一個標的，以及它每種資料已儲存的日期範圍。"
+    ),
     responses=_errors({404: INSTRUMENT_NOT_FOUND, 503: CONFIGURATION_INVALID}),
 )
 async def get_instrument(
-    instrument_id: Annotated[UUID, Path(description="FinDB instrument UUID.")],
+    instrument_id: Annotated[UUID, Path(description="FinDB instrument UUID.\n\nFinDB 標的 UUID。")],
     _: str | None = Depends(verify_serve_api_key),
     db: AsyncSession = Depends(get_db),
 ) -> InstrumentDetailResponse:
@@ -321,23 +438,33 @@ InstrumentsQuery = Annotated[
         description=(
             "Comma-separated instruments, at most 50, each a FinDB UUID or `MARKET:SYMBOL` "
             "(markets may differ). Symbols are matched like `resolve_instruments`."
+            "\n\n以逗號分隔的標的，最多 50 個，每個是 FinDB UUID 或 `MARKET:SYMBOL`"
+            "（市場可不同）。代號比對方式同 `resolve_instruments`。"
         ),
         examples=["TW:2330,US:AAPL,HK:700"],
     ),
 ]
-ORDER_DESCRIPTION = "`desc` (default): newest trade date first; `asc`: oldest first."
-SELECTOR_ERRORS = (
+ORDER_DESCRIPTION = (
+    "`desc` (default): newest trade date first; `asc`: oldest first."
+    "\n\n`desc`（預設）：最新交易日在前；`asc`：最舊在前。"
+)
+SELECTOR_ERRORS = Text(
     "`AMBIGUOUS_INSTRUMENT`: a `MARKET:SYMBOL` matches several asset classes; "
     "`details.matches` lists the candidate ids to use instead. `INVALID_SYMBOLS`: a value is "
-    "neither a UUID nor `MARKET:SYMBOL`, or there are more than 50."
+    "neither a UUID nor `MARKET:SYMBOL`, or there are more than 50.",
+    "`AMBIGUOUS_INSTRUMENT`：某個 `MARKET:SYMBOL` 對應多個資產類別；`details.matches` "
+    "列出可改用的候選 id。`INVALID_SYMBOLS`：有值既不是 UUID 也不是 `MARKET:SYMBOL`，"
+    "或超過 50 個。",
 )
+CLOSE_ONLY_EN = ", ".join(f"`{market}:{symbol}`" for market, symbol in sorted(CLOSE_ONLY_INDICES))
+CLOSE_ONLY_ZH = "、".join(f"`{market}:{symbol}`" for market, symbol in sorted(CLOSE_ONLY_INDICES))
 
 
 @router.get(
     "/eod",
     response_model=EODListResponse,
     operation_id="list_eod",
-    summary="Daily OHLCV bars",
+    summary="Daily OHLCV bars / 日 K（OHLCV）",
     description=(
         "Daily bars for equities, ETFs and indices. Give exactly one scope: `instruments` (up "
         "to 50, may mix markets) or `market` for every instrument of one market. Rows are "
@@ -346,17 +473,32 @@ SELECTOR_ERRORS = (
         "exchange-local and inclusive; without dates every stored date is returned, so give a "
         "range and follow `pagination.next_cursor` until it is null. For just the latest bar, "
         "use `get_latest_eod`. For the indices "
-        + ", ".join(f"`{market}:{symbol}`" for market, symbol in sorted(CLOSE_ONLY_INDICES))
+        + CLOSE_ONLY_EN
         + " only `close` is reliable: their open, high and low are vendor fills (each row "
         "carries the DQ warning `INDEX_OHL_UNRELIABLE`)."
+        "\n\n股票、ETF 與指數的日 K。只能指定一種範圍：`instruments`（最多 50 個，可混合市場）"
+        "或 `market`（該市場的全部標的）。資料列依交易日（`order`）排序，再依標的排序。"
+        "價格為成交價（未依分割或股利還原）；`units` 提供各資產類別的成交量單位。日期為交易所"
+        "當地日期且包含頭尾；不給日期時會回傳所有已儲存日期，因此請給範圍，並依 "
+        "`pagination.next_cursor` 翻頁直到它為 null。只需要最新一根時，用 `get_latest_eod`。"
+        "指數 "
+        + CLOSE_ONLY_ZH
+        + " 只有 `close` 可靠：它們的開盤價、最高價與最低價是供應商填補的值（每列帶有 DQ "
+        "警告 `INDEX_OHL_UNRELIABLE`）。"
     ),
     responses=_errors(
         {
-            404: f"{INSTRUMENT_NOT_FOUND} `details.inputs` lists the unknown values.",
-            422: (
-                "`QUERY_SCOPE_REQUIRED`: give `instruments` or `market`, not both. "
-                f"{SELECTOR_ERRORS} {DATASET_NOT_AVAILABLE} {INVALID_DATE_RANGE} {INVALID_CURSOR}"
-            ),
+            404: [INSTRUMENT_NOT_FOUND, UNKNOWN_INPUTS],
+            422: [
+                Text(
+                    "`QUERY_SCOPE_REQUIRED`: give `instruments` or `market`, not both.",
+                    "`QUERY_SCOPE_REQUIRED`：請給 `instruments` 或 `market`，不可同時給。",
+                ),
+                SELECTOR_ERRORS,
+                DATASET_NOT_AVAILABLE,
+                INVALID_DATE_RANGE,
+                INVALID_CURSOR,
+            ],
             503: CONFIGURATION_INVALID,
         },
         paginated=True,
@@ -369,13 +511,18 @@ async def get_eod(
             description=(
                 "Comma-separated instruments, at most 50, each a FinDB UUID or `MARKET:SYMBOL`. "
                 "Do not combine with `market`."
+                "\n\n以逗號分隔的標的，最多 50 個，每個是 FinDB UUID 或 `MARKET:SYMBOL`。"
+                "不可與 `market` 併用。"
             ),
             examples=["TW:2330,US:AAPL"],
         ),
     ] = None,
     market: Annotated[
         str | None,
-        Query(description="Every instrument of this market, e.g. `TW`.", examples=["TW"]),
+        Query(
+            description="Every instrument of this market, e.g. `TW`.\n\n此市場的全部標的，例如 `TW`。",
+            examples=["TW"],
+        ),
     ] = None,
     start_date: StartDateQuery = None,
     end_date: EndDateQuery = None,
@@ -401,7 +548,7 @@ async def get_eod(
     "/eod/latest",
     response_model=EODLatestResponse,
     operation_id="get_latest_eod",
-    summary="Latest daily close of several instruments",
+    summary="Latest daily close of several instruments / 多個標的的最新日收盤價",
     description=(
         "For up to 50 instruments (may mix markets), the latest stored daily bar on or before "
         "`as_of_date`, with the previous bar's close and the change in price and percent. "
@@ -410,8 +557,20 @@ async def get_eod(
         "Inputs that cannot be answered are listed in `missing` with a reason instead of "
         "failing the request. Check `trade_date`: a market's latest bar may be from an earlier "
         "day than today (see `list_market_freshness`)."
+        "\n\n最多 50 個標的（可混合市場）在 `as_of_date` 當天或之前最新一根已儲存的日 K，"
+        "附上前一根的收盤價，以及價格與百分比漲跌。只有前一根是市場交易日曆的上一個交易時段"
+        "（`missing_sessions` 為 0）時才回報漲跌。無法回答的輸入會列在 `missing` 並附原因，"
+        "而不是讓請求失敗。請檢查 `trade_date`：某市場最新一根可能早於今天"
+        "（見 `list_market_freshness`）。"
     ),
-    responses=_errors({422: "`INVALID_SYMBOLS`: a value is malformed or there are more than 50."}),
+    responses=_errors(
+        {
+            422: Text(
+                "`INVALID_SYMBOLS`: a value is malformed or there are more than 50.",
+                "`INVALID_SYMBOLS`：有值格式錯誤，或超過 50 個。",
+            )
+        }
+    ),
 )
 async def get_latest_eod(
     instruments: InstrumentsQuery,
@@ -421,6 +580,8 @@ async def get_latest_eod(
             description=(
                 "Latest exchange-local trade date to consider (YYYY-MM-DD); default: the latest "
                 "stored. On a holiday the bar before it is returned."
+                "\n\n要考慮的最晚交易所當地交易日（YYYY-MM-DD）；預設：最新已儲存日期。"
+                "遇到假日時回傳它之前的那一根。"
             ),
             examples=["2026-11-20"],
         ),
@@ -435,7 +596,7 @@ async def get_latest_eod(
     "/eod/bias-ratios",
     response_model=BiasRatioListResponse,
     operation_id="list_bias_ratios",
-    summary="Bias ratios (乖離率) of TW daily closes",
+    summary="Bias ratios of TW daily closes / 台股日收盤價乖離率",
     description=(
         "Bias ratio of TW stocks, ETFs and indices: the close's distance from its simple "
         "moving average, (close - sma) / sma * 100, for windows of 5, 10, 20, 60, 120 and 240 "
@@ -445,14 +606,26 @@ async def get_latest_eod(
         "answered (on or before `end_date` if given); with `start_date` every bar from it to "
         "`end_date` (at most 366 dates) is answered. Other markets return "
         "`DATASET_NOT_AVAILABLE`."
+        "\n\n台股股票、ETF 與指數的乖離率：收盤價與其簡單移動平均的距離，"
+        "(close - sma) / sma * 100，視窗為 5、10、20、60、120 與 240 根已儲存的 K 棒。"
+        "每次讀取時以未還原收盤價計算，不儲存結果。視窗歷史不足、跳過市場交易日曆的開市交易"
+        "時段，或缺少收盤價時，值為 null 並附 `reason`。不給日期時回答每個標的最新一根"
+        "（有 `end_date` 時為當天或之前）；給 `start_date` 時回答從它到 `end_date` 的每一根"
+        "（最多 366 個日期）。其他市場回傳 `DATASET_NOT_AVAILABLE`。"
     ),
     responses=_errors(
         {
-            404: f"{INSTRUMENT_NOT_FOUND} `details.inputs` lists the unknown values.",
-            422: (
-                f"{SELECTOR_ERRORS} {DATASET_NOT_AVAILABLE} `INVALID_WINDOWS`: a window is not "
-                f"one of 5, 10, 20, 60, 120, 240. {INVALID_DATE_RANGE} {INVALID_CURSOR}"
-            ),
+            404: [INSTRUMENT_NOT_FOUND, UNKNOWN_INPUTS],
+            422: [
+                SELECTOR_ERRORS,
+                DATASET_NOT_AVAILABLE,
+                Text(
+                    "`INVALID_WINDOWS`: a window is not one of 5, 10, 20, 60, 120, 240.",
+                    "`INVALID_WINDOWS`：有視窗不是 5、10、20、60、120、240 之一。",
+                ),
+                INVALID_DATE_RANGE,
+                INVALID_CURSOR,
+            ],
             503: CONFIGURATION_INVALID,
         },
         paginated=True,
@@ -465,6 +638,8 @@ async def list_bias_ratios(
             description=(
                 "Comma-separated TW instruments, at most 50, each a FinDB UUID or "
                 "`MARKET:SYMBOL` (stocks, ETFs or indices such as `TW:^TWII`)."
+                "\n\n以逗號分隔的台股標的，最多 50 個，每個是 FinDB UUID 或 `MARKET:SYMBOL`"
+                "（股票、ETF，或如 `TW:^TWII` 的指數）。"
             ),
             examples=["TW:2330,TW:0050"],
         ),
@@ -474,6 +649,7 @@ async def list_bias_ratios(
         Query(
             description=(
                 "Comma-separated windows from 5, 10, 20, 60, 120 and 240 bars; default: all six."
+                "\n\n以逗號分隔的視窗，從 5、10、20、60、120 與 240 根中選；預設：全部六個。"
             ),
             examples=["5,20,60"],
         ),
@@ -484,6 +660,7 @@ async def list_bias_ratios(
             description=(
                 "First exchange-local trade date to answer (YYYY-MM-DD). Omit to answer only "
                 "the latest bar."
+                "\n\n要回答的第一個交易所當地交易日（YYYY-MM-DD）。省略時只回答最新一根。"
             ),
             examples=["2026-11-01"],
         ),
@@ -494,6 +671,8 @@ async def list_bias_ratios(
             description=(
                 "Last exchange-local trade date (YYYY-MM-DD), inclusive; default: the latest "
                 "stored, or 365 days after `start_date`."
+                "\n\n最後一個交易所當地交易日（YYYY-MM-DD），包含當天；預設：最新已儲存日期，"
+                "或 `start_date` 之後 365 天。"
             ),
             examples=["2026-11-20"],
         ),
@@ -520,18 +699,21 @@ async def list_bias_ratios(
     "/minute",
     response_model=MinuteListResponse,
     operation_id="list_minute_bars",
-    summary="Legacy one-minute bars (history only)",
+    summary="Legacy one-minute bars (history only) / 舊版 1 分 K（僅歷史）",
     description=(
         "Historical TW one-minute bars from a retired provider; this dataset no longer "
         "updates. For current intraday data use `list_intraday_bars`. One instrument per "
         "call, newest first. `start_date` and `end_date` go together and may span at most "
         "five years; without them the month before the latest stored date is returned (see "
         "`range`). Volume is in shares."
+        "\n\n來自已退役供應商的台股歷史 1 分 K；此資料集不再更新。目前的盤中資料請用 "
+        "`list_intraday_bars`。每次呼叫一個標的，最新在前。`start_date` 與 `end_date` 須一起給，"
+        "範圍最多五年；不給時回傳最新已儲存日期前一個月（見 `range`）。成交量單位為股。"
     ),
     responses=_errors(
         {
             404: INSTRUMENT_NOT_FOUND,
-            422: f"{DATASET_NOT_AVAILABLE} {INVALID_DATE_RANGE} {INVALID_CURSOR}",
+            422: [DATASET_NOT_AVAILABLE, INVALID_DATE_RANGE, INVALID_CURSOR],
             503: CONFIGURATION_INVALID,
         },
         paginated=True,
@@ -560,7 +742,7 @@ async def get_minute(
     "/intraday/bars",
     response_model=IntradayBarListResponse,
     operation_id="list_intraday_bars",
-    summary="Intraday bars (1m to 60m)",
+    summary="Intraday bars (1m to 60m) / 盤中 K 棒（1 分到 60 分）",
     description=(
         "Intraday bars of one TW equity or ETF, oldest first. `interval` aggregates the "
         "one-minute bars into 5m, 15m, 30m or 60m bars labelled by their end time; minutes "
@@ -568,11 +750,16 @@ async def get_minute(
         "calendar days for `1m`, 366 for the others. Without them the latest stored trade date "
         "is returned (see `range`). Volume is in lots of 1,000 shares, not shares; see `units`. "
         "Always needs an API key; follow `pagination.next_cursor` until it is null."
+        "\n\n單一台股股票或 ETF 的盤中 K 棒，最舊在前。`interval` 將 1 分 K 彙總成 5m、15m、"
+        "30m 或 60m K 棒，以結束時間標示；沒有成交的分鐘沒有 K 棒。`start_date` 與 `end_date` "
+        "須一起給：`1m` 最多 31 個日曆日，其他最多 366 個。不給時回傳最新已儲存交易日"
+        "（見 `range`）。成交量單位為張（1,000 股），不是股；見 `units`。一律需要 API key；"
+        "依 `pagination.next_cursor` 翻頁直到它為 null。"
     ),
     responses=_errors(
         {
             404: INSTRUMENT_NOT_FOUND,
-            422: f"{DATASET_NOT_AVAILABLE} {INVALID_DATE_RANGE} {INVALID_CURSOR}",
+            422: [DATASET_NOT_AVAILABLE, INVALID_DATE_RANGE, INVALID_CURSOR],
             503: INTRADAY_UNAVAILABLE,
         },
         paginated=True,
@@ -581,7 +768,7 @@ async def get_minute(
 )
 async def get_intraday_bars(
     instrument_id: InstrumentIdQuery,
-    interval: Annotated[IntradayInterval, Query(description="Bar interval.")] = "1m",
+    interval: Annotated[IntradayInterval, Query(description="Bar interval.\n\nK 棒週期。")] = "1m",
     start_date: StartDateQuery = None,
     end_date: EndDateQuery = None,
     cursor: CursorQuery = None,
@@ -604,18 +791,22 @@ async def get_intraday_bars(
     "/intraday/ticks",
     response_model=IntradayTickListResponse,
     operation_id="list_intraday_ticks",
-    summary="Trade ticks of one day",
+    summary="Trade ticks of one day / 單日逐筆成交",
     description=(
         "Every trade of one TW equity or ETF on one trade date, in trade order. Without "
         "`trade_date` the latest stored date is used (`anchor`). `start_time` and `end_time` "
         "narrow the day by exchange-local time. Volume is in lots of 1,000 shares. Always "
         "needs an API key; each started 1,000 rows of `page_size` counts as one request "
         "against the rate limit."
+        "\n\n單一台股股票或 ETF 在一個交易日的每筆成交，依成交順序。不給 `trade_date` 時使用"
+        "最新已儲存日期（`anchor`）。`start_time` 與 `end_time` 以交易所當地時間縮小當天範圍。"
+        "成交量單位為張（1,000 股）。一律需要 API key；`page_size` 每開始一個 1,000 筆，"
+        "就計為速率限制的一次請求。"
     ),
     responses=_errors(
         {
             404: INSTRUMENT_NOT_FOUND,
-            422: f"{DATASET_NOT_AVAILABLE} {INVALID_CURSOR}",
+            422: [DATASET_NOT_AVAILABLE, INVALID_CURSOR],
             503: INTRADAY_UNAVAILABLE,
         },
         paginated=True,
@@ -626,15 +817,30 @@ async def get_intraday_ticks(
     instrument_id: InstrumentIdQuery,
     trade_date: Annotated[
         date | None,
-        Query(description="Exchange-local trade date (YYYY-MM-DD); default: latest stored."),
+        Query(
+            description=(
+                "Exchange-local trade date (YYYY-MM-DD); default: latest stored."
+                "\n\n交易所當地交易日（YYYY-MM-DD）；預設：最新已儲存日期。"
+            )
+        ),
     ] = None,
     start_time: Annotated[
         time | None,
-        Query(description="Earliest exchange-local time to include, `HH:MM[:SS]`, no timezone."),
+        Query(
+            description=(
+                "Earliest exchange-local time to include, `HH:MM[:SS]`, no timezone."
+                "\n\n要包含的最早交易所當地時間，`HH:MM[:SS]`，不含時區。"
+            )
+        ),
     ] = None,
     end_time: Annotated[
         time | None,
-        Query(description="Latest exchange-local time to include, `HH:MM[:SS]`, no timezone."),
+        Query(
+            description=(
+                "Latest exchange-local time to include, `HH:MM[:SS]`, no timezone."
+                "\n\n要包含的最晚交易所當地時間，`HH:MM[:SS]`，不含時區。"
+            )
+        ),
     ] = None,
     cursor: CursorQuery = None,
     page_size: Annotated[int, _page_size(1000, 5000)] = 1000,
@@ -659,21 +865,27 @@ async def get_intraday_ticks(
     "/intraday/downloads",
     response_model=IntradayDownloadManifestResponse,
     operation_id="get_intraday_download_manifest",
-    summary="Parquet download links for one instrument-month",
+    summary="Parquet download links for one instrument-month / 單一標的單月的 Parquet 下載連結",
     description=(
         "For bulk research: presigned URLs of the Parquet objects holding one instrument's "
         "intraday bars or ticks for one month, valid until `expires_at`. Read only the trade "
         "dates listed under each object. Needs a key with the `intraday_download` scope; each "
         "object counts against the key's daily quota. Not useful inside a conversation: use "
         "`list_intraday_bars` or `list_intraday_ticks` instead."
+        "\n\n供大量研究使用：單一標的一個月盤中 K 棒或逐筆成交 Parquet 物件的預簽 URL，"
+        "在 `expires_at` 前有效。只讀取各物件下列出的交易日。需要具 `intraday_download` scope "
+        "的 key；每個物件計入該 key 的每日額度。不適合在對話中使用：請改用 "
+        "`list_intraday_bars` 或 `list_intraday_ticks`。"
     ),
     responses=_errors(
         {
             404: INSTRUMENT_NOT_FOUND,
             422: DATASET_NOT_AVAILABLE,
-            429: (
+            429: Text(
                 "`DOWNLOAD_QUOTA_EXCEEDED`: today's object quota is used up; `Retry-After` is "
-                "the seconds until the next UTC day."
+                "the seconds until the next UTC day.",
+                "`DOWNLOAD_QUOTA_EXCEEDED`：今天的物件額度已用完；`Retry-After` 是距離下一個 "
+                "UTC 日的秒數。",
             ),
             503: INTRADAY_UNAVAILABLE,
         },
@@ -687,12 +899,17 @@ async def get_intraday_download_manifest(
         Query(
             min_length=7,
             max_length=7,
-            description="Month to download, `YYYY-MM`.",
+            description="Month to download, `YYYY-MM`.\n\n要下載的月份，`YYYY-MM`。",
             examples=["2026-11"],
         ),
     ],
     kind: Annotated[
-        Literal["bars", "ticks"], Query(description="`bars` for 1m bars, `ticks` for trades.")
+        Literal["bars", "ticks"],
+        Query(
+            description=(
+                "`bars` for 1m bars, `ticks` for trades.\n\n`bars` 為 1 分 K，`ticks` 為逐筆成交。"
+            )
+        ),
     ] = "bars",
     key_id: str = Depends(
         require_intraday_serve_api_key(None, cost=lambda page_size: 1, scope=DOWNLOAD_SCOPE)
@@ -708,19 +925,29 @@ async def get_intraday_download_manifest(
     "/futures/eod",
     response_model=FuturesEODListResponse,
     operation_id="list_futures_eod",
-    summary="TAIFEX futures daily quotes per contract",
+    summary="TAIFEX futures daily quotes per contract / 期交所期貨各合約每日行情",
     description=(
         "Daily quotes of individual TAIFEX futures contracts (each expiry separately; no "
         "continuous series), with `regular` and `after_hours` sessions as separate rows. "
         "Rows are ordered by trade date (`order`). Missing prices, settlement or open interest are "
         "null; a 0 volume means no trades. Follow `pagination.next_cursor` until it is null."
+        "\n\n期交所個別期貨合約的每日行情（各到期月分開；不提供連續月序列），`regular` 與 "
+        "`after_hours` 交易時段分成不同列。資料列依交易日（`order`）排序。缺少的價格、結算價"
+        "或未平倉量為 null；成交量 0 表示沒有成交。依 `pagination.next_cursor` 翻頁直到它為 "
+        "null。"
     ),
     responses=_errors(
         {
-            422: (
-                "`INVALID_PRODUCT`, `INVALID_SESSION` or `INVALID_CONTRACT`: unsupported value. "
-                f"{DATASET_NOT_AVAILABLE} {INVALID_DATE_RANGE} {INVALID_CURSOR}"
-            ),
+            422: [
+                Text(
+                    "`INVALID_PRODUCT`, `INVALID_SESSION` or `INVALID_CONTRACT`: unsupported "
+                    "value.",
+                    "`INVALID_PRODUCT`、`INVALID_SESSION` 或 `INVALID_CONTRACT`：不支援的值。",
+                ),
+                DATASET_NOT_AVAILABLE,
+                INVALID_DATE_RANGE,
+                INVALID_CURSOR,
+            ],
             503: CONFIGURATION_INVALID,
         },
         paginated=True,
@@ -730,18 +957,30 @@ async def get_futures_eod(
     product_code: Annotated[
         str | None,
         Query(
-            description="TAIFEX product, case-insensitive: `TX`, `MTX`, `TMF`, `TE` or `TF`.",
+            description=PRODUCT_CODE_DESCRIPTION,
             examples=["TX"],
         ),
     ] = None,
     contract_code: Annotated[
         str | None,
-        Query(description="One contract, `<product>:<contract_month>`.", examples=["TX:202612"]),
+        Query(
+            description=(
+                "One contract, `<product>:<contract_month>`."
+                "\n\n單一合約，`<product>:<contract_month>`。"
+            ),
+            examples=["TX:202612"],
+        ),
     ] = None,
     start_date: StartDateQuery = None,
     end_date: EndDateQuery = None,
     session: Annotated[
-        str | None, Query(description="Only `regular` or only `after_hours` rows.")
+        str | None,
+        Query(
+            description=(
+                "Only `regular` or only `after_hours` rows."
+                "\n\n只列 `regular` 或只列 `after_hours` 的資料列。"
+            )
+        ),
     ] = None,
     order: Annotated[SortDirection, Query(description=ORDER_DESCRIPTION)] = "desc",
     cursor: CursorQuery = None,
@@ -766,19 +1005,26 @@ async def get_futures_eod(
     "/futures/contracts",
     response_model=FuturesContractListResponse,
     operation_id="list_futures_contracts",
-    summary="TAIFEX futures contracts and their quoted dates",
+    summary="TAIFEX futures contracts and their quoted dates / 期交所期貨合約與有行情的日期",
     description=(
         "Lists TAIFEX expiry contracts with the first and latest trade date FinDB holds quotes "
         "for, most recently quoted first. Use `active_on` to find the contracts that traded on "
         "a date (e.g. today's near-month contract), then pass `contract_code` to "
         "`list_futures_eod`. Expiry dates are not recorded yet."
+        "\n\n列出期交所各到期月合約，以及 FinDB 持有行情的第一個與最新交易日，最近有行情者在前。"
+        "用 `active_on` 找出某日有交易的合約（例如今天的近月合約），再把 `contract_code` 傳給 "
+        "`list_futures_eod`。尚未記錄到期日。"
     ),
     responses=_errors(
         {
-            422: (
-                "`INVALID_PRODUCT`: unsupported product code. "
-                f"{DATASET_NOT_AVAILABLE} {INVALID_CURSOR}"
-            ),
+            422: [
+                Text(
+                    "`INVALID_PRODUCT`: unsupported product code.",
+                    "`INVALID_PRODUCT`：不支援的商品代碼。",
+                ),
+                DATASET_NOT_AVAILABLE,
+                INVALID_CURSOR,
+            ],
             503: CONFIGURATION_INVALID,
         },
         paginated=True,
@@ -788,7 +1034,7 @@ async def get_futures_contracts(
     product_code: Annotated[
         str | None,
         Query(
-            description="TAIFEX product, case-insensitive: `TX`, `MTX`, `TMF`, `TE` or `TF`.",
+            description=PRODUCT_CODE_DESCRIPTION,
             examples=["TX"],
         ),
     ] = None,
@@ -798,6 +1044,8 @@ async def get_futures_contracts(
             description=(
                 "Only contracts quoted on or around this TAIFEX trade date: first quoted on or "
                 "before it and last quoted on or after it."
+                "\n\n只列在此期交所交易日前後有行情的合約：第一次有行情在當天或之前，"
+                "且最後一次有行情在當天或之後。"
             ),
             examples=["2026-11-20"],
         ),
@@ -816,20 +1064,22 @@ async def get_futures_contracts(
     "/exchange-quotes",
     response_model=ExchangeQuoteListResponse,
     operation_id="list_exchange_quotes",
-    summary="Exchange official daily quotation report rows (HKEX)",
+    summary="Exchange official daily quotation report rows (HKEX) / 交易所官方每日行情報表（港交所）",
     description=(
         "Rows of the exchange's official daily quotation report for up to 50 instruments: "
         "previous close, official close, high, low, closing bid and ask, board and whether "
         "the security traded. Currently HK equities from HKEX. `list_eod` already carries the "
         "official close, high, low and volume for these instruments; use this for the "
         "previous close, bid/ask or trading status. Suspended securities have no row."
+        "\n\n最多 50 個標的在交易所官方每日行情報表中的資料列：前收盤價、官方收盤價、最高價、"
+        "最低價、收盤買價與賣價、板別，以及該證券是否有成交。目前為港交所的港股。`list_eod` "
+        "已提供這些標的的官方收盤價、最高價、最低價與成交量；需要前收盤價、買賣價或交易狀態時"
+        "才用此端點。停牌證券沒有資料列。"
     ),
     responses=_errors(
         {
-            404: f"{INSTRUMENT_NOT_FOUND} `details.inputs` lists the unknown values.",
-            422: (
-                f"{SELECTOR_ERRORS} {DATASET_NOT_AVAILABLE} {INVALID_DATE_RANGE} {INVALID_CURSOR}"
-            ),
+            404: [INSTRUMENT_NOT_FOUND, UNKNOWN_INPUTS],
+            422: [SELECTOR_ERRORS, DATASET_NOT_AVAILABLE, INVALID_DATE_RANGE, INVALID_CURSOR],
             503: CONFIGURATION_INVALID,
         },
         paginated=True,
@@ -862,34 +1112,53 @@ BoardQuery = Annotated[
         description=(
             "Only this board: `TWSE` (listed market) or `TPEX` (over-the-counter market). "
             "Default: every active board."
+            "\n\n只列此板別：`TWSE`（上市）或 `TPEX`（上櫃）。預設：全部啟用中的板別。"
         )
     ),
 ]
-INTERNAL_USE = "For internal use only, as the exchanges publish it."
+INTERNAL_USE = Text(
+    "For internal use only, as the exchanges publish it.",
+    "僅供內部使用，內容依交易所公布。",
+)
 
 
 @router.get(
     "/institutional-flows",
     response_model=InstitutionalFlowListResponse,
     operation_id="list_institutional_flows",
-    summary="Three institutional investors flows by security (TW, shares)",
+    summary="Three institutional investors flows by security (TW, shares) / 個股三大法人買賣超（台股，股數）",
     description=(
-        "Daily buy, sell and net shares of the three major institutional investors (三大法人: "
+        "Daily buy, sell and net shares of the three major institutional investors ("
         "foreign investors, investment trusts and securities dealers) per security, as TWSE "
         "and TPEx publish them, warrants included. Give one scope: `instruments` (up to 50 TW "
         "stocks or ETFs) or `symbols` (up to 50 listed codes, e.g. warrants) over "
         "`start_date`..`end_date`; or only `trade_date` for that day's whole table, which may "
         "be sorted by a net flow (`sort`) to rank securities. `total_net` is the boards' own "
-        "total, which excludes foreign dealers (counted under dealers). " + INTERNAL_USE
+        "total, which excludes foreign dealers (counted under dealers). "
+        + INTERNAL_USE.en
+        + "\n\n依 TWSE 與 TPEx 公布的內容，三大法人（外資、投信與自營商）每檔證券每日買進、賣出"
+        "與買賣超股數，含權證。只能指定一種範圍：`instruments`（最多 50 檔台股股票或 ETF）或 "
+        "`symbols`（最多 50 個掛牌代號，例如權證），搭配 `start_date`..`end_date`；或只給 "
+        "`trade_date` 取得當天整張表，可依某個買賣超欄位（`sort`）排序以排名證券。`total_net` "
+        "是交易所自己的合計，不含外資自營商（計入自營商）。" + INTERNAL_USE.zh
     ),
     responses=_errors(
         {
-            404: f"{INSTRUMENT_NOT_FOUND} `details.inputs` lists the unknown values.",
-            422: (
-                "`QUERY_SCOPE_REQUIRED`: give instruments, symbols or a trade_date. "
-                "`INVALID_SORT`: sorting by a flow needs a single trade_date. "
-                f"{SELECTOR_ERRORS} {DATASET_NOT_AVAILABLE} {INVALID_DATE_RANGE} {INVALID_CURSOR}"
-            ),
+            404: [INSTRUMENT_NOT_FOUND, UNKNOWN_INPUTS],
+            422: [
+                Text(
+                    "`QUERY_SCOPE_REQUIRED`: give instruments, symbols or a trade_date.",
+                    "`QUERY_SCOPE_REQUIRED`：請給 instruments、symbols 或 trade_date。",
+                ),
+                Text(
+                    "`INVALID_SORT`: sorting by a flow needs a single trade_date.",
+                    "`INVALID_SORT`：依買賣超排序需要單一 trade_date。",
+                ),
+                SELECTOR_ERRORS,
+                DATASET_NOT_AVAILABLE,
+                INVALID_DATE_RANGE,
+                INVALID_CURSOR,
+            ],
             503: CONFIGURATION_INVALID,
         },
         paginated=True,
@@ -902,6 +1171,8 @@ async def list_institutional_flows(
             description=(
                 "Comma-separated TW stocks or ETFs, at most 50, each a FinDB UUID or "
                 "`MARKET:SYMBOL`. Do not combine with `symbols`."
+                "\n\n以逗號分隔的台股股票或 ETF，最多 50 個，每個是 FinDB UUID 或 "
+                "`MARKET:SYMBOL`。不可與 `symbols` 併用。"
             ),
             examples=["TW:2330,TW:0050"],
         ),
@@ -912,6 +1183,8 @@ async def list_institutional_flows(
             description=(
                 "Comma-separated listed codes, at most 50, including codes FinDB has no "
                 "instrument for, such as warrants. Do not combine with `instruments`."
+                "\n\n以逗號分隔的掛牌代號，最多 50 個，可包含 FinDB 沒有標的的代號，例如權證。"
+                "不可與 `instruments` 併用。"
             ),
             examples=["2330,030001"],
         ),
@@ -922,6 +1195,8 @@ async def list_institutional_flows(
             description=(
                 "One exchange-local trade date (YYYY-MM-DD). Alone it returns that day's whole "
                 "table; with instruments or symbols it limits them to that day."
+                "\n\n單一交易所當地交易日（YYYY-MM-DD）。單獨使用時回傳當天整張表；"
+                "與 instruments 或 symbols 併用時，將它們限定在當天。"
             ),
             examples=["2026-11-20"],
         ),
@@ -936,12 +1211,20 @@ async def list_institutional_flows(
                 "`symbol` (default): by trade date, board and code. A net flow (`total_net`, "
                 "`foreign_ex_dealer_net`, `investment_trust_net`, `dealer_total_net`) ranks "
                 "securities; it needs `trade_date`."
+                "\n\n`symbol`（預設）：依交易日、板別與代號排序。買賣超欄位（`total_net`、"
+                "`foreign_ex_dealer_net`、`investment_trust_net`、`dealer_total_net`）用來排名"
+                "證券；需要 `trade_date`。"
             )
         ),
     ] = "symbol",
     order: Annotated[
         SortDirection,
-        Query(description="`desc` (default) or `asc`, for the trade date or the `sort` flow."),
+        Query(
+            description=(
+                "`desc` (default) or `asc`, for the trade date or the `sort` flow."
+                "\n\n`desc`（預設）或 `asc`，作用於交易日或 `sort` 的買賣超欄位。"
+            )
+        ),
     ] = "desc",
     cursor: CursorQuery = None,
     page_size: Annotated[int, _page_size(100, 1000)] = 100,
@@ -967,16 +1250,20 @@ async def list_institutional_flows(
     "/institutional-flows/summary",
     response_model=InstitutionalFlowSummaryListResponse,
     operation_id="list_institutional_flow_summary",
-    summary="Three institutional investors market totals (TW, TWD)",
+    summary="Three institutional investors market totals (TW, TWD) / 三大法人市場合計（台股，新台幣）",
     description=(
         "Daily market totals in TWD bought, sold and net by foreign investors, investment "
         "trusts and securities dealers, as TWSE and TPEx publish them; one row per board and "
         "day. Subtotals a board does not print are added from their parts and marked "
-        "`reported: false`. " + INTERNAL_USE
+        "`reported: false`. "
+        + INTERNAL_USE.en
+        + "\n\n依 TWSE 與 TPEx 公布的內容，外資、投信與自營商每日買進、賣出與買賣超的市場合計"
+        "金額（TWD）；每個板別每天一列。板別未列出的小計由其組成項目加總，並標示 "
+        "`reported: false`。" + INTERNAL_USE.zh
     ),
     responses=_errors(
         {
-            422: f"{DATASET_NOT_AVAILABLE} {INVALID_DATE_RANGE} {INVALID_CURSOR}",
+            422: [DATASET_NOT_AVAILABLE, INVALID_DATE_RANGE, INVALID_CURSOR],
             503: CONFIGURATION_INVALID,
         },
         paginated=True,
@@ -1003,21 +1290,34 @@ async def list_institutional_flow_summary(
     )
 
 
-HSIL_USE = "For internal use only, as Hang Seng Indexes publishes it."
-INDEX_NOT_FOUND = "`INDEX_NOT_FOUND`: no stored index has this code."
-INDEXES_NOT_ACTIVE = "`DATASET_NOT_AVAILABLE`: the Hang Seng index feeds are not active."
+HSIL_USE = Text(
+    "For internal use only, as Hang Seng Indexes publishes it.",
+    "僅供內部使用，內容依恒生指數公司公布。",
+)
+INDEX_NOT_FOUND = Text(
+    "`INDEX_NOT_FOUND`: no stored index has this code.",
+    "`INDEX_NOT_FOUND`：沒有已儲存的指數使用此代碼。",
+)
+INDEXES_NOT_ACTIVE = Text(
+    "`DATASET_NOT_AVAILABLE`: the Hang Seng index feeds are not active.",
+    "`DATASET_NOT_AVAILABLE`：恒生指數的資料來源未啟用。",
+)
 IndexCodePath = Annotated[
     str,
     Path(
         description="HSIL index code: `00001.00` HSI, `00001.01`-`.04` its sub-indexes, "
-        "`00011.00` HSCI, `00011.01`-`.14` its HSICS industry indexes. See `list_indexes`.",
+        "`00011.00` HSCI, `00011.01`-`.14` its HSICS industry indexes. See `list_indexes`."
+        "\n\nHSIL 指數代碼：`00001.00` 恒生指數（HSI），`00001.01`-`.04` 為其分類指數，"
+        "`00011.00` 恒生綜合指數（HSCI），`00011.01`-`.14` 為其 HSICS 行業指數。"
+        "見 `list_indexes`。",
         examples=["00011.08"],
     ),
 ]
 AsOfQuery = Annotated[
     date | None,
     Query(
-        description="Hong Kong date the list is for (YYYY-MM-DD); today in Hong Kong when omitted.",
+        description="Hong Kong date the list is for (YYYY-MM-DD); today in Hong Kong when omitted."
+        "\n\n名單所屬的香港日期（YYYY-MM-DD）；省略時為香港的今天。",
         examples=["2026-11-27"],
     ),
 ]
@@ -1027,11 +1327,15 @@ AsOfQuery = Annotated[
     "/indexes",
     response_model=IndexListResponse,
     operation_id="list_indexes",
-    summary="Hang Seng indexes FinDB keeps constituents of (HK)",
+    summary="Hang Seng indexes FinDB keeps constituents of (HK) / FinDB 保存成分股的恒生指數（港股）",
     description=(
         "HSI with its four sub-indexes and HSCI with its twelve HSICS industry indexes: code, "
         "names, parent, industry, the earliest published change, the first and latest stored "
-        "constituent report and the current constituent count. " + HSIL_USE
+        "constituent report and the current constituent count. "
+        + HSIL_USE.en
+        + "\n\n恒生指數及其四個分類指數，以及恒生綜合指數及其十二個 HSICS 行業指數：代碼、名稱、"
+        "上層指數、行業、最早公布的變動、第一份與最新一份已儲存的成分股報表，以及目前成分股數量。"
+        + HSIL_USE.zh
     ),
     responses=_errors({422: INDEXES_NOT_ACTIVE, 503: CONFIGURATION_INVALID}),
 )
@@ -1046,20 +1350,29 @@ async def list_indexes(
     "/indexes/{code}/constituents",
     response_model=IndexConstituentListResponse,
     operation_id="list_index_constituents",
-    summary="Constituents of a Hang Seng index on a date (HK)",
+    summary="Constituents of a Hang Seng index on a date (HK) / 恒生指數某日的成分股（港股）",
     description=(
         "Every constituent on `as_of` with the date it joined, its FinDB instrument when known, "
         "and its weight and close from the latest stored report on or before `as_of` "
         "(`weights_date`). From the series' first stored report the list is the reports' own; "
-        "before it, it is rolled back from HSIL's published changes (`derived: true`). " + HSIL_USE
+        "before it, it is rolled back from HSIL's published changes (`derived: true`). "
+        + HSIL_USE.en
+        + "\n\n`as_of` 當天的每檔成分股，附加入日期、已知時的 FinDB 標的，以及 `as_of` 當天或"
+        "之前最新一份已儲存報表中的權重與收盤價（`weights_date`）。從該系列第一份已儲存報表起，"
+        "名單取自報表本身；在那之前，依 HSIL 公布的變動回推（`derived: true`）。" + HSIL_USE.zh
     ),
     responses=_errors(
         {
             404: INDEX_NOT_FOUND,
-            422: (
-                f"{INDEXES_NOT_ACTIVE} `DATE_BEFORE_HISTORY`: `as_of` is before the index's "
-                "earliest published change (`details.history_start`)."
-            ),
+            422: [
+                INDEXES_NOT_ACTIVE,
+                Text(
+                    "`DATE_BEFORE_HISTORY`: `as_of` is before the index's earliest published "
+                    "change (`details.history_start`).",
+                    "`DATE_BEFORE_HISTORY`：`as_of` 早於該指數最早公布的變動"
+                    "（`details.history_start`）。",
+                ),
+            ],
             503: CONFIGURATION_INVALID,
         }
     ),
@@ -1077,15 +1390,18 @@ async def list_index_constituents(
     "/indexes/{code}/changes",
     response_model=IndexChangeListResponse,
     operation_id="list_index_changes",
-    summary="Constituent changes of a Hang Seng index (HK)",
+    summary="Constituent changes of a Hang Seng index (HK) / 恒生指數的成分股變動（港股）",
     description=(
         "Every effective addition and deletion HSIL lists for the index, newest first, back "
-        "to 2008 or the index's launch, with the constituent count after each date. " + HSIL_USE
+        "to 2008 or the index's launch, with the constituent count after each date. "
+        + HSIL_USE.en
+        + "\n\nHSIL 為該指數列出的每筆生效的納入與剔除，最新在前，回溯至 2008 年或指數推出時，"
+        "並附每個日期之後的成分股數量。" + HSIL_USE.zh
     ),
     responses=_errors(
         {
             404: INDEX_NOT_FOUND,
-            422: f"{INDEXES_NOT_ACTIVE} {INVALID_DATE_RANGE} {INVALID_CURSOR}",
+            422: [INDEXES_NOT_ACTIVE, INVALID_DATE_RANGE, INVALID_CURSOR],
             503: CONFIGURATION_INVALID,
         },
         paginated=True,
@@ -1114,17 +1430,25 @@ async def list_index_changes(
     "/classifications/hsics",
     response_model=HsicsClassificationListResponse,
     operation_id="list_hsics_classifications",
-    summary="HSICS industry of Hong Kong stocks on a date (HK)",
+    summary="HSICS industry of Hong Kong stocks on a date (HK) / 港股某日的 HSICS 行業（港股）",
     description=(
         "The Hang Seng Industry Classification of each HSCI constituent on `as_of`, from the "
         "HSCI industry index it belongs to (only HSCI constituents are classified; 12 "
-        "industries). Filter by `industry` or `symbols`. " + HSIL_USE
+        "industries). Filter by `industry` or `symbols`. "
+        + HSIL_USE.en
+        + "\n\n每檔恒生綜合指數成分股在 `as_of` 當天的恒生行業分類，取自它所屬的 HSCI 行業指數"
+        "（只有 HSCI 成分股有分類；共 12 個行業）。可依 `industry` 或 `symbols` 篩選。"
+        + HSIL_USE.zh
     ),
     responses=_errors(
         {
-            422: (
-                f"{INDEXES_NOT_ACTIVE} `INVALID_SYMBOLS`: give 1 to 50 distinct HKEX stock codes."
-            ),
+            422: [
+                INDEXES_NOT_ACTIVE,
+                Text(
+                    "`INVALID_SYMBOLS`: give 1 to 50 distinct HKEX stock codes.",
+                    "`INVALID_SYMBOLS`：請給 1 到 50 個不重複的港交所股票代號。",
+                ),
+            ],
             503: CONFIGURATION_INVALID,
         }
     ),
@@ -1134,14 +1458,20 @@ async def list_hsics_classifications(
     industry: Annotated[
         str | None,
         Query(
-            description="Two-digit HSICS industry code, e.g. `50` Financials, `70` IT.",
+            description=(
+                "Two-digit HSICS industry code, e.g. `50` Financials, `70` IT."
+                "\n\n兩位數 HSICS 行業代碼，例如 `50` 金融業、`70` 資訊科技業。"
+            ),
             examples=["50"],
         ),
     ] = None,
     symbols: Annotated[
         str | None,
         Query(
-            description="Comma-separated HKEX stock codes, at most 50 (leading zeros optional).",
+            description=(
+                "Comma-separated HKEX stock codes, at most 50 (leading zeros optional)."
+                "\n\n以逗號分隔的港交所股票代號，最多 50 個（開頭的零可省略）。"
+            ),
             examples=["00005,700"],
         ),
     ] = None,
@@ -1157,16 +1487,26 @@ async def list_hsics_classifications(
     "/calendar/years/{market}/{year}",
     response_model=PublishedCalendarYearEnvelope,
     operation_id="get_calendar_year",
-    summary="Trading calendar of one whole year",
+    summary="Trading calendar of one whole year / 單一整年的交易日曆",
     description=(
         "Every date of one calendar year for one market, with open/closed status and session "
         "times. Always needs an API key. For a date range use `list_calendar_days`."
+        "\n\n單一市場一整個日曆年的每個日期，附開市／休市狀態與交易時段時間。一律需要 API key。"
+        "日期範圍請用 `list_calendar_days`。"
     ),
-    responses=_errors({422: "Also for an unsupported market or year."}, key_required=True),
+    responses=_errors(
+        {
+            422: Text(
+                "Also for an unsupported market or year.",
+                "不支援的市場或年份也會回傳此錯誤。",
+            )
+        },
+        key_required=True,
+    ),
 )
 async def get_published_calendar_year(
-    market: Annotated[str, Path(description=f"Calendar market: {CALENDAR_MARKETS}.")],
-    year: Annotated[int, Path(description="Calendar year, e.g. 2026.")],
+    market: Annotated[str, Path(description=CALENDAR_MARKET_DESCRIPTION)],
+    year: Annotated[int, Path(description="Calendar year, e.g. 2026.\n\n日曆年，例如 2026。")],
     _: str = Depends(require_serve_api_key),
     db: AsyncSession = Depends(get_db),
 ) -> PublishedCalendarYearEnvelope:
@@ -1188,31 +1528,48 @@ async def get_published_calendar_year(
     "/calendar",
     response_model=CalendarListResponse,
     operation_id="list_calendar_days",
-    summary="Trading calendar for a date range",
+    summary="Trading calendar for a date range / 日期範圍內的交易日曆",
     description=(
         "Dates of one market's trading calendar, oldest first; filter with `is_open=true` "
         "to get trading days only. Without dates the current year is returned; a range may "
         "cover at most 3661 dates. Uses page-number pagination with totals."
+        "\n\n單一市場交易日曆的日期，最舊在前；以 `is_open=true` 篩選可只取交易日。不給日期時"
+        "回傳今年；範圍最多 3661 個日期。使用頁碼分頁，並回傳總數。"
     ),
     responses=_errors(
-        {422: f"Also for an unsupported market. {INVALID_DATE_RANGE}"}, paginated=True
+        {
+            422: [
+                Text("Also for an unsupported market.", "不支援的市場也會回傳此錯誤。"),
+                INVALID_DATE_RANGE,
+            ]
+        },
+        paginated=True,
     ),
 )
 async def get_calendar(
-    market: Annotated[
-        str, Query(description=f"Calendar market: {CALENDAR_MARKETS}.", examples=["TW"])
-    ],
+    market: Annotated[str, Query(description=CALENDAR_MARKET_DESCRIPTION, examples=["TW"])],
     start_date: Annotated[
-        date | None, Query(description="First date to include (YYYY-MM-DD).")
+        date | None,
+        Query(
+            description="First date to include (YYYY-MM-DD).\n\n要包含的第一個日期（YYYY-MM-DD）。"
+        ),
     ] = None,
     end_date: Annotated[
-        date | None, Query(description="Last date to include (YYYY-MM-DD).")
+        date | None,
+        Query(
+            description="Last date to include (YYYY-MM-DD).\n\n要包含的最後一個日期（YYYY-MM-DD）。"
+        ),
     ] = None,
     is_open: Annotated[
         bool | None,
-        Query(description="true: trading days only; false: closed days only."),
+        Query(
+            description=(
+                "true: trading days only; false: closed days only."
+                "\n\ntrue：只列交易日；false：只列休市日。"
+            )
+        ),
     ] = None,
-    page: Annotated[int, Query(ge=1, description="Page number, starting at 1.")] = 1,
+    page: Annotated[int, Query(ge=1, description=PAGE_DESCRIPTION)] = 1,
     page_size: Annotated[int, _page_size(100, 1000)] = 100,
     _: str | None = Depends(verify_paginated_serve_api_key(100)),
     db: AsyncSession = Depends(get_db),
@@ -1232,18 +1589,24 @@ async def get_calendar(
     "/market-freshness",
     response_model=MarketFreshnessSummaryListResponse,
     operation_id="list_market_freshness",
-    summary="How up to date each market's data is",
+    summary="How up to date each market's data is / 各市場資料的新鮮度",
     description=(
         "For each market: the trade date that should be available by now, the latest date "
         "that is fully available, and whether today's update is fresh, partial or late. Use "
         "it to tell a user whether the latest close is already in FinDB."
+        "\n\n每個市場：目前應已可取得的交易日、最新完整可取得的日期，以及今天的更新是已更新、"
+        "部分更新還是延遲。用它告訴使用者最新收盤價是否已在 FinDB。"
     ),
     responses=_errors(),
 )
 async def get_market_freshness(
     market: Annotated[
         str | None,
-        Query(min_length=1, max_length=10, description="Only this market, e.g. `TW`."),
+        Query(
+            min_length=1,
+            max_length=10,
+            description="Only this market, e.g. `TW`.\n\n只列此市場，例如 `TW`。",
+        ),
     ] = None,
     _: str | None = Depends(verify_serve_api_key),
     db: AsyncSession = Depends(get_db),
