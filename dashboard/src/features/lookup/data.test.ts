@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { DEFAULT_SEARCH } from "./config"
 import {
   loadAllLookupItems,
-  loadDatasets,
   loadLookupPage,
   loadFuturesContracts,
   loadIndexes,
@@ -104,25 +103,6 @@ describe("lookup API client", () => {
     for (const [, init] of fetchMock.mock.calls) {
       expect(init).not.toHaveProperty("headers.X-API-Key")
     }
-  })
-
-  it("leaves the legacy minute-bar datasets out of the dataset list", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      response({
-        data: [
-          { dataset_key: "tw_equity_eod", operation_id: "list_eod" },
-          { dataset_key: "tw_equity_minute", operation_id: "list_minute_bars" },
-          {
-            dataset_key: "tw_equity_bar_1m",
-            operation_id: "list_intraday_bars",
-          },
-        ],
-      })
-    )
-    expect((await loadDatasets()).map(item => item.dataset_key)).toEqual([
-      "tw_equity_eod",
-      "tw_equity_bar_1m",
-    ])
   })
 
   it("shows the Serve error code and message", async () => {

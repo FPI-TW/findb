@@ -479,18 +479,18 @@ async def list_datasets(db: AsyncSession) -> DatasetListResponse:
                 ),
             )
         )
-    shared = Counter((scope.data_kind, scope.market, scope.asset_class) for scope in scopes)
-    for scope in scopes:
+    # The legacy minute bars stay readable through `list_minute_bars` but are not listed.
+    listed = [scope for scope in scopes if scope.data_kind != "minute"]
+    shared = Counter((scope.data_kind, scope.market, scope.asset_class) for scope in listed)
+    for scope in listed:
         table: Any
-        if scope.data_kind == "eod":
+        kind: Literal["eod", "futures_eod"] = "eod" if scope.data_kind == "eod" else "futures_eod"
+        if kind == "eod":
             table = MarketDataEOD
             date_column = MarketDataEOD.trade_date
-        elif scope.data_kind == "futures_eod":
+        else:
             table = FuturesContractEOD
             date_column = FuturesContractEOD.trade_date
-        else:
-            table = MarketDataMinute
-            date_column = MarketDataMinute.trade_date
         row = (
             await db.execute(
                 select(
@@ -526,16 +526,10 @@ async def list_datasets(db: AsyncSession) -> DatasetListResponse:
                 market=scope.market,
                 asset_class=scope.asset_class,
                 frequency=scope.frequency,
-                data_kind=scope.data_kind,
+                data_kind=kind,
                 interval=scope.interval,
-                operation_id=DATASET_OPERATIONS[scope.data_kind],
-                volume_unit=(
-                    eod_volume_unit(scope.asset_class)
-                    if scope.data_kind == "eod"
-                    else "contract"
-                    if scope.data_kind == "futures_eod"
-                    else "share"
-                ),
+                operation_id=DATASET_OPERATIONS[kind],
+                volume_unit=eod_volume_unit(scope.asset_class) if kind == "eod" else "contract",
                 availability="available" if instrument_count else "configured_empty",
                 coverage=DatasetCoverageResponse(
                     coverage_start_date=first_date,

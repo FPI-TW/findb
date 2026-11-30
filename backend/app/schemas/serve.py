@@ -365,7 +365,6 @@ class DatasetResponse(BaseModel):
     )
     data_kind: Literal[
         "eod",
-        "minute",
         "futures_eod",
         "intraday_bars",
         "intraday_ticks",

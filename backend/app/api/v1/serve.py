@@ -243,9 +243,11 @@ def _page_size(default: int, maximum: int) -> Any:
     description=(
         "Returns every active dataset with its market, asset class, frequency, the endpoint "
         "that serves it (`data_kind`) and the stored date range. Call this first to learn "
-        "which markets and data types exist."
+        "which markets and data types exist. The legacy minute bars (`list_minute_bars`) "
+        "are history only and not listed."
         "\n\n回傳每個啟用中的資料集，含市場、資產類別、頻率、提供它的端點（`data_kind`）"
-        "與已儲存的日期範圍。請先呼叫此端點，了解有哪些市場與資料類型。"
+        "與已儲存的日期範圍。請先呼叫此端點，了解有哪些市場與資料類型。舊版分 K"
+        "（`list_minute_bars`）僅為歷史資料，不列在此處。"
     ),
     responses=_errors({503: CONFIGURATION_INVALID}),
 )
@@ -707,11 +709,13 @@ async def list_bias_ratios(
     summary="Legacy one-minute bars (history only) / 舊版 1 分 K（僅歷史）",
     description=(
         "Historical TW one-minute bars from a retired provider; this dataset no longer "
-        "updates. For current intraday data use `list_intraday_bars`. One instrument per "
+        "updates and is not listed by `list_datasets`. For current intraday data use "
+        "`list_intraday_bars`. One instrument per "
         "call, newest first. `start_date` and `end_date` go together and may span at most "
         "five years; without them the month before the latest stored date is returned (see "
         "`range`). Volume is in shares."
-        "\n\n來自已退役供應商的台股歷史 1 分 K；此資料集不再更新。目前的盤中資料請用 "
+        "\n\n來自已退役供應商的台股歷史 1 分 K；此資料集不再更新，也不列在 `list_datasets`。"
+        "目前的盤中資料請用 "
         "`list_intraday_bars`。每次呼叫一個標的，最新在前。`start_date` 與 `end_date` 須一起給，"
         "範圍最多五年；不給時回傳最新已儲存日期前一個月（見 `range`）。成交量單位為股。"
     ),

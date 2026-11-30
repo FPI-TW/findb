@@ -114,14 +114,10 @@ function readData<T>(payload: unknown): T[] {
   return payload.data as T[]
 }
 
-/** Serve's legacy minute-bar endpoint, which Lookup no longer offers. */
-const LEGACY_MINUTE_OPERATION = "list_minute_bars"
-
-/** Every dataset Serve lists, except the legacy minute bars. */
 export async function loadDatasets(signal?: AbortSignal) {
   return readData<ServeDataset>(
     await fetchJson("/api/v1/serve/datasets", signal)
-  ).filter(dataset => dataset.operation_id !== LEGACY_MINUTE_OPERATION)
+  )
 }
 
 export async function loadIndexes(signal?: AbortSignal) {

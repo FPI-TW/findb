@@ -231,7 +231,8 @@ coverage 與 feed counts 只計入 enabled 範圍，歷史 fetched／completed �
 Serve只讀canonical tables，且只公開active registry可解析的EOD／minute／futures scopes。現行路由為：
 
 - `GET /serve/datasets`：provider-free active catalog與coverage；每筆附 `operation_id`（查這份資料要用的
-  operation，如 `list_eod`）與 `volume_unit`（`share`、`lot`、`contract` 或 `provider_defined`）。
+  operation，如 `list_eod`）與 `volume_unit`（`share`、`lot`、`contract` 或 `provider_defined`）。舊版分 K
+  只能用 `GET /serve/minute` 查歷史，不列在這份清單。
 - `GET /serve/instruments`、`GET /serve/instruments/{instrument_id}`：商品、facets與分離的
   `coverage`：`eod`、`minute`（舊版分 K）、`futures`、`intraday_bars`、`intraday_ticks`、`exchange_quotes`
   （港交所官方行情）與 `institutional_flows`（三大法人個股表，依 `instrument_id` 對應），沒有資料時為 null。有 `q` 且沒指定 `sort_by` 時依相關度排序：
