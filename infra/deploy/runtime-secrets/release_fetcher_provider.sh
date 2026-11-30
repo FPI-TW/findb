@@ -546,7 +546,7 @@ if [ "${FETCHER_CONSUMER_PROFILE:-}" != historical ]; then
   common_args+=("${readiness_mount[@]}")
 fi
 # HSIL reports HSIL no longer serves are imported from the Owner's archive
-# (docs/dev/hsil-index-reference.md): only while a copy with its manifest is on
+# (docs/operations/full_market.md, "HSIL 恒指參考資料"): only while a copy with its manifest is on
 # the host, read-only, for the HKEX daily consumer.  Removing the folder and
 # releasing again ends the import.
 hsil_archive_dir=/var/lib/findb-hsil-archive

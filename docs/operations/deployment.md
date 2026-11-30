@@ -1086,7 +1086,7 @@ Migration `21e8f89c680b` 新增兩個 dataset，由既有的 HKEX runtime 讀取
 `hk_index_constituents`（契約 `index_constituents.v1`，成員 `HSI`、`HSCI`，各為當日的成分股表現報告）與
 `hk_index_changes`（契約 `index_constituent_changes.v1`，成員是 18 個指數代碼，各為變動 xlsx 的一個 sheet）。
 兩條 feed 都是香港 21:05 抓當天（期限隔日 09:05），historical 為 `unsupported`；過去日期由本機歸檔匯入。
-設計與決定見 [HSIL 參考資料](../dev/hsil-index-reference.md)。
+來源、解析與重建規則、歸檔匯入見 [Full market 的 HSIL 恒指參考資料](full_market.md#hsil-恒指參考資料)。
 
 - **Backend**：兩個 dataset 綁定既有的 `full_market_hkex_v1`（control 時鐘仍是 21:05）；`fetcher-hkex` 的 Source
   credential 範圍正好是 `hk_equity_official_eod` 時擴為三個 dataset，其他範圍保留不動。這個 revision 取代
