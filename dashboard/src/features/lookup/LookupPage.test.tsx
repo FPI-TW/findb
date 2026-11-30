@@ -7,16 +7,23 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ReactNode } from "react"
 
+import {
+  chooseSelectOption,
+  closeSelect,
+  openSelect,
+} from "../../test-utils/select"
 import { DEFAULT_SEARCH } from "./config"
 
 const mocks = vi.hoisted(() => ({
   loadAllLookupItems: vi.fn(),
   loadLookupPage: vi.fn(),
   loadIndexes: vi.fn(),
+  loadDatasets: vi.fn(),
 }))
 
 vi.mock("./data", () => mocks)
@@ -64,6 +71,33 @@ const response = {
   },
 }
 
+function dataset(
+  key: string,
+  market: string,
+  operation: string,
+  start: string | null,
+  end: string | null,
+  count: number
+) {
+  return {
+    dataset_key: key,
+    display_name: key,
+    market,
+    asset_class: "equity",
+    frequency: "daily",
+    data_kind: "eod",
+    interval: "1d",
+    operation_id: operation,
+    volume_unit: "share",
+    availability: "available",
+    coverage: {
+      coverage_start_date: start,
+      coverage_end_date: end,
+      instrument_count: count,
+    },
+  }
+}
+
 function renderWithQuery(ui: ReactNode) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -77,6 +111,36 @@ beforeEach(() => {
   localStorage.clear()
   mocks.loadLookupPage.mockReset().mockResolvedValue(response)
   mocks.loadAllLookupItems.mockReset().mockResolvedValue(response.data)
+  mocks.loadDatasets.mockReset().mockResolvedValue([
+    dataset(
+      "tw_equity_eod",
+      "TW",
+      "list_eod",
+      "2003-01-02",
+      "2026-11-28",
+      1986
+    ),
+    dataset(
+      "tw_equity_bar_1m",
+      "TW",
+      "list_intraday_bars",
+      "2023-01-03",
+      "2026-11-28",
+      1900
+    ),
+    dataset(
+      "hk_equity_eod",
+      "HK",
+      "list_eod",
+      "2026-10-21",
+      "2026-11-28",
+      2737
+    ),
+    {
+      ...dataset("hk_index_eod", "HK", "list_eod", null, null, 0),
+      availability: "configured_empty",
+    },
+  ])
   mocks.loadIndexes.mockReset().mockResolvedValue([
     {
       code: "00011.13",
@@ -267,5 +331,36 @@ describe("LookupPage", () => {
     expect(screen.getByTitle("複製 50")).toBeInTheDocument()
     expect(screen.getByText("金融業")).toBeInTheDocument()
     expect(mocks.loadLookupPage).not.toHaveBeenCalled()
+  })
+
+  it("lists each dataset's stored range, filtered by market and dataset", async () => {
+    renderWithQuery(
+      <LookupPage
+        search={{ ...DEFAULT_SEARCH, ds: "datasets" }}
+        updateSearch={vi.fn()}
+      />
+    )
+    const table = await screen.findByRole("table", { name: "資料集時間範圍" })
+    expect(within(table).getAllByRole("row")).toHaveLength(5)
+    expect(within(table).getByText("/intraday/bars")).toBeInTheDocument()
+    expect(within(table).getByText("2003-01-02")).toBeInTheDocument()
+    expect(within(table).getByText("尚無資料")).toBeInTheDocument()
+    expect(mocks.loadLookupPage).not.toHaveBeenCalled()
+
+    chooseSelectOption(screen.getByRole("combobox", { name: "市場" }), "HK")
+    expect(within(table).getAllByRole("row")).toHaveLength(3)
+    expect(within(table).queryByText("2003-01-02")).not.toBeInTheDocument()
+    expect(
+      openSelect(screen.getByRole("combobox", { name: "資料集" }))
+    ).toHaveLength(3)
+    closeSelect()
+
+    chooseSelectOption(screen.getByRole("combobox", { name: "市場" }), "TW")
+    const datasetSelect = screen.getByRole("combobox", { name: "資料集" })
+    fireEvent.keyDown(datasetSelect, { key: "Enter" })
+    // Options: 全部, then the TW datasets by key (bar_1m before eod).
+    fireEvent.click(screen.getAllByRole("option")[1]!)
+    expect(within(table).getAllByRole("row")).toHaveLength(2)
+    expect(within(table).getByText("2023-01-03")).toBeInTheDocument()
   })
 })

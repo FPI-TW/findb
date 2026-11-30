@@ -2,6 +2,7 @@ import { resolvePublicApiUrl } from "./api-url"
 import type {
   FuturesContract,
   IndexDefinition,
+  ServeDataset,
   Instrument,
   InstrumentLookupResponse,
   LookupSearch,
@@ -111,6 +112,12 @@ function readData<T>(payload: unknown): T[] {
     throw new Error("API 回應格式不正確")
   }
   return payload.data as T[]
+}
+
+export async function loadDatasets(signal?: AbortSignal) {
+  return readData<ServeDataset>(
+    await fetchJson("/api/v1/serve/datasets", signal)
+  )
 }
 
 export async function loadIndexes(signal?: AbortSignal) {
