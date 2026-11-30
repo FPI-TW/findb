@@ -47,7 +47,8 @@ SERVE_API_DESCRIPTION = (
     "`pagination.next_cursor` (or `page` where totals are returned); a null cursor means no "
     "more rows.\n\n"
     '**Errors**: every error body is `{"detail": {"code", "message", "details"}}`; '
-    "branch on `code`. On `429` wait for `Retry-After` seconds.\n\n"
+    "branch on `code`. On `429`, wait the number of seconds given in the response's "
+    "`Retry-After` header before retrying.\n\n"
     "唯讀市場資料：標的、日 K、盤中 K 棒與逐筆成交、期交所期貨行情、交易日曆與資料新鮮度。\n\n"
     "**認證**：在 `X-API-Key` header 送出 Serve API key。Key 依申請核發；每把 key 有各自的"
     "速率限制與 `page_size` 上限。\n\n"
@@ -60,7 +61,7 @@ SERVE_API_DESCRIPTION = (
     "`pagination.next_cursor` 分頁（回傳總數的端點用 `page`）；游標為 null 表示沒有更多"
     "資料。\n\n"
     '**錯誤**：每個錯誤 body 都是 `{"detail": {"code", "message", "details"}}`；請依 '
-    "`code` 分支處理。遇到 `429` 時等待 `Retry-After` 秒。"
+    "`code` 分支處理。遇到 `429` 時，依回應 `Retry-After` header 指定的秒數等待後再重試。"
 )
 
 OPENAPI_TAGS = [

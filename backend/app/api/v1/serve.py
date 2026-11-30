@@ -112,9 +112,11 @@ def _errors(
         ],
         429: [
             Text(
-                "`RATE_LIMITED`: the key's request allowance is used up; retry after the "
-                "`Retry-After` header (seconds).",
-                "`RATE_LIMITED`：此 key 的請求額度已用完；請依 `Retry-After` header（秒）等待後重試。",
+                "`RATE_LIMITED`: the key's request allowance is used up; wait the number of "
+                "seconds in the `Retry-After` header (also `details.retry_after_seconds`), "
+                "then retry.",
+                "`RATE_LIMITED`：此 key 的請求額度已用完；依 `Retry-After` header 指定的秒數"
+                "（同 `details.retry_after_seconds`）等待後重試。",
             )
         ],
     }

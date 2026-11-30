@@ -376,7 +376,7 @@ Serve role 只掛 Serve 路由，所以該文件只含 Serve：
 - tool 名稱用 `operationId`，說明用 `summary` 加 `description`。
 - 參數用 query parameters 組成 JSON Schema object，`required` 照 OpenAPI。
 - 執行時以 GET 帶 query 參數與 `X-API-Key`，key 留在呼叫端的後端，不放進 prompt。
-- 錯誤把 `detail` 原樣回給模型，讓它依 `code` 修正參數。429 由呼叫端依 `Retry-After` 等待。
+- 錯誤把 `detail` 原樣回給模型，讓它依 `code` 修正參數。429 由呼叫端依回應 `Retry-After` header 指定的秒數等待。
 - 有 `next_cursor` 的端點，建議在 tool 層限制最多讀幾頁，避免一次塞爆 context。
 
 ```json
