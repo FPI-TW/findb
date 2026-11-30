@@ -42,6 +42,7 @@ import { assetClassLabel } from "../../lib/vocabulary"
 import { LOOKUP_COLUMNS, LOOKUP_STORAGE_KEY, PAGE_SIZES } from "./config"
 import { loadAllLookupItems, loadLookupPage } from "./data"
 import { DetailDrawer } from "./DetailDrawer"
+import { DatasetsPanel } from "./DatasetsPanel"
 import { IndexesPanel } from "./IndexesPanel"
 import type {
   DatasetKey,
@@ -56,6 +57,7 @@ type PersistedPreferences = Partial<Record<DatasetKey, Partial<LookupSearch>>>
 const LOOKUP_TABS = [
   { value: "instruments", label: "標的" },
   { value: "indexes", label: "恆生指數成分股" },
+  { value: "datasets", label: "資料集時間範圍" },
 ] as const satisfies readonly { value: DatasetKey; label: string }[]
 
 function readPreferences(): PersistedPreferences {
@@ -406,7 +408,8 @@ export function LookupPage({
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
             查詢呼叫 Serve API 所需的參數：標的代號與
-            instrument_id、各端點的資料範圍，以及恒生指數與 HSICS 行業代碼。
+            instrument_id、各端點的資料範圍、各資料集的時間範圍，以及恒生指數與
+            HSICS 行業代碼。
           </p>
         </div>
         {response && search.ds === "instruments" && (
@@ -425,6 +428,8 @@ export function LookupPage({
         {tab =>
           tab !== search.ds ? null : tab === "indexes" ? (
             <IndexesPanel active onCopy={copyCode} />
+          ) : tab === "datasets" ? (
+            <DatasetsPanel active />
           ) : (
             <div className="space-y-5">
               <Card className="gap-4 py-4">

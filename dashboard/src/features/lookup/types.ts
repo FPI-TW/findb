@@ -1,4 +1,4 @@
-export type DatasetKey = "instruments" | "indexes"
+export type DatasetKey = "instruments" | "indexes" | "datasets"
 export type SortDirection = "asc" | "desc"
 export type LookupSortKey =
   | "market"
@@ -116,4 +116,22 @@ export interface FuturesContract {
   contract_type: string
   first_trade_date: string | null
   last_trade_date: string | null
+}
+
+export interface ServeDataset {
+  dataset_key: string
+  display_name: string
+  market: string
+  asset_class: string
+  frequency: string
+  data_kind: string
+  interval: string
+  operation_id: string
+  volume_unit: string
+  availability: "available" | "configured_empty"
+  coverage: {
+    coverage_start_date: string | null
+    coverage_end_date: string | null
+    instrument_count: number
+  }
 }

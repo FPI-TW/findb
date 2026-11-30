@@ -24,7 +24,7 @@ const sortKeySchema = z.enum([
 export const lookupSearchSchema = z.object({
   // `.catch()` intentionally normalizes old `?ds=macro` bookmarks.
   ds: z
-    .enum(["instruments", "indexes"])
+    .enum(["instruments", "indexes", "datasets"])
     .catch("instruments")
     .default("instruments"),
   q: z.string().catch("").default(""),
