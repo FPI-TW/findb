@@ -19,7 +19,10 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import String, delete, func, insert, or_, select, update
+from sqlalchemy import column as sql_column
+from sqlalchemy import values as sql_values
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.canonical import Instrument
@@ -371,6 +374,43 @@ async def resolve_tw_instruments(db: AsyncSession, symbols: Iterable[str]) -> di
     return {symbol: ids[0] for symbol, ids in found.items() if len(ids) == 1}
 
 
+async def fill_empty_instrument_names(db: AsyncSession, names: Mapping[UUID, str | None]) -> int:
+    """Name instruments whose name is still empty; an existing name is never replaced.
+
+    TW daily bars carry no security name, while the exchanges' institutional
+    tables print one for every listed security.
+    """
+    wanted = {
+        instrument_id: name.strip()
+        for instrument_id, name in names.items()
+        if name is not None and name.strip()
+    }
+    if not wanted:
+        return 0
+    now = utc_now()
+    filled = 0
+    items = sorted(wanted.items())
+    for start in range(0, len(items), 2000):
+        batch = items[start : start + 2000]
+        named = sql_values(
+            sql_column("instrument_id", PG_UUID(as_uuid=True)),
+            sql_column("name", String),
+            name="named",
+        ).data(batch)
+        named_ids = await db.scalars(
+            update(Instrument)
+            .where(
+                Instrument.instrument_id == named.c.instrument_id,
+                or_(Instrument.name.is_(None), func.btrim(Instrument.name) == ""),
+            )
+            .values(name=named.c.name, updated_at=now)
+            .returning(Instrument.instrument_id)
+            .execution_options(synchronize_session=False)
+        )
+        filled += len(named_ids.all())
+    return filled
+
+
 class InstitutionalFlowStockNormalizer(_InstitutionalTableNormalizer):
     """``institutional_flow_stock.v1``: a board's per-security flows of one day, in shares."""
 
@@ -452,6 +492,14 @@ class InstitutionalFlowStockNormalizer(_InstitutionalTableNormalizer):
         ]
         for start in range(0, len(values), 2000):
             await self.db.execute(insert(InstitutionalFlowStock), values[start : start + 2000])
+        await fill_empty_instrument_names(
+            self.db,
+            {
+                instrument_id: row["name"]
+                for row in rows
+                if (instrument_id := instruments.get(row["symbol"])) is not None
+            },
+        )
         result.success_records = 1
 
     async def _ambiguous(self, rows: list[dict[str, Any]], resolved: Mapping[str, UUID]) -> list:

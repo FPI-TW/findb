@@ -18,6 +18,7 @@ from app.models.canonical import (
 )
 from app.schemas.ingress import FuturesEODRow
 from app.services.dq.validators import DQIssueRecord, MarketEODV2DQValidator
+from app.services.futures_names import futures_product_name
 from app.services.index_names import index_name
 from app.services.normalize.base import BaseNormalizer, NormalizeResult
 from app.services.normalize.types import MappedRecord, MarketMinuteRecord
@@ -151,7 +152,11 @@ class FuturesEODContractNormalizer(BaseNormalizer):
                     # contract rewrite without its quote and stats.
                     async with self.db.begin_nested():
                         instrument = await self.get_or_create_instrument(
-                            row.product_code, currency="TWD", market="TW", asset_class="future"
+                            row.product_code,
+                            name=futures_product_name(row.product_code),
+                            currency="TWD",
+                            market="TW",
+                            asset_class="future",
                         )
                         instrument_id = instrument.instrument_id
                         priority, fetched_at = self._source_control_values(source)
