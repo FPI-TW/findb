@@ -15,7 +15,6 @@ import httpx
 import pytest
 
 from findb_fetcher.contracts import ContractRegistry
-from findb_fetcher.full_market_errors import MemberUnavailableError
 from findb_fetcher.full_market_universe import HKEX_URL, official_snapshot_dataset
 from findb_fetcher.provider_adapters.base import (
     AcquisitionContext,
@@ -353,10 +352,25 @@ def test_member_outcomes_follow_the_report(contracts_dir) -> None:
     }
     assert halted.raw_object is not None
 
-    # Listed, but in neither report: only this member is missing.
-    with pytest.raises(MemberUnavailableError) as missing:
-        adapter.acquire(_member("09999"), context)
-    assert missing.value.absent and exchange.urls() == [MAIN_URL, GEM_URL]
+    # Listed, but in neither report: no trading under that code (#812), cited from
+    # the member's own board's report after both were read.
+    absent = adapter.acquire(_member("09999"), context)
+    assert absent.request is None and absent.no_data_reason == "no_trade"
+    assert absent.no_trade == {
+        "url": MAIN_URL,
+        "sha256": hashlib.sha256(compress(MAIN)).hexdigest(),
+        "observed_at": FETCHED.isoformat(),
+        "source_symbol": "09999",
+        "trade_date": "2026-11-20",
+        "source_status": "no_trade",
+        "source_excerpt": "09999 is not quoted in the Main Board or GEM daily quotation report",
+    }
+    assert absent.raw_object is not None and exchange.urls() == [MAIN_URL, GEM_URL]
+    absent_gem = adapter.acquire(_member("08999", "GEM"), context)
+    assert absent_gem.no_data_reason == "no_trade" and absent_gem.no_trade is not None
+    assert absent_gem.no_trade["url"] == GEM_URL
+    assert absent_gem.raw_object is not None
+    assert absent_gem.raw_object.sha256 == hashlib.sha256(compress(GEM)).hexdigest()
 
 
 def test_the_holiday_page_is_no_trade_evidence_for_the_requested_day() -> None:

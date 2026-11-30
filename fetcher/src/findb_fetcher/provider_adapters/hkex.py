@@ -12,7 +12,7 @@ from typing import Any
 
 import httpx
 
-from findb_fetcher.full_market_errors import MemberUnavailableError, ReadinessBlockedError
+from findb_fetcher.full_market_errors import ReadinessBlockedError
 from findb_fetcher.full_market_universe import HKEX_URL, parse_hkex
 from findb_fetcher.provider_adapters import hsil_reference
 from findb_fetcher.provider_adapters.base import (
@@ -196,8 +196,11 @@ class HkexAdapter(ProviderAdapter):
             return self.reference.acquire(member, context)
         symbol = member["provider_symbol"]
         gem = "GEM" in str(member.get("classification", ""))
+        cited: tuple[dict[str, Any], RawObject] | None = None
         for board in ("gem", "main") if gem else BOARDS:
             fetched, parsed, stored = self.report(board, context)
+            if cited is None:
+                cited = (fetched, stored)
             if parsed.holiday:
                 # The shared holiday page has no date: the request names the day.
                 evidence = self._evidence(
@@ -240,8 +243,22 @@ class HkexAdapter(ProviderAdapter):
                 "delivery": dict(context.delivery),
             }
             return AcquisitionResult.data(request, stored)
-        # Neither report lists it: a listed security the exchange did not quote.
-        raise MemberUnavailableError("missing_symbol")
+        # Neither report lists it. Each report prints every security open for trading,
+        # quoted, untraded or halted, and the parser rejects any line it cannot read, so
+        # a listed code absent from both had no trading under that code. The usual case is
+        # a consolidation or rights issue moving trading to a temporary counter, which is a
+        # list member of its own and is delivered as data (#812).
+        assert cited is not None
+        fetched, stored = cited
+        evidence = self._evidence(
+            member,
+            context,
+            fetched["url"],
+            stored,
+            "no_trade",
+            f"{symbol} is not quoted in the Main Board or GEM daily quotation report",
+        )
+        return AcquisitionResult.no_trade_evidence(evidence, stored)
 
     def classify(self, exc: BaseException, phase: Phase) -> ProviderFailure:
         if phase not in {"member", "round"}:
