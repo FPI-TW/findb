@@ -1428,3 +1428,124 @@ FMP 提供 76 檔市場指數的日線（港股 3、美股 72、美元指數 1�
   2000 年前後（一筆 request 最多 366 天），staging 31 天；早於各指數起始日的日期要等 #754 PR E。
 - staging 驗收：只啟動 `fmp`，兩個 dataset 的首日都先設成單一日期，確認 Source → raw → queue → canonical →
   Serve 與 `expected = data + no_data + missing + blocked + unavailable`，完成後停止 control。
+
+## HSIL 恒指參考資料
+
+`hkex` runtime 另外讀取恒生指數公司（Hang Seng Indexes Company，下稱 HSIL）在 hsi.com.hk 公開的文件，提供港股的
+HSICS 產業分類與恒指各指數的成分股。Source provider 名稱維持 `hkex`，實際發布者記在 `document.publisher = "hsil"`
+與文件網址。部署與 migration 見 [HSIL 恒指參考資料 feed](deployment.md#hsil-恒指參考資料-feed)，Serve 端點見
+[API 使用說明](../api/api_usage_guide.md)。
+
+### 範圍與使用限制
+
+- **僅供內部使用**：HSIL 的指數資料若要對外轉發，需要另簽授權。HSIL 的 PDF 中繼資料標示「不允許擷取文字」，
+  Owner 於 2026-11-24 確認維持「僅內部使用、可以擷取」。
+- **兩種資料**：HSI 與 4 個分類指數、HSCI 與 12 個 HSICS 行業指數的成分股（含權重）；HSICS 分類只到行業層，
+  由 HSCI 行業指數的成員推得，只有 HSCI 成分股（約 580 檔）有分類。
+- **不收檢討結果新聞稿**：每日報告與變動檔已涵蓋所有已生效的名單、權重與分類；新聞稿只多尚未生效的預告，
+  而且是自由格式文字。之後需要預告時再加回。
+- HKEX 沒有可下載的產業清單；HKEX 個股報價頁的 widget 要用頁面 token 逐檔查詢，網站條款也禁止未經書面同意的
+  自動擷取，所以不用。
+
+### 來源
+
+公開 HTTPS GET，不需認證，前綴 `https://www.hsi.com.hk/api/wsit-hsi-ddoc-ea-public-website-proxy/v1`。
+
+| 文件 | 取得方式 | 內容 |
+| --- | --- | --- |
+| 成分股表現 PDF（每個交易日一份，HSIL 只保留約 36 個交易日） | 清單 `/product-data/pub/series/metadata/v2?data=dailyReport&seriesCode=hsi\|hsci`（reportType `con-pdf-1`）；下載 `/content/gcs/download?resource=<url>` | HSI：95 檔與四個分類指數的權重。HSCI：約 580 檔，含 HSICS 行業代碼、中英文名稱與權重 |
+| 成分股變動 xlsx | `/content/gcs/download?resource=/public-website/webapp/contents/en/indexes/hisConstituent/{hsi\|hsci}/hist_{hsi\|hsci}.xlsx` | 每個指數一個 sheet，逐筆列出已生效的加入或刪除與變動後檔數；只有現行版本 |
+
+- GCS 下載沒有 ETag、Last-Modified 與 Content-Length，文件 evidence 的這些欄位為空；文件歸檔在
+  `reference_document_archive`，與 HKEX 的 `exchange_report_archive` 分開。
+- **D 日快照包含生效日 ≤ D 的變動**：例如 02555 在 2026-10-23 生效刪除，10-22 的 HSCI 快照仍有它，10-23 沒有。
+- **變動 xlsx**：`Count` 欄是當日同一動作的筆數；HSI 從 2008-10-08 起，HSCI 從 2008-09-08 起，行業指數各有起點
+  （例如非必需性消費、必需性消費始於 2019-10，醫療保健始於 2020-03），起點之前不推算。
+
+### 排程與完成判定
+
+- 兩條 feed 都是固定成員的 daily plan，香港 21:05 抓當天、期限隔日 09:05，和 `hk_equity_official_eod` 共用
+  `full_market_hkex_v1`：
+  - `hk_index_constituents`（`index_constituents.v1`）：成員 `HSI`、`HSCI`，各為當天的成分股表現 PDF。
+  - `hk_index_changes`（`index_constituent_changes.v1`）：成員是 18 個指數代碼，各為變動 xlsx 的一個 sheet。
+- 契約的 `data_date` 是觀察日；`document.document_date` 是內容所屬日期，不得晚於觀察日。成分股報告的
+  `document_date` 要等於 plan 交易日；變動 xlsx 的 `document_date` 是整份 workbook 最晚的生效日。
+- **成員鍵取自 batch**（`document.series` 轉大寫、`index.code`），不取自資料列；Backend 以
+  `_validate_reference_member` 檢查成員屬於該 part 凍結的名單，且等於名單的 `provider_symbol`，不套用 unlisted
+  規則。只有 `completed` 的 run 算成員已交付；重送相同或較舊的文件時文件仍已保存，照樣算數。
+- **historical 為 `unsupported`**：Fetcher 的 historical 路徑會改成 `backfill`，參考文件契約只接受
+  `full_snapshot`；變動 xlsx 只有現行版本，回補過去日期只會重送同一份。HSIL 已移除的過去報告只能從歸檔匯入
+  （見下方）。
+- **已知限制**：Fetcher 回報 `document_later_than_date`（workbook 已列出晚於交易日的生效日，例如首日設在 xlsx
+  最新生效日之前）或 `missing_symbol`（HSIL 移除 sheet）的成員會是 blocked，plan 不會完成。
+- 發布時間沒有逐日實測（下載服務不回 Last-Modified）；21:05 尚未發布時依發布重試窗口重試到期限前 30 分鐘。
+
+### Fetcher 解析
+
+- **PDF**：用 pdfminer.six 讀出每個字元的位置，依「左緣在哪一欄之後」歸欄、依「上方最近的交易日」歸列（HSCI
+  約 3～6 秒，HSI 約 0.5 秒）。pypdf 會把相鄰欄位併成一段，HSI 分類指數的權重欄只印所屬那一欄，純文字抽取無法
+  分辨，所以不用。
+  - 解析在子程序中執行，上限 120 秒，避免異常文件卡住 hkex 的日線。
+  - 每頁的表頭、頁尾要和已知版面相同，否則整份拒收（`HsilFormatError`，work failed）；比對前做 NFC 正規化
+    （部分報告把「易」畫成相容字 U+F9E0）。HSCI 報告另列的大中小型股等 5 個指數不交付，未知的指數一律拒收。
+  - **名稱**：名稱欄先印英文再印中文，中文名從「第一個全形或中日韓字元之前的最後一個空格」開始；沒有中日韓字元
+    時，只有「同一名稱印兩次」才切分，其他情況不交付名稱。
+- **xlsx**：共用的 `findb_fetcher.xlsx` 依 `workbook.xml` 的 sheet 順序讀取。sheet 標題要和凍結的指數中英文名稱
+  相同；變動列從表頭下兩列開始，到第一列不是日期為止，之後只能是附註。
+- **權重合計容許值** `max(0.1, 0.0116 × √檔數)`（約四倍標準差；580 檔約 0.28，95 檔約 0.11）：HSCI 權重各自
+  四捨五入到小數兩位，合計曾為 99.85～99.88。
+- Raw 格式 `pdf_gzip`、`xlsx_gzip`，由 Fetcher 壓縮（`mtime=0`）。
+
+### 寫入與重建
+
+- **Canonical 表**：`index_definition`、`index_change_event`、`index_snapshot`／`index_snapshot_constituent`，以及
+  重建產生的 `index_membership`、`index_membership_build`。
+- **代碼**一律保存 5 碼 symbol；`instrument_id` 依成員區間對應、可為空，不自動建立 instrument。只有區間延續到
+  快照期間，或區間結束時該 instrument 已有日線，才對應到 instrument，以免代碼重複使用造成錯配。
+- **重建**：每次交付以該系列已存的全部快照與變動重建，交付順序不影響結果；同一系列的歸檔、寫入與重建在同一把
+  advisory lock 下進行。輸入摘要包含 `RECONSTRUCTION_VERSION`（`app/services/index_membership.py`）與變動的名稱，
+  輸入相同時略過；改變推算方式時調高版本，各系列在下一次交付時重建。
+  - 有快照的日子以快照為準（`index_membership_build.observed_from` 是第一份快照日）；更早的日子由變動回推，Serve
+    標 `derived: true`。成員區間 `valid_from` 為空代表「在 HSIL 最早紀錄之前」。
+  - 成員名稱依區間取：區間內快照列出的名稱，沒有快照時用該區間加入或刪除事件上的名稱，沿用的代碼不會帶到別家
+    公司的名稱。
+- **HSIL 資料特性**（重建時處理）：
+  - **臨時櫃台**：合股或拆股期間改以 HKEX 保留的 02900–02999 代碼交易，快照照實列出，xlsx 只記正式代碼（例如
+    02963 換成 01440）。依快照中「同一天一出一入」的交換對回正式代碼，同一天多組交換時以同一行業指數配對；看不到
+    交換時依公司名稱（忽略大小寫與空白）在該系列只對到一個正式代碼才採用。xlsx 以臨時代碼記的加入或刪除（例如
+    2026-03-09 的 02910、02911）同樣依名稱改記，對不到時記 `temporary_counter_change_unpaired`。每段出現期間各自
+    配對。Serve 回傳權重時，成員當天以臨時代碼交易就取報告中名稱相同的臨時代碼列。
+  - **待售股份（Detached Sec）**：以實物分派的股份在可出售前以 0 權重列入快照，不算成分股。99999 與名稱以
+    「Detached Sec」開頭的列一律排除，不論列在哪個代碼下（例如中旅分派在 2026-11-19～25 列在 99999、11-26 列在
+    01821）。
+  - **同一天以同一代碼刪除再加入**（例如 2015-03-18 長和重組的 00001）不是錯誤，成員區間在當天切成兩段。
+- **舊版文件**：同一天的報告或同一指數的變動檔，晚到的是較舊版本時不取代較新版本，記 `INDEX_DOCUMENT_STALE`
+  warning；文件沒寫父指數或行業時保留已存的值。
+- **DQ**：單份文件自相矛盾（權重合計超出容許值、成員不在父指數內、行業欄與行業指數不符）時整份擋下；文件之間不一致
+  時記 warning，每個規則與指數各一筆，附前 20 例，不擋寫入。
+- **xlsx 本身的已知缺口**（無法從資料推斷正確日期，維持 warning）：
+  - 06878 DIFFER GROUP 在 2022-03-07 加入後沒有刪除紀錄，也不在快照中：推算的 HSCI 與地產建築業在
+    2022-03-07～2024-01-02 少 1 檔。
+  - 02156 C&D PROPERTY 在 2021-01-04 刪除，但加入的紀錄沒有列出：推算的 HSCI 在 2020-12-22 以前、地產建築業在
+    2020-09-07 以前多 1 檔。
+
+### 歸檔匯入
+
+HSIL 只保留約 36 個交易日的報告。要補 HSIL 已移除的日期，只能從事先保存的歸檔匯入；2026-11 已用 Owner 本機
+歸檔匯入兩環境 2026-10-02～11-27 的成分股報告，匯入後已刪除主機與本機的歸檔，目前沒有可匯入的副本。
+
+- `HSIL_DOCUMENT_ARCHIVE_DIR` 設定時，HKEX runtime 讀歸檔的 `manifest.json`：plan 交易日在歸檔中有
+  `constituent_reports/{series}/{日期}_con_*.pdf` 時改用歸檔，不向 HSIL 下載。以 manifest 的 SHA-256 核對原檔，
+  並要求 manifest 記錄的網址正好是同一個檔名的 HSIL 下載網址，不符或同一日期有兩份報告時整份拒收。歸檔沒有的
+  日期照常向 HSIL 下載；文件 evidence 的網址、ETag 與 Last-Modified 取自 manifest。只用於成分股報告，變動 xlsx
+  一律向 HSIL 下載。
+- Fetcher 主機有 `/var/lib/findb-hsil-archive/manifest.json` 時，部署把該目錄唯讀掛進 `findb-full-market-hkex` 並設定
+  `HSIL_DOCUMENT_ARCHIVE_DIR`；historical 與其他 provider 不掛，目錄是 symlink 時部署失敗。
+- 步驟：
+  1. 停止 `full_market_hkex_v1`。
+  2. 把歸檔複製到 Fetcher 主機的 `/var/lib/findb-hsil-archive/`（root 擁有、目錄 0755、檔案 0644，容器以 10001
+     讀取），以同一個 accepted bundle 重新部署 Fetcher（staging `fetcher-cd.yml` replay，production
+     `fetcher-production-cd.yml` rollback，bundle key 用 `fetcher/production/accepted/...`），讓 consumer 帶上掛載。
+  3. 把 `hk_index_constituents` 的首日與名單生效日改到要補的第一天，Owner start；runtime 從首日逐日補 plan。
+     `hk_index_changes` 的首日不得早於 xlsx 的最新生效日，否則該日 blocked（`document_later_than_date`）。
+  4. 補完後停止 control、刪除主機上的目錄，再重新部署 Fetcher 移除掛載與環境變數，最後 Owner start。
