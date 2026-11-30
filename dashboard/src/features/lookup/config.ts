@@ -1,7 +1,7 @@
 import type { LookupColumn, LookupSearch } from "./types"
 
 export const PAGE_SIZES = [25, 50, 100] as const
-export const LOOKUP_STORAGE_KEY = "findb.lookup.preferences.v3"
+export const LOOKUP_STORAGE_KEY = "findb.lookup.preferences.v4"
 
 export const DEFAULT_SEARCH: LookupSearch = {
   ds: "instruments",
@@ -25,8 +25,17 @@ export const LOOKUP_COLUMNS: LookupColumn[] = [
   { key: "eod_first_date", label: "EOD First", type: "date" },
   { key: "eod_latest_date", label: "EOD Latest", type: "date" },
   { key: "eod_latest_close", label: "EOD Close", type: "number" },
-  { key: "minute_first_bar_at", label: "Minute First", type: "date" },
-  { key: "minute_latest_bar_at", label: "Minute Latest", type: "date" },
-  { key: "minute_latest_close", label: "Minute Close", type: "number" },
+  {
+    key: "intraday_first_date",
+    label: "Intraday First",
+    type: "date",
+    sortable: false,
+  },
+  {
+    key: "intraday_latest_date",
+    label: "Intraday Latest",
+    type: "date",
+    sortable: false,
+  },
   { key: "status", label: "Status", type: "status" },
 ]

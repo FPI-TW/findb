@@ -19,14 +19,14 @@ const sortKeySchema = z.enum([
   "eod_first_date",
   "eod_latest_date",
   "eod_latest_close",
-  "minute_first_bar_at",
-  "minute_latest_bar_at",
-  "minute_latest_close",
 ])
 
 export const lookupSearchSchema = z.object({
   // `.catch()` intentionally normalizes old `?ds=macro` bookmarks.
-  ds: z.literal("instruments").catch("instruments").default("instruments"),
+  ds: z
+    .enum(["instruments", "indexes", "flows"])
+    .catch("instruments")
+    .default("instruments"),
   q: z.string().catch("").default(""),
   m: z.string().catch("ALL").default("ALL"),
   ac: z.string().catch("ALL").default("ALL"),
@@ -76,11 +76,10 @@ function columnValue(item: Instrument, key: LookupColumn["key"]): unknown {
       key.slice(4) as keyof NonNullable<Instrument["coverage"]["eod"]>
     ]
   }
-  if (key.startsWith("minute_")) {
-    return item.coverage.minute?.[
-      key.slice(7) as keyof NonNullable<Instrument["coverage"]["minute"]>
-    ]
-  }
+  if (key === "intraday_first_date")
+    return item.coverage.intraday_bars?.first_date
+  if (key === "intraday_latest_date")
+    return item.coverage.intraday_bars?.latest_date
   return item[key as keyof Instrument]
 }
 
@@ -106,6 +105,21 @@ export function nextDatasetSearch(
     p: 1,
     id: "",
   }
+}
+
+/** The `MARKET:SYMBOL` selector the Serve data endpoints accept. */
+export function apiSymbol(item: Pick<Instrument, "market" | "symbol">) {
+  return `${item.market}:${item.symbol}`
+}
+
+/** Every `YYYY-MM` month from the first to the latest date, as a range label. */
+export function monthRange(coverage: {
+  first_date: string
+  latest_date: string
+}) {
+  const first = coverage.first_date.slice(0, 7)
+  const latest = coverage.latest_date.slice(0, 7)
+  return first === latest ? first : `${first} ～ ${latest}`
 }
 
 export function formatCell(item: Instrument, column: LookupColumn) {

@@ -6,7 +6,13 @@ import {
   loadEod,
   loadFuturesEod,
   loadLookupPage,
-  loadMinute,
+  loadFlowCodes,
+  loadFuturesContracts,
+  loadIndexes,
+  loadIntradayBars,
+  loadIntradayTicks,
+  loadExchangeQuotes,
+  loadInstrumentFlows,
 } from "./data"
 
 afterEach(() => vi.restoreAllMocks())
@@ -34,7 +40,7 @@ function lookupPayload(page = 1, totalPages = 1) {
         status: "active",
         listed_date: null,
         delisted_date: null,
-        coverage: { eod: null, minute: null },
+        coverage: { eod: null },
       },
     ],
     pagination: {
@@ -91,19 +97,45 @@ describe("lookup API client", () => {
     expect(urls.every(url => url.includes("page_size=100"))).toBe(true)
   })
 
-  it("uses the new EOD and minute endpoints without client-side credentials", async () => {
+  it("reads every detail endpoint without client-side credentials", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(response({ data: [] }))
     await loadEod("instrument/id")
-    await loadMinute("instrument/id")
+    await loadIntradayBars("instrument/id")
+    await loadIntradayTicks("instrument/id")
+    await loadExchangeQuotes("instrument/id")
+    await loadInstrumentFlows("instrument/id")
+    await loadFlowCodes("2330,030001", "asc", 1)
+    await loadIndexes()
+    await loadFuturesContracts("TX", "2026-11-30")
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       "http://localhost:8080/api/v1/serve/eod?instruments=instrument%2Fid&page_size=10",
-      "http://localhost:8080/api/v1/serve/minute?instrument_id=instrument%2Fid&page_size=10",
+      "http://localhost:8080/api/v1/serve/intraday/bars?instrument_id=instrument%2Fid&page_size=10",
+      "http://localhost:8080/api/v1/serve/intraday/ticks?instrument_id=instrument%2Fid&page_size=10",
+      "http://localhost:8080/api/v1/serve/exchange-quotes?instruments=instrument%2Fid&page_size=5",
+      "http://localhost:8080/api/v1/serve/institutional-flows?instruments=instrument%2Fid&page_size=5",
+      "http://localhost:8080/api/v1/serve/institutional-flows?symbols=2330%2C030001&order=asc&page_size=1",
+      "http://localhost:8080/api/v1/serve/indexes",
+      "http://localhost:8080/api/v1/serve/futures/contracts?product_code=TX&active_on=2026-11-30&page_size=100",
     ])
     for (const [, init] of fetchMock.mock.calls) {
       expect(init).not.toHaveProperty("headers.X-API-Key")
     }
+  })
+
+  it("shows the Serve error code and message", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          detail: { code: "INVALID_SYMBOLS", message: "bad code" },
+        }),
+        { status: 422 }
+      )
+    )
+    await expect(loadFlowCodes("x", "desc", 20)).rejects.toThrow(
+      "伺服器回傳 HTTP 422：INVALID_SYMBOLS bad code"
+    )
   })
 
   it("queries futures by product, contract, date, session and cursor without credentials", async () => {

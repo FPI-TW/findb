@@ -16,7 +16,7 @@ from app.models.institutional_flow import (
 )
 from app.models.registry import DatasetRegistry
 from app.utils import uuid7
-from tests.test_serve_api import assert_error, instrument
+from tests.test_serve_api import assert_error, dataset, instrument
 
 FRIDAY = date(2026, 11, 20)
 THURSDAY = date(2026, 11, 19)
@@ -210,6 +210,27 @@ async def test_securities_are_read_by_code_or_instrument(client: AsyncClient, se
         URL, params={"instruments": "TW:2330", "trade_date": "2026-11-20"}
     )
     assert [row["symbol"] for row in by_instrument.json()["data"]] == ["2330"]
+
+
+@pytest.mark.asyncio
+async def test_instrument_coverage_reports_flow_dates(
+    client: AsyncClient, test_session, seeded
+) -> None:
+    test_session.add(
+        dataset("tw_equity_eod", market="TW", asset_class="equity", schema_id="market_eod")
+    )
+    await test_session.commit()
+
+    detail = await client.get(f"/api/v1/serve/instruments/{seeded['tsmc']}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["data"]["coverage"]["institutional_flows"] == {
+        "first_date": "2026-11-19",
+        "latest_date": "2026-11-20",
+    }
+    listed = await client.get("/api/v1/serve/instruments", params={"q": "2330"})
+    assert listed.json()["data"][0]["coverage"]["institutional_flows"]["latest_date"] == (
+        "2026-11-20"
+    )
 
 
 @pytest.mark.asyncio

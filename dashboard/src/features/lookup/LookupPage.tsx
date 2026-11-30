@@ -7,7 +7,7 @@ import {
   Search,
   SlidersHorizontal,
 } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   functionalUpdate,
   type ColumnDef,
@@ -17,6 +17,7 @@ import {
 } from "@tanstack/react-table"
 
 import { DataTable } from "../../components/data-table"
+import { OperationsTabs } from "../../components/OperationsTabs"
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert"
 import { Badge } from "../../components/ui/badge"
 import { Button } from "../../components/ui/button"
@@ -41,12 +42,23 @@ import { assetClassLabel } from "../../lib/vocabulary"
 import { LOOKUP_COLUMNS, LOOKUP_STORAGE_KEY, PAGE_SIZES } from "./config"
 import { loadAllLookupItems, loadLookupPage } from "./data"
 import { DetailDrawer } from "./DetailDrawer"
-import type { LookupItem, LookupResponse, LookupSearch } from "./types"
-import { buildCsv, formatCell, nextDatasetSearch } from "./utils"
+import { FlowCodesPanel } from "./FlowCodesPanel"
+import { IndexesPanel } from "./IndexesPanel"
+import type {
+  DatasetKey,
+  LookupItem,
+  LookupResponse,
+  LookupSearch,
+} from "./types"
+import { apiSymbol, buildCsv, formatCell, nextDatasetSearch } from "./utils"
 
-interface PersistedPreferences {
-  instruments?: Partial<LookupSearch>
-}
+type PersistedPreferences = Partial<Record<DatasetKey, Partial<LookupSearch>>>
+
+const LOOKUP_TABS = [
+  { value: "instruments", label: "標的" },
+  { value: "indexes", label: "恒生指數代碼" },
+  { value: "flows", label: "三大法人代碼" },
+] as const satisfies readonly { value: DatasetKey; label: string }[]
 
 function readPreferences(): PersistedPreferences {
   try {
@@ -144,6 +156,7 @@ export function LookupPage({
   const lookupQuery = useQuery({
     queryKey: ["lookup", search],
     queryFn: ({ signal }) => loadLookupPage(search, signal),
+    enabled: search.ds === "instruments",
   })
 
   useEffect(() => {
@@ -204,7 +217,7 @@ export function LookupPage({
       accessorFn: (item: LookupItem) =>
         (item as unknown as Record<string, unknown>)[column.key],
       header: column.label,
-      enableSorting: true,
+      enableSorting: column.sortable !== false,
       meta: {
         minWidth:
           column.key === "name" ? 160 : column.key === "symbol" ? 132 : 104,
@@ -212,7 +225,7 @@ export function LookupPage({
       },
       cell: ({ row }: { row: { original: LookupItem } }) => {
         const copyColumn = column.key === "symbol"
-        const copyValue = row.original.symbol
+        const copyValue = apiSymbol(row.original)
         const value = formatCell(row.original, column)
         if (copyColumn) {
           return (
@@ -225,7 +238,7 @@ export function LookupPage({
               }
               aria-label={`複製 ${String(copyValue ?? "")}`}
               title={`複製 ${String(copyValue ?? "")}`}
-              onClick={() => void copyIdentifier(copyValue, "Symbol")}
+              onClick={() => void copyIdentifier(copyValue, "MARKET:SYMBOL")}
             >
               {value}
               <Clipboard size={13} aria-hidden />
@@ -274,7 +287,12 @@ export function LookupPage({
   const handleSortingChange: OnChangeFn<SortingState> = nextOrUpdater => {
     const next = functionalUpdate(nextOrUpdater, currentSorting)
     const first = next[0] ?? { id: search.sb, desc: false }
-    if (!LOOKUP_COLUMNS.some(column => column.key === first.id)) return
+    if (
+      !LOOKUP_COLUMNS.some(
+        column => column.key === first.id && column.sortable !== false
+      )
+    )
+      return
     updateSearch({
       ...search,
       sb: first.id as LookupSearch["sb"],
@@ -341,13 +359,23 @@ export function LookupPage({
     }
   }
 
-  async function copyIdentifier(value: unknown, label: string) {
+  const copyIdentifier = useCallback(async (value: unknown, label: string) => {
     try {
       await navigator.clipboard.writeText(String(value ?? ""))
       setAnnouncement(`${label}已複製`)
     } catch {
       setAnnouncement("無法存取剪貼簿")
     }
+  }, [])
+  const copyCode = useCallback(
+    (value: string, label: string) => void copyIdentifier(value, label),
+    [copyIdentifier]
+  )
+
+  function selectTab(ds: DatasetKey) {
+    if (ds === search.ds) return
+    updateSearch(nextDatasetSearch(ds, readPreferences()[ds]))
+    setQueryInput("")
   }
 
   const facets = response?.facets
@@ -379,189 +407,227 @@ export function LookupPage({
             金融商品查詢
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            查詢 active dataset 範圍內的金融商品，並分別查看 EOD 與 minute
-            coverage。
+            查詢呼叫 Serve API 所需的參數：標的代號與
+            instrument_id、各端點的資料範圍、 恒生指數與 HSICS
+            行業代碼，以及三大法人表的代號。
           </p>
         </div>
-        {response && (
+        {response && search.ds === "instruments" && (
           <div className="text-sm text-muted">
             目前條件共 {totalRecords.toLocaleString()} 筆
           </div>
         )}
       </header>
 
-      <Card className="gap-4 py-4">
-        <CardHeader className="px-4 sm:px-5">
-          <CardTitle>金融商品</CardTitle>
-          <CardDescription>
-            僅顯示至少屬於一個 active dataset scope 的商品。
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4 px-4 sm:px-5">
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute top-2.5 left-3 text-muted"
-              size={18}
-              aria-hidden
+      <OperationsTabs
+        label="查詢類別"
+        tabs={LOOKUP_TABS}
+        selected={search.ds}
+        onChange={selectTab}
+      >
+        {tab =>
+          tab !== search.ds ? null : tab === "indexes" ? (
+            <IndexesPanel active onCopy={copyCode} />
+          ) : tab === "flows" ? (
+            <FlowCodesPanel
+              active
+              query={search.q}
+              input={queryInput}
+              onInputChange={setQueryInput}
+              onCopy={copyCode}
             />
-            <Input
-              className="pl-10"
-              type="search"
-              value={queryInput}
-              placeholder="標的名稱、Symbol、Instrument ID…"
-              aria-label="搜尋"
-              onChange={event => setQueryInput(event.target.value)}
-            />
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <SelectField
-              id="lookup-market"
-              label="市場"
-              value={search.m}
-              options={markets}
-              onChange={m => patchSearch({ m, p: 1, id: "" })}
-            />
-            <SelectField
-              id="lookup-secondary"
-              label="類別"
-              value={search.ac}
-              options={secondaryOptions}
-              optionLabel={assetClassLabel}
-              onChange={value => patchSearch({ ac: value, p: 1, id: "" })}
-            />
-            <SelectField
-              id="lookup-tertiary"
-              label="狀態"
-              value={search.st}
-              options={tertiaryOptions}
-              onChange={value => patchSearch({ st: value, p: 1, id: "" })}
-            />
-            <div className="flex items-end">
-              <Button
-                className="w-full"
-                type="button"
-                variant="outline"
-                disabled={!filtersDirty}
-                onClick={clearFilters}
-              >
-                <SlidersHorizontal />
-                清除條件
-              </Button>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {queryError && hasResponse && (
-        <Alert variant="destructive">
-          <Database />
-          <AlertTitle>更新查詢結果失敗</AlertTitle>
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-            <span>{errorMessage}</span>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void lookupQuery.refetch()}
-            >
-              <RefreshCw />
-              重新載入
-            </Button>
-          </AlertDescription>
-        </Alert>
-      )}
-
-      {initialLoading ? (
-        <LookupLoading />
-      ) : queryError && !hasResponse ? (
-        <Alert variant="destructive">
-          <Database />
-          <AlertTitle>無法載入查詢資料</AlertTitle>
-          <AlertDescription className="space-y-3">
-            <p>{errorMessage}</p>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void lookupQuery.refetch()}
-            >
-              <RefreshCw />
-              重新載入
-            </Button>
-          </AlertDescription>
-        </Alert>
-      ) : (
-        <Card className="gap-0 py-0">
-          <CardHeader className="border-b border-line px-4 py-4 sm:px-5">
-            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-              <div>
-                <CardTitle>
-                  {totalRecords.toLocaleString()} 筆符合條件
-                </CardTitle>
-                <CardDescription className="mt-1">
-                  顯示{" "}
-                  {totalRecords === 0 ? 0 : (currentPage - 1) * search.ps + 1}–
-                  {Math.min(currentPage * search.ps, totalRecords)} /{" "}
-                  {totalRecords.toLocaleString()}
-                </CardDescription>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {refreshing && (
-                  <Badge variant="outline" aria-live="polite">
-                    更新中
-                  </Badge>
-                )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={totalRecords === 0 || exporting}
-                  onClick={() => void exportCsv()}
-                >
-                  <Download />
-                  {exporting ? "匯出中…" : "匯出 CSV"}
-                </Button>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent className="px-4 py-4 sm:px-5">
-            <DataTable
-              ariaLabel="金融商品查詢結果"
-              caption="金融商品查詢結果"
-              columns={tableColumns}
-              data={items}
-              emptyState={
-                <div className="grid min-h-64 place-items-center px-5 text-center">
-                  <div>
-                    <Database className="mx-auto text-muted" aria-hidden />
-                    <p className="mt-3 font-medium">沒有符合條件的標的</p>
-                    {filtersDirty && (
+          ) : (
+            <div className="space-y-5">
+              <Card className="gap-4 py-4">
+                <CardHeader className="px-4 sm:px-5">
+                  <CardTitle>金融商品</CardTitle>
+                  <CardDescription>
+                    僅顯示至少屬於一個 active dataset scope 的商品。
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4 px-4 sm:px-5">
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute top-2.5 left-3 text-muted"
+                      size={18}
+                      aria-hidden
+                    />
+                    <Input
+                      className="pl-10"
+                      type="search"
+                      value={queryInput}
+                      placeholder="標的名稱、Symbol、Instrument ID…"
+                      aria-label="搜尋"
+                      onChange={event => setQueryInput(event.target.value)}
+                    />
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <SelectField
+                      id="lookup-market"
+                      label="市場"
+                      value={search.m}
+                      options={markets}
+                      onChange={m => patchSearch({ m, p: 1, id: "" })}
+                    />
+                    <SelectField
+                      id="lookup-secondary"
+                      label="類別"
+                      value={search.ac}
+                      options={secondaryOptions}
+                      optionLabel={assetClassLabel}
+                      onChange={value =>
+                        patchSearch({ ac: value, p: 1, id: "" })
+                      }
+                    />
+                    <SelectField
+                      id="lookup-tertiary"
+                      label="狀態"
+                      value={search.st}
+                      options={tertiaryOptions}
+                      onChange={value =>
+                        patchSearch({ st: value, p: 1, id: "" })
+                      }
+                    />
+                    <div className="flex items-end">
                       <Button
-                        className="mt-3"
+                        className="w-full"
                         type="button"
                         variant="outline"
+                        disabled={!filtersDirty}
                         onClick={clearFilters}
                       >
+                        <SlidersHorizontal />
                         清除條件
                       </Button>
-                    )}
+                    </div>
                   </div>
-                </div>
-              }
-              getRowId={item => item.instrument_id}
-              isRefreshing={refreshing}
-              refreshingState={null}
-              manualPagination
-              manualSorting
-              onPaginationChange={handlePaginationChange}
-              onSortingChange={handleSortingChange}
-              pageCount={totalPages}
-              pageSizeOptions={[...PAGE_SIZES]}
-              pagination={{ pageIndex: currentPage - 1, pageSize: search.ps }}
-              rowCount={totalRecords}
-              sorting={currentSorting}
-              tableClassName="min-w-[900px]"
-            />
-          </CardContent>
-        </Card>
-      )}
+                </CardContent>
+              </Card>
+
+              {queryError && hasResponse && (
+                <Alert variant="destructive">
+                  <Database />
+                  <AlertTitle>更新查詢結果失敗</AlertTitle>
+                  <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+                    <span>{errorMessage}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void lookupQuery.refetch()}
+                    >
+                      <RefreshCw />
+                      重新載入
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              {initialLoading ? (
+                <LookupLoading />
+              ) : queryError && !hasResponse ? (
+                <Alert variant="destructive">
+                  <Database />
+                  <AlertTitle>無法載入查詢資料</AlertTitle>
+                  <AlertDescription className="space-y-3">
+                    <p>{errorMessage}</p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void lookupQuery.refetch()}
+                    >
+                      <RefreshCw />
+                      重新載入
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              ) : (
+                <Card className="gap-0 py-0">
+                  <CardHeader className="border-b border-line px-4 py-4 sm:px-5">
+                    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                      <div>
+                        <CardTitle>
+                          {totalRecords.toLocaleString()} 筆符合條件
+                        </CardTitle>
+                        <CardDescription className="mt-1">
+                          顯示{" "}
+                          {totalRecords === 0
+                            ? 0
+                            : (currentPage - 1) * search.ps + 1}
+                          –{Math.min(currentPage * search.ps, totalRecords)} /{" "}
+                          {totalRecords.toLocaleString()}
+                        </CardDescription>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {refreshing && (
+                          <Badge variant="outline" aria-live="polite">
+                            更新中
+                          </Badge>
+                        )}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={totalRecords === 0 || exporting}
+                          onClick={() => void exportCsv()}
+                        >
+                          <Download />
+                          {exporting ? "匯出中…" : "匯出 CSV"}
+                        </Button>
+                      </div>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="px-4 py-4 sm:px-5">
+                    <DataTable
+                      ariaLabel="金融商品查詢結果"
+                      caption="金融商品查詢結果"
+                      columns={tableColumns}
+                      data={items}
+                      emptyState={
+                        <div className="grid min-h-64 place-items-center px-5 text-center">
+                          <div>
+                            <Database
+                              className="mx-auto text-muted"
+                              aria-hidden
+                            />
+                            <p className="mt-3 font-medium">
+                              沒有符合條件的標的
+                            </p>
+                            {filtersDirty && (
+                              <Button
+                                className="mt-3"
+                                type="button"
+                                variant="outline"
+                                onClick={clearFilters}
+                              >
+                                清除條件
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      }
+                      getRowId={item => item.instrument_id}
+                      isRefreshing={refreshing}
+                      refreshingState={null}
+                      manualPagination
+                      manualSorting
+                      onPaginationChange={handlePaginationChange}
+                      onSortingChange={handleSortingChange}
+                      pageCount={totalPages}
+                      pageSizeOptions={[...PAGE_SIZES]}
+                      pagination={{
+                        pageIndex: currentPage - 1,
+                        pageSize: search.ps,
+                      }}
+                      rowCount={totalRecords}
+                      sorting={currentSorting}
+                      tableClassName="min-w-[900px]"
+                    />
+                  </CardContent>
+                </Card>
+              )}
+            </div>
+          )
+        }
+      </OperationsTabs>
 
       <div
         className="pointer-events-none fixed right-4 bottom-4 z-60 min-h-10 rounded-lg bg-ink px-4 py-2.5 text-sm text-surface shadow-lg empty:hidden"

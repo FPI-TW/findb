@@ -15,8 +15,13 @@ import {
   SelectValue,
 } from "../../components/ui/select"
 import { Skeleton } from "../../components/ui/skeleton"
-import { loadFuturesEod } from "./data"
+import { loadFuturesContracts, loadFuturesEod } from "./data"
 import type { FuturesEodFilters, FuturesEodRow } from "./types"
+
+/** Today's date in Taipei, the TAIFEX trading calendar's timezone. */
+function taipeiToday() {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Taipei" })
+}
 
 const sessionLabel = { regular: "日盤", after_hours: "夜盤" } as const
 const display = (value: string | number | null) => value ?? "—"
@@ -78,6 +83,12 @@ export function FuturesFeed({ productCode }: { productCode: string }) {
     cursor: "",
   })
   const [cursorHistory, setCursorHistory] = useState<string[]>([])
+  const [activeOn] = useState(taipeiToday)
+  const contractsQuery = useQuery({
+    queryKey: ["lookup-detail", "futures-contracts", productCode, activeOn],
+    queryFn: ({ signal }) =>
+      loadFuturesContracts(productCode, activeOn, signal),
+  })
   const query = useQuery({
     queryKey: ["lookup-detail", "futures-eod", filters],
     queryFn: ({ signal }) => loadFuturesEod(filters, signal),
@@ -95,6 +106,61 @@ export function FuturesFeed({ productCode }: { productCode: string }) {
       <p className="text-xs text-muted">
         每筆資料對應單一合約與交易時段。日盤與夜盤分別呈現。
       </p>
+      <div className="space-y-2">
+        <p className="text-xs font-medium">
+          目前交易中的合約（<code>contract_code</code>，{activeOn}）
+        </p>
+        {contractsQuery.isPending ? (
+          <div role="status" aria-live="polite">
+            <span className="sr-only">正在載入合約清單</span>
+            <Skeleton className="h-7 w-full" />
+          </div>
+        ) : contractsQuery.isError ? (
+          <Alert variant="destructive">
+            <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+              <span>{contractsQuery.error.message}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void contractsQuery.refetch()}
+              >
+                重試
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : contractsQuery.data.length ? (
+          <div className="flex flex-wrap gap-1.5">
+            {contractsQuery.data.map(contract => (
+              <Button
+                key={contract.contract_id}
+                type="button"
+                size="sm"
+                variant={
+                  filters.contractCode === contract.contract_code
+                    ? "default"
+                    : "outline"
+                }
+                className="font-mono"
+                aria-pressed={filters.contractCode === contract.contract_code}
+                title={`${contract.first_trade_date ?? "—"} ～ ${contract.last_trade_date ?? "—"}`}
+                onClick={() =>
+                  update({
+                    contractCode:
+                      filters.contractCode === contract.contract_code
+                        ? ""
+                        : contract.contract_code,
+                  })
+                }
+              >
+                {contract.contract_code}
+              </Button>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-muted">今天沒有交易中的合約。</p>
+        )}
+      </div>
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1">
           <Label htmlFor="future-contract">合約代碼</Label>

@@ -117,6 +117,8 @@ NO_COVERAGE = {
     "futures": None,
     "intraday_bars": None,
     "intraday_ticks": None,
+    "exchange_quotes": None,
+    "institutional_flows": None,
 }
 
 
@@ -534,13 +536,7 @@ async def test_instruments_search_facets_sort_pagination_and_domain_coverage(
         "PART",
     ]
     assert sorted_response.json()["data"][2]["coverage"]["eod"] is None
-    assert sorted_response.json()["data"][3]["coverage"] == {
-        "eod": None,
-        "minute": None,
-        "futures": None,
-        "intraday_bars": None,
-        "intraday_ticks": None,
-    }
+    assert sorted_response.json()["data"][3]["coverage"] == NO_COVERAGE
 
     minute_sorted = await client.get(
         "/api/v1/serve/instruments?sort_by=minute_latest_close&sort_dir=asc&page_size=4"

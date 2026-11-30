@@ -21,7 +21,7 @@ const INSTRUMENT: Instrument = {
       latest_date: "2026-07-22",
       latest_close: "1085.5",
     },
-    minute: null,
+    intraday_bars: { first_date: "2023-01-03", latest_date: "2026-07-22" },
   },
 }
 
@@ -52,13 +52,17 @@ describe("lookup utilities", () => {
         ps: "100",
         p: "3",
         sd: "desc",
-        sb: "minute_latest_close",
+        sb: "eod_latest_close",
       })
     ).toMatchObject({
       ps: 100,
       p: 3,
       sd: "desc",
-      sb: "minute_latest_close",
+      sb: "eod_latest_close",
+    })
+    // The legacy minute columns are gone; their sort falls back to market.
+    expect(parseLookupSearch({ sb: "minute_latest_close" })).toMatchObject({
+      sb: "market",
     })
     expect(
       parseLookupSearch({ ps: "200", p: "-2", sb: "source_code" })
