@@ -1648,6 +1648,49 @@ class InstitutionalFlowListResponse(BaseModel):
     pagination: CursorPaginationInfo = Field(description=CURSOR_PAGINATION)
 
 
+FlowRankingSide = Literal["buy", "sell"]
+FlowRankingInvestor = Literal["total", "foreign", "investment_trust", "dealer"]
+
+
+class InstitutionalFlowRankedResponse(InstitutionalFlowResponse):
+    rank: int = Field(
+        description=(
+            "Position in the ranking, 1 for the largest net buy (or sell), counted across pages."
+            "\n\n在排行中的名次，1 為買超（或賣超）最多，跨頁連續計算。"
+        )
+    )
+    net: int = Field(
+        description=(
+            "Net shares of the ranked `investor` (buy - sell); positive for a net buy, negative "
+            "for a net sell."
+            "\n\n排行所依 `investor` 的買賣超股數（buy - sell）；買超為正，賣超為負。"
+        )
+    )
+
+
+class InstitutionalFlowRankingResponse(BaseModel):
+    success: Literal[True] = Field(default=True, description=SUCCESS)
+    unit: Literal["share"] = Field(
+        default="share", description="Every value is in shares.\n\n所有數值皆以股計。"
+    )
+    trade_date: date = Field(description=TRADE_DATE)
+    side: FlowRankingSide = Field(
+        description="`buy`: net buys ranked; `sell`: net sells ranked.\n\n`buy`：買超排行；`sell`：賣超排行。"
+    )
+    investor: FlowRankingInvestor = Field(
+        description="The investor whose net shares rank the rows.\n\n排行所依的法人別。"
+    )
+    data: list[InstitutionalFlowRankedResponse] = Field(
+        description=(
+            "Rows by `rank`; ties are ordered by board and symbol."
+            "\n\n依 `rank` 排列的資料列；同值時依交易所與代號排序。"
+        )
+    )
+    pagination: PaginationInfo = Field(
+        description="Page-number pagination with totals.\n\n頁碼分頁，含總數。"
+    )
+
+
 class InstitutionalAmountResponse(BaseModel):
     buy_amount: int = Field(description="Amount bought in TWD.\n\n買進金額（新台幣）。")
     sell_amount: int = Field(description="Amount sold in TWD.\n\n賣出金額（新台幣）。")

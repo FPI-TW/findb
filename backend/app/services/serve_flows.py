@@ -11,7 +11,7 @@ from datetime import date
 from typing import Any, Literal, cast
 from uuid import UUID
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement
 
@@ -21,10 +21,15 @@ from app.models.institutional_flow import (
     InstitutionalFlowStock,
     InstitutionalFlowSummary,
 )
+from app.schemas.common import PaginationInfo
 from app.schemas.serve import (
     CursorPaginationInfo,
+    FlowRankingInvestor,
+    FlowRankingSide,
     InstitutionalAmountResponse,
     InstitutionalFlowListResponse,
+    InstitutionalFlowRankedResponse,
+    InstitutionalFlowRankingResponse,
     InstitutionalFlowResponse,
     InstitutionalFlowSides,
     InstitutionalFlowSummaryListResponse,
@@ -78,6 +83,14 @@ def _symbols(raw: str) -> list[str]:
             details={"param": "symbols"},
         )
     return values
+
+
+RANKING_COLUMNS: dict[FlowRankingInvestor, str] = {
+    "total": "total_net",
+    "foreign": "foreign_ex_dealer_net",
+    "investment_trust": "investment_trust_net",
+    "dealer": "dealer_total_net",
+}
 
 
 def _sides(row: InstitutionalFlowStock, prefix: str) -> InstitutionalFlowSides:
@@ -212,26 +225,118 @@ async def list_institutional_flows(
         rows = rows[:page_size]
     return InstitutionalFlowListResponse(
         data=[
-            InstitutionalFlowResponse(
-                trade_date=row.trade_date,
-                board=cast(Literal["TWSE", "TPEX"], row.board),
-                symbol=row.symbol,
-                name=row.name,
-                instrument=_instrument_summary(instrument) if instrument is not None else None,
-                foreign_ex_dealer=_sides(row, "foreign_ex_dealer"),
-                foreign_dealer=_sides(row, "foreign_dealer"),
-                foreign_total=_sides(row, "foreign_total"),
-                investment_trust=_sides(row, "investment_trust"),
-                dealer_proprietary=_sides(row, "dealer_proprietary"),
-                dealer_hedge=_sides(row, "dealer_hedge"),
-                dealer_total=_sides(row, "dealer_total"),
-                total_net=row.total_net,
-                source=publication.source,
-                source_fetched_at=publication.source_fetched_at,
-            )
+            InstitutionalFlowResponse(**_flow_fields(row, publication, instrument))
             for row, publication, instrument in rows
         ],
         pagination=CursorPaginationInfo(page_size=page_size, next_cursor=next_cursor),
+    )
+
+
+def _flow_fields(
+    row: InstitutionalFlowStock,
+    publication: InstitutionalFlowPublication,
+    instrument: Instrument | None,
+) -> dict[str, Any]:
+    return {
+        "trade_date": row.trade_date,
+        "board": cast(Literal["TWSE", "TPEX"], row.board),
+        "symbol": row.symbol,
+        "name": row.name,
+        "instrument": _instrument_summary(instrument) if instrument is not None else None,
+        "foreign_ex_dealer": _sides(row, "foreign_ex_dealer"),
+        "foreign_dealer": _sides(row, "foreign_dealer"),
+        "foreign_total": _sides(row, "foreign_total"),
+        "investment_trust": _sides(row, "investment_trust"),
+        "dealer_proprietary": _sides(row, "dealer_proprietary"),
+        "dealer_hedge": _sides(row, "dealer_hedge"),
+        "dealer_total": _sides(row, "dealer_total"),
+        "total_net": row.total_net,
+        "source": publication.source,
+        "source_fetched_at": publication.source_fetched_at,
+    }
+
+
+async def rank_institutional_flows(
+    db: AsyncSession,
+    *,
+    trade_date: date,
+    side: FlowRankingSide,
+    investor: FlowRankingInvestor,
+    board: str | None,
+    include_warrants: bool,
+    page: int,
+    page_size: int,
+) -> InstitutionalFlowRankingResponse:
+    """One day's securities ranked by an investor's net buy or net sell shares."""
+    active = {scope.board for scope in await active_flow_datasets(db) if scope.kind == "stock"}
+    if not active:
+        raise serve_error(422, "DATASET_NOT_AVAILABLE", "Institutional flows are not active")
+    boards = _boards(active, board)
+    published = await db.scalar(
+        select(func.count()).where(
+            InstitutionalFlowPublication.kind == "stock",
+            InstitutionalFlowPublication.trade_date == trade_date,
+            InstitutionalFlowPublication.board.in_(boards),
+        )
+    )
+    if not published:
+        raise serve_error(
+            404,
+            "FLOWS_NOT_PUBLISHED",
+            f"No institutional table of {trade_date.isoformat()} is stored",
+            details={"trade_date": trade_date.isoformat(), "boards": boards},
+        )
+    column: Any = getattr(InstitutionalFlowStock, RANKING_COLUMNS[investor])
+    filters: list[ColumnElement[bool]] = [
+        InstitutionalFlowStock.trade_date == trade_date,
+        InstitutionalFlowStock.board.in_(boards),
+        column > 0 if side == "buy" else column < 0,
+    ]
+    if not include_warrants:
+        filters.append(InstitutionalFlowStock.instrument_id.is_not(None))
+    total_records = int(
+        await db.scalar(select(func.count()).select_from(InstitutionalFlowStock).where(*filters))
+        or 0
+    )
+    total_pages = (total_records + page_size - 1) // page_size
+    offset = (page - 1) * page_size
+    rows = (
+        await db.execute(
+            select(InstitutionalFlowStock, InstitutionalFlowPublication, Instrument)
+            .join(
+                InstitutionalFlowPublication,
+                InstitutionalFlowPublication.publication_id
+                == InstitutionalFlowStock.publication_id,
+            )
+            .outerjoin(Instrument, Instrument.instrument_id == InstitutionalFlowStock.instrument_id)
+            .where(*filters)
+            .order_by(
+                column.desc() if side == "buy" else column.asc(),
+                InstitutionalFlowStock.board,
+                InstitutionalFlowStock.symbol,
+            )
+            .offset(offset)
+            .limit(page_size)
+        )
+    ).all()
+    return InstitutionalFlowRankingResponse(
+        trade_date=trade_date,
+        side=side,
+        investor=investor,
+        data=[
+            InstitutionalFlowRankedResponse(
+                **_flow_fields(row, publication, instrument),
+                rank=offset + index + 1,
+                net=getattr(row, RANKING_COLUMNS[investor]),
+            )
+            for index, (row, publication, instrument) in enumerate(rows)
+        ],
+        pagination=PaginationInfo(
+            page=page,
+            page_size=page_size,
+            total_records=total_records,
+            total_pages=total_pages,
+        ),
     )
 
 

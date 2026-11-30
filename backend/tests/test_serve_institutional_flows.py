@@ -22,6 +22,7 @@ FRIDAY = date(2026, 11, 20)
 THURSDAY = date(2026, 11, 19)
 FETCHED = datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc)
 URL = "/api/v1/serve/institutional-flows"
+RANKINGS = f"{URL}/rankings"
 
 
 def flow_dataset(key: str, schema_id: str, *sources: str) -> DatasetRegistry:
@@ -257,6 +258,97 @@ async def test_a_days_whole_table_is_ranked_by_a_net_flow(client: AsyncClient, s
     )
 
 
+def ranked(response) -> list[tuple[int, str, int]]:
+    assert response.status_code == 200, response.text
+    return [(row["rank"], row["symbol"], row["net"]) for row in response.json()["data"]]
+
+
+@pytest.mark.asyncio
+async def test_rankings_list_a_days_net_buys_and_sells_page_by_page(
+    client: AsyncClient, seeded
+) -> None:
+    friday = {"trade_date": "2026-11-20", "include_warrants": "true"}
+    first = await client.get(RANKINGS, params={**friday, "page_size": 2})
+    assert ranked(first) == [(1, "2330", 505), (2, "6488", 305)]
+    body = first.json()
+    assert (body["trade_date"], body["side"], body["investor"], body["unit"]) == (
+        "2026-11-20",
+        "buy",
+        "total",
+        "share",
+    )
+    assert body["pagination"] == {
+        "page": 1,
+        "page_size": 2,
+        "total_records": 4,
+        "total_pages": 2,
+        "next_cursor": None,
+    }
+    assert body["data"][0]["instrument"]["instrument_id"] == str(seeded["tsmc"])
+    assert body["data"][0]["total_net"] == 505 and body["data"][0]["source"] == "twse"
+    second = await client.get(RANKINGS, params={**friday, "page_size": 2, "page": 2})
+    assert ranked(second) == [(3, "030001", 55), (4, "700024", 5)]
+    beyond = await client.get(RANKINGS, params={**friday, "page_size": 2, "page": 3})
+    assert ranked(beyond) == []
+
+    sells = await client.get(RANKINGS, params={**friday, "side": "sell"})
+    assert ranked(sells) == [(1, "2317", -795)]
+    tpex = await client.get(RANKINGS, params={**friday, "board": "TPEX"})
+    assert ranked(tpex) == [(1, "6488", 305), (2, "700024", 5)]
+
+
+@pytest.mark.asyncio
+async def test_rankings_rank_by_the_chosen_investor_with_stable_ties(
+    client: AsyncClient, seeded
+) -> None:
+    friday = {"trade_date": "2026-11-20", "include_warrants": "true"}
+    trusts = await client.get(RANKINGS, params={**friday, "investor": "investment_trust"})
+    assert [(rank, symbol) for rank, symbol, _ in ranked(trusts)] == [
+        (1, "6488"),
+        (2, "700024"),
+        (3, "030001"),
+        (4, "2317"),
+        (5, "2330"),
+    ]
+    assert {net for _, _, net in ranked(trusts)} == {10}
+    foreign_sells = await client.get(
+        RANKINGS, params={**friday, "investor": "foreign", "side": "sell"}
+    )
+    assert ranked(foreign_sells) == [(1, "2317", -800)]
+    dealer_buys = await client.get(RANKINGS, params={**friday, "investor": "dealer"})
+    assert ranked(dealer_buys) == []
+    dealer_sells = await client.get(
+        RANKINGS, params={**friday, "investor": "dealer", "side": "sell", "page_size": 100}
+    )
+    assert len(ranked(dealer_sells)) == 5
+
+
+@pytest.mark.asyncio
+async def test_rankings_list_only_findb_instruments_by_default(client: AsyncClient, seeded) -> None:
+    response = await client.get(RANKINGS, params={"trade_date": "2026-11-20"})
+    assert ranked(response) == [(1, "2330", 505)]
+    assert response.json()["pagination"]["page_size"] == 10
+    sells = await client.get(RANKINGS, params={"trade_date": "2026-11-20", "side": "sell"})
+    assert ranked(sells) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("params", "status", "code"),
+    [
+        ({}, 422, "INVALID_PARAMETER"),
+        ({"trade_date": "2026-11-20", "page_size": 101}, 422, "INVALID_PARAMETER"),
+        ({"trade_date": "2026-11-20", "side": "both"}, 422, "INVALID_PARAMETER"),
+        ({"trade_date": "2026-11-21"}, 404, "FLOWS_NOT_PUBLISHED"),
+        ({"trade_date": "2026-11-19", "board": "TPEX"}, 404, "FLOWS_NOT_PUBLISHED"),
+    ],
+)
+async def test_invalid_rankings_are_rejected(
+    client: AsyncClient, seeded, params, status, code
+) -> None:
+    assert_error(await client.get(RANKINGS, params=params), status, code)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("params", "code"),
@@ -312,6 +404,11 @@ async def test_without_active_tables_the_reads_are_not_available(
 ) -> None:
     assert_error(await client.get(URL, params={"symbols": "2330"}), 422, "DATASET_NOT_AVAILABLE")
     assert_error(await client.get(f"{URL}/summary"), 422, "DATASET_NOT_AVAILABLE")
+    assert_error(
+        await client.get(RANKINGS, params={"trade_date": "2026-11-20"}),
+        422,
+        "DATASET_NOT_AVAILABLE",
+    )
     test_session.add(flow_datasets()[0])
     await test_session.commit()
     assert_error(

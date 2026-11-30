@@ -952,6 +952,9 @@ SERVE_ROUTE_URLS = {
     "/api/v1/serve/exchange-quotes": "/api/v1/serve/exchange-quotes?instruments=HK:700",
     "/api/v1/serve/institutional-flows": "/api/v1/serve/institutional-flows?symbols=2330",
     "/api/v1/serve/institutional-flows/summary": "/api/v1/serve/institutional-flows/summary",
+    "/api/v1/serve/institutional-flows/rankings": (
+        "/api/v1/serve/institutional-flows/rankings?trade_date=2026-11-20"
+    ),
     "/api/v1/serve/indexes": "/api/v1/serve/indexes",
     "/api/v1/serve/indexes/{code}/constituents": "/api/v1/serve/indexes/00001.00/constituents",
     "/api/v1/serve/indexes/{code}/changes": "/api/v1/serve/indexes/00001.00/changes",
