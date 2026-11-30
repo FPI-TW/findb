@@ -18,7 +18,6 @@ const mocks = vi.hoisted(() => ({
   loadLookupPage: vi.fn(),
   loadEod: vi.fn(),
   loadIndexes: vi.fn(),
-  loadFlowCodes: vi.fn(),
 }))
 
 vi.mock("./data", () => mocks)
@@ -97,16 +96,6 @@ beforeEach(() => {
       observed_from: "2026-10-02",
       latest_report_date: "2026-11-27",
       constituent_count: 80,
-    },
-  ])
-  mocks.loadFlowCodes.mockReset().mockResolvedValue([
-    {
-      trade_date: "2026-11-27",
-      board: "TWSE",
-      symbol: "030001",
-      name: "元大購01",
-      instrument: null,
-      total_net: -5000,
     },
   ])
   Object.defineProperty(navigator, "clipboard", {
@@ -256,7 +245,7 @@ describe("LookupPage", () => {
       <LookupPage search={DEFAULT_SEARCH} updateSearch={updateSearch} />
     )
     await screen.findByText("台積電")
-    fireEvent.click(screen.getByRole("tab", { name: "恒生指數代碼" }))
+    fireEvent.click(screen.getByRole("tab", { name: "恆生指數成分股" }))
     expect(updateSearch).toHaveBeenCalledWith(
       expect.objectContaining({ ds: "indexes", q: "", p: 1, id: "" })
     )
@@ -280,41 +269,5 @@ describe("LookupPage", () => {
     expect(screen.getByTitle("複製 50")).toBeInTheDocument()
     expect(screen.getByText("金融業")).toBeInTheDocument()
     expect(mocks.loadLookupPage).not.toHaveBeenCalled()
-  })
-
-  it("looks up flow codes, including warrants without an instrument", async () => {
-    renderWithQuery(
-      <LookupPage
-        search={{ ...DEFAULT_SEARCH, ds: "flows", q: "030001" }}
-        updateSearch={vi.fn()}
-      />
-    )
-    expect(await screen.findByText("元大購01")).toBeInTheDocument()
-    expect(screen.getByText("無（用 symbols 查詢）")).toBeInTheDocument()
-    expect(mocks.loadFlowCodes).toHaveBeenCalledWith(
-      "030001",
-      "desc",
-      20,
-      expect.any(AbortSignal)
-    )
-    expect(mocks.loadFlowCodes).toHaveBeenCalledWith(
-      "030001",
-      "asc",
-      1,
-      expect.any(AbortSignal)
-    )
-  })
-
-  it("explains an invalid flow code without calling the API", () => {
-    renderWithQuery(
-      <LookupPage
-        search={{ ...DEFAULT_SEARCH, ds: "flows", q: "23-30" }}
-        updateSearch={vi.fn()}
-      />
-    )
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "「23-30」不是 4 到 6 碼的英數代號。"
-    )
-    expect(mocks.loadFlowCodes).not.toHaveBeenCalled()
   })
 })

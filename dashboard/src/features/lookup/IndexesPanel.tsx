@@ -129,7 +129,7 @@ export function IndexesPanel({
   return (
     <Card className="gap-0 py-0">
       <CardHeader className="border-b border-line px-4 py-4 sm:px-5">
-        <CardTitle>恒生指數代碼</CardTitle>
+        <CardTitle>恆生指數成分股</CardTitle>
         <CardDescription className="mt-1 space-y-1">
           <span className="block">
             指數代碼用於 <code>/indexes/{"{code}"}/constituents</code> 與{" "}
@@ -168,8 +168,8 @@ export function IndexesPanel({
           </Alert>
         ) : (
           <DataTable
-            ariaLabel="恒生指數代碼"
-            caption="恒生指數代碼"
+            ariaLabel="恆生指數成分股"
+            caption="恆生指數成分股"
             columns={columns}
             data={query.data}
             emptyState="目前沒有已儲存的指數。"

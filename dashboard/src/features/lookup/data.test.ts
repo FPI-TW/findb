@@ -6,7 +6,6 @@ import {
   loadEod,
   loadFuturesEod,
   loadLookupPage,
-  loadFlowCodes,
   loadFuturesContracts,
   loadIndexes,
   loadIntradayBars,
@@ -106,7 +105,6 @@ describe("lookup API client", () => {
     await loadIntradayTicks("instrument/id")
     await loadExchangeQuotes("instrument/id")
     await loadInstrumentFlows("instrument/id")
-    await loadFlowCodes("2330,030001", "asc", 1)
     await loadIndexes()
     await loadFuturesContracts("TX", "2026-11-30")
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
@@ -115,7 +113,6 @@ describe("lookup API client", () => {
       "http://localhost:8080/api/v1/serve/intraday/ticks?instrument_id=instrument%2Fid&page_size=10",
       "http://localhost:8080/api/v1/serve/exchange-quotes?instruments=instrument%2Fid&page_size=5",
       "http://localhost:8080/api/v1/serve/institutional-flows?instruments=instrument%2Fid&page_size=5",
-      "http://localhost:8080/api/v1/serve/institutional-flows?symbols=2330%2C030001&order=asc&page_size=1",
       "http://localhost:8080/api/v1/serve/indexes",
       "http://localhost:8080/api/v1/serve/futures/contracts?product_code=TX&active_on=2026-11-30&page_size=100",
     ])
@@ -133,7 +130,7 @@ describe("lookup API client", () => {
         { status: 422 }
       )
     )
-    await expect(loadFlowCodes("x", "desc", 20)).rejects.toThrow(
+    await expect(loadIndexes()).rejects.toThrow(
       "伺服器回傳 HTTP 422：INVALID_SYMBOLS bad code"
     )
   })

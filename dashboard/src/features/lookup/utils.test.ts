@@ -46,6 +46,12 @@ describe("lookup utilities", () => {
     ).toEqual(DEFAULT_SEARCH)
   })
 
+  it("sends bookmarks of the removed flow-codes tab to instruments", () => {
+    expect(parseLookupSearch({ ds: "flows", q: "030001" })).toMatchObject({
+      ds: "instruments",
+    })
+  })
+
   it("validates pagination and current sort values", () => {
     expect(
       parseLookupSearch({

@@ -1,4 +1,4 @@
-export type DatasetKey = "instruments" | "indexes" | "flows"
+export type DatasetKey = "instruments" | "indexes"
 export type SortDirection = "asc" | "desc"
 export type LookupSortKey =
   | "market"
