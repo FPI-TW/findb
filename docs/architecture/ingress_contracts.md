@@ -220,6 +220,14 @@ Batch 的 `source_raw_ref`／`source_raw_sha256` 必填，指向 producer 存進
 | `previous_close`、`close`、`ask`、`bid`、`high`、`low` | 選填、不得為負；報表為 `-` 或 `N/A` 時為 null。沒有開盤價 |
 | `volume`、`turnover` | 必填、不得為負；成交股數與成交金額（報表幣別、整數元） |
 
+報表沒有列給某個名單成員時，該成員不送列，改回報 no_data，證據是成員所屬板別的報表（raw digest 與一行摘錄）：
+
+- 報表印為 `TRADING SUSPENDED`／`TRADING HALTED`：`no_data/halted`，摘錄是該行。
+- 主板與 GEM 兩份報表都沒有這個代號：`no_data/no_trade`（#812）。報表會列出每一檔開放交易的證券
+  （有成交、無成交或停牌），解析程式遇到不認得的行會整份拒收，所以兩份都沒列就表示當天這個代號沒有交易。
+  - 常見原因是合股或供股期間交易移到臨時櫃台，例如 01440 改在 02963 交易。
+  - 臨時櫃台本身也是名單成員，照常以 data 交付。
+
 數值之間的關係是逐列 DQ，不在 Source 入口拒絕：
 
 - `QUOTE_HIGH_BELOW_LOW`、`QUOTE_TURNOVER_WITHOUT_VOLUME` 是 `error`，該列不寫入。
