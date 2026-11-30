@@ -33,7 +33,12 @@ from app.models.canonical import (
     MarketDataMinute,
 )
 from app.models.institutional_flow import InstitutionalFlowPublication, InstitutionalFlowStock
-from app.models.registry import DatasetRegistry, IngestionRun
+from app.models.registry import (
+    DatasetRegistry,
+    IngestionRun,
+    UniverseMember,
+    UniverseRelease,
+)
 from app.schemas.common import PaginationInfo
 from app.schemas.ingress import INDEX_REFERENCE_SCHEMAS
 from app.schemas.serve import (
@@ -483,14 +488,8 @@ async def list_datasets(db: AsyncSession) -> DatasetListResponse:
     listed = [scope for scope in scopes if scope.data_kind != "minute"]
     shared = Counter((scope.data_kind, scope.market, scope.asset_class) for scope in listed)
     for scope in listed:
-        table: Any
         kind: Literal["eod", "futures_eod"] = "eod" if scope.data_kind == "eod" else "futures_eod"
-        if kind == "eod":
-            table = MarketDataEOD
-            date_column = MarketDataEOD.trade_date
-        else:
-            table = FuturesContractEOD
-            date_column = FuturesContractEOD.trade_date
+        table: Any = MarketDataEOD if kind == "eod" else FuturesContractEOD
         in_scope = (
             Instrument.market == scope.market,
             Instrument.asset_class == scope.asset_class,
@@ -500,31 +499,20 @@ async def list_datasets(db: AsyncSession) -> DatasetListResponse:
             first_date, latest_date, instrument_count = await _dataset_written_coverage(
                 db, table, scope.dataset_key, in_scope
             )
-        elif kind == "eod":
-            # The per-instrument read stats every EOD write maintains: aggregating
-            # market_data_eod itself scans the whole scope (15 seconds in production).
-            first_date, latest_date, instrument_count = (
-                await db.execute(
-                    select(
-                        func.min(InstrumentStats.eod_first_date),
-                        func.max(InstrumentStats.eod_latest_date),
-                        func.count(),
-                    )
-                    .join(Instrument, InstrumentStats.instrument_id == Instrument.instrument_id)
-                    .where(*in_scope, InstrumentStats.eod_first_date.is_not(None))
-                )
-            ).one()
         else:
+            # The per-instrument read stats every EOD and futures write maintains:
+            # aggregating the bars themselves scans the whole scope (15 seconds for
+            # market_data_eod in production).
+            first_column, latest_column = (
+                (InstrumentStats.eod_first_date, InstrumentStats.eod_latest_date)
+                if kind == "eod"
+                else (InstrumentStats.futures_first_date, InstrumentStats.futures_latest_date)
+            )
             first_date, latest_date, instrument_count = (
                 await db.execute(
-                    select(
-                        func.min(date_column),
-                        func.max(date_column),
-                        func.count(func.distinct(table.instrument_id)),
-                    )
-                    .select_from(table)
-                    .join(Instrument, table.instrument_id == Instrument.instrument_id)
-                    .where(*in_scope)
+                    select(func.min(first_column), func.max(latest_column), func.count())
+                    .join(Instrument, InstrumentStats.instrument_id == Instrument.instrument_id)
+                    .where(*in_scope, first_column.is_not(None))
                 )
             ).one()
         items.append(
@@ -643,12 +631,19 @@ async def _dataset_written_coverage(
 ) -> tuple[date | None, date | None, int]:
     """First and latest date, and instruments, of the rows one dataset wrote.
 
-    Two ``LIMIT 1`` probes per instrument of the scope walk its ``(instrument_id,
-    trade_date)`` key, keeping only this dataset's runs; shared scopes hold few
-    instruments (indexes), while filtering every row of the scope by run took
-    7-15 seconds in production.
+    Two ``LIMIT 1`` probes per instrument walk its ``(instrument_id, trade_date)``
+    key, keeping only this dataset's runs. Only instruments some release of the
+    dataset listed are probed: a shared scope holds index feeds, which write only
+    their members, and probing an instrument the dataset never wrote reads its
+    whole history (1.1 seconds for the dollar index among 72 US indexes in
+    production; filtering every row of the scope by run took 7-15 seconds).
     """
     written = select(IngestionRun.run_id).where(IngestionRun.dataset_key == dataset_key)
+    listed = (
+        select(UniverseMember.symbol)
+        .join(UniverseRelease, UniverseRelease.release_id == UniverseMember.release_id)
+        .where(UniverseRelease.dataset_key == dataset_key)
+    )
 
     def probe(order: Any) -> Any:
         return (
@@ -668,7 +663,7 @@ async def _dataset_written_coverage(
             probe(table.trade_date.asc()).label("first_date"),
             probe(table.trade_date.desc()).label("latest_date"),
         )
-        .where(*in_scope)
+        .where(*in_scope, Instrument.symbol.in_(listed))
         .subquery()
     )
     first, latest, count = (
