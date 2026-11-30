@@ -82,7 +82,7 @@ export default function LandingPage() {
                 </CardTitle>
                 <CardDescription className="leading-6">
                   僅從 canonical layer 查詢 active canonical 金融商品，並檢視
-                  EOD 與 minute coverage。
+                  EOD 與盤中資料範圍。
                 </CardDescription>
               </CardHeader>
               <CardContent className="grid flex-1 grid-rows-[1fr_auto] gap-4 py-5">

@@ -30,7 +30,6 @@ import type { ServeDataset } from "./types"
 /** The Serve path each dataset's `operation_id` reads. */
 export const OPERATION_PATHS: Readonly<Record<string, string>> = {
   list_eod: "/eod",
-  list_minute_bars: "/minute",
   list_futures_eod: "/futures/eod",
   list_intraday_bars: "/intraday/bars",
   list_intraday_ticks: "/intraday/ticks",
