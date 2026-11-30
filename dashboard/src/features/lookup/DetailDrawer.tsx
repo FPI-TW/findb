@@ -1,30 +1,12 @@
-import { useQuery } from "@tanstack/react-query"
-import type { ColumnDef } from "@tanstack/react-table"
-import { Clipboard, LineChart, RefreshCw, X } from "lucide-react"
-import { useEffect, useRef } from "react"
+import { Clipboard, X } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 
-import { DataTable } from "../../components/data-table"
-import { Alert, AlertDescription } from "../../components/ui/alert"
 import { Button } from "../../components/ui/button"
-import { Skeleton } from "../../components/ui/skeleton"
 import { assetClassLabel } from "../../lib/vocabulary"
-import {
-  loadEod,
-  loadExchangeQuotes,
-  loadInstrumentFlows,
-  loadIntradayBars,
-  loadIntradayTicks,
-} from "./data"
-import { FuturesFeed } from "./FuturesFeed"
-import type {
-  DateCoverage,
-  EodRow,
-  ExchangeQuoteRow,
-  FlowRow,
-  Instrument,
-  IntradayBarRow,
-  IntradayTickRow,
-} from "./types"
+import { ApiExamples } from "./ApiExamples"
+import { apiExamples } from "./examples"
+import { FuturesContracts } from "./FuturesContracts"
+import type { DateCoverage, Instrument } from "./types"
 import { apiSymbol, monthRange } from "./utils"
 
 function focusableElements(container: HTMLElement): HTMLElement[] {
@@ -53,132 +35,6 @@ function focusableElements(container: HTMLElement): HTMLElement[] {
     return true
   })
 }
-
-function LoadingFeed() {
-  return (
-    <div className="space-y-2" role="status" aria-live="polite">
-      <span className="sr-only">正在載入明細</span>
-      <Skeleton className="h-4 w-full" />
-      <Skeleton className="h-4 w-4/5" />
-      <Skeleton className="h-4 w-3/5" />
-    </div>
-  )
-}
-
-function FeedError({ message, retry }: { message: string; retry: () => void }) {
-  return (
-    <Alert variant="destructive">
-      <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-        <span>{message}</span>
-        <Button type="button" size="sm" variant="outline" onClick={retry}>
-          <RefreshCw />
-          重試
-        </Button>
-      </AlertDescription>
-    </Alert>
-  )
-}
-
-const EOD_COLUMNS: ColumnDef<EodRow, unknown>[] = [
-  {
-    accessorKey: "trade_date",
-    header: "交易日",
-    cell: ({ row }) => row.original.trade_date,
-  },
-  {
-    accessorKey: "close",
-    header: "收盤價",
-    cell: ({ row }) => row.original.close ?? "—",
-  },
-  {
-    accessorKey: "volume",
-    header: "成交量",
-    cell: ({ row }) => row.original.volume ?? "—",
-  },
-]
-
-function display(value: string | number | null | undefined) {
-  return value === null || value === undefined || value === "" ? "—" : value
-}
-
-const INTRADAY_BAR_COLUMNS: ColumnDef<IntradayBarRow, unknown>[] = [
-  {
-    accessorKey: "bar_start_time",
-    header: "K 棒開始",
-    cell: ({ row }) => row.original.bar_start_time,
-  },
-  {
-    accessorKey: "close",
-    header: "收盤價",
-    cell: ({ row }) => display(row.original.close),
-  },
-  {
-    accessorKey: "volume",
-    header: "成交量（張）",
-    cell: ({ row }) => display(row.original.volume),
-  },
-]
-
-const INTRADAY_TICK_COLUMNS: ColumnDef<IntradayTickRow, unknown>[] = [
-  {
-    accessorKey: "trade_time",
-    header: "成交時間",
-    cell: ({ row }) => row.original.trade_time,
-  },
-  {
-    accessorKey: "price",
-    header: "成交價",
-    cell: ({ row }) => display(row.original.price),
-  },
-  {
-    accessorKey: "volume",
-    header: "成交量（張）",
-    cell: ({ row }) => display(row.original.volume),
-  },
-]
-
-const EXCHANGE_QUOTE_COLUMNS: ColumnDef<ExchangeQuoteRow, unknown>[] = [
-  {
-    accessorKey: "trade_date",
-    header: "交易日",
-    cell: ({ row }) => row.original.trade_date,
-  },
-  {
-    accessorKey: "close",
-    header: "收盤價",
-    cell: ({ row }) => display(row.original.close),
-  },
-  {
-    id: "bid_ask",
-    header: "買價／賣價",
-    cell: ({ row }) =>
-      `${display(row.original.bid)} / ${display(row.original.ask)}`,
-  },
-  {
-    accessorKey: "trading_status",
-    header: "成交狀態",
-    cell: ({ row }) =>
-      row.original.trading_status === "traded" ? "有成交" : "無成交",
-  },
-]
-
-const FLOW_COLUMNS: ColumnDef<FlowRow, unknown>[] = [
-  {
-    accessorKey: "trade_date",
-    header: "交易日",
-    cell: ({ row }) => row.original.trade_date,
-  },
-  {
-    accessorKey: "board",
-    header: "交易所",
-    cell: ({ row }) => row.original.board,
-  },
-  {
-    accessorKey: "total_net",
-    header: "三大法人買賣超（股）",
-    cell: ({ row }) => row.original.total_net.toLocaleString(),
-  },
-]
 
 /** One kind of data the instrument has, with the endpoint that serves it. */
 function coverageRows(item: Instrument) {
@@ -228,69 +84,6 @@ function coverageRows(item: Instrument) {
   return rows.filter(row => row.range)
 }
 
-function Feed<T>({
-  label,
-  data,
-  columns,
-  isLoading,
-  isRefreshing,
-  error,
-  retry,
-}: {
-  label: string
-  data: T[]
-  columns: ColumnDef<T, unknown>[]
-  isLoading: boolean
-  isRefreshing: boolean
-  error: unknown
-  retry: () => void
-}) {
-  return (
-    <DataTable
-      ariaLabel={label}
-      caption={label}
-      columns={columns}
-      data={data}
-      emptyState={`目前沒有${label}。`}
-      error={error}
-      errorState={
-        <FeedError
-          message={error instanceof Error ? error.message : `無法載入${label}`}
-          retry={retry}
-        />
-      }
-      getRowId={(_row, index) => `${label}-${index}`}
-      isLoading={isLoading}
-      isRefreshing={isRefreshing}
-      loadingState={<LoadingFeed />}
-      tableClassName="min-w-[420px]"
-    />
-  )
-}
-
-function RecentSection({
-  id,
-  title,
-  children,
-}: {
-  id: string
-  title: string
-  children: React.ReactNode
-}) {
-  return (
-    <section aria-labelledby={id}>
-      <h3
-        id={id}
-        className="mb-3 flex items-center gap-2 text-sm font-semibold"
-      >
-        <LineChart size={16} />
-        {title}
-      </h3>
-      {children}
-    </section>
-  )
-}
-
 export function DetailDrawer({
   item,
   onClose,
@@ -304,36 +97,7 @@ export function DetailDrawer({
   const priorFocusRef = useRef<HTMLElement | null>(null)
   const id = item?.instrument_id ?? ""
   const isFuture = item?.asset_class === "future"
-  const hasEod = Boolean(item?.coverage.eod) && !isFuture
-  const hasBars = Boolean(item?.coverage.intraday_bars)
-  const hasTicks = Boolean(item?.coverage.intraday_ticks)
-  const hasQuotes = Boolean(item?.coverage.exchange_quotes)
-  const hasFlows = Boolean(item?.coverage.institutional_flows)
-  const eodQuery = useQuery({
-    queryKey: ["lookup-detail", "eod", id],
-    queryFn: ({ signal }) => loadEod(id, signal),
-    enabled: Boolean(id && hasEod),
-  })
-  const barsQuery = useQuery({
-    queryKey: ["lookup-detail", "intraday-bars", id],
-    queryFn: ({ signal }) => loadIntradayBars(id, signal),
-    enabled: Boolean(id && hasBars),
-  })
-  const ticksQuery = useQuery({
-    queryKey: ["lookup-detail", "intraday-ticks", id],
-    queryFn: ({ signal }) => loadIntradayTicks(id, signal),
-    enabled: Boolean(id && hasTicks),
-  })
-  const quotesQuery = useQuery({
-    queryKey: ["lookup-detail", "exchange-quotes", id],
-    queryFn: ({ signal }) => loadExchangeQuotes(id, signal),
-    enabled: Boolean(id && hasQuotes),
-  })
-  const flowsQuery = useQuery({
-    queryKey: ["lookup-detail", "institutional-flows", id],
-    queryFn: ({ signal }) => loadInstrumentFlows(id, signal),
-    enabled: Boolean(id && hasFlows),
-  })
+  const [contractCode, setContractCode] = useState("")
 
   useEffect(() => {
     if (!item) return
@@ -520,106 +284,20 @@ export function DetailDrawer({
             )}
           </section>
 
-          {isFuture ? (
-            <FuturesFeed
+          {isFuture && item.coverage.futures && (
+            <FuturesContracts
               key={id}
               productCode={item.symbol}
-              latestDate={item.coverage.futures?.latest_date ?? null}
+              latestDate={item.coverage.futures.latest_date}
+              selected={contractCode}
+              onSelect={setContractCode}
             />
-          ) : (
-            <section aria-labelledby="lookup-eod-heading">
-              <h3
-                id="lookup-eod-heading"
-                className="mb-3 flex items-center gap-2 text-sm font-semibold"
-              >
-                <LineChart size={16} />
-                EOD 最近資料
-              </h3>
-              {hasEod ? (
-                <Feed
-                  label="EOD 資料"
-                  data={eodQuery.data ?? []}
-                  columns={EOD_COLUMNS}
-                  error={eodQuery.error}
-                  isLoading={eodQuery.isPending}
-                  isRefreshing={eodQuery.isFetching && !eodQuery.isPending}
-                  retry={() => void eodQuery.refetch()}
-                />
-              ) : (
-                <p className="text-sm text-muted">
-                  此商品沒有 active EOD dataset coverage。
-                </p>
-              )}
-            </section>
           )}
 
-          {hasBars && (
-            <RecentSection
-              id="lookup-bars-heading"
-              title="盤中 K 線（最新交易日前 10 根）"
-            >
-              <Feed
-                label="盤中 K 線"
-                data={barsQuery.data ?? []}
-                columns={INTRADAY_BAR_COLUMNS}
-                error={barsQuery.error}
-                isLoading={barsQuery.isPending}
-                isRefreshing={barsQuery.isFetching && !barsQuery.isPending}
-                retry={() => void barsQuery.refetch()}
-              />
-            </RecentSection>
-          )}
-
-          {hasTicks && (
-            <RecentSection
-              id="lookup-ticks-heading"
-              title="逐筆成交（最新交易日前 10 筆）"
-            >
-              <Feed
-                label="逐筆成交"
-                data={ticksQuery.data ?? []}
-                columns={INTRADAY_TICK_COLUMNS}
-                error={ticksQuery.error}
-                isLoading={ticksQuery.isPending}
-                isRefreshing={ticksQuery.isFetching && !ticksQuery.isPending}
-                retry={() => void ticksQuery.refetch()}
-              />
-            </RecentSection>
-          )}
-
-          {hasQuotes && (
-            <RecentSection
-              id="lookup-quotes-heading"
-              title="交易所官方行情（最近 5 日）"
-            >
-              <Feed
-                label="交易所官方行情"
-                data={quotesQuery.data ?? []}
-                columns={EXCHANGE_QUOTE_COLUMNS}
-                error={quotesQuery.error}
-                isLoading={quotesQuery.isPending}
-                isRefreshing={quotesQuery.isFetching && !quotesQuery.isPending}
-                retry={() => void quotesQuery.refetch()}
-              />
-            </RecentSection>
-          )}
-
-          {hasFlows && (
-            <RecentSection
-              id="lookup-flows-heading"
-              title="三大法人買賣超（最近 5 筆）"
-            >
-              <Feed
-                label="三大法人買賣超"
-                data={flowsQuery.data ?? []}
-                columns={FLOW_COLUMNS}
-                error={flowsQuery.error}
-                isLoading={flowsQuery.isPending}
-                isRefreshing={flowsQuery.isFetching && !flowsQuery.isPending}
-                retry={() => void flowsQuery.refetch()}
-              />
-            </RecentSection>
-          )}
+          <ApiExamples
+            examples={apiExamples(item, contractCode)}
+            onCopied={onCopied}
+          />
         </div>
       </aside>
     </>

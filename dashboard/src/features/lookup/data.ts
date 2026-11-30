@@ -1,16 +1,9 @@
 import { resolvePublicApiUrl } from "./api-url"
 import type {
-  EodRow,
-  ExchangeQuoteRow,
-  FlowRow,
   FuturesContract,
-  FuturesEodFilters,
-  FuturesEodResponse,
   IndexDefinition,
   Instrument,
   InstrumentLookupResponse,
-  IntradayBarRow,
-  IntradayTickRow,
   LookupSearch,
 } from "./types"
 
@@ -120,51 +113,6 @@ function readData<T>(payload: unknown): T[] {
   return payload.data as T[]
 }
 
-export async function loadEod(id: string, signal?: AbortSignal) {
-  return readData<EodRow>(
-    await fetchJson(
-      `/api/v1/serve/eod?instruments=${encodeURIComponent(id)}&page_size=10`,
-      signal
-    )
-  )
-}
-
-export async function loadIntradayBars(id: string, signal?: AbortSignal) {
-  return readData<IntradayBarRow>(
-    await fetchJson(
-      `/api/v1/serve/intraday/bars?instrument_id=${encodeURIComponent(id)}&page_size=10`,
-      signal
-    )
-  )
-}
-
-export async function loadIntradayTicks(id: string, signal?: AbortSignal) {
-  return readData<IntradayTickRow>(
-    await fetchJson(
-      `/api/v1/serve/intraday/ticks?instrument_id=${encodeURIComponent(id)}&page_size=10`,
-      signal
-    )
-  )
-}
-
-export async function loadExchangeQuotes(id: string, signal?: AbortSignal) {
-  return readData<ExchangeQuoteRow>(
-    await fetchJson(
-      `/api/v1/serve/exchange-quotes?instruments=${encodeURIComponent(id)}&page_size=5`,
-      signal
-    )
-  )
-}
-
-export async function loadInstrumentFlows(id: string, signal?: AbortSignal) {
-  return readData<FlowRow>(
-    await fetchJson(
-      `/api/v1/serve/institutional-flows?instruments=${encodeURIComponent(id)}&page_size=5`,
-      signal
-    )
-  )
-}
-
 export async function loadIndexes(signal?: AbortSignal) {
   return readData<IndexDefinition>(
     await fetchJson("/api/v1/serve/indexes", signal)
@@ -185,37 +133,4 @@ export async function loadFuturesContracts(
   return readData<FuturesContract>(
     await fetchJson(`/api/v1/serve/futures/contracts?${params}`, signal)
   )
-}
-
-export async function loadFuturesEod(
-  filters: FuturesEodFilters,
-  signal?: AbortSignal
-): Promise<FuturesEodResponse> {
-  const params = new URLSearchParams({
-    product_code: filters.productCode,
-    page_size: "20",
-  })
-  if (filters.contractCode.trim())
-    params.set("contract_code", filters.contractCode.trim().toUpperCase())
-  if (filters.startDate) params.set("start_date", filters.startDate)
-  if (filters.endDate) params.set("end_date", filters.endDate)
-  if (filters.session) params.set("session", filters.session)
-  if (filters.cursor) params.set("cursor", filters.cursor)
-  const payload = await fetchJson<FuturesEodResponse>(
-    `/api/v1/serve/futures/eod?${params}`,
-    signal
-  )
-  if (
-    payload.success !== true ||
-    !Array.isArray(payload.data) ||
-    !payload.pagination ||
-    typeof payload.pagination.page_size !== "number" ||
-    !(
-      payload.pagination.next_cursor === null ||
-      typeof payload.pagination.next_cursor === "string"
-    )
-  ) {
-    throw new Error("期貨 EOD API 回應格式不正確")
-  }
-  return payload
 }
