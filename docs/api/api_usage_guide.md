@@ -286,6 +286,15 @@ Serve只讀canonical tables，且只公開active registry可解析的EOD／minut
     - TWSE 沒有印外資合計，`foreign_total` 的三個值都是 null；
     - TWSE 的自營商合計只印買賣超。
   - `total_net` 是交易所自己的合計，不含外資自營商（已計入自營商）。
+- `GET /serve/institutional-flows/rankings`：單一交易日的三大法人買超或賣超排行（股數），只供內部使用。
+  - `trade_date` 必填；該日沒有任何板別的表時（休市或尚未公布）回 404 `FLOWS_NOT_PUBLISHED`。
+  - `side`：`buy`（預設）依買超由多到少、`sell` 依賣超由多到少；沒有買超（或賣超）的證券不列入。
+  - `investor`：排名依據，`total`（預設，交易所公布的 `total_net`）、`foreign`（`foreign_ex_dealer_net`）、
+    `investment_trust`、`dealer`（`dealer_total_net`）。
+  - 預設只排名有 FinDB 標的的台股股票與 ETF；`include_warrants=true` 時連權證等其他代號一起排。
+  - 未指定 `board` 時上市與上櫃一起排名；同值時依板別、代號排序。
+  - 頁碼分頁：`page_size` 為每頁檔數（預設 10，最多 100），`page` 往下翻；每列附跨頁連續的 `rank`
+    與排名依據的 `net`，`pagination` 附總數與總頁數。
 - `GET /serve/institutional-flows/summary`：三大法人市場彙總金額（TWD），每個板別、每天一列。
   - TWSE 沒印的外資合計與自營商合計，由 FinDB 從組成相加，並標 `reported: false`。
 - 恒生指數公司（HSIL）的指數參考資料，只供內部使用；需要 `hk_index_constituents`（變動歷史需要

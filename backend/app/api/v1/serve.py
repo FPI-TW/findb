@@ -29,6 +29,8 @@ from app.schemas.serve import (
     EODLatestResponse,
     EODListResponse,
     ExchangeQuoteListResponse,
+    FlowRankingInvestor,
+    FlowRankingSide,
     FuturesContractListResponse,
     FuturesEODListResponse,
     HsicsClassificationListResponse,
@@ -36,6 +38,7 @@ from app.schemas.serve import (
     IndexConstituentListResponse,
     IndexListResponse,
     InstitutionalFlowListResponse,
+    InstitutionalFlowRankingResponse,
     InstitutionalFlowSummaryListResponse,
     InstrumentDetailResponse,
     InstrumentListResponse,
@@ -1136,13 +1139,15 @@ INTERNAL_USE = Text(
         "stocks or ETFs) or `symbols` (up to 50 listed codes, e.g. warrants) over "
         "`start_date`..`end_date`; or only `trade_date` for that day's whole table, which may "
         "be sorted by a net flow (`sort`) to rank securities. `total_net` is the boards' own "
-        "total, which excludes foreign dealers (counted under dealers). "
+        "total, which excludes foreign dealers (counted under dealers). For a day's top net "
+        "buys or sells page by page, use `rank_institutional_flows`. "
         + INTERNAL_USE.en
         + "\n\n依 TWSE 與 TPEx 公布的內容，三大法人（外資、投信與自營商）每檔證券每日買進、賣出"
         "與買賣超股數，含權證。只能指定一種範圍：`instruments`（最多 50 檔台股股票或 ETF）或 "
         "`symbols`（最多 50 個掛牌代號，例如權證），搭配 `start_date`..`end_date`；或只給 "
         "`trade_date` 取得當天整張表，可依某個買賣超欄位（`sort`）排序以排名證券。`total_net` "
-        "是交易所自己的合計，不含外資自營商（計入自營商）。" + INTERNAL_USE.zh
+        "是交易所自己的合計，不含外資自營商（計入自營商）。要逐頁查看某日買超或賣超排行，"
+        "使用 `rank_institutional_flows`。" + INTERNAL_USE.zh
     ),
     responses=_errors(
         {
@@ -1288,6 +1293,103 @@ async def list_institutional_flow_summary(
         end_date=end_date,
         order=order,
         cursor=cursor,
+        page_size=page_size,
+    )
+
+
+@router.get(
+    "/institutional-flows/rankings",
+    response_model=InstitutionalFlowRankingResponse,
+    operation_id="rank_institutional_flows",
+    summary="Top net buys or sells of the three institutional investors on a date (TW, shares) "
+    "/ 某日三大法人買超或賣超排行（台股，股數）",
+    description=(
+        "Securities of one trade date ranked by an investor's net shares: `side=buy` lists the "
+        "largest net buys first, `side=sell` the largest net sells first; securities without "
+        "a net buy (or sell) are left out. `investor` picks the net ranked: the three "
+        "investors' `total` (default), `foreign` (excluding foreign dealers), "
+        "`investment_trust` or `dealer`. Only TW stocks and ETFs FinDB holds are ranked unless "
+        "`include_warrants=true`. Both boards are ranked together unless `board` is given. "
+        "`page_size` sets how many securities a page lists (default 10, at most 100); `page` "
+        "walks further down the ranking. "
+        + INTERNAL_USE.en
+        + "\n\n依某個法人別的買賣超股數排名單一交易日的證券：`side=buy` 由買超最多排起，"
+        "`side=sell` 由賣超最多排起；沒有買超（或賣超）的證券不列入。`investor` 選擇排名依據："
+        "三大法人合計 `total`（預設）、外資 `foreign`（不含外資自營商）、投信 "
+        "`investment_trust` 或自營商 `dealer`。預設只排名 FinDB 有標的的台股股票與 ETF，"
+        "`include_warrants=true` 時連權證等其他代號一起排。未指定 `board` 時上市與上櫃一起排。"
+        "`page_size` 設定每頁列出幾檔（預設 10，最多 100）；`page` 往下翻排行。" + INTERNAL_USE.zh
+    ),
+    responses=_errors(
+        {
+            404: Text(
+                "`FLOWS_NOT_PUBLISHED`: no table of `trade_date` is stored for the boards "
+                "(a holiday, or not published yet).",
+                "`FLOWS_NOT_PUBLISHED`：這些交易所沒有 `trade_date` 的表（休市，或尚未公布）。",
+            ),
+            422: [DATASET_NOT_AVAILABLE],
+            503: CONFIGURATION_INVALID,
+        },
+        paginated=True,
+    ),
+)
+async def rank_institutional_flows(
+    trade_date: Annotated[
+        date,
+        Query(
+            description=(
+                "Exchange-local trade date to rank (YYYY-MM-DD).\n\n要排名的交易所當地交易日"
+                "（YYYY-MM-DD）。"
+            ),
+            examples=["2026-11-27"],
+        ),
+    ],
+    side: Annotated[
+        FlowRankingSide,
+        Query(
+            description=(
+                "`buy` (default): largest net buys first; `sell`: largest net sells first."
+                "\n\n`buy`（預設）：買超最多的排前面；`sell`：賣超最多的排前面。"
+            )
+        ),
+    ] = "buy",
+    investor: Annotated[
+        FlowRankingInvestor,
+        Query(
+            description=(
+                "Whose net shares rank the securities: `total` (default, the boards' own total), "
+                "`foreign` (foreign investors excluding foreign dealers), `investment_trust` or "
+                "`dealer` (securities dealers' total)."
+                "\n\n排名依據的法人別：`total`（預設，交易所公布的合計）、`foreign`"
+                "（外資，不含外資自營商）、`investment_trust`（投信）或 `dealer`（自營商合計）。"
+            )
+        ),
+    ] = "total",
+    board: BoardQuery = None,
+    include_warrants: Annotated[
+        bool,
+        Query(
+            description=(
+                "true: also rank codes FinDB has no instrument for, such as warrants. Default "
+                "false: TW stocks and ETFs only."
+                "\n\ntrue：連 FinDB 沒有標的的代號（例如權證）一起排名。預設 false：只排台股"
+                "股票與 ETF。"
+            )
+        ),
+    ] = False,
+    page: Annotated[int, Query(ge=1, description=PAGE_DESCRIPTION)] = 1,
+    page_size: Annotated[int, _page_size(10, 100)] = 10,
+    _: str | None = Depends(verify_paginated_serve_api_key(10)),
+    db: AsyncSession = Depends(get_db),
+) -> InstitutionalFlowRankingResponse:
+    return await serve_flows.rank_institutional_flows(
+        db,
+        trade_date=trade_date,
+        side=side,
+        investor=investor,
+        board=board,
+        include_warrants=include_warrants,
+        page=page,
         page_size=page_size,
     )
 
