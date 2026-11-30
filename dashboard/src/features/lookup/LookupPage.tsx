@@ -55,7 +55,7 @@ type PersistedPreferences = Partial<Record<DatasetKey, Partial<LookupSearch>>>
 
 const LOOKUP_TABS = [
   { value: "instruments", label: "標的" },
-  { value: "indexes", label: "恒生指數代碼" },
+  { value: "indexes", label: "恆生指數成分股" },
 ] as const satisfies readonly { value: DatasetKey; label: string }[]
 
 function readPreferences(): PersistedPreferences {

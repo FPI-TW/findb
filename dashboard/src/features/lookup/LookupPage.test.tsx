@@ -245,7 +245,7 @@ describe("LookupPage", () => {
       <LookupPage search={DEFAULT_SEARCH} updateSearch={updateSearch} />
     )
     await screen.findByText("台積電")
-    fireEvent.click(screen.getByRole("tab", { name: "恒生指數代碼" }))
+    fireEvent.click(screen.getByRole("tab", { name: "恆生指數成分股" }))
     expect(updateSearch).toHaveBeenCalledWith(
       expect.objectContaining({ ds: "indexes", q: "", p: 1, id: "" })
     )
