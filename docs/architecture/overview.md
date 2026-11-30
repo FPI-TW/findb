@@ -130,7 +130,7 @@ Fetcher負責provider adapter、限流、versioned contract、stable identity、
 SQLite retry／lease／checkpoint及terminal status追蹤；只能透過HTTPS呼叫FinDB，不得
 import backend ORM／normalizer、連FinDB DB或取得RabbitMQ／Admin credentials。
 
-Dashboard只能透過API運作。公開lookup以`/serve/instruments`的coverage列出各Serve端點的資料範圍，詳情讀EOD、盤中K線、逐筆、期貨、港交所官方行情與三大法人端點，另有恒生指數代碼（`/serve/indexes`）與三大法人代號（`/serve/institutional-flows?symbols=`）分頁；不再讀舊版分K；
+Dashboard只能透過API運作。公開lookup以`/serve/instruments`的coverage列出各Serve端點的資料範圍，詳情讀EOD、盤中K線、逐筆、期貨、港交所官方行情與三大法人端點，另有恒生指數代碼（`/serve/indexes`）分頁；不再讀舊版分K；
 generated instrument cache僅供backend static／Admin cache maintenance。RAG、embedding、vector index與模型runtime屬
 下游，不進入FinDB。
 

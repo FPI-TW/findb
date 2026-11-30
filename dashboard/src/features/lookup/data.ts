@@ -165,23 +165,6 @@ export async function loadInstrumentFlows(id: string, signal?: AbortSignal) {
   )
 }
 
-/** Flow rows of listed codes (warrants included), newest or oldest first. */
-export async function loadFlowCodes(
-  symbols: string,
-  order: "asc" | "desc",
-  pageSize: number,
-  signal?: AbortSignal
-) {
-  const params = new URLSearchParams({
-    symbols,
-    order,
-    page_size: String(pageSize),
-  })
-  return readData<FlowRow>(
-    await fetchJson(`/api/v1/serve/institutional-flows?${params}`, signal)
-  )
-}
-
 export async function loadIndexes(signal?: AbortSignal) {
   return readData<IndexDefinition>(
     await fetchJson("/api/v1/serve/indexes", signal)
