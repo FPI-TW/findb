@@ -1,4 +1,4 @@
-export type DatasetKey = "instruments"
+export type DatasetKey = "instruments" | "indexes" | "flows"
 export type SortDirection = "asc" | "desc"
 export type LookupSortKey =
   | "market"
@@ -10,9 +10,6 @@ export type LookupSortKey =
   | "eod_first_date"
   | "eod_latest_date"
   | "eod_latest_close"
-  | "minute_first_bar_at"
-  | "minute_latest_bar_at"
-  | "minute_latest_close"
 
 export interface EodCoverage {
   first_date: string
@@ -20,10 +17,9 @@ export interface EodCoverage {
   latest_close: string | number | null
 }
 
-export interface MinuteCoverage {
-  first_bar_at: string
-  latest_bar_at: string
-  latest_close: string | number
+export interface DateCoverage {
+  first_date: string
+  latest_date: string
 }
 
 export interface Instrument {
@@ -39,7 +35,11 @@ export interface Instrument {
   delisted_date: string | null
   coverage: {
     eod: EodCoverage | null
-    minute: MinuteCoverage | null
+    futures?: DateCoverage | null
+    intraday_bars?: DateCoverage | null
+    intraday_ticks?: DateCoverage | null
+    exchange_quotes?: DateCoverage | null
+    institutional_flows?: DateCoverage | null
   }
 }
 
@@ -80,10 +80,15 @@ export interface LookupSearch {
   id: string
 }
 
+export type LookupColumnKey =
+  LookupSortKey | "intraday_first_date" | "intraday_latest_date"
+
 export interface LookupColumn {
-  key: LookupSortKey
+  key: LookupColumnKey
   label: string
   type?: "text" | "number" | "date" | "status"
+  /** False when the API cannot sort by this column. */
+  sortable?: boolean
 }
 
 export interface EodRow {
@@ -92,11 +97,63 @@ export interface EodRow {
   volume: string | number | null
 }
 
-export interface MinuteRow {
+export interface IntradayBarRow {
   trade_date: string
   bar_start_time: string
   close: string | number
   volume: string | number | null
+}
+
+export interface IntradayTickRow {
+  trade_date: string
+  trade_time: string
+  sequence: number
+  price: string | number
+  volume: string | number
+}
+
+export interface ExchangeQuoteRow {
+  trade_date: string
+  close: string | number | null
+  bid: string | number | null
+  ask: string | number | null
+  trading_status: string
+}
+
+export interface FlowRow {
+  trade_date: string
+  board: string
+  symbol: string
+  name: string | null
+  instrument: { instrument_id: string; market: string; symbol: string } | null
+  total_net: number
+}
+
+export interface IndexDefinition {
+  code: string
+  name_en: string
+  name_zh: string | null
+  series: string
+  parent_code: string | null
+  classification: {
+    scheme: string
+    code: string
+    name_en: string
+    name_zh: string | null
+  } | null
+  history_start: string | null
+  observed_from: string | null
+  latest_report_date: string | null
+  constituent_count: number
+}
+
+export interface FuturesContract {
+  contract_id: string
+  contract_code: string
+  contract_month: string
+  contract_type: string
+  first_trade_date: string | null
+  last_trade_date: string | null
 }
 
 export type FuturesSession = "regular" | "after_hours"

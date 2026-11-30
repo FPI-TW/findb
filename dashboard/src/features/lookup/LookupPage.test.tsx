@@ -17,7 +17,8 @@ const mocks = vi.hoisted(() => ({
   loadAllLookupItems: vi.fn(),
   loadLookupPage: vi.fn(),
   loadEod: vi.fn(),
-  loadMinute: vi.fn(),
+  loadIndexes: vi.fn(),
+  loadFlowCodes: vi.fn(),
 }))
 
 vi.mock("./data", () => mocks)
@@ -44,7 +45,10 @@ const response = {
           latest_date: "2026-07-22",
           latest_close: "1085.5",
         },
-        minute: null,
+        intraday_bars: {
+          first_date: "2023-01-03",
+          latest_date: "2026-07-21",
+        },
       },
     },
   ],
@@ -76,7 +80,35 @@ beforeEach(() => {
   mocks.loadLookupPage.mockReset().mockResolvedValue(response)
   mocks.loadAllLookupItems.mockReset().mockResolvedValue(response.data)
   mocks.loadEod.mockReset().mockResolvedValue([])
-  mocks.loadMinute.mockReset().mockResolvedValue([])
+  mocks.loadIndexes.mockReset().mockResolvedValue([
+    {
+      code: "00011.13",
+      name_en: "Hang Seng Composite Industry Index - Financials",
+      name_zh: "恒生綜合行業指數 - 金融業",
+      series: "hsci",
+      parent_code: "00011.00",
+      classification: {
+        scheme: "hsics",
+        code: "50",
+        name_en: "Financials",
+        name_zh: "金融業",
+      },
+      history_start: "2026-10-02",
+      observed_from: "2026-10-02",
+      latest_report_date: "2026-11-27",
+      constituent_count: 80,
+    },
+  ])
+  mocks.loadFlowCodes.mockReset().mockResolvedValue([
+    {
+      trade_date: "2026-11-27",
+      board: "TWSE",
+      symbol: "030001",
+      name: "元大購01",
+      instrument: null,
+      total_net: -5000,
+    },
+  ])
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: { writeText: vi.fn().mockResolvedValue(undefined) },
@@ -105,8 +137,9 @@ describe("LookupPage", () => {
     const nameCell = screen.getByRole("cell", { name: "台積電" })
     expect(nameCell.querySelectorAll("button")).toHaveLength(0)
 
-    fireEvent.click(screen.getByTitle("複製 2330"))
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("2330")
+    expect(screen.getByRole("cell", { name: "2026-07-21" })).toBeInTheDocument()
+    fireEvent.click(screen.getByTitle("複製 TW:2330"))
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("TW:2330")
     expect(updateSearch).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole("button", { name: "查看 2330 詳情" }))
@@ -215,5 +248,73 @@ describe("LookupPage", () => {
         id: "",
       })
     )
+  })
+
+  it("switches tabs through the search and does not query instruments elsewhere", async () => {
+    const updateSearch = vi.fn()
+    const { rerender } = renderWithQuery(
+      <LookupPage search={DEFAULT_SEARCH} updateSearch={updateSearch} />
+    )
+    await screen.findByText("台積電")
+    fireEvent.click(screen.getByRole("tab", { name: "恒生指數代碼" }))
+    expect(updateSearch).toHaveBeenCalledWith(
+      expect.objectContaining({ ds: "indexes", q: "", p: 1, id: "" })
+    )
+
+    mocks.loadLookupPage.mockClear()
+    rerender(
+      <QueryClientProvider
+        client={
+          new QueryClient({
+            defaultOptions: { queries: { retry: false, gcTime: 0 } },
+          })
+        }
+      >
+        <LookupPage
+          search={{ ...DEFAULT_SEARCH, ds: "indexes" }}
+          updateSearch={updateSearch}
+        />
+      </QueryClientProvider>
+    )
+    expect(await screen.findByTitle("複製 00011.13")).toBeInTheDocument()
+    expect(screen.getByTitle("複製 50")).toBeInTheDocument()
+    expect(screen.getByText("金融業")).toBeInTheDocument()
+    expect(mocks.loadLookupPage).not.toHaveBeenCalled()
+  })
+
+  it("looks up flow codes, including warrants without an instrument", async () => {
+    renderWithQuery(
+      <LookupPage
+        search={{ ...DEFAULT_SEARCH, ds: "flows", q: "030001" }}
+        updateSearch={vi.fn()}
+      />
+    )
+    expect(await screen.findByText("元大購01")).toBeInTheDocument()
+    expect(screen.getByText("無（用 symbols 查詢）")).toBeInTheDocument()
+    expect(mocks.loadFlowCodes).toHaveBeenCalledWith(
+      "030001",
+      "desc",
+      20,
+      expect.any(AbortSignal)
+    )
+    expect(mocks.loadFlowCodes).toHaveBeenCalledWith(
+      "030001",
+      "asc",
+      1,
+      expect.any(AbortSignal)
+    )
+  })
+
+  it("explains an invalid flow code without calling the API", () => {
+    renderWithQuery(
+      <LookupPage
+        search={{ ...DEFAULT_SEARCH, ds: "flows", q: "23-30" }}
+        updateSearch={vi.fn()}
+      />
+    )
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "「23-30」不是 4 到 6 碼的英數代號。"
+    )
+    expect(mocks.loadFlowCodes).not.toHaveBeenCalled()
   })
 })

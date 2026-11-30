@@ -152,6 +152,16 @@ class IntradayCoverageResponse(BaseModel):
     )
 
 
+class TradeDateCoverageResponse(BaseModel):
+    """First and latest trade date stored in a daily table.
+
+    每日資料表已儲存的第一個與最新交易日。
+    """
+
+    first_date: date = Field(description="First trade date stored.\n\n已儲存的第一個交易日。")
+    latest_date: date = Field(description="Latest trade date stored.\n\n已儲存的最新交易日。")
+
+
 class InstrumentCoverageResponse(BaseModel):
     """Which data each endpoint holds for the instrument; null means none.
 
@@ -188,6 +198,20 @@ class InstrumentCoverageResponse(BaseModel):
         description=(
             "Trade ticks served by `list_intraday_ticks`."
             "\n\n由 `list_intraday_ticks` 提供的逐筆成交。"
+        ),
+    )
+    exchange_quotes: TradeDateCoverageResponse | None = Field(
+        default=None,
+        description=(
+            "Exchange official daily quotation rows served by `list_exchange_quotes`."
+            "\n\n由 `list_exchange_quotes` 提供的交易所官方每日行情。"
+        ),
+    )
+    institutional_flows: TradeDateCoverageResponse | None = Field(
+        default=None,
+        description=(
+            "Three institutional investors flows served by `list_institutional_flows`."
+            "\n\n由 `list_institutional_flows` 提供的三大法人買賣超。"
         ),
     )
 

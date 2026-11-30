@@ -159,3 +159,23 @@ async def test_catalog_lists_the_exchange_quote_dataset(client: AsyncClient, quo
         "coverage_end_date": "2026-11-20",
         "instrument_count": 2,
     }
+
+
+@pytest.mark.asyncio
+async def test_instrument_coverage_reports_exchange_quote_dates(client: AsyncClient, quotes):
+    listed = await client.get("/api/v1/serve/instruments", params={"sort_by": "symbol"})
+    assert listed.status_code == 200, listed.text
+    coverage = {row["symbol"]: row["coverage"] for row in listed.json()["data"]}
+    assert coverage["00700"]["exchange_quotes"] == {
+        "first_date": "2026-11-19",
+        "latest_date": "2026-11-20",
+    }
+    assert coverage["00005"]["exchange_quotes"]["first_date"] == "2026-11-20"
+    # TW instruments are outside the HKEX report's scope.
+    assert coverage["2330"]["exchange_quotes"] is None
+
+    detail = await client.get(f"/api/v1/serve/instruments/{TENCENT}")
+    assert detail.json()["data"]["coverage"]["exchange_quotes"]["latest_date"] == "2026-11-20"
+    resolved = await client.get("/api/v1/serve/instruments/resolve", params={"symbols": "HK:5"})
+    match = resolved.json()["data"][0]["matches"][0]
+    assert match["coverage"]["exchange_quotes"]["first_date"] == "2026-11-20"

@@ -76,6 +76,7 @@ from app.schemas.serve import (
     MinuteResponse,
     ResolvedDateRangeResponse,
     SortDirection,
+    TradeDateCoverageResponse,
     VolumeUnit,
 )
 from app.services.ingress_contracts import (
@@ -388,6 +389,7 @@ def _instrument_response(
     minute_pairs: set[tuple[str, str]],
     futures_pairs: set[tuple[str, str]],
     intraday: dict[tuple[UUID, str], IntradayCoverageResponse] | None = None,
+    daily: dict[tuple[UUID, str], TradeDateCoverageResponse] | None = None,
 ) -> InstrumentResponse:
     pair = (instrument.market, instrument.asset_class)
     eod = None
@@ -439,6 +441,10 @@ def _instrument_response(
             futures=futures,
             intraday_bars=(intraday or {}).get((instrument.instrument_id, "bar_1m")),
             intraday_ticks=(intraday or {}).get((instrument.instrument_id, "tick")),
+            exchange_quotes=(daily or {}).get((instrument.instrument_id, "exchange_quotes")),
+            institutional_flows=(daily or {}).get(
+                (instrument.instrument_id, "institutional_flows")
+            ),
         ),
     )
 
@@ -782,11 +788,13 @@ async def list_instruments(
         )
     ).all()
     facets = await _instrument_facets(db, all_pairs)
-    intraday = await _intraday_coverage(db, [instrument for instrument, _ in rows])
+    listed = [instrument for instrument, _ in rows]
+    intraday = await _intraday_coverage(db, listed)
+    daily = await _daily_table_coverage(db, listed)
     return InstrumentListResponse(
         data=[
             _instrument_response(
-                instrument, stats, eod_pairs, minute_pairs, futures_pairs, intraday
+                instrument, stats, eod_pairs, minute_pairs, futures_pairs, intraday, daily
             )
             for instrument, stats in rows
         ],
@@ -850,6 +858,7 @@ async def resolve_instruments(
         if (instrument.market, instrument.asset_class) in all_pairs
     ]
     intraday = await _intraday_coverage(db, [instrument for instrument, _ in served])
+    daily = await _daily_table_coverage(db, [instrument for instrument, _ in served])
     eod_pairs = _pairs(scopes, "eod")
     minute_pairs = _pairs(scopes, "minute")
     futures_pairs = _pairs(scopes, "futures_eod")
@@ -859,7 +868,7 @@ async def resolve_instruments(
         key = (selector.market, selector.symbol)
         matches = [
             _instrument_response(
-                instrument, stats, eod_pairs, minute_pairs, futures_pairs, intraday
+                instrument, stats, eod_pairs, minute_pairs, futures_pairs, intraday, daily
             )
             for instrument, stats in served
             if (instrument.market, instrument.symbol) == key
@@ -930,6 +939,7 @@ async def get_instrument(db: AsyncSession, instrument_id: UUID) -> InstrumentDet
             _pairs(scopes, "minute"),
             _pairs(scopes, "futures_eod"),
             await _intraday_coverage(db, [instrument]),
+            await _daily_table_coverage(db, [instrument]),
         )
     )
 
@@ -942,6 +952,59 @@ async def _intraday_coverage(
     scopes = await active_intraday_datasets(db)
     coverage = await intraday_instrument_coverage(db, scopes, instruments)
     return {(instrument_id, kind): value for (instrument_id, kind), value in coverage.items()}
+
+
+async def _daily_table_coverage(
+    db: AsyncSession, instruments: list[Instrument]
+) -> dict[tuple[UUID, str], TradeDateCoverageResponse]:
+    """First and latest trade date of each instrument's exchange quotes and flows.
+
+    Each table is read only while a dataset serving it is active, and only for
+    the instruments its scope covers.
+    """
+    if not instruments:
+        return {}
+    _, _, quote_scopes, flow_scopes, _ = await _active_registry_scopes(db)
+    result: dict[tuple[UUID, str], TradeDateCoverageResponse] = {}
+    quote_pairs = {(scope.market, scope.asset_class) for scope in quote_scopes}
+    quoted = sorted(
+        item.instrument_id for item in instruments if (item.market, item.asset_class) in quote_pairs
+    )
+    if quoted:
+        rows = await db.execute(
+            select(
+                ExchangeDailyQuote.instrument_id,
+                func.min(ExchangeDailyQuote.trade_date),
+                func.max(ExchangeDailyQuote.trade_date),
+            )
+            .where(ExchangeDailyQuote.instrument_id.in_(quoted))
+            .group_by(ExchangeDailyQuote.instrument_id)
+        )
+        for instrument_id, first, latest in rows:
+            result[(instrument_id, "exchange_quotes")] = TradeDateCoverageResponse(
+                first_date=first, latest_date=latest
+            )
+    if any(scope.kind == "stock" for scope in flow_scopes):
+        boards = sorted({scope.board for scope in flow_scopes if scope.kind == "stock"})
+        flowed = sorted(item.instrument_id for item in instruments if item.market == "TW")
+        if flowed:
+            rows = await db.execute(
+                select(
+                    InstitutionalFlowStock.instrument_id,
+                    func.min(InstitutionalFlowStock.trade_date),
+                    func.max(InstitutionalFlowStock.trade_date),
+                )
+                .where(
+                    InstitutionalFlowStock.instrument_id.in_(flowed),
+                    InstitutionalFlowStock.board.in_(boards),
+                )
+                .group_by(InstitutionalFlowStock.instrument_id)
+            )
+            for instrument_id, first, latest in rows:
+                result[(instrument_id, "institutional_flows")] = TradeDateCoverageResponse(
+                    first_date=first, latest_date=latest
+                )
+    return result
 
 
 def _encode_cursor(payload: dict[str, Any]) -> str:
