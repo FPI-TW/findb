@@ -135,6 +135,8 @@ async def test_dataset_catalog_is_active_provider_free_and_reports_configured_em
     test_session.add_all(
         [
             dataset("us_equity_eod", market="US", asset_class="equity", schema_id="market_eod"),
+            dataset("hk_equity_eod", market="HK", asset_class="equity", schema_id="market_eod"),
+            # The legacy minute bars are history only and left out of the catalog.
             dataset(
                 "tw_equity_minute",
                 market="TW",
@@ -154,7 +156,7 @@ async def test_dataset_catalog_is_active_provider_free_and_reports_configured_em
     assert response.status_code == 200
     payload = response.json()
     assert [item["dataset_key"] for item in payload["data"]] == [
-        "tw_equity_minute",
+        "hk_equity_eod",
         "us_equity_eod",
     ]
     assert payload["data"][0]["availability"] == "configured_empty"
