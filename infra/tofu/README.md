@@ -315,15 +315,15 @@ For operator recovery, use the custom preference document names emitted by
 ```bash
 aws ssm start-session \
   --region ap-southeast-1 \
-  --target i-0942016913367a8b2 \
+  --target <findb-staging-instance-id> \
   --document-name SSM-SessionManagerRunShell-findb-staging
 aws ssm start-session \
   --region ap-southeast-1 \
-  --target i-05f518ef183bc31a9 \
+  --target <fetcher-staging-instance-id> \
   --document-name SSM-SessionManagerRunShell-fetcher-staging
 ```
 
-Replace the example target IDs with the IDs confirmed by the read-only
+Replace the placeholders with the instance IDs confirmed by the read-only
 inventory. The operator identity must separately have `ssm:StartSession` (and
 the corresponding session/stream permissions); these recovery permissions are
 outside both deploy roles by design.

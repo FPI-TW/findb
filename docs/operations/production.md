@@ -624,7 +624,7 @@ prepared-without-receipt、accepted-nonterminal 均為零。TAIFEX historical �
 prepared／receipt。原 failed Shioaji request 的一筆 `raw_uploading` 仍原樣保留，不重試或猜測交付。
 
 全部十五個 consumers graceful stop，均 exit 0、無 OOM／Docker error。Fetcher host
-`i-0e94c09b2af831808` 的 `/var/backups/findb-provider-work-cutover/production-20261029T1134Z`
+的 `/var/backups/findb-provider-work-cutover/production-20261029T1134Z`
 保存完整原 container inspect、59 個持久化檔案、17 個 SQLite 的逐表 rows／SHA256 與
 `state.tar`（486,963,200 bytes，SHA256
 `a8223f4674605c1777aba769a30aa3426308be5ebb9d58063fce39b0b72c29c8`）。原 Full、Pilot、
