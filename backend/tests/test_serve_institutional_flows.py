@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 
 from app.models.institutional_flow import (
     InstitutionalFlowPublication,
@@ -189,6 +190,28 @@ async def test_each_board_table_is_listed_as_a_dataset(client: AsyncClient, seed
 
 
 @pytest.mark.asyncio
+async def test_a_board_counts_the_securities_of_its_latest_table(
+    client: AsyncClient, test_session, seeded
+) -> None:
+    """An expired warrant of an older table is not counted; the date range still is."""
+    wednesday = publication("stock", "TWSE", date(2026, 11, 18), 1)
+    test_session.add(wednesday)
+    await test_session.flush()
+    test_session.add(security(wednesday, "030999", 10))
+    await test_session.commit()
+
+    response = await client.get("/api/v1/serve/datasets")
+
+    rows = {row["dataset_key"]: row for row in response.json()["data"]}
+    assert rows["tw_twse_institutional_stock"]["coverage"] == {
+        "coverage_start_date": "2026-11-18",
+        "coverage_end_date": "2026-11-20",
+        "instrument_count": 3,
+    }
+    assert rows["tw_tpex_institutional_stock"]["coverage"]["instrument_count"] == 2
+
+
+@pytest.mark.asyncio
 async def test_securities_are_read_by_code_or_instrument(client: AsyncClient, seeded) -> None:
     by_code = await client.get(URL, params={"symbols": "2330,700024", "order": "asc"})
     assert by_code.status_code == 200, by_code.text
@@ -232,6 +255,30 @@ async def test_instrument_coverage_reports_flow_dates(
     assert listed.json()["data"][0]["coverage"]["institutional_flows"]["latest_date"] == (
         "2026-11-20"
     )
+
+
+@pytest.mark.asyncio
+async def test_instrument_flow_dates_keep_to_the_active_boards(
+    client: AsyncClient, test_session, seeded
+) -> None:
+    """Rows of a board whose stock table is inactive are not part of the range."""
+    test_session.add(
+        dataset("tw_equity_eod", market="TW", asset_class="equity", schema_id="market_eod")
+    )
+    flows = (
+        await test_session.scalars(
+            select(DatasetRegistry).where(
+                DatasetRegistry.dataset_key == "tw_twse_institutional_stock"
+            )
+        )
+    ).one()
+    flows.is_active = False
+    await test_session.commit()
+
+    detail = await client.get(f"/api/v1/serve/instruments/{seeded['tsmc']}")
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["data"]["coverage"].get("institutional_flows") is None
 
 
 @pytest.mark.asyncio

@@ -148,6 +148,12 @@ async def test_dataset_catalog_is_active_provider_free_and_reports_configured_em
             ),
             instrument(us_id, "AAPL", market="US"),
             eod(us_id, date(2026, 9, 18), "250"),
+            # Every EOD write maintains the read stats the catalog aggregates.
+            InstrumentStats(
+                instrument_id=us_id,
+                eod_first_date=date(2026, 9, 18),
+                eod_latest_date=date(2026, 9, 18),
+            ),
         ]
     )
     await test_session.commit()

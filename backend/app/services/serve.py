@@ -491,34 +491,42 @@ async def list_datasets(db: AsyncSession) -> DatasetListResponse:
         else:
             table = FuturesContractEOD
             date_column = FuturesContractEOD.trade_date
-        row = (
-            await db.execute(
-                select(
-                    func.min(date_column),
-                    func.max(date_column),
-                    func.count(func.distinct(table.instrument_id)),
-                )
-                .select_from(table)
-                .join(Instrument, table.instrument_id == Instrument.instrument_id)
-                .where(
-                    Instrument.market == scope.market,
-                    Instrument.asset_class == scope.asset_class,
-                    # A scope two datasets share counts each dataset's own writes.
-                    *(
-                        (
-                            table.run_id.in_(
-                                select(IngestionRun.run_id).where(
-                                    IngestionRun.dataset_key == scope.dataset_key
-                                )
-                            ),
-                        )
-                        if shared[(scope.data_kind, scope.market, scope.asset_class)] > 1
-                        else ()
-                    ),
-                )
+        in_scope = (
+            Instrument.market == scope.market,
+            Instrument.asset_class == scope.asset_class,
+        )
+        if shared[(scope.data_kind, scope.market, scope.asset_class)] > 1:
+            # A scope two datasets share counts each dataset's own writes.
+            first_date, latest_date, instrument_count = await _dataset_written_coverage(
+                db, table, scope.dataset_key, in_scope
             )
-        ).one()
-        first_date, latest_date, instrument_count = row
+        elif kind == "eod":
+            # The per-instrument read stats every EOD write maintains: aggregating
+            # market_data_eod itself scans the whole scope (15 seconds in production).
+            first_date, latest_date, instrument_count = (
+                await db.execute(
+                    select(
+                        func.min(InstrumentStats.eod_first_date),
+                        func.max(InstrumentStats.eod_latest_date),
+                        func.count(),
+                    )
+                    .join(Instrument, InstrumentStats.instrument_id == Instrument.instrument_id)
+                    .where(*in_scope, InstrumentStats.eod_first_date.is_not(None))
+                )
+            ).one()
+        else:
+            first_date, latest_date, instrument_count = (
+                await db.execute(
+                    select(
+                        func.min(date_column),
+                        func.max(date_column),
+                        func.count(func.distinct(table.instrument_id)),
+                    )
+                    .select_from(table)
+                    .join(Instrument, table.instrument_id == Instrument.instrument_id)
+                    .where(*in_scope)
+                )
+            ).one()
         items.append(
             DatasetResponse(
                 dataset_key=scope.dataset_key,
@@ -587,13 +595,16 @@ async def list_datasets(db: AsyncSession) -> DatasetListResponse:
                 )
             )
         ).one()
+        # Securities of the latest table: counting every symbol ever listed reads the
+        # whole history (15-17 seconds in production, mostly expired warrants).
         securities = (
             await db.scalar(
-                select(func.count(func.distinct(InstitutionalFlowStock.symbol))).where(
-                    InstitutionalFlowStock.board == flow_scope.board
+                select(func.count()).where(
+                    InstitutionalFlowStock.board == flow_scope.board,
+                    InstitutionalFlowStock.trade_date == latest_date,
                 )
             )
-            if flow_scope.kind == "stock"
+            if flow_scope.kind == "stock" and latest_date is not None
             else 0
         )
         data_kind: Literal["institutional_flows", "institutional_flow_summary"] = (
@@ -622,6 +633,54 @@ async def list_datasets(db: AsyncSession) -> DatasetListResponse:
             )
         )
     return DatasetListResponse(data=sorted(items, key=lambda item: item.dataset_key))
+
+
+async def _dataset_written_coverage(
+    db: AsyncSession,
+    table: Any,
+    dataset_key: str,
+    in_scope: tuple[ColumnElement[bool], ...],
+) -> tuple[date | None, date | None, int]:
+    """First and latest date, and instruments, of the rows one dataset wrote.
+
+    Two ``LIMIT 1`` probes per instrument of the scope walk its ``(instrument_id,
+    trade_date)`` key, keeping only this dataset's runs; shared scopes hold few
+    instruments (indexes), while filtering every row of the scope by run took
+    7-15 seconds in production.
+    """
+    written = select(IngestionRun.run_id).where(IngestionRun.dataset_key == dataset_key)
+
+    def probe(order: Any) -> Any:
+        return (
+            select(table.trade_date)
+            .where(
+                table.instrument_id == Instrument.instrument_id,
+                table.run_id.in_(written),
+            )
+            .order_by(order)
+            .limit(1)
+            .correlate(Instrument)
+            .scalar_subquery()
+        )
+
+    per_instrument = (
+        select(
+            probe(table.trade_date.asc()).label("first_date"),
+            probe(table.trade_date.desc()).label("latest_date"),
+        )
+        .where(*in_scope)
+        .subquery()
+    )
+    first, latest, count = (
+        await db.execute(
+            select(
+                func.min(per_instrument.c.first_date),
+                func.max(per_instrument.c.latest_date),
+                func.count(per_instrument.c.first_date),
+            )
+        )
+    ).one()
+    return first, latest, int(count or 0)
 
 
 async def list_calendar(
@@ -965,16 +1024,9 @@ async def _daily_table_coverage(
         item.instrument_id for item in instruments if (item.market, item.asset_class) in quote_pairs
     )
     if quoted:
-        rows = await db.execute(
-            select(
-                ExchangeDailyQuote.instrument_id,
-                func.min(ExchangeDailyQuote.trade_date),
-                func.max(ExchangeDailyQuote.trade_date),
-            )
-            .where(ExchangeDailyQuote.instrument_id.in_(quoted))
-            .group_by(ExchangeDailyQuote.instrument_id)
-        )
-        for instrument_id, first, latest in rows:
+        for instrument_id, first, latest in await _first_and_latest_dates(
+            db, ExchangeDailyQuote, quoted
+        ):
             result[(instrument_id, "exchange_quotes")] = TradeDateCoverageResponse(
                 first_date=first, latest_date=latest
             )
@@ -982,23 +1034,51 @@ async def _daily_table_coverage(
         boards = sorted({scope.board for scope in flow_scopes if scope.kind == "stock"})
         flowed = sorted(item.instrument_id for item in instruments if item.market == "TW")
         if flowed:
-            rows = await db.execute(
-                select(
-                    InstitutionalFlowStock.instrument_id,
-                    func.min(InstitutionalFlowStock.trade_date),
-                    func.max(InstitutionalFlowStock.trade_date),
-                )
-                .where(
-                    InstitutionalFlowStock.instrument_id.in_(flowed),
-                    InstitutionalFlowStock.board.in_(boards),
-                )
-                .group_by(InstitutionalFlowStock.instrument_id)
-            )
-            for instrument_id, first, latest in rows:
+            for instrument_id, first, latest in await _first_and_latest_dates(
+                db,
+                InstitutionalFlowStock,
+                flowed,
+                InstitutionalFlowStock.board.in_(boards),
+            ):
                 result[(instrument_id, "institutional_flows")] = TradeDateCoverageResponse(
                     first_date=first, latest_date=latest
                 )
     return result
+
+
+async def _first_and_latest_dates(
+    db: AsyncSession,
+    table: Any,
+    instrument_ids: list[UUID],
+    *conditions: ColumnElement[bool],
+) -> list[tuple[UUID, date, date]]:
+    """Each listed instrument's first and latest row date in ``table``, if it has rows.
+
+    Two ``LIMIT 1`` probes per instrument walk the table's ``(instrument_id,
+    trade_date)`` index from either end, so the cost does not grow with the
+    history stored. A ``GROUP BY`` over the instruments reads every row of their
+    history instead: a page of TW instruments took 6-18 seconds in production
+    once the institutional flows went back years.
+    """
+
+    def probe(order: Any) -> Any:
+        return (
+            select(table.trade_date)
+            .where(table.instrument_id == Instrument.instrument_id, *conditions)
+            .order_by(order)
+            .limit(1)
+            .correlate(Instrument)
+            .scalar_subquery()
+        )
+
+    first = probe(table.trade_date.asc())
+    latest = probe(table.trade_date.desc())
+    rows = await db.execute(
+        select(Instrument.instrument_id, first, latest).where(
+            Instrument.instrument_id.in_(instrument_ids)
+        )
+    )
+    return [(row[0], row[1], row[2]) for row in rows if row[1] is not None]
 
 
 def _encode_cursor(payload: dict[str, Any]) -> str:
