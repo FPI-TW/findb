@@ -26,6 +26,16 @@ uv --directory backend run python scripts/dev.py seed-upsert --truncate
 
 ## Instrument名稱與routing
 
+寫入時自動帶入的名稱一律只補空白、不覆寫既有名稱：
+
+- 指數：`app/services/index_names.py`的固定名稱表。
+- 期交所期貨商品：`app/services/futures_names.py`的固定名稱表（TX、MTX、TMF、TE、TF）。
+- TW股票與ETF：FinLab日線不帶名稱；TWSE／TPEx三大法人個股表寫入時，以表上的證券名稱補上已對應
+  instrument的空白名稱（權證等沒有instrument的代號不會建立instrument）。只出現在當天表上的證券
+  會被補上。
+- HK股票：港交所官方日報寫入時帶入。
+- US股票：Twelve Data不帶名稱，目前沒有自動來源，需以下列腳本回補。
+
 ```text
 backend/scripts/backfill_instrument_names.py
 backend/scripts/backfill_world_names.py

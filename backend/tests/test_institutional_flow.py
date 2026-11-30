@@ -390,12 +390,15 @@ async def test_a_later_fetch_replaces_the_table_and_an_earlier_one_is_rejected(
     assert len(list(await test_session.scalars(select(InstitutionalFlowPublication)))) == 1
 
 
-async def _instrument(test_session, symbol: str, asset_class: str = "equity") -> Instrument:
+async def _instrument(
+    test_session, symbol: str, asset_class: str = "equity", name: str | None = None
+) -> Instrument:
     instrument = Instrument(
         instrument_id=uuid7(),
         market="TW",
         asset_class=asset_class,
         symbol=symbol,
+        name=name,
         currency="TWD",
         timezone="Asia/Taipei",
         status="active",
@@ -443,6 +446,29 @@ async def test_every_security_is_stored_and_listed_ones_are_linked(
             select(DeliveryMemberEvidence.member_key).where(DeliveryMemberEvidence.run_id == run_id)
         )
     ) == {"TWSE"}
+
+
+async def test_a_stock_table_names_listed_instruments_whose_name_is_empty(
+    test_session, datasets, stores
+) -> None:
+    unnamed = await _instrument(test_session, "2330")
+    blank = await _instrument(test_session, "0050", "etf", name="  ")
+    named = await _instrument(test_session, "2317", name="鴻海精密")
+    rows = [_security("2330"), _security("0050"), _security("2317"), _security("030001")]
+    rows[0][1] = " 台積電 "
+
+    _, result = await deliver_stock(test_session, stores, rows)
+
+    assert result.success_records == 1
+    for instrument in (unnamed, blank, named):
+        await test_session.refresh(instrument)
+    assert unnamed.name == "台積電"
+    assert blank.name == "name 0050"
+    assert named.name == "鴻海精密"  # an existing name is never replaced
+    # A warrant has no instrument, so no instrument is created for it.
+    assert (
+        await test_session.scalar(select(Instrument).where(Instrument.symbol == "030001"))
+    ) is None
 
 
 @pytest.mark.parametrize(
