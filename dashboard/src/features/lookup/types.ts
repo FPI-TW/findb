@@ -91,44 +91,6 @@ export interface LookupColumn {
   sortable?: boolean
 }
 
-export interface EodRow {
-  trade_date: string
-  close: string | number | null
-  volume: string | number | null
-}
-
-export interface IntradayBarRow {
-  trade_date: string
-  bar_start_time: string
-  close: string | number
-  volume: string | number | null
-}
-
-export interface IntradayTickRow {
-  trade_date: string
-  trade_time: string
-  sequence: number
-  price: string | number
-  volume: string | number
-}
-
-export interface ExchangeQuoteRow {
-  trade_date: string
-  close: string | number | null
-  bid: string | number | null
-  ask: string | number | null
-  trading_status: string
-}
-
-export interface FlowRow {
-  trade_date: string
-  board: string
-  symbol: string
-  name: string | null
-  instrument: { instrument_id: string; market: string; symbol: string } | null
-  total_net: number
-}
-
 export interface IndexDefinition {
   code: string
   name_en: string
@@ -154,41 +116,4 @@ export interface FuturesContract {
   contract_type: string
   first_trade_date: string | null
   last_trade_date: string | null
-}
-
-export type FuturesSession = "regular" | "after_hours"
-
-export interface FuturesEodRow {
-  contract_id: string
-  instrument_id: string
-  product_code: string
-  contract_code: string
-  contract_month: string
-  trade_date: string
-  session: FuturesSession
-  open: string | number | null
-  high: string | number | null
-  low: string | number | null
-  close: string | number | null
-  volume: string | number | null
-  settlement_price: string | number | null
-  open_interest: string | number | null
-  source: string
-  source_fetched_at: string | null
-  asof_ts: string | null
-}
-
-export interface FuturesEodFilters {
-  productCode: string
-  contractCode: string
-  startDate: string
-  endDate: string
-  session: FuturesSession | ""
-  cursor: string
-}
-
-export interface FuturesEodResponse {
-  success: true
-  data: FuturesEodRow[]
-  pagination: { page_size: number; next_cursor: string | null }
 }

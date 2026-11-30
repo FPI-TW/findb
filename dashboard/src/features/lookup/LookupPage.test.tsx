@@ -16,7 +16,6 @@ import { DEFAULT_SEARCH } from "./config"
 const mocks = vi.hoisted(() => ({
   loadAllLookupItems: vi.fn(),
   loadLookupPage: vi.fn(),
-  loadEod: vi.fn(),
   loadIndexes: vi.fn(),
 }))
 
@@ -78,7 +77,6 @@ beforeEach(() => {
   localStorage.clear()
   mocks.loadLookupPage.mockReset().mockResolvedValue(response)
   mocks.loadAllLookupItems.mockReset().mockResolvedValue(response.data)
-  mocks.loadEod.mockReset().mockResolvedValue([])
   mocks.loadIndexes.mockReset().mockResolvedValue([
     {
       code: "00011.13",

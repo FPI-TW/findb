@@ -12,17 +12,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
-  loadEod: vi.fn(),
-  loadIntradayBars: vi.fn(),
-  loadIntradayTicks: vi.fn(),
-  loadExchangeQuotes: vi.fn(),
-  loadInstrumentFlows: vi.fn(),
-  loadFuturesEod: vi.fn(),
   loadFuturesContracts: vi.fn(),
 }))
 vi.mock("./data", () => mocks)
 
-import { chooseSelectOption } from "../../test-utils/select"
 import { DetailDrawer } from "./DetailDrawer"
 import type { Instrument } from "./types"
 
@@ -53,96 +46,35 @@ const instrument: Instrument = {
   },
 }
 
-function renderDrawer(item = instrument, onClose = vi.fn()) {
+function renderDrawer(
+  item = instrument,
+  onClose = vi.fn(),
+  onCopied = vi.fn()
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   })
   const view = render(
     <QueryClientProvider client={queryClient}>
-      <DetailDrawer item={item} onClose={onClose} onCopied={vi.fn()} />
+      <DetailDrawer item={item} onClose={onClose} onCopied={onCopied} />
     </QueryClientProvider>
   )
   return { ...view, onClose }
 }
 
+const future: Instrument = {
+  ...instrument,
+  instrument_id: "instrument-2",
+  asset_class: "future",
+  symbol: "TX",
+  name: "臺股期貨",
+  coverage: {
+    eod: null,
+    futures: { first_date: "1998-07-21", latest_date: "2026-11-27" },
+  },
+}
+
 beforeEach(() => {
-  mocks.loadFuturesEod.mockReset().mockResolvedValue({
-    success: true,
-    data: [
-      {
-        contract_id: "contract-1",
-        instrument_id: "instrument-2",
-        product_code: "TX",
-        contract_code: "TX:202610",
-        contract_month: "202610",
-        trade_date: "2026-10-01",
-        session: "regular",
-        open: "100",
-        high: "110",
-        low: "90",
-        close: "105",
-        volume: 1000,
-        settlement_price: null,
-        open_interest: null,
-        source: "taifex",
-        source_fetched_at: null,
-        asof_ts: null,
-      },
-      {
-        contract_id: "contract-1",
-        instrument_id: "instrument-2",
-        product_code: "TX",
-        contract_code: "TX:202610",
-        contract_month: "202610",
-        trade_date: "2026-10-01",
-        session: "after_hours",
-        open: "106",
-        high: "112",
-        low: "101",
-        close: "110",
-        volume: 800,
-        settlement_price: null,
-        open_interest: null,
-        source: "taifex",
-        source_fetched_at: null,
-        asof_ts: null,
-      },
-    ],
-    pagination: { page_size: 20, next_cursor: "next" },
-  })
-  mocks.loadEod
-    .mockReset()
-    .mockResolvedValue([
-      { trade_date: "2026-07-22", close: "1085.5", volume: 1234 },
-    ])
-  mocks.loadIntradayBars.mockReset().mockResolvedValue([
-    {
-      trade_date: "2026-07-22",
-      bar_start_time: "2026-07-22T09:01:00+08:00",
-      close: "1086",
-      volume: 12,
-    },
-  ])
-  mocks.loadIntradayTicks.mockReset().mockResolvedValue([
-    {
-      trade_date: "2026-07-22",
-      trade_time: "09:00:00.123456",
-      sequence: 1,
-      price: "1084",
-      volume: 3,
-    },
-  ])
-  mocks.loadExchangeQuotes.mockReset().mockResolvedValue([])
-  mocks.loadInstrumentFlows.mockReset().mockResolvedValue([
-    {
-      trade_date: "2026-07-22",
-      board: "TWSE",
-      symbol: "2330",
-      name: "台積電",
-      instrument: null,
-      total_net: 123456,
-    },
-  ])
   mocks.loadFuturesContracts.mockReset().mockResolvedValue([
     {
       contract_id: "contract-1",
@@ -150,9 +82,13 @@ beforeEach(() => {
       contract_month: "202612",
       contract_type: "monthly",
       first_trade_date: "2025-12-18",
-      last_trade_date: "2026-11-30",
+      last_trade_date: "2026-11-27",
     },
   ])
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: vi.fn().mockResolvedValue(undefined) },
+  })
 })
 
 afterEach(() => {
@@ -160,76 +96,58 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+function examples() {
+  return within(screen.getByRole("region", { name: /API 請求範例/ }))
+}
+
 describe("DetailDrawer", () => {
-  it("uses futures endpoint and keeps day and night contracts separate with null values", async () => {
-    renderDrawer({
-      ...instrument,
-      instrument_id: "instrument-2",
-      asset_class: "future",
-      symbol: "TX",
-      coverage: {
-        eod: {
-          first_date: "2026-10-01",
-          latest_date: "2026-10-01",
-          latest_close: null,
-        },
-        futures: { first_date: "2026-10-01", latest_date: "2026-10-01" },
-      },
-    })
-    expect(await screen.findAllByText("TX:202610")).toHaveLength(2)
-    expect(screen.getAllByText("日盤").length).toBeGreaterThanOrEqual(1)
-    expect(screen.getAllByText("夜盤").length).toBeGreaterThanOrEqual(1)
-    expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(4)
-    expect(mocks.loadEod).not.toHaveBeenCalled()
-    expect(mocks.loadIntradayBars).not.toHaveBeenCalled()
-    expect(mocks.loadFuturesContracts).toHaveBeenCalledWith(
-      "TX",
-      "2026-10-01",
-      expect.any(AbortSignal)
-    )
-    fireEvent.click(await screen.findByRole("button", { name: "TX:202612" }))
-    await waitFor(() =>
-      expect(mocks.loadFuturesEod).toHaveBeenLastCalledWith(
-        expect.objectContaining({ contractCode: "TX:202612" }),
-        expect.any(AbortSignal)
+  it("shows request examples instead of loading the instrument's data", () => {
+    renderDrawer()
+    const list = examples()
+    expect(
+      list.getByText(
+        "GET /api/v1/serve/eod?instruments=TW:2330&start_date=2026-06-22&end_date=2026-07-22"
       )
-    )
-    chooseSelectOption(screen.getByLabelText("交易時段"), "夜盤")
-    await waitFor(() =>
-      expect(mocks.loadFuturesEod).toHaveBeenLastCalledWith(
-        expect.objectContaining({ productCode: "TX", session: "after_hours" }),
-        expect.any(AbortSignal)
+    ).toBeInTheDocument()
+    expect(
+      list.getByText(
+        "GET /api/v1/serve/intraday/ticks?instrument_id=instrument-1&trade_date=2026-07-22"
       )
-    )
-    fireEvent.click(await screen.findByRole("button", { name: "下一頁" }))
-    await waitFor(() =>
-      expect(mocks.loadFuturesEod).toHaveBeenLastCalledWith(
-        expect.objectContaining({ cursor: "next" }),
-        expect.any(AbortSignal)
-      )
+    ).toBeInTheDocument()
+    expect(list.getByText("list_institutional_flows")).toBeInTheDocument()
+    expect(list.queryByText("list_exchange_quotes")).not.toBeInTheDocument()
+    expect(mocks.loadFuturesContracts).not.toHaveBeenCalled()
+  })
+
+  it("copies an example as a URL or a curl command", async () => {
+    const onCopied = vi.fn()
+    renderDrawer(instrument, vi.fn(), onCopied)
+    fireEvent.click(screen.getByRole("button", { name: "複製 日 K curl" }))
+    await waitFor(() => expect(onCopied).toHaveBeenCalledWith("curl已複製"))
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      'curl -H "X-API-Key: $FINDB_API_KEY" "http://localhost:8080/api/v1/serve/eod?instruments=TW:2330&start_date=2026-06-22&end_date=2026-07-22"'
     )
   })
-  it("loads each endpoint's recent rows only when coverage exists", async () => {
-    renderDrawer()
-    expect(await screen.findByText("1085.5")).toBeInTheDocument()
+
+  it("puts a picked contract code into the futures example", async () => {
+    renderDrawer(future)
+    expect(mocks.loadFuturesContracts).toHaveBeenCalledWith(
+      "TX",
+      "2026-11-27",
+      expect.any(AbortSignal)
+    )
     expect(
-      await screen.findByText("2026-07-22T09:01:00+08:00")
-    ).toBeInTheDocument()
-    expect(await screen.findByText("09:00:00.123456")).toBeInTheDocument()
-    expect(await screen.findByText("123,456")).toBeInTheDocument()
-    for (const loader of [
-      mocks.loadEod,
-      mocks.loadIntradayBars,
-      mocks.loadIntradayTicks,
-      mocks.loadInstrumentFlows,
-    ]) {
-      expect(loader).toHaveBeenCalledWith(
-        "instrument-1",
-        expect.any(AbortSignal)
+      examples().getByText(
+        "GET /api/v1/serve/futures/eod?product_code=TX&start_date=2026-10-27&end_date=2026-11-27"
       )
-    }
-    expect(mocks.loadExchangeQuotes).not.toHaveBeenCalled()
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" })
+    ).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole("button", { name: "TX:202612" }))
+    expect(
+      examples().getByText(
+        "GET /api/v1/serve/futures/eod?product_code=TX&contract_code=TX:202612&start_date=2026-10-27&end_date=2026-11-27"
+      )
+    ).toBeInTheDocument()
+    expect(examples().queryByText("list_eod")).not.toBeInTheDocument()
   })
 
   it("lists the API selector and each endpoint's stored range", () => {
@@ -239,26 +157,9 @@ describe("DetailDrawer", () => {
     )
     expect(coverage.getByText("/eod")).toBeInTheDocument()
     expect(coverage.getByText("/intraday/bars")).toBeInTheDocument()
-    expect(coverage.getByText("/institutional-flows")).toBeInTheDocument()
     expect(coverage.queryByText("/exchange-quotes")).not.toBeInTheDocument()
     expect(coverage.getByText("month：2023-01 ～ 2026-07")).toBeInTheDocument()
     expect(screen.getByText("TW:2330")).toBeInTheDocument()
-  })
-
-  it("shows unavailable and error states independently", async () => {
-    mocks.loadEod.mockRejectedValue(new Error("EOD 服務失敗"))
-    renderDrawer({
-      ...instrument,
-      coverage: {
-        ...instrument.coverage,
-        intraday_bars: null,
-        intraday_ticks: null,
-        institutional_flows: null,
-      },
-    })
-    expect(await screen.findByText("EOD 服務失敗")).toBeInTheDocument()
-    expect(screen.queryByText(/盤中 K 線/)).not.toBeInTheDocument()
-    expect(mocks.loadIntradayBars).not.toHaveBeenCalled()
   })
 
   it("contains keyboard focus and restores the prior focus", async () => {
@@ -269,7 +170,8 @@ describe("DetailDrawer", () => {
     const dialog = screen.getByRole("dialog")
     const drawer = within(dialog)
     const close = drawer.getByRole("button", { name: "關閉詳情" })
-    const copyId = drawer.getByRole("button", { name: "複製 ID" })
+    const buttons = drawer.getAllByRole("button")
+    const copyId = buttons[buttons.length - 1]!
     await waitFor(() => expect(dialog).toHaveFocus())
 
     fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true })
@@ -286,8 +188,10 @@ describe("DetailDrawer", () => {
     fireEvent.keyDown(close, { key: "Tab", shiftKey: true })
     expect(copyId).toHaveFocus()
 
-    const buttons = drawer.getAllByRole("button")
-    for (const button of buttons) button.setAttribute("disabled", "")
+    for (const button of drawer.getAllByRole("button"))
+      button.setAttribute("disabled", "")
+    for (const link of drawer.getAllByRole("link"))
+      link.setAttribute("tabindex", "-1")
     dialog.focus()
     fireEvent.keyDown(dialog, { key: "Tab" })
     expect(dialog).toHaveFocus()

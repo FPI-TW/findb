@@ -3,15 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { DEFAULT_SEARCH } from "./config"
 import {
   loadAllLookupItems,
-  loadEod,
-  loadFuturesEod,
   loadLookupPage,
   loadFuturesContracts,
   loadIndexes,
-  loadIntradayBars,
-  loadIntradayTicks,
-  loadExchangeQuotes,
-  loadInstrumentFlows,
 } from "./data"
 
 afterEach(() => vi.restoreAllMocks())
@@ -96,23 +90,13 @@ describe("lookup API client", () => {
     expect(urls.every(url => url.includes("page_size=100"))).toBe(true)
   })
 
-  it("reads every detail endpoint without client-side credentials", async () => {
+  it("reads parameter lists without client-side credentials", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(response({ data: [] }))
-    await loadEod("instrument/id")
-    await loadIntradayBars("instrument/id")
-    await loadIntradayTicks("instrument/id")
-    await loadExchangeQuotes("instrument/id")
-    await loadInstrumentFlows("instrument/id")
     await loadIndexes()
     await loadFuturesContracts("TX", "2026-11-30")
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      "http://localhost:8080/api/v1/serve/eod?instruments=instrument%2Fid&page_size=10",
-      "http://localhost:8080/api/v1/serve/intraday/bars?instrument_id=instrument%2Fid&page_size=10",
-      "http://localhost:8080/api/v1/serve/intraday/ticks?instrument_id=instrument%2Fid&page_size=10",
-      "http://localhost:8080/api/v1/serve/exchange-quotes?instruments=instrument%2Fid&page_size=5",
-      "http://localhost:8080/api/v1/serve/institutional-flows?instruments=instrument%2Fid&page_size=5",
       "http://localhost:8080/api/v1/serve/indexes",
       "http://localhost:8080/api/v1/serve/futures/contracts?product_code=TX&active_on=2026-11-30&page_size=100",
     ])
@@ -133,36 +117,6 @@ describe("lookup API client", () => {
     await expect(loadIndexes()).rejects.toThrow(
       "伺服器回傳 HTTP 422：INVALID_SYMBOLS bad code"
     )
-  })
-
-  it("queries futures by product, contract, date, session and cursor without credentials", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      response({
-        success: true,
-        data: [],
-        pagination: { page_size: 20, next_cursor: null },
-      })
-    )
-    await loadFuturesEod({
-      productCode: "TX",
-      contractCode: "tx:202610",
-      startDate: "2026-10-01",
-      endDate: "2026-10-02",
-      session: "after_hours",
-      cursor: "next/page",
-    })
-    const [url, init] = fetchMock.mock.calls[0] ?? []
-    expect(new URL(String(url)).pathname).toBe("/api/v1/serve/futures/eod")
-    expect(Object.fromEntries(new URL(String(url)).searchParams)).toEqual({
-      product_code: "TX",
-      contract_code: "TX:202610",
-      start_date: "2026-10-01",
-      end_date: "2026-10-02",
-      session: "after_hours",
-      cursor: "next/page",
-      page_size: "20",
-    })
-    expect(JSON.stringify(init)).not.toContain("API-Key")
   })
 
   it("rejects non-success and malformed list responses", async () => {

@@ -315,7 +315,7 @@ publisher 與 Serve reader 兩組 credential 則是原本就規劃好、這次�
    與計劃計數整條路徑。第一版把四個 dataset 建成未啟用，但系統沒有啟用 dataset 的操作，已由後續的 migration
    改為啟用，改以 baseline 作為逐條開放的關卡。）
 6. Backend：Serve 的 1 分 K（含彙總刻度）與逐筆查詢（#658，已完成；現行規則見
-   [API 使用說明](../api/api_usage_guide.md#盤中資料)）；Dashboard 的查詢頁已顯示盤中資料範圍與最新交易日的前 10 根 K 線與 10 筆逐筆。
+   [API 使用說明](../api/api_usage_guide.md#盤中資料)）；Dashboard 的查詢頁顯示盤中資料範圍與盤中 K 線、逐筆、下載的請求範例。
 7. Staging 驗收：先只開股票的 1 分 K，再開 ETF 與逐筆。（11/16、11/17 兩個交易日已跑完四條 feed，結果見
    下一節；沒有分區的成員改由同日日 K 佐證判定為無成交，見 [營運文件](../operations/full_market.md#finlab-盤中-feed)）
 8. Production 上線與文件整併。
