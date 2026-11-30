@@ -156,7 +156,11 @@ def _acquisition_source_scope(db: AsyncSession) -> tuple[str, list[str]]:
     return provider, datasets
 
 
-@router.get("/execution-config", response_model=ExecutionConfigResponse)
+@router.get(
+    "/execution-config",
+    response_model=ExecutionConfigResponse,
+    summary="Get execution config / 取得執行設定",
+)
 async def get_execution_config(
     query: Annotated[ExecutionConfigQuery, Query()],
     response: Response,
@@ -172,7 +176,10 @@ async def get_execution_config(
     return snapshot
 
 
-@router.post("/full-market/readiness")
+@router.post(
+    "/full-market/readiness",
+    summary="Report Full market readiness / 回報 Full market 就緒狀態",
+)
 async def report_full_market_readiness(
     body: ReadinessReport,
     _api_key: str = Depends(verify_source_api_key),
@@ -184,7 +191,10 @@ async def report_full_market_readiness(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
-@router.get("/full-market/authorization")
+@router.get(
+    "/full-market/authorization",
+    summary="Get Full market acquisition authorization / 取得 Full market 抓取授權",
+)
 async def full_market_authorization(
     response: Response,
     consumer: Literal["full_market", "maintenance"] = "full_market",
@@ -219,6 +229,7 @@ def _authorization_headers(response: Response, checked_at: str) -> None:
 @router.get(
     "/scheduler-controls/{scheduler_key}/authorization",
     response_model=AcquisitionAuthorizationResponse,
+    summary="Get scheduler acquisition authorization / 取得排程抓取授權",
 )
 async def scheduler_acquisition_authorization(
     scheduler_key: str,
@@ -251,6 +262,7 @@ async def scheduler_acquisition_authorization(
 @router.post(
     "/historical-backfills/{item_id}/authorization",
     response_model=AcquisitionAuthorizationResponse,
+    summary="Authorize historical backfill acquisition / 授權歷史回補抓取",
 )
 async def historical_acquisition_authorization(
     item_id: UUID,
@@ -278,7 +290,11 @@ async def historical_acquisition_authorization(
     )
 
 
-@router.get("/full-market/enrollment-verification", response_model=EnrollmentVerification)
+@router.get(
+    "/full-market/enrollment-verification",
+    response_model=EnrollmentVerification,
+    summary="Verify Full market enrollment / 驗證 Full market enrollment",
+)
 async def full_market_enrollment_verification(
     enrollment_id: UUID,
     source_client_id: UUID,
@@ -299,7 +315,11 @@ async def full_market_enrollment_verification(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
-@router.post("/universes", response_model=UniverseReleaseResponse)
+@router.post(
+    "/universes",
+    response_model=UniverseReleaseResponse,
+    summary="Submit a universe / 提交名單",
+)
 async def submit_universe_endpoint(
     body: UniverseSubmitRequest,
     _api_key: str = Depends(verify_source_api_key),
@@ -320,7 +340,11 @@ async def submit_universe_endpoint(
         raise _full_market_http_error(exc) from exc
 
 
-@router.get("/universes", response_model=UniverseListResponse)
+@router.get(
+    "/universes",
+    response_model=UniverseListResponse,
+    summary="List universe releases / 列出名單版本",
+)
 async def list_universes_endpoint(
     dataset_key: str,
     as_of: date | None = None,
@@ -342,7 +366,11 @@ async def list_universes_endpoint(
         raise _full_market_http_error(exc) from exc
 
 
-@router.get("/universes/{release_id}", response_model=UniverseReleaseDetailResponse)
+@router.get(
+    "/universes/{release_id}",
+    response_model=UniverseReleaseDetailResponse,
+    summary="Get a universe release / 取得名單版本",
+)
 async def get_universe_endpoint(
     release_id: UUID,
     _api_key: str = Depends(verify_source_api_key),
@@ -355,7 +383,11 @@ async def get_universe_endpoint(
         raise _full_market_http_error(exc) from exc
 
 
-@router.post("/delivery-plans", response_model=DeliveryPlanResponse | CalendarSkipResponse)
+@router.post(
+    "/delivery-plans",
+    response_model=DeliveryPlanResponse | CalendarSkipResponse,
+    summary="Create a delivery plan / 建立交付計畫",
+)
 async def create_delivery_plan_endpoint(
     body: DeliveryPlanCreateRequest,
     _api_key: str = Depends(verify_source_api_key),
@@ -368,7 +400,11 @@ async def create_delivery_plan_endpoint(
         raise _full_market_http_error(exc) from exc
 
 
-@router.get("/delivery-plans/{plan_id}", response_model=DeliveryPlanResponse)
+@router.get(
+    "/delivery-plans/{plan_id}",
+    response_model=DeliveryPlanResponse,
+    summary="Get a delivery plan / 取得交付計畫",
+)
 async def get_delivery_plan_endpoint(
     plan_id: UUID,
     _api_key: str = Depends(verify_source_api_key),
@@ -381,7 +417,10 @@ async def get_delivery_plan_endpoint(
         raise _full_market_http_error(exc) from exc
 
 
-@router.get("/delivery-plans")
+@router.get(
+    "/delivery-plans",
+    summary="List delivery plans / 列出交付計畫",
+)
 async def list_delivery_plans_endpoint(
     dataset_key: str,
     execution_profile: ExecutionProfile = "full_market",
@@ -415,7 +454,11 @@ async def list_delivery_plans_endpoint(
     return {"data": [response.model_dump(mode="json") for response in responses]}
 
 
-@router.post("/delivery-plans/{plan_id}/outcomes", response_model=DeliverySummaryResponse)
+@router.post(
+    "/delivery-plans/{plan_id}/outcomes",
+    response_model=DeliverySummaryResponse,
+    summary="Record a delivery outcome / 記錄交付結果",
+)
 async def record_delivery_outcome_endpoint(
     plan_id: UUID,
     body: DeliveryOutcomeRequest,
@@ -429,12 +472,19 @@ async def record_delivery_outcome_endpoint(
         raise _full_market_http_error(exc) from exc
 
 
-@router.post("/historical-backfills/claim", response_model=HistoricalBackfillClaimResponse)
+@router.post(
+    "/historical-backfills/claim",
+    response_model=HistoricalBackfillClaimResponse,
+    summary="Claim a historical backfill item / 認領歷史回補項目",
+)
 async def claim_historical_backfill_item(
     _api_key: str = Depends(verify_source_api_key),
     db: AsyncSession = Depends(get_db),
 ):
-    """Lease one safe date for the authenticated provider without exposing credentials."""
+    """Lease one safe date for the authenticated provider without exposing credentials.
+
+    為已認證的供應商租用一個安全日期，不揭露任何憑證。
+    """
     provider = db.info.get("source_name")
     if not isinstance(provider, str) or not provider:
         raise HTTPException(status_code=403, detail="Source provider identity unavailable")
@@ -473,7 +523,9 @@ async def claim_historical_backfill_item(
 
 
 @router.post(
-    "/historical-backfills/{item_id}/complete", response_model=HistoricalBackfillClaimResponse
+    "/historical-backfills/{item_id}/complete",
+    response_model=HistoricalBackfillClaimResponse,
+    summary="Complete a historical backfill item / 完成歷史回補項目",
 )
 async def complete_historical_backfill_item(
     item_id: UUID,
@@ -536,13 +588,19 @@ async def complete_historical_backfill_item(
     )
 
 
-@router.get("/contracts/{schema_id}/versions/{schema_version}")
+@router.get(
+    "/contracts/{schema_id}/versions/{schema_version}",
+    summary="Get an ingress contract schema / 取得 ingress contract schema",
+)
 async def get_ingress_contract_schema(
     schema_id: str,
     schema_version: int,
     _api_key: str = Depends(verify_source_api_key),
 ) -> dict[str, Any]:
-    """Publish one immutable, machine-readable ingress JSON Schema."""
+    """Publish one immutable, machine-readable ingress JSON Schema.
+
+    發布一份不可變、機器可讀的 ingress JSON Schema。
+    """
     try:
         return get_contract_json_schema(schema_id, schema_version)
     except UnsupportedIngressContractError as exc:
@@ -555,6 +613,7 @@ async def get_ingress_contract_schema(
 @router.post(
     "/scheduler-controls/{scheduler_key}/poll",
     response_model=SchedulerControlPollResponse,
+    summary="Poll a scheduler control / 輪詢排程控制",
 )
 async def poll_scheduler(
     scheduler_key: str,
@@ -562,7 +621,10 @@ async def poll_scheduler(
     _api_key: str = Depends(verify_source_api_key),
     db: AsyncSession = Depends(get_db),
 ):
-    """Return desired state and record a provider-scoped scheduler heartbeat."""
+    """Return desired state and record a provider-scoped scheduler heartbeat.
+
+    回傳期望狀態，並記錄此供應商範圍內的排程 heartbeat。
+    """
     try:
         row, server_time = await poll_scheduler_control(
             db,
@@ -618,20 +680,33 @@ def _ingress_error_response(
     response_model=CanonicalIngestResponse,
     status_code=http_status.HTTP_202_ACCEPTED,
     responses={
-        400: {"model": IngressErrorResponse},
-        403: {"model": IngressErrorResponse},
-        409: {"model": IngressErrorResponse},
-        422: {"model": IngressErrorResponse},
-        500: {"model": IngressErrorResponse},
-        503: {"model": IngressErrorResponse},
+        400: {"model": IngressErrorResponse, "description": "Bad Request\n\n請求格式錯誤。"},
+        403: {"model": IngressErrorResponse, "description": "Forbidden\n\n沒有權限。"},
+        409: {"model": IngressErrorResponse, "description": "Conflict\n\n與既有狀態衝突。"},
+        422: {
+            "model": IngressErrorResponse,
+            "description": "Unprocessable Content\n\n內容無法處理。",
+        },
+        500: {
+            "model": IngressErrorResponse,
+            "description": "Internal Server Error\n\n伺服器內部錯誤。",
+        },
+        503: {
+            "model": IngressErrorResponse,
+            "description": "Service Unavailable\n\n服務暫時無法使用。",
+        },
     },
+    summary="Ingest a canonical contract / 寫入 canonical contract",
 )
 async def ingest_canonical_contract(
     request: Request,
     _api_key: str = Depends(verify_source_api_key),
     db: AsyncSession = Depends(get_db),
 ):
-    """Accept a provider-neutral, explicitly versioned ingress contract."""
+    """Accept a provider-neutral, explicitly versioned ingress contract.
+
+    接收供應商中立、明確標示版本的 ingress contract。
+    """
     raw_body = await request.body()
     work_header = request.headers.get("X-FinDB-Work-Id")
     if work_header:
@@ -680,13 +755,20 @@ async def ingest_canonical_contract(
     )
 
 
-@router.get("/attempts/{attempt_id}", response_model=IngestionAttemptResponse)
+@router.get(
+    "/attempts/{attempt_id}",
+    response_model=IngestionAttemptResponse,
+    summary="Get an ingestion attempt / 取得導入嘗試",
+)
 async def get_ingestion_attempt(
     attempt_id: UUID,
     _api_key: str = Depends(verify_source_api_key),
     db: AsyncSession = Depends(get_db),
 ):
-    """Return one canonical ingestion attempt in the caller's ownership scope."""
+    """Return one canonical ingestion attempt in the caller's ownership scope.
+
+    回傳呼叫者所屬範圍內的一筆 canonical 導入嘗試。
+    """
     attempt = await IngestionAttemptService(db).get(attempt_id)
     if attempt is None:
         raise HTTPException(
@@ -696,13 +778,20 @@ async def get_ingestion_attempt(
     return IngestionAttemptResponse.model_validate(attempt)
 
 
-@router.get("/runs/{run_id}", response_model=RunStatusResponse)
+@router.get(
+    "/runs/{run_id}",
+    response_model=RunStatusResponse,
+    summary="Get run status / 取得 run 狀態",
+)
 async def get_run_status(
     run_id: UUID,
     _api_key: str = Depends(verify_source_api_key),
     db: AsyncSession = Depends(get_db),
 ):
-    """取得資料匯入執行狀態。"""
+    """Get the status of an ingestion run.
+
+    取得資料匯入執行狀態。
+    """
     run = await IngestionService(db).get_run_status(run_id)
     if not run:
         raise HTTPException(
@@ -729,13 +818,21 @@ async def get_run_status(
     )
 
 
-@router.post("/runs/{run_id}/rerun", response_model=IngestResponse, status_code=202)
+@router.post(
+    "/runs/{run_id}/rerun",
+    response_model=IngestResponse,
+    status_code=202,
+    summary="Rerun from the raw payload / 從原始 payload 重跑",
+)
 async def rerun_from_raw(
     run_id: UUID,
     _api_key: str = Depends(verify_source_api_key),
     db: AsyncSession = Depends(get_db),
 ):
-    """Requeue a retained, versioned contract payload for normalization."""
+    """Requeue a retained, versioned contract payload for normalization.
+
+    將仍保存、帶版本的 contract payload 重新排入標準化。
+    """
     try:
         new_run_id, run_status, _, _ = await IngestionService(db).rerun_from_raw(run_id)
         return IngestResponse(
@@ -769,12 +866,19 @@ async def rerun_from_raw(
         ) from exc
 
 
-@router.get("/datasets", response_model=DatasetListResponse)
+@router.get(
+    "/datasets",
+    response_model=DatasetListResponse,
+    summary="List datasets / 列出資料集",
+)
 async def list_datasets(
     _api_key: str = Depends(verify_source_api_key),
     db: AsyncSession = Depends(get_db),
 ):
-    """列出此 source credential 可用的四條 versioned feeds。"""
+    """List the active datasets in this Source credential's scope.
+
+    列出此 Source credential 範圍內啟用中的資料集。
+    """
     datasets = await IngestionService(db).list_datasets()
     return DatasetListResponse(
         success=True,

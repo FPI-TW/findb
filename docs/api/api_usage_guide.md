@@ -362,8 +362,11 @@ Serve只讀canonical tables，且只公開active registry可解析的EOD／minut
 Serve role 只掛 Serve 路由，所以該文件只含 Serve：
 
 - 每個 operation 有固定的 `operationId`（如 `list_eod`、`list_instruments`），用來當 tool 名稱；路徑改了也不變。
-- `summary` 與 `description` 是給模型看的英文說明，寫明何時用、必填組合、日期語意、上限與分頁方式；
+- `summary` 與 `description` 寫明何時用、必填組合、日期語意、上限與分頁方式；
   每個參數與回應欄位都有說明（單位、幣別、時區、null 的意思）。
+- 所有說明都是英文在前、繁體中文在後的雙語文字：`description` 的中文自成段落，接在全部英文段落之後；
+  `summary` 是單行的 `English / 繁中`。只想給模型英文時，`description` 去掉含中文字的段落、
+  `summary` 取最後一個 ` / ` 之前的部分即可。
 - 錯誤回應都列出可能的 `code`，body 一律是 `ServeErrorResponse`。
 
 建議的呼叫流程是 `list_datasets`（有哪些資料）→ `resolve_instruments`（已知市場與代號）或
@@ -393,7 +396,8 @@ Serve role 只掛 Serve 路由，所以該文件只含 Serve：
 ```
 
 價格等 decimal 在 JSON 是字串（如 `"1300.00000000"`），日線成交量是股、盤中是張。
-`backend/tests/test_serve_openapi.py` 會檢查每個 Serve operation、參數與回應欄位都有說明，新增端點沒寫說明會失敗。
+`backend/tests/test_serve_openapi.py` 會檢查每個 Serve operation、參數與回應欄位都有說明，新增端點沒寫說明會失敗；
+`backend/tests/test_openapi_bilingual.py` 檢查整份 OpenAPI（含 Source 與 Admin）的說明都是英文在前、繁體中文在後。
 
 Serve key的`page_size_limit`只套用於分頁路由，並以路由實際預設值檢查：instrument list為50，
 EOD、minute、futures EOD與calendar為100，盤中 bars 與 ticks 為1000。未分頁的datasets、單筆instrument、published calendar year

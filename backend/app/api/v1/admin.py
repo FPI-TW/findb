@@ -258,7 +258,7 @@ from scripts.generate_instrument_cache import main as run_cache_generation
 router = APIRouter()
 
 
-@router.get("/provider-work")
+@router.get("/provider-work", summary="Get provider work queue / 取得供應商工作佇列")
 async def provider_work_queue(
     _: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
@@ -268,7 +268,7 @@ async def provider_work_queue(
     return {"data": await projection(db)}
 
 
-@router.post("/provider-work/cutover")
+@router.post("/provider-work/cutover", summary="Apply provider work cutover / 套用供應商工作切換")
 async def provider_work_cutover(
     body: ProviderWorkCutoverRequest,
     principal: AdminPrincipal = Depends(require_owner),
@@ -293,7 +293,11 @@ async def provider_work_cutover(
     return {"success": True, "environment": body.environment}
 
 
-@router.get("/universes", response_model=UniverseReleaseListResponse)
+@router.get(
+    "/universes",
+    response_model=UniverseReleaseListResponse,
+    summary="List universe releases / 列出名單版本",
+)
 async def list_full_market_universes(
     universe_status: Literal["candidate", "published"] | None = Query(None, alias="status"),
     dataset_key: str | None = Query(None, min_length=1, max_length=50),
@@ -304,7 +308,10 @@ async def list_full_market_universes(
     _: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ) -> UniverseReleaseListResponse:
-    """List universe candidates or published releases without mutating governance state."""
+    """List universe candidates or published releases without mutating governance state.
+
+    列出候選或已發布的名單版本，不變更治理狀態。
+    """
     rows, total = await list_universe_releases(
         db,
         status=universe_status,
@@ -325,12 +332,19 @@ async def list_full_market_universes(
     )
 
 
-@router.get("/universes/feeds", response_model=UniverseFeedListResponse)
+@router.get(
+    "/universes/feeds",
+    response_model=UniverseFeedListResponse,
+    summary="List universe feeds / 列出名單 feed",
+)
 async def list_full_market_universe_feeds(
     _: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ) -> UniverseFeedListResponse:
-    """Each refreshable feed with its published release and latest manual refresh."""
+    """Each refreshable feed with its published release and latest manual refresh.
+
+    每條可更新名單的 feed，以及其已發布的名單版本與最近一次手動更新。
+    """
     return UniverseFeedListResponse(
         data=[UniverseFeedResponse.model_validate(row) for row in await list_feeds(db)]
     )
@@ -340,13 +354,17 @@ async def list_full_market_universe_feeds(
     "/universes/refresh",
     response_model=UniverseRefreshResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    summary="Request universe refresh / 要求更新名單",
 )
 async def request_full_market_universe_refresh(
     body: UniverseRefreshRequest,
     principal: AdminPrincipal = Depends(require_owner),
     db: AsyncSession = Depends(get_db),
 ) -> UniverseRefreshResponse:
-    """Queue one universe refresh; its release is published as approved by this Owner."""
+    """Queue one universe refresh; its release is published as approved by this Owner.
+
+    排入一次名單更新；產生的名單版本視為由此 Owner 核准並發布。
+    """
     try:
         work = await request_refresh(
             db,
@@ -375,20 +393,31 @@ async def request_full_market_universe_refresh(
     return UniverseRefreshResponse.model_validate(present_refresh(work))
 
 
-@router.get("/universes/{release_id}/diff", response_model=UniverseReleaseDiffResponse)
+@router.get(
+    "/universes/{release_id}/diff",
+    response_model=UniverseReleaseDiffResponse,
+    summary="Get universe release diff / 取得名單版本差異",
+)
 async def get_full_market_universe_diff(
     release_id: UUID,
     _: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ) -> UniverseReleaseDiffResponse:
-    """Compare one release with the latest applicable published release."""
+    """Compare one release with the latest applicable published release.
+
+    比較一個名單版本與最新適用的已發布名單版本。
+    """
     response = await get_universe_release_diff(db, release_id)
     if response is None:
         raise HTTPException(status_code=404, detail="Universe release not found")
     return UniverseReleaseDiffResponse.model_validate(response)
 
 
-@router.post("/universes/{release_id}/publish", response_model=UniverseReleaseResponse)
+@router.post(
+    "/universes/{release_id}/publish",
+    response_model=UniverseReleaseResponse,
+    summary="Publish universe release / 發布名單版本",
+)
 async def publish_full_market_universe(
     release_id: UUID,
     body: UniversePublishRequest,
@@ -416,8 +445,12 @@ async def publish_full_market_universe(
     return response
 
 
-@router.post("/feeds/{dataset_key}/activate")
-@router.post("/feeds/{dataset_key}/deactivate")
+@router.post(
+    "/feeds/{dataset_key}/activate", summary="Activate feed (retired) / 啟用 feed（已退役）"
+)
+@router.post(
+    "/feeds/{dataset_key}/deactivate", summary="Deactivate feed (retired) / 停用 feed（已退役）"
+)
 async def retired_full_market_feed_action(
     dataset_key: str,
     principal: AdminPrincipal = Depends(require_owner),
@@ -431,7 +464,11 @@ async def retired_full_market_feed_action(
     )
 
 
-@router.get("/delivery-plans/datasets", response_model=DeliveryPlanDatasetsResponse)
+@router.get(
+    "/delivery-plans/datasets",
+    response_model=DeliveryPlanDatasetsResponse,
+    summary="List delivery plan datasets / 列出有交付計畫的資料集",
+)
 async def list_full_market_plan_datasets(
     execution_profile: ExecutionProfile = "full_market",
     _: AdminPrincipal = Depends(require_viewer),
@@ -443,7 +480,9 @@ async def list_full_market_plan_datasets(
 
 
 @router.get(
-    "/delivery-plans", response_model=PaginatedDeliveryPlanListResponse | DeliveryPlanListResponse
+    "/delivery-plans",
+    response_model=PaginatedDeliveryPlanListResponse | DeliveryPlanListResponse,
+    summary="List delivery plans / 列出交付計畫",
 )
 async def list_full_market_delivery_plans(
     execution_profile: ExecutionProfile = "full_market",
@@ -456,7 +495,10 @@ async def list_full_market_delivery_plans(
     _: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ) -> DeliveryPlanListResponse | PaginatedDeliveryPlanListResponse:
-    """List plans; ``summary_only`` returns stored counts without member keys or gaps."""
+    """List plans; ``summary_only`` returns stored counts without member keys or gaps.
+
+    列出交付計畫；``summary_only`` 只回傳已儲存的計數，不含成員 key 與缺口。
+    """
     if limit is not None and (page is not None or page_size is not None):
         raise HTTPException(status_code=422, detail="limit cannot be combined with page/page_size")
     return await list_delivery_plans(
@@ -471,7 +513,11 @@ async def list_full_market_delivery_plans(
     )
 
 
-@router.get("/completeness", response_model=CompletenessResponse)
+@router.get(
+    "/completeness",
+    response_model=CompletenessResponse,
+    summary="Get completeness matrix / 取得資料完整性矩陣",
+)
 async def get_completeness_matrix(
     execution_profile: ExecutionProfile = "full_market",
     date_from: date | None = None,
@@ -480,7 +526,10 @@ async def get_completeness_matrix(
     _: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ) -> CompletenessResponse:
-    """Each full-market feed by exchange-local trade date, from stored counts only."""
+    """Each full-market feed by exchange-local trade date, from stored counts only.
+
+    依交易所當地交易日列出每條 Full market feed，只讀取已儲存的計數。
+    """
     from app.services.completeness_matrix import CompletenessRangeError, completeness_matrix
 
     try:
@@ -498,7 +547,11 @@ async def get_completeness_matrix(
 GAP_PAGE_LIMIT = 1000
 
 
-@router.get("/delivery-plans/{plan_id}/summary", response_model=AdminDeliverySummaryResponse)
+@router.get(
+    "/delivery-plans/{plan_id}/summary",
+    response_model=AdminDeliverySummaryResponse,
+    summary="Get delivery plan summary / 取得交付計畫摘要",
+)
 async def get_full_market_delivery_summary(
     plan_id: UUID,
     gap_status: list[Literal["missing", "blocked", "unavailable"]] | None = Query(default=None),
@@ -510,6 +563,10 @@ async def get_full_market_delivery_summary(
     """The only Admin read that classifies a plan's members; the Dashboard loads it on demand.
 
     Gaps can be filtered by status and paged; `gaps_total` counts the filtered gaps.
+
+    唯一會分類交付計畫成員的 Admin 讀取；Dashboard 需要時才載入。
+
+    缺口可依狀態篩選並分頁；`gaps_total` 是篩選後的缺口數。
     """
     plan = await db.get(DailyDeliveryPlan, plan_id)
     if plan is None:
@@ -533,13 +590,17 @@ settings = get_settings()
     "/historical-backfills",
     response_model=HistoricalBackfillRequestResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    summary="Create historical backfill / 建立歷史回補",
 )
 async def create_historical_backfill_endpoint(
     body: HistoricalBackfillCreateRequest,
     api_key: AdminPrincipal = Depends(require_operator),
     db: AsyncSession = Depends(get_db),
 ):
-    """Queue immutable, calendar-gated work; Fetcher performs acquisition."""
+    """Queue immutable, calendar-gated work; Fetcher performs acquisition.
+
+    排入不可變且受交易日曆把關的工作；由 Fetcher 執行抓取。
+    """
     try:
         row, duplicate = await create_historical_backfill(
             db,
@@ -572,7 +633,11 @@ async def create_historical_backfill_endpoint(
     return HistoricalBackfillRequestResponse.model_validate(row)
 
 
-@router.get("/historical-backfills/scopes", response_model=HistoricalBackfillScopeListResponse)
+@router.get(
+    "/historical-backfills/scopes",
+    response_model=HistoricalBackfillScopeListResponse,
+    summary="List historical backfill scopes / 列出可歷史回補的範圍",
+)
 async def historical_backfill_scopes_endpoint(
     _api_key: AdminPrincipal = Depends(require_operator),
     db: AsyncSession = Depends(get_db),
@@ -588,7 +653,11 @@ async def historical_backfill_scopes_endpoint(
     )
 
 
-@router.post("/historical-backfills/preview", response_model=HistoricalBackfillPreviewResponse)
+@router.post(
+    "/historical-backfills/preview",
+    response_model=HistoricalBackfillPreviewResponse,
+    summary="Preview historical backfill / 預覽歷史回補",
+)
 async def preview_historical_backfill_endpoint(
     body: HistoricalBackfillPreviewRequest,
     _api_key: AdminPrincipal = Depends(require_operator),
@@ -631,7 +700,11 @@ def _pagination(page: int, page_size: int, total: int) -> PaginationInfo:
     )
 
 
-@router.get("/historical-backfills", response_model=HistoricalBackfillRequestListResponse)
+@router.get(
+    "/historical-backfills",
+    response_model=HistoricalBackfillRequestListResponse,
+    summary="List historical backfills / 列出歷史回補",
+)
 async def list_historical_backfill_endpoint(
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
@@ -639,7 +712,10 @@ async def list_historical_backfill_endpoint(
     _api_key: AdminPrincipal = Depends(require_operator),
     db: AsyncSession = Depends(get_db),
 ):
-    """Requests with item counts; items carry summary fields only, never evidence."""
+    """Requests with item counts; items carry summary fields only, never evidence.
+
+    列出回補請求與其項目數；項目只含摘要欄位，從不含證據。
+    """
     rows, total = await list_historical_backfill_summaries(
         db, page=page, page_size=page_size, include_items=include_items
     )
@@ -661,7 +737,9 @@ async def list_historical_backfill_endpoint(
 
 
 @router.get(
-    "/historical-backfills/{request_id}/items", response_model=HistoricalBackfillItemListResponse
+    "/historical-backfills/{request_id}/items",
+    response_model=HistoricalBackfillItemListResponse,
+    summary="List historical backfill items / 列出歷史回補項目",
 )
 async def list_historical_backfill_items_endpoint(
     request_id: UUID,
@@ -671,7 +749,10 @@ async def list_historical_backfill_items_endpoint(
     _api_key: AdminPrincipal = Depends(require_operator),
     db: AsyncSession = Depends(get_db),
 ):
-    """One request's items by trade date; calendar snapshot and evidence only on request."""
+    """One request's items by trade date; calendar snapshot and evidence only on request.
+
+    依交易日列出單一請求的項目；交易日曆快照與證據只在要求時回傳。
+    """
     result = await list_historical_backfill_items(
         db, request_id, page=page, page_size=page_size, include_evidence=include_evidence
     )
@@ -685,7 +766,9 @@ async def list_historical_backfill_items_endpoint(
 
 
 @router.post(
-    "/historical-backfills/{request_id}/cancel", response_model=HistoricalBackfillRequestResponse
+    "/historical-backfills/{request_id}/cancel",
+    response_model=HistoricalBackfillRequestResponse,
+    summary="Cancel historical backfill / 取消歷史回補",
 )
 async def cancel_historical_backfill_endpoint(
     request_id: UUID,
@@ -733,13 +816,20 @@ def _session_response(user: AdminUser, session: AdminSession, token: str) -> Ses
     )
 
 
-@router.post("/auth/bootstrap", response_model=SessionResponse)
+@router.post(
+    "/auth/bootstrap",
+    response_model=SessionResponse,
+    summary="Bootstrap the first Owner / 建立第一位 Owner",
+)
 async def bootstrap_admin(
     body: BootstrapRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Create the first Owner only, authorized by the break-glass key."""
+    """Create the first Owner only, authorized by the break-glass key.
+
+    只建立第一位 Owner，以 break-glass key 授權。
+    """
     supplied = request.headers.get(settings.API_KEY_HEADER)
     if supplied and request.headers.get("authorization"):
         raise HTTPException(status_code=400, detail="Provide exactly one admin credential")
@@ -783,7 +873,7 @@ async def bootstrap_admin(
     return _session_response(user, session, token)
 
 
-@router.post("/auth/login", response_model=SessionResponse)
+@router.post("/auth/login", response_model=SessionResponse, summary="Log in / 登入")
 async def login_admin(
     body: LoginRequest,
     request: Request,
@@ -797,7 +887,11 @@ async def login_admin(
     return _session_response(user, session, token)
 
 
-@router.get("/auth/me", response_model=AdminUserResponse)
+@router.get(
+    "/auth/me",
+    response_model=AdminUserResponse,
+    summary="Get current Admin user / 取得目前的 Admin 使用者",
+)
 async def get_current_admin(
     principal: AdminPrincipal = Depends(verify_admin_api_key),
     db: AsyncSession = Depends(get_db),
@@ -810,7 +904,7 @@ async def get_current_admin(
     return AdminUserResponse.model_validate(user)
 
 
-@router.post("/auth/logout", response_model=SuccessResponse)
+@router.post("/auth/logout", response_model=SuccessResponse, summary="Log out / 登出")
 async def logout_admin(
     principal: AdminPrincipal = Depends(verify_admin_api_key),
     db: AsyncSession = Depends(get_db),
@@ -820,13 +914,20 @@ async def logout_admin(
     return SuccessResponse()
 
 
-@router.get("/schedulers", response_model=SchedulerControlListResponse)
+@router.get(
+    "/schedulers",
+    response_model=SchedulerControlListResponse,
+    summary="List scheduler controls / 列出排程控制",
+)
 async def list_schedulers(
     execution_profile: ExecutionProfile | None = Query(default=None),
     _: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ):
-    """List durable scheduler state for Dashboard and operations tooling."""
+    """List durable scheduler state for Dashboard and operations tooling.
+
+    列出持久保存的排程狀態，供 Dashboard 與維運工具使用。
+    """
     rows = [
         row
         for row in await list_scheduler_controls(db)
@@ -840,14 +941,21 @@ async def list_schedulers(
     )
 
 
-@router.patch("/schedulers/{scheduler_key}", response_model=SchedulerControlMutationResponse)
+@router.patch(
+    "/schedulers/{scheduler_key}",
+    response_model=SchedulerControlMutationResponse,
+    summary="Update scheduler control / 更新排程控制",
+)
 async def patch_scheduler(
     scheduler_key: str,
     body: SchedulerControlUpdateRequest,
     principal: AdminPrincipal = Depends(require_owner),
     db: AsyncSession = Depends(get_db),
 ):
-    """Change desired scheduler state with optimistic revision control."""
+    """Change desired scheduler state with optimistic revision control.
+
+    以樂觀的 revision 控制變更排程的期望狀態。
+    """
     try:
         row = await update_scheduler_desired_state(
             db,
@@ -870,7 +978,9 @@ async def patch_scheduler(
     )
 
 
-@router.post("/auth/change-password", response_model=SuccessResponse)
+@router.post(
+    "/auth/change-password", response_model=SuccessResponse, summary="Change password / 變更密碼"
+)
 async def change_admin_password(
     body: ChangePasswordRequest,
     request: Request,
@@ -920,7 +1030,9 @@ async def change_admin_password(
     return SuccessResponse()
 
 
-@router.get("/users", response_model=AdminUserListResponse)
+@router.get(
+    "/users", response_model=AdminUserListResponse, summary="List Admin users / 列出 Admin 使用者"
+)
 async def list_admin_users(
     principal: AdminPrincipal = Depends(require_owner),
     db: AsyncSession = Depends(get_db),
@@ -929,7 +1041,9 @@ async def list_admin_users(
     return AdminUserListResponse(data=[AdminUserResponse.model_validate(row) for row in rows])
 
 
-@router.post("/users", response_model=AdminUserEnvelope)
+@router.post(
+    "/users", response_model=AdminUserEnvelope, summary="Create Admin user / 建立 Admin 使用者"
+)
 async def create_admin_user(
     body: AdminUserCreateRequest,
     principal: AdminPrincipal = Depends(require_owner),
@@ -963,7 +1077,11 @@ async def create_admin_user(
     )
 
 
-@router.patch("/users/{user_id}", response_model=AdminUserEnvelope)
+@router.patch(
+    "/users/{user_id}",
+    response_model=AdminUserEnvelope,
+    summary="Update Admin user / 更新 Admin 使用者",
+)
 async def update_admin_user(
     user_id: UUID,
     body: AdminUserUpdateRequest,
@@ -996,7 +1114,11 @@ async def update_admin_user(
     return AdminUserEnvelope(data=AdminUserResponse.model_validate(row))
 
 
-@router.post("/users/{user_id}/reset-password", response_model=AdminUserEnvelope)
+@router.post(
+    "/users/{user_id}/reset-password",
+    response_model=AdminUserEnvelope,
+    summary="Reset Admin user password / 重設 Admin 使用者密碼",
+)
 async def reset_admin_user_password(
     user_id: UUID,
     body: PasswordResetRequest,
@@ -1021,7 +1143,9 @@ async def reset_admin_user_password(
     )
 
 
-@router.get("/credentials", response_model=CredentialListResponse)
+@router.get(
+    "/credentials", response_model=CredentialListResponse, summary="List credentials / 列出憑證"
+)
 async def list_credentials_endpoint(
     kind: Optional[Literal["source", "serve", "admin"]] = None,
     credential_status: Optional[Literal["active", "expiring", "expired", "revoked"]] = Query(
@@ -1035,7 +1159,11 @@ async def list_credentials_endpoint(
     return CredentialListResponse(data=rows)
 
 
-@router.get("/credentials/overview", response_model=CredentialOverviewResponse)
+@router.get(
+    "/credentials/overview",
+    response_model=CredentialOverviewResponse,
+    summary="Get credentials overview / 取得憑證總覽",
+)
 async def credentials_overview_endpoint(
     principal: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
@@ -1043,7 +1171,9 @@ async def credentials_overview_endpoint(
     return CredentialOverviewResponse(**await credential_overview(db))
 
 
-@router.post("/credentials", response_model=CredentialCreateResponse)
+@router.post(
+    "/credentials", response_model=CredentialCreateResponse, summary="Create credential / 建立憑證"
+)
 async def create_credential_endpoint(
     body: CredentialCreateRequest,
     principal: AdminPrincipal = Depends(require_operator),
@@ -1108,6 +1238,7 @@ async def create_credential_endpoint(
 @router.post(
     "/credentials/{kind}/{credential_id}/rotate",
     response_model=CredentialCreateResponse,
+    summary="Rotate credential / 輪替憑證",
 )
 async def rotate_credential_endpoint(
     kind: Literal["source", "serve", "admin"],
@@ -1148,6 +1279,7 @@ async def rotate_credential_endpoint(
 @router.delete(
     "/credentials/{kind}/{credential_id}",
     response_model=CredentialResponse,
+    summary="Revoke credential / 撤銷憑證",
 )
 async def revoke_credential_endpoint(
     kind: Literal["source", "serve", "admin"],
@@ -1188,13 +1320,20 @@ async def revoke_credential_endpoint(
     return present_api_key(revoked_key)
 
 
-@router.post("/source-clients", response_model=SourceClientCreateResponse)
+@router.post(
+    "/source-clients",
+    response_model=SourceClientCreateResponse,
+    summary="Create Source client / 建立 Source client",
+)
 async def create_source_client_endpoint(
     body: SourceClientCreateRequest,
     api_key: AdminPrincipal = Depends(require_operator),
     db: AsyncSession = Depends(get_db),
 ):
-    """Create a provider identity; the plaintext key is returned once."""
+    """Create a provider identity; the plaintext key is returned once.
+
+    建立供應商身分；明文 key 只回傳一次。
+    """
     try:
         row, plaintext = await create_source_client(
             db,
@@ -1226,7 +1365,11 @@ async def create_source_client_endpoint(
     )
 
 
-@router.get("/source-clients", response_model=SourceClientListResponse)
+@router.get(
+    "/source-clients",
+    response_model=SourceClientListResponse,
+    summary="List Source clients / 列出 Source client",
+)
 async def list_source_clients_endpoint(
     api_key: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
@@ -1235,7 +1378,11 @@ async def list_source_clients_endpoint(
     return SourceClientListResponse(data=[SourceClientResponse.model_validate(row) for row in rows])
 
 
-@router.delete("/source-clients/{client_id}", response_model=SourceClientResponse)
+@router.delete(
+    "/source-clients/{client_id}",
+    response_model=SourceClientResponse,
+    summary="Revoke Source client / 撤銷 Source client",
+)
 async def revoke_source_client_endpoint(
     client_id: UUID,
     api_key: AdminPrincipal = Depends(require_operator),
@@ -1254,16 +1401,27 @@ async def revoke_source_client_endpoint(
     return SourceClientResponse.model_validate(row)
 
 
-@router.get("/queue/health", response_model=QueueHealthResponse)
+@router.get(
+    "/queue/health",
+    response_model=QueueHealthResponse,
+    summary="Get queue health / 取得佇列健康狀態",
+)
 async def queue_health_endpoint(
     api_key: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ):
-    """Return DB-authoritative delivery and worker health."""
+    """Return DB-authoritative delivery and worker health.
+
+    回傳以資料庫為準的交付與 worker 健康狀態。
+    """
     return QueueHealthResponse(**await queue_health(db))
 
 
-@router.get("/missing-deliveries", response_model=MissingDeliveryAlertListResponse)
+@router.get(
+    "/missing-deliveries",
+    response_model=MissingDeliveryAlertListResponse,
+    summary="List missing-delivery alerts / 列出缺漏交付告警",
+)
 async def list_missing_deliveries_endpoint(
     execution_profile: ExecutionProfile | None = None,
     alert_status: Optional[Literal["open", "resolved"]] = Query(None, alias="status"),
@@ -1274,7 +1432,10 @@ async def list_missing_deliveries_endpoint(
     api_key: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ):
-    """List durable missing-delivery alerts without mutating their state."""
+    """List durable missing-delivery alerts without mutating their state.
+
+    列出持久保存的缺漏交付告警，不變更其狀態。
+    """
     rows, total = await list_missing_delivery_alerts(
         db,
         profile=execution_profile,
@@ -1295,7 +1456,11 @@ async def list_missing_deliveries_endpoint(
     )
 
 
-@router.get("/market-freshness", response_model=MarketFreshnessListResponse)
+@router.get(
+    "/market-freshness",
+    response_model=MarketFreshnessListResponse,
+    summary="List market freshness / 列出市場資料新鮮度",
+)
 async def list_market_freshness_endpoint(
     execution_profile: ExecutionProfile | None = None,
     market: Optional[str] = Query(None, min_length=1, max_length=10),
@@ -1307,7 +1472,10 @@ async def list_market_freshness_endpoint(
     api_key: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ):
-    """Read the configured market-delivery freshness projection."""
+    """Read the configured market-delivery freshness projection.
+
+    讀取已設定市場交付的資料新鮮度投影。
+    """
     try:
         normalized_slot_id = normalize_slot_id(slot_id) if slot_id else None
     except ValueError as exc:
@@ -1391,13 +1559,20 @@ async def list_market_freshness_endpoint(
     return MarketFreshnessListResponse(data=data)
 
 
-@router.post("/api-keys", response_model=APIKeyCreateResponse)
+@router.post(
+    "/api-keys",
+    response_model=APIKeyCreateResponse,
+    summary="Create Serve API key / 建立 Serve API key",
+)
 async def create_api_key_endpoint(
     body: APIKeyCreateRequest,
     api_key: AdminPrincipal = Depends(require_operator),
     db: AsyncSession = Depends(get_db),
 ):
-    """Issue a hashed Serve API key. Plaintext is returned once."""
+    """Issue a hashed Serve API key. Plaintext is returned once.
+
+    發行以雜湊值儲存的 Serve API key；明文只回傳一次。
+    """
     row, plaintext = await create_api_key(
         db,
         owner=body.owner,
@@ -1422,23 +1597,33 @@ async def create_api_key_endpoint(
     return APIKeyCreateResponse(api_key=plaintext, data=APIKeyResponse.model_validate(row))
 
 
-@router.get("/api-keys", response_model=APIKeyListResponse)
+@router.get("/api-keys", response_model=APIKeyListResponse, summary="List API keys / 列出 API key")
 async def list_api_keys_endpoint(
     api_key: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ):
-    """List API key metadata without hashes or plaintext."""
+    """List API key metadata without hashes or plaintext.
+
+    列出 API key 的中繼資料，不含雜湊值或明文。
+    """
     rows = await list_api_keys(db)
     return APIKeyListResponse(data=[APIKeyResponse.model_validate(row) for row in rows])
 
 
-@router.delete("/api-keys/{key_id}", response_model=APIKeyResponse)
+@router.delete(
+    "/api-keys/{key_id}",
+    response_model=APIKeyResponse,
+    summary="Revoke Serve API key / 撤銷 Serve API key",
+)
 async def revoke_api_key_endpoint(
     key_id: UUID,
     api_key: AdminPrincipal = Depends(require_operator),
     db: AsyncSession = Depends(get_db),
 ):
-    """Revoke an API key."""
+    """Revoke an API key.
+
+    撤銷一把 API key。
+    """
     existing = await db.get(APIKey, key_id)
     if existing is None or existing.kind != "serve":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found")
@@ -1455,11 +1640,18 @@ async def revoke_api_key_endpoint(
     return APIKeyResponse.model_validate(row)
 
 
-@router.get("/instrument-cache", response_model=InstrumentCacheDocument)
+@router.get(
+    "/instrument-cache",
+    response_model=InstrumentCacheDocument,
+    summary="Get instrument cache / 取得標的快取",
+)
 async def get_instrument_cache(
     api_key: AdminPrincipal = Depends(require_viewer),
 ):
-    """回傳已產生的靜態商品查詢快取。"""
+    """Return the generated static instrument lookup cache.
+
+    回傳已產生的靜態標的查詢快取。
+    """
     try:
         return read_instrument_cache()
     except InstrumentCacheNotFoundError as exc:
@@ -1468,12 +1660,19 @@ async def get_instrument_cache(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
-@router.put("/instrument-cache", response_model=InstrumentCacheWriteResponse)
+@router.put(
+    "/instrument-cache",
+    response_model=InstrumentCacheWriteResponse,
+    summary="Replace instrument cache / 替換標的快取",
+)
 async def put_instrument_cache(
     body: InstrumentCacheReplaceRequest,
     api_key: AdminPrincipal = Depends(require_operator),
 ):
-    """以已驗證且正規化的文件替換 instruments.json。"""
+    """Replace instruments.json with a validated, normalized document.
+
+    以已驗證且正規化的文件替換 instruments.json。
+    """
     try:
         payload = replace_instrument_cache(body.model_dump(mode="json"))
     except InstrumentCacheValidationError as exc:
@@ -1488,13 +1687,17 @@ async def put_instrument_cache(
 @router.patch(
     "/instrument-cache/items/{instrument_id}",
     response_model=InstrumentCacheItemUpdateResponse,
+    summary="Update instrument cache item / 更新標的快取項目",
 )
 async def patch_instrument_cache_item(
     instrument_id: str,
     body: InstrumentCacheItemPatchRequest,
     api_key: AdminPrincipal = Depends(require_operator),
 ):
-    """修補產生後 instruments.json 快取中的單一商品。"""
+    """Patch one instrument in the generated instruments.json cache.
+
+    修補產生後 instruments.json 快取中的單一標的。
+    """
     try:
         item = update_instrument_cache_item(
             instrument_id,
@@ -1513,17 +1716,29 @@ async def patch_instrument_cache_item(
     )
 
 
-@router.get("/dq-issues", response_model=DQIssueListResponse)
+@router.get(
+    "/dq-issues", response_model=DQIssueListResponse, summary="List DQ issues / 列出資料品質問題"
+)
 async def list_dq_issues_endpoint(
-    resolved: Optional[bool] = Query(None, description="依是否已解決篩選"),
-    instrument_id: Optional[UUID] = Query(None, description="依商品 UUID 篩選"),
-    severity: Optional[str] = Query(None, description="依嚴重程度篩選：warning / error"),
+    resolved: Optional[bool] = Query(
+        None, description="Filter by whether the issue is resolved.\n\n依是否已解決篩選。"
+    ),
+    instrument_id: Optional[UUID] = Query(
+        None, description="Filter by instrument UUID.\n\n依標的 UUID 篩選。"
+    ),
+    severity: Optional[str] = Query(
+        None,
+        description="Filter by severity: warning / error.\n\n依嚴重程度篩選：warning / error。",
+    ),
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=1000),
     api_key: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ):
-    """列出資料品質問題，可依解決狀態、商品或嚴重程度篩選。"""
+    """List data quality issues, filterable by resolution status, instrument, or severity.
+
+    列出資料品質問題，可依解決狀態、標的或嚴重程度篩選。
+    """
     rows, total = await list_dq_issues(db, resolved, instrument_id, severity, page, page_size)
     total_pages = (total + page_size - 1) // page_size if total else 0
     return DQIssueListResponse(
@@ -1537,7 +1752,11 @@ async def list_dq_issues_endpoint(
     )
 
 
-@router.patch("/eod/{instrument_id}/{trade_date}", response_model=PatchEODResponse)
+@router.patch(
+    "/eod/{instrument_id}/{trade_date}",
+    response_model=PatchEODResponse,
+    summary="Correct daily bar / 修正日 K",
+)
 async def patch_eod(
     instrument_id: UUID,
     trade_date: date,
@@ -1545,7 +1764,10 @@ async def patch_eod(
     api_key: AdminPrincipal = Depends(require_operator),
     db: AsyncSession = Depends(get_db),
 ):
-    """修補 MarketDataEOD 紀錄的 OHLCV 欄位，並建立不可變的修正稽核紀錄。"""
+    """Patch the OHLCV fields of a MarketDataEOD record and create an immutable correction audit record.
+
+    修補 MarketDataEOD 紀錄的 OHLCV 欄位，並建立不可變的修正稽核紀錄。
+    """
     try:
         correction, eod = await patch_eod_record(db, instrument_id, trade_date, body, api_key)
     except RecordNotFoundError as exc:
@@ -1564,14 +1786,21 @@ async def patch_eod(
     )
 
 
-@router.patch("/dq-issues/{issue_id}/resolve", response_model=ResolveDQIssueResponse)
+@router.patch(
+    "/dq-issues/{issue_id}/resolve",
+    response_model=ResolveDQIssueResponse,
+    summary="Resolve DQ issue / 解決資料品質問題",
+)
 async def resolve_dq_issue_endpoint(
     issue_id: UUID,
     body: ResolveDQIssueRequest,
     api_key: AdminPrincipal = Depends(require_operator),
     db: AsyncSession = Depends(get_db),
 ):
-    """以稽核原因將資料品質問題標記為已解決，並建立修正紀錄。"""
+    """Mark a data quality issue resolved with an audit reason and create a correction record.
+
+    以稽核原因將資料品質問題標記為已解決，並建立修正紀錄。
+    """
     try:
         correction, issue = await resolve_dq_issue(db, issue_id, body, api_key)
     except RecordNotFoundError as exc:
@@ -1594,23 +1823,48 @@ async def resolve_dq_issue_endpoint(
     )
 
 
-@router.get("/raw-payloads", response_model=RawPayloadListResponse)
+@router.get(
+    "/raw-payloads",
+    response_model=RawPayloadListResponse,
+    summary="List raw payloads / 列出原始 payload",
+)
 async def list_raw_payloads(
-    dataset_key: Optional[str] = Query(None, description="依資料集 key 篩選"),
-    run_id: Optional[UUID] = Query(None, description="依匯入執行 UUID 篩選"),
+    dataset_key: Optional[str] = Query(
+        None, description="Filter by dataset key.\n\n依資料集 key 篩選。"
+    ),
+    run_id: Optional[UUID] = Query(
+        None, description="Filter by ingestion run UUID.\n\n依匯入執行 UUID 篩選。"
+    ),
     date_from: Optional[date] = Query(
-        None, description="篩選 created_at 大於或等於此日期 (YYYY-MM-DD, UTC)"
+        None,
+        description=(
+            "Filter to created_at on or after this date (YYYY-MM-DD, UTC)."
+            "\n\n篩選 created_at 大於或等於此日期（YYYY-MM-DD，UTC）。"
+        ),
     ),
     date_to: Optional[date] = Query(
-        None, description="篩選 created_at 小於或等於此日期 (YYYY-MM-DD, UTC)"
+        None,
+        description=(
+            "Filter to created_at on or before this date (YYYY-MM-DD, UTC)."
+            "\n\n篩選 created_at 小於或等於此日期（YYYY-MM-DD，UTC）。"
+        ),
     ),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
-    include_payload: bool = Query(True, description="是否在列表回傳完整 JSONB payload"),
+    include_payload: bool = Query(
+        True,
+        description=(
+            "Whether to return the full JSONB payload in the list."
+            "\n\n是否在列表回傳完整 JSONB payload。"
+        ),
+    ),
     api_key: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ):
-    """列出原始市場資料，最新資料在前；可依 dataset_key、run_id 或日期區間篩選。"""
+    """List raw market payloads, newest first; filterable by dataset_key, run_id, or date range.
+
+    列出原始市場資料，最新的在前；可依 dataset_key、run_id 或日期區間篩選。
+    """
     if include_payload:
         stmt = select(RawMarketPayload)
     else:
@@ -1677,26 +1931,40 @@ async def list_raw_payloads(
     )
 
 
-@router.get("/raw-payloads/by-id/{raw_payload_id}", response_model=RawPayloadResponse)
+@router.get(
+    "/raw-payloads/by-id/{raw_payload_id}",
+    response_model=RawPayloadResponse,
+    summary="Get raw payload by ID / 依 ID 取得原始 payload",
+)
 async def get_raw_payload_by_id(
     raw_payload_id: UUID,
     api_key: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ):
-    """取得指定 raw payload primary key 的完整原始資料。"""
+    """Get the full raw payload for one raw payload primary key.
+
+    取得指定 raw payload 主鍵的完整原始資料。
+    """
     row = await db.get(RawMarketPayload, raw_payload_id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Raw payload not found")
     return RawPayloadResponse.model_validate(row)
 
 
-@router.get("/raw-payloads/{run_id}", response_model=RawPayloadResponse)
+@router.get(
+    "/raw-payloads/{run_id}",
+    response_model=RawPayloadResponse,
+    summary="Get raw payload by run / 依 run 取得原始 payload",
+)
 async def get_raw_payload_by_run(
     run_id: UUID,
     api_key: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ):
-    """取得指定匯入執行的原始資料。"""
+    """Get the raw payload of one ingestion run.
+
+    取得指定匯入執行的原始資料。
+    """
     stmt = select(RawMarketPayload).where(RawMarketPayload.run_id == run_id)
     row = (await db.execute(stmt)).scalar_one_or_none()
     if not row:
@@ -1704,16 +1972,25 @@ async def get_raw_payload_by_run(
     return RawPayloadResponse.model_validate(row)
 
 
-@router.get("/corrections", response_model=CorrectionListResponse)
+@router.get(
+    "/corrections", response_model=CorrectionListResponse, summary="List corrections / 列出修正紀錄"
+)
 async def list_corrections_endpoint(
-    table_name: Optional[str] = Query(None, description="依 canonical 資料表名稱篩選"),
-    instrument_id: Optional[UUID] = Query(None, description="依商品 UUID 篩選"),
+    table_name: Optional[str] = Query(
+        None, description="Filter by canonical table name.\n\n依 canonical 資料表名稱篩選。"
+    ),
+    instrument_id: Optional[UUID] = Query(
+        None, description="Filter by instrument UUID.\n\n依標的 UUID 篩選。"
+    ),
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=1000),
     api_key: AdminPrincipal = Depends(require_viewer),
     db: AsyncSession = Depends(get_db),
 ):
-    """列出修正稽核紀錄，最新資料在前；可依資料表或商品篩選。"""
+    """List correction audit records, newest first; filterable by table or instrument.
+
+    列出修正稽核紀錄，最新的在前；可依資料表或標的篩選。
+    """
     rows, total = await list_corrections(db, table_name, instrument_id, page, page_size)
     total_pages = (total + page_size - 1) // page_size if total else 0
 
@@ -1742,13 +2019,21 @@ async def list_corrections_endpoint(
     )
 
 
-@router.post("/runs/{run_id}/rerun", response_model=IngestResponse, status_code=202)
+@router.post(
+    "/runs/{run_id}/rerun",
+    response_model=IngestResponse,
+    status_code=202,
+    summary="Rerun retained raw payload / 重新執行保留的原始 payload",
+)
 async def rerun_retained_raw(
     run_id: UUID,
     principal: AdminPrincipal = Depends(require_operator),
     db: AsyncSession = Depends(get_db),
 ):
-    """Create an audited normalization decision for retained raw, through FIFO."""
+    """Create an audited normalization decision for retained raw, through FIFO.
+
+    為保留中的原始資料建立經稽核的標準化決定，依 FIFO 排入。
+    """
     try:
         new_run_id, run_status, _, _ = await IngestionService(
             db, admin_principal=principal
@@ -1765,27 +2050,45 @@ async def rerun_retained_raw(
     )
 
 
-@router.post("/runs/bulk-rerun", response_model=BulkRerunResponse)
+@router.post(
+    "/runs/bulk-rerun",
+    response_model=BulkRerunResponse,
+    summary="Bulk rerun runs / 批次重新執行 run",
+)
 async def bulk_rerun_runs(
-    dataset_key: Optional[str] = Query(None, description="依 dataset_key 篩選"),
+    dataset_key: Optional[str] = Query(
+        None, description="Filter by dataset_key.\n\n依 dataset_key 篩選。"
+    ),
     run_status: Optional[str] = Query(
         "completed",
         alias="status",
-        description="要包含的執行狀態：completed / failed / all",
+        description=(
+            "Run status to include: completed / failed / all."
+            "\n\n要包含的執行狀態：completed / failed / all。"
+        ),
     ),
     limit: int = Query(
         100,
         ge=1,
         le=1000,
-        description="單次最多排入的 run 數量，避免無界重跑全部歷史資料",
+        description=(
+            "Maximum runs queued per call, so one call cannot rerun all history unbounded."
+            "\n\n單次最多排入的 run 數量，避免無界重跑全部歷史資料。"
+        ),
     ),
     api_key: AdminPrincipal = Depends(require_operator),
     db: AsyncSession = Depends(get_db),
 ):
-    """針對符合篩選條件的既有執行紀錄重新執行正規化。
+    """Rerun normalization for existing runs that match the filters.
 
-    會為每筆符合條件的紀錄建立新的匯入執行、job 與 outbox event。
-    此端點會立即回傳摘要。
+    Each matching run gets a new ingestion run, job, and outbox event.
+    The summary is returned once every rerun is queued, without waiting for
+    normalization to finish.
+
+    針對符合篩選條件的既有執行紀錄重新執行標準化。
+
+    每筆符合條件的紀錄會建立新的匯入執行、job 與 outbox event。
+    全部排入後即回傳摘要，不等待標準化完成。
     """
     stmt = select(IngestionRun.run_id)
     if dataset_key:
@@ -1830,13 +2133,18 @@ async def bulk_rerun_runs(
     "/instrument-cache/refresh",
     response_model=CacheTriggerResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    summary="Refresh instrument cache / 重新產生標的快取",
 )
 async def refresh_instrument_cache(
     background_tasks: BackgroundTasks,
     api_key: AdminPrincipal = Depends(require_operator),
 ):
-    """
-    手動刷新靜態商品快取 instruments.json。
+    """Manually refresh the static instrument cache instruments.json.
+
+    This long-running task is processed in the background.
+
+    手動刷新靜態標的快取 instruments.json。
+
     這個長時間執行的任務會在背景處理。
     """
 
@@ -1858,7 +2166,11 @@ async def refresh_instrument_cache(
 # ── Managed market/year calendars ───────────────────────────────────────────
 
 
-@router.get("/calendars/markets", response_model=list[CalendarMarketResponse])
+@router.get(
+    "/calendars/markets",
+    response_model=list[CalendarMarketResponse],
+    summary="List calendar markets / 列出交易日曆市場",
+)
 async def list_calendar_markets(
     _: AdminPrincipal = Depends(require_viewer), db: AsyncSession = Depends(get_db)
 ):
@@ -1879,7 +2191,7 @@ async def list_calendar_markets(
     ]
 
 
-@router.get("/calendars/effective")
+@router.get("/calendars/effective", summary="Get effective calendar year / 取得生效的年度交易日曆")
 async def get_effective_calendar_year(
     market: str = Query(..., min_length=1, max_length=10),
     year: int = Query(..., ge=1900, le=2200),
@@ -1894,7 +2206,11 @@ async def get_effective_calendar_year(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.put("/calendars/markets/{market}", response_model=CalendarMarketResponse)
+@router.put(
+    "/calendars/markets/{market}",
+    response_model=CalendarMarketResponse,
+    summary="Create or update calendar market / 建立或更新交易日曆市場",
+)
 async def upsert_calendar_market(
     market: str,
     body: CalendarMarketRequest,
@@ -1929,7 +2245,11 @@ async def upsert_calendar_market(
     return row
 
 
-@router.get("/calendars/years", response_model=list[CalendarRevisionResponse])
+@router.get(
+    "/calendars/years",
+    response_model=list[CalendarRevisionResponse],
+    summary="List calendar year revisions / 列出年度交易日曆修訂版",
+)
 async def list_calendar_years(
     market: str = Query(..., min_length=1, max_length=10),
     _: AdminPrincipal = Depends(require_viewer),
@@ -1950,7 +2270,11 @@ async def list_calendar_years(
     return [_calendar_revision_response(row) for row in rows]
 
 
-@router.get("/calendars/days", response_model=CalendarYearResponse)
+@router.get(
+    "/calendars/days",
+    response_model=CalendarYearResponse,
+    summary="Get managed calendar year / 取得受管理的年度交易日曆",
+)
 async def get_managed_calendar_year(
     market: str = Query(..., min_length=1, max_length=10),
     year: int = Query(..., ge=1900, le=2200),
@@ -1991,7 +2315,11 @@ async def get_managed_calendar_year(
     )
 
 
-@router.get("/calendars/imports", response_model=list[CalendarImportResponse])
+@router.get(
+    "/calendars/imports",
+    response_model=list[CalendarImportResponse],
+    summary="List calendar imports / 列出交易日曆匯入紀錄",
+)
 async def list_calendar_imports(
     market: str = Query(..., min_length=1, max_length=10),
     year: int = Query(..., ge=1900, le=2200),
@@ -2046,7 +2374,11 @@ def _preview_response(batch: CalendarImportBatch) -> CalendarPreviewResponse:
     )
 
 
-@router.post("/calendars/imports/json/preview", response_model=CalendarPreviewResponse)
+@router.post(
+    "/calendars/imports/json/preview",
+    response_model=CalendarPreviewResponse,
+    summary="Preview calendar JSON import / 預覽交易日曆 JSON 匯入",
+)
 async def preview_calendar_json(
     body: CalendarJsonPreviewRequest,
     principal: AdminPrincipal = Depends(require_operator),
@@ -2097,7 +2429,11 @@ async def preview_calendar_json(
     return _preview_response(batch)
 
 
-@router.post("/calendars/imports/preview", response_model=CalendarPreviewResponse)
+@router.post(
+    "/calendars/imports/preview",
+    response_model=CalendarPreviewResponse,
+    summary="Preview TWSE calendar CSV import / 預覽 TWSE 交易日曆 CSV 匯入",
+)
 async def preview_twse_calendar_csv(
     body: CalendarCsvPreviewRequest,
     principal: AdminPrincipal = Depends(require_operator),
@@ -2145,7 +2481,11 @@ async def preview_twse_calendar_csv(
     return _preview_response(batch)
 
 
-@router.post("/calendars/imports/{batch_id}/apply", response_model=CalendarRevisionResponse)
+@router.post(
+    "/calendars/imports/{batch_id}/apply",
+    response_model=CalendarRevisionResponse,
+    summary="Apply calendar import preview / 套用交易日曆匯入預覽",
+)
 async def apply_calendar_preview(
     batch_id: UUID,
     body: CalendarApplyRequest,
@@ -2179,7 +2519,11 @@ async def apply_calendar_preview(
     return _calendar_revision_response(revision)
 
 
-@router.patch("/calendars/{market}/{trade_date}", response_model=CalendarRevisionResponse)
+@router.patch(
+    "/calendars/{market}/{trade_date}",
+    response_model=CalendarRevisionResponse,
+    summary="Edit calendar day / 編輯交易日曆單日",
+)
 async def edit_calendar_day(
     market: str,
     trade_date: date,
@@ -2218,7 +2562,11 @@ async def edit_calendar_day(
     return _calendar_revision_response(revision)
 
 
-@router.post("/calendars/{market}/{year}/publish", response_model=CalendarRevisionResponse)
+@router.post(
+    "/calendars/{market}/{year}/publish",
+    response_model=CalendarRevisionResponse,
+    summary="Publish calendar year / 發布年度交易日曆",
+)
 async def publish_calendar_year(
     market: str,
     year: int,
@@ -2250,7 +2598,11 @@ async def publish_calendar_year(
     return _calendar_revision_response(revision)
 
 
-@router.post("/calendars/{market}/{year}/rollback", response_model=CalendarRevisionResponse)
+@router.post(
+    "/calendars/{market}/{year}/rollback",
+    response_model=CalendarRevisionResponse,
+    summary="Roll back calendar year / 回復年度交易日曆",
+)
 async def rollback_calendar_year(
     market: str,
     year: int,
@@ -2258,7 +2610,10 @@ async def rollback_calendar_year(
     principal: AdminPrincipal = Depends(require_owner),
     db: AsyncSession = Depends(get_db),
 ):
-    """Publish a new highest revision cloned from a prior complete revision."""
+    """Publish a new highest revision cloned from a prior complete revision.
+
+    從先前一個完整的修訂版複製出新的最高修訂版並發布。
+    """
     try:
         revision = await rollback_revision(
             db,

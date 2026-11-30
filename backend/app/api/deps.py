@@ -28,7 +28,10 @@ settings = get_settings()
 api_key_header = APIKeyHeader(
     name=settings.API_KEY_HEADER,
     auto_error=False,
-    description="API key issued by FinDB; Serve keys need the `serve` scope.",
+    description=(
+        "API key issued by FinDB; Serve keys need the `serve` scope."
+        "\n\nFinDB 核發的 API key；Serve key 需要 `serve` scope。"
+    ),
 )
 bearer_scheme = HTTPBearer(auto_error=False)
 

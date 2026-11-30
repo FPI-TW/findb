@@ -14,7 +14,10 @@ from app.utils import ensure_utc
 
 
 class RunFailureCode(StrEnum):
-    """Stable terminal normalization codes exposed by Source run status."""
+    """Stable terminal normalization codes exposed by Source run status.
+
+    Source run 狀態對外提供的穩定標準化終態代碼。
+    """
 
     DATASET_CONTRACT_INVALID = "DATASET_CONTRACT_INVALID"
     DATASET_INACTIVE = "DATASET_INACTIVE"
@@ -26,7 +29,10 @@ class RunFailureCode(StrEnum):
 
 
 class IngestResponse(BaseModel):
-    """Stable response used by contract reruns."""
+    """Stable response used by contract reruns.
+
+    contract 重跑使用的穩定回應。
+    """
 
     success: bool
     run_id: UUID
@@ -35,7 +41,10 @@ class IngestResponse(BaseModel):
 
 
 class SchedulerControlPollRequest(BaseModel):
-    """Fetcher heartbeat and observed-state report."""
+    """Fetcher heartbeat and observed-state report.
+
+    Fetcher 的 heartbeat 與觀察到的狀態回報。
+    """
 
     observed_state: Literal["running", "stopped"]
     cycle_started_at: datetime | None = None
@@ -69,7 +78,10 @@ SchedulerHeartbeatRequest = SchedulerControlPollRequest
 
 
 class CanonicalIngestResponse(BaseModel):
-    """Accepted response for the versioned canonical ingest endpoint."""
+    """Accepted response for the versioned canonical ingest endpoint.
+
+    帶版本的 canonical ingest 端點接受請求時的回應。
+    """
 
     success: Literal[True] = True
     attempt_id: UUID
@@ -81,14 +93,20 @@ class CanonicalIngestResponse(BaseModel):
 
 
 class IngressErrorDetail(BaseModel):
-    """Stable machine-readable canonical ingest error."""
+    """Stable machine-readable canonical ingest error.
+
+    穩定、機器可讀的 canonical ingest 錯誤。
+    """
 
     code: str
     message: str
 
 
 class IngressErrorResponse(BaseModel):
-    """Canonical ingest error; lineage is absent if attempt persistence failed."""
+    """Canonical ingest error; lineage is absent if attempt persistence failed.
+
+    Canonical ingest 錯誤；若導入嘗試未能保存，則不含 lineage。
+    """
 
     success: Literal[False] = False
     attempt_id: UUID | None = None
@@ -96,7 +114,10 @@ class IngressErrorResponse(BaseModel):
 
 
 class IngestionAttemptResponse(BaseModel):
-    """Source-client-scoped canonical ingestion attempt status."""
+    """Source-client-scoped canonical ingestion attempt status.
+
+    限於 Source client 範圍的 canonical 導入嘗試狀態。
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -118,7 +139,10 @@ class IngestionAttemptResponse(BaseModel):
 
 
 class RunStatusResponse(BaseModel):
-    """匯入執行狀態查詢回應。"""
+    """Ingestion run status response.
+
+    匯入執行狀態查詢回應。
+    """
 
     run_id: UUID
     dataset_key: str
@@ -138,7 +162,10 @@ class RunStatusResponse(BaseModel):
 
 
 class DatasetInfo(BaseModel):
-    """資料集資訊。"""
+    """Dataset information.
+
+    資料集資訊。
+    """
 
     dataset_key: str
     name: str
@@ -154,14 +181,20 @@ class DatasetInfo(BaseModel):
 
 
 class DatasetListResponse(BaseModel):
-    """資料集列表回應。"""
+    """Dataset list response.
+
+    資料集列表回應。
+    """
 
     success: bool = True
     data: list[DatasetInfo]
 
 
 class HistoricalBackfillClaimResponse(BaseModel):
-    """Provider-neutral work item. It deliberately contains no credentials."""
+    """Provider-neutral work item. It deliberately contains no credentials.
+
+    供應商中立的工作項目，刻意不含任何憑證。
+    """
 
     success: Literal[True] = True
     item_id: UUID | None = None
