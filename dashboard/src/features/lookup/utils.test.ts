@@ -26,7 +26,7 @@ const INSTRUMENT: Instrument = {
 }
 
 describe("lookup utilities", () => {
-  it("canonicalizes defaults and old macro bookmarks to instruments", () => {
+  it("canonicalizes defaults and old macro bookmarks to the default tab", () => {
     expect(parseLookupSearch({})).toEqual(DEFAULT_SEARCH)
     expect(
       parseLookupSearch({
@@ -46,9 +46,10 @@ describe("lookup utilities", () => {
     ).toEqual(DEFAULT_SEARCH)
   })
 
-  it("sends bookmarks of the removed flow-codes tab to instruments", () => {
+  it("opens on the dataset time ranges and sends removed tabs there", () => {
+    expect(parseLookupSearch({}).ds).toBe("datasets")
     expect(parseLookupSearch({ ds: "flows", q: "030001" })).toMatchObject({
-      ds: "instruments",
+      ds: "datasets",
     })
   })
 

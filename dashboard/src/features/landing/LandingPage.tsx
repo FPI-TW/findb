@@ -89,7 +89,7 @@ export default function LandingPage() {
                 <div className="grid gap-2">
                   <Link
                     to="/lookup"
-                    search={DEFAULT_SEARCH}
+                    search={{ ...DEFAULT_SEARCH, ds: "instruments" }}
                     preload="intent"
                     className="group rounded-lg border border-line bg-surface-soft p-3 outline-none transition-colors hover:border-accent/40 hover:bg-accent-soft/55 focus-visible:ring-3 focus-visible:ring-accent/20"
                   >

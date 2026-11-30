@@ -4,7 +4,7 @@ export const PAGE_SIZES = [25, 50, 100] as const
 export const LOOKUP_STORAGE_KEY = "findb.lookup.preferences.v4"
 
 export const DEFAULT_SEARCH: LookupSearch = {
-  ds: "instruments",
+  ds: "datasets",
   q: "",
   m: "ALL",
   ac: "ALL",

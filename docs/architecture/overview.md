@@ -130,7 +130,7 @@ Fetcher負責provider adapter、限流、versioned contract、stable identity、
 SQLite retry／lease／checkpoint及terminal status追蹤；只能透過HTTPS呼叫FinDB，不得
 import backend ORM／normalizer、連FinDB DB或取得RabbitMQ／Admin credentials。
 
-Dashboard只能透過API運作。公開lookup是讓開發者查詢如何呼叫Serve API的工具，不直接呈現資料：以`/serve/instruments`的coverage列出各Serve端點的資料範圍，詳情面板依此產生各端點的請求範例（網址與curl），期貨另讀`/serve/futures/contracts`列出可代入的合約代碼；另有恆生指數成分股（`/serve/indexes`）與資料集時間範圍（`/serve/datasets`，可依市場與資料集篩選）分頁；不再讀舊版分K；
+Dashboard只能透過API運作。公開lookup是讓開發者查詢如何呼叫Serve API的工具，不直接呈現資料：以`/serve/instruments`的coverage列出各Serve端點的資料範圍，詳情面板依此產生各端點的請求範例（網址與curl），期貨另讀`/serve/futures/contracts`列出可代入的合約代碼；另有恆生指數成分股（`/serve/indexes`）與資料集時間範圍（`/serve/datasets`，可依市場與資料集篩選；最早交易日即目前已回補到的最早日期）分頁，進入lookup預設開啟資料集時間範圍分頁；不再讀舊版分K；
 generated instrument cache僅供backend static／Admin cache maintenance。RAG、embedding、vector index與模型runtime屬
 下游，不進入FinDB。
 
