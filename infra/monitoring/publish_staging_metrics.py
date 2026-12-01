@@ -475,12 +475,15 @@ def _scheduler_metrics() -> tuple[list[dict[str, Any]], list[str]]:
 
 
 def _active_feed_ingestion_metrics() -> tuple[list[dict[str, Any]], list[str]]:
-    """Publish recent, bounded failure signals for the five active feeds.
+    """Publish recent, bounded failure signals for every active catalog feed.
 
-    The ten-minute lookback overlaps the five-minute publisher interval so a
-    single event cannot fall between samples. Values are deliberately
-    aggregated across the fixed active-feed scope; request IDs, symbols, and
-    provider error text must never become CloudWatch dimensions.
+    The feeds are read from the Backend's provider catalog in the container, so
+    a new provider or feed is covered without editing this script. The ten-minute
+    lookback overlaps the five-minute publisher interval so a single event cannot
+    fall between samples. Each count reads a partial index of the rare rows it
+    looks for (#725), never every run. Values are deliberately aggregated across
+    the feeds; request IDs, symbols, and provider error text must never become
+    CloudWatch dimensions.
     """
     script = """
 import asyncio
@@ -489,23 +492,14 @@ import json
 from sqlalchemy import text
 
 from app.models.base import async_session_maker, engine
+from app.services.provider_metadata import provider_catalog
 
+FEEDS = sorted(
+    {(feed.dataset_key, feed.provider) for feed in provider_catalog().feeds if feed.lifecycle == "active"}
+)
 QUERY = text(\"\"\"
 WITH active_feed(dataset_key, source) AS (
-    VALUES
-        ('us_equity_eod', 'twelve_data'),
-        ('tw_equity_eod', 'finlab'),
-        ('tw_etf_eod', 'finlab'),
-        ('tw_futures_eod', 'taifex'),
-        ('hk_equity_eod', 'factset'),
-        ('hk_equity_official_eod', 'hkex'),
-        ('hk_index_constituents', 'hkex'),
-        ('hk_index_changes', 'hkex'),
-        ('hk_index_eod', 'fmp'),
-        ('us_index_eod', 'fmp'),
-        ('us_dollar_index_eod', 'fmp'),
-        ('tw_twse_index_eod', 'twse'),
-        ('tw_tpex_index_eod', 'tpex')
+    SELECT * FROM unnest(CAST(:datasets AS text[]), CAST(:sources AS text[]))
 )
 SELECT
     (
@@ -542,10 +536,14 @@ SELECT
 \"\"\")
 
 async def main():
+    parameters = {
+        "datasets": [dataset for dataset, _ in FEEDS],
+        "sources": [source for _, source in FEEDS],
+    }
     async with async_session_maker() as session:
-        row = (await session.execute(QUERY)).mappings().one()
-        print(json.dumps(dict(row)))
+        row = dict((await session.execute(QUERY, parameters)).mappings().one())
     await engine.dispose()
+    print(json.dumps({**row, "feeds": len(FEEDS)}))
 
 asyncio.run(main())
 """
@@ -554,6 +552,8 @@ asyncio.run(main())
         return [], ["active-feed ingestion-quality query failed"]
     try:
         values = json.loads(result.stdout)
+        if int(values["feeds"]) < 1:
+            return [], ["active-feed ingestion-quality scope was empty"]
         metrics = [
             _metric(
                 "ActiveFeedRejectedAttempts",
@@ -593,40 +593,7 @@ from sqlalchemy import text
 from app.models.base import async_session_maker, engine
 
 QUERY = text(\"\"\"
-WITH lineage_orphans AS (
-    SELECT count(*) AS orphan_rows
-    FROM raw.market_payload c
-    LEFT JOIN ingestion_run r ON r.run_id = c.run_id
-    WHERE c.run_id IS NOT NULL AND r.run_id IS NULL
-    UNION ALL
-    SELECT count(*) FROM market_data_eod c
-    LEFT JOIN ingestion_run r ON r.run_id = c.run_id
-    WHERE c.run_id IS NOT NULL AND r.run_id IS NULL
-    UNION ALL
-    SELECT count(*) FROM market_data_minute c
-    LEFT JOIN ingestion_run r ON r.run_id = c.run_id
-    WHERE c.run_id IS NOT NULL AND r.run_id IS NULL
-    UNION ALL
-    SELECT count(*) FROM corporate_action c
-    LEFT JOIN ingestion_run r ON r.run_id = c.run_id
-    WHERE c.run_id IS NOT NULL AND r.run_id IS NULL
-    UNION ALL
-    SELECT count(*) FROM bond_eod c
-    LEFT JOIN ingestion_run r ON r.run_id = c.run_id
-    WHERE c.run_id IS NOT NULL AND r.run_id IS NULL
-    UNION ALL
-    SELECT count(*) FROM macro_observation c
-    LEFT JOIN ingestion_run r ON r.run_id = c.run_id
-    WHERE c.run_id IS NOT NULL AND r.run_id IS NULL
-    UNION ALL
-    SELECT count(*) FROM futures_contract c
-    LEFT JOIN ingestion_run r ON r.run_id = c.run_id
-    WHERE c.run_id IS NOT NULL AND r.run_id IS NULL
-    UNION ALL
-    SELECT count(*) FROM futures_continuous_eod c
-    LEFT JOIN ingestion_run r ON r.run_id = c.run_id
-    WHERE c.run_id IS NOT NULL AND r.run_id IS NULL
-), credential_inventory AS (
+WITH credential_inventory AS (
     SELECT 'source'::text AS credential_kind, client_id AS credential_id, usage_count
     FROM source_client
     UNION ALL
@@ -640,7 +607,6 @@ WITH lineage_orphans AS (
     WHERE COALESCE(credential.usage_count, 0) <> COALESCE(rollup.request_count, 0)
 )
 SELECT
-    (SELECT COALESCE(sum(orphan_rows), 0)::bigint FROM lineage_orphans) AS lineage_orphans,
     (SELECT count(*) FROM market_data_eod_default) AS eod_default_rows,
     (SELECT mismatch_rows FROM credential_mismatches) AS credential_usage_mismatches
 \"\"\")
@@ -660,13 +626,6 @@ asyncio.run(main())
         values = json.loads(result.stdout)
         metrics = [
             _metric(
-                "LineageOrphanRows",
-                float(values["lineage_orphans"]),
-                "Count",
-                "findb",
-                "canonical-and-raw",
-            ),
-            _metric(
                 "EODDefaultPartitionRows",
                 float(values["eod_default_rows"]),
                 "Count",
@@ -684,6 +643,104 @@ asyncio.run(main())
     except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         return [], ["database governance response was invalid"]
     return metrics, []
+
+
+# The lineage scan reads every canonical and raw row, so it runs a few times a day and
+# each five-minute run republishes its last result (#725).
+LINEAGE_STATE_PATH = Path("/var/lib/findb-monitoring/lineage-orphans.json")
+LINEAGE_INTERVAL_SECONDS = 6 * 3600
+
+
+def _lineage_orphan_count() -> tuple[int | None, str | None]:
+    """Rows citing a run that no longer exists, in every table without a run foreign key.
+
+    A table whose ``run_id`` references ``ingestion_run`` cannot hold such a row, so
+    the tables are read from the catalog: a new canonical table is checked as soon
+    as it exists, and one given a foreign key drops out.
+    """
+    script = """
+import asyncio
+import json
+
+from sqlalchemy import text
+
+from app.models.base import async_session_maker, engine
+
+TABLES = text(\"\"\"
+SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname)
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'run_id' AND NOT a.attisdropped
+WHERE c.relkind IN ('r', 'p')
+  AND NOT c.relispartition
+  AND n.nspname IN ('public', 'raw')
+  AND c.relname <> 'ingestion_run'
+  AND NOT EXISTS (
+      SELECT 1 FROM pg_constraint k
+      WHERE k.conrelid = c.oid
+        AND k.contype = 'f'
+        AND k.confrelid = 'public.ingestion_run'::regclass
+        AND a.attnum = ANY (k.conkey)
+  )
+ORDER BY 1
+\"\"\")
+
+async def main():
+    async with async_session_maker() as session:
+        tables = list((await session.execute(TABLES)).scalars())
+        orphans = 0
+        for table in tables:
+            orphans += (
+                await session.execute(
+                    text(
+                        f"SELECT count(*) FROM {table} c "
+                        "LEFT JOIN ingestion_run r ON r.run_id = c.run_id "
+                        "WHERE c.run_id IS NOT NULL AND r.run_id IS NULL"
+                    )
+                )
+            ).scalar_one()
+    await engine.dispose()
+    print(json.dumps({"lineage_orphans": orphans, "tables": len(tables)}))
+
+asyncio.run(main())
+"""
+    result = _run(["docker", "exec", "findb-ingest", "python", "-c", script], timeout=600)
+    if result.returncode != 0:
+        return None, "lineage orphan query failed"
+    try:
+        values = json.loads(result.stdout)
+        if int(values["tables"]) < 1:
+            return None, "lineage orphan scope was empty"
+        return int(values["lineage_orphans"]), None
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return None, "lineage orphan response was invalid"
+
+
+def _lineage_orphan_metrics(now: float | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+    """Republish the last lineage scan; scan again once it is older than the interval."""
+    now = time.time() if now is None else now
+    count: int | None = None
+    try:
+        state = json.loads(LINEAGE_STATE_PATH.read_text())
+        if 0 <= now - float(state["checked_at"]) < LINEAGE_INTERVAL_SECONDS:
+            count = int(state["lineage_orphans"])
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+        count = None
+    if count is None:
+        count, error = _lineage_orphan_count()
+        if count is None:
+            return [], [error or "lineage orphan query failed"]
+        try:
+            LINEAGE_STATE_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            temporary = LINEAGE_STATE_PATH.with_suffix(".tmp")
+            temporary.write_text(json.dumps({"checked_at": now, "lineage_orphans": count}))
+            temporary.replace(LINEAGE_STATE_PATH)
+        except OSError:
+            # The metric is still published; the next run scans again.
+            pass
+    return [
+        _metric("LineageOrphanRows", float(count), "Count", "findb", "canonical-and-raw")
+    ], []
 
 
 def _invalid_credential_event_metrics() -> tuple[list[dict[str, Any]], list[str]]:
@@ -781,6 +838,7 @@ def collect_metrics(
             _scheduler_metrics,
             _active_feed_ingestion_metrics,
             _database_governance_metrics,
+            _lineage_orphan_metrics,
             _invalid_credential_event_metrics,
         ):
             collected, collector_errors = collector()

@@ -1307,6 +1307,13 @@ class IngestionRun(Base):
                 "status NOT IN ('completed', 'completed_with_errors', 'failed', 'cancelled')"
             ),
         ),
+        # The metric publisher counts empty snapshots of the last minutes every five
+        # minutes; without this it scanned every run (#725).
+        Index(
+            "idx_run_empty_snapshot",
+            text("COALESCE(completed_at, started_at)"),
+            postgresql_where=text("is_rerun IS false AND total_records = 0"),
+        ),
         Index(
             "idx_run_minute_sequence_group",
             "dataset_key",
@@ -1584,6 +1591,8 @@ class DQIssue(Base):
     __table_args__ = (
         Index("idx_dq_run", "run_id"),
         Index("idx_dq_resolved", "resolved"),
+        # Recent blocking issues, counted by the metric publisher every five minutes (#725).
+        Index("idx_dq_error_created", "created_at", postgresql_where=text("severity = 'error'")),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid7)

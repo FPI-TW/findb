@@ -30,8 +30,9 @@ PR #418 disables notification actions for retained Shioaji alarm identities in b
 environments and tags them retired; missing metrics are non-breaching. The standard CI
 plan permits no deletes, so physical alarm deletion needs a separate approved retirement
 plan. Shioaji expected container/mount entries are removed from the collector.
-Active ingestion failure metrics now cover the five catalog feeds: Twelve Data US,
-FinLab TW equity/ETF, TAIFEX futures and FactSet HK. Retired minute datasets stay
+Active ingestion failure metrics cover every `active` feed of the provider catalog,
+read from the Backend inside `findb-ingest` on each run, so a new provider or feed
+is covered without editing the collector (#725). Retired minute datasets stay
 queryable and do not generate new missing-delivery alerts. Cloud resources change
 only after the reviewed IaC plan is applied; see the [retirement runbook](deployment.md#shioaji-退役的-rollback-下限).
 
@@ -226,10 +227,10 @@ normal metrics can be seeded before the breaching-on-missing alarms are created.
 | DLM control plane | Exact root-volume policy health `< 1` for 2 × 5 minutes; query failure or missing data also breaches |
 | Public TLS certificate | Verified `notAfter` days remaining `<= 30` for 2 × 5 minutes; TLS query/verification failure suppresses the healthy datum and missing data breaches |
 | Fetcher runtime security | Each generated-inventory consumer must preserve non-root `10001:10001`, read-only root, `Privileged=false`, `CapDrop=ALL`, no added capabilities, `no-new-privileges`, exact `/tmp` tmpfs protections, and the exact bind-mount allowlist (anonymous volumes only at image `VOLUME` paths); violation or missing data breaches |
-| Active-feed contract | Rejected ingress-schema/required-field/completeness attempt count `>= 1` in the overlapping ten-minute window |
-| Active-feed completeness | Non-rerun ingestion run with zero records `>= 1` in the overlapping ten-minute window |
-| Active-feed DQ | Blocking DQ error count `>= 1` in the overlapping ten-minute window |
-| Lineage integrity | Aggregate orphan count across PostgreSQL raw and every canonical table with `run_id`; any row or missing metric breaches |
+| Active-feed contract | Rejected ingress-schema/required-field/completeness attempt count `>= 1` in the overlapping ten-minute window, over every active catalog feed |
+| Active-feed completeness | Non-rerun ingestion run with zero records `>= 1` in the overlapping ten-minute window; read through the partial index `idx_run_empty_snapshot` |
+| Active-feed DQ | Blocking DQ error count `>= 1` in the overlapping ten-minute window; read through the partial index `idx_dq_error_created` |
+| Lineage integrity | Aggregate orphan count across every PostgreSQL `public`／`raw` table whose `run_id` has no foreign key to `ingestion_run` (a foreign key already rules orphans out), read from the catalog so a new table is covered; the scan runs at most every six hours and each five-minute run republishes the last result from `/var/lib/findb-monitoring/lineage-orphans.json` (#725); any row or missing metric breaches |
 | EOD partition routing | `market_data_eod_default` row count; any row or missing metric breaches |
 | Credential aggregate integrity | Durable rollup/request aggregate mismatch count; any row or missing metric breaches |
 | Invalid credentials | Rejected Source, Serve, or Admin credential log events `>= 1` in the overlapping ten-minute window |

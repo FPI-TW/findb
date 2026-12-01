@@ -403,7 +403,9 @@ def test_active_feed_ingestion_metrics_are_bounded_and_low_cardinality(
         Mock(
             return_value=Mock(
                 returncode=0,
-                stdout=json.dumps({"rejected_attempts": 2, "empty_snapshots": 1, "dq_errors": 3}),
+                stdout=json.dumps(
+                    {"rejected_attempts": 2, "empty_snapshots": 1, "dq_errors": 3, "feeds": 21}
+                ),
             )
         ),
     )
@@ -417,6 +419,22 @@ def test_active_feed_ingestion_metrics_are_bounded_and_low_cardinality(
         module._metric("ActiveFeedDQErrors", 3, "Count", "findb", "active-feeds"),
     ]
     assert "request" not in json.dumps(metrics)
+    # Every active catalog feed of every provider, not a hand-kept list (#725).
+    script = module._run.call_args.args[0][-1]
+    assert "provider_catalog()" in script and "VALUES" not in script
+
+
+def test_an_empty_active_feed_scope_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _load_module()
+    values = {"rejected_attempts": 0, "empty_snapshots": 0, "dq_errors": 0, "feeds": 0}
+    monkeypatch.setattr(
+        module, "_run", Mock(return_value=Mock(returncode=0, stdout=json.dumps(values)))
+    )
+
+    assert module._active_feed_ingestion_metrics() == (
+        [],
+        ["active-feed ingestion-quality scope was empty"],
+    )
 
 
 def test_database_governance_metrics_are_aggregate_only(
@@ -431,7 +449,6 @@ def test_database_governance_metrics_are_aggregate_only(
                 returncode=0,
                 stdout=json.dumps(
                     {
-                        "lineage_orphans": 2,
                         "eod_default_rows": 3,
                         "credential_usage_mismatches": 4,
                     }
@@ -444,7 +461,6 @@ def test_database_governance_metrics_are_aggregate_only(
 
     assert errors == []
     assert metrics == [
-        module._metric("LineageOrphanRows", 2, "Count", "findb", "canonical-and-raw"),
         module._metric(
             "EODDefaultPartitionRows",
             3,
@@ -462,10 +478,74 @@ def test_database_governance_metrics_are_aggregate_only(
     ]
     command = module._run.call_args.args[0]
     assert command[:4] == ["docker", "exec", "findb-ingest", "python"]
-    assert "raw.market_payload" in command[-1]
     assert "market_data_eod_default" in command[-1]
     assert "credential_usage_rollup" in command[-1]
-    assert "COALESCE(sum(orphan_rows), 0)::bigint" in command[-1]
+    # The lineage scan runs on its own, a few times a day (#725).
+    assert "ingestion_run" not in command[-1]
+
+
+def _lineage_run(orphans: int = 2, tables: int = 8) -> Mock:
+    return Mock(
+        return_value=Mock(
+            returncode=0, stdout=json.dumps({"lineage_orphans": orphans, "tables": tables})
+        )
+    )
+
+
+def test_lineage_scan_covers_tables_without_a_run_foreign_key_and_is_cached(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    module = _load_module()
+    monkeypatch.setattr(module, "LINEAGE_STATE_PATH", tmp_path / "state" / "lineage.json")
+    monkeypatch.setattr(module, "_run", _lineage_run())
+
+    metrics, errors = module._lineage_orphan_metrics(now=1_000.0)
+
+    assert errors == []
+    assert metrics == [
+        module._metric("LineageOrphanRows", 2, "Count", "findb", "canonical-and-raw")
+    ]
+    command = module._run.call_args.args[0]
+    assert command[:4] == ["docker", "exec", "findb-ingest", "python"]
+    # Tables come from the catalog: any run_id without a foreign key to ingestion_run.
+    assert "pg_constraint" in command[-1] and "confrelid" in command[-1]
+    assert module._run.call_args.kwargs == {"timeout": 600}
+
+    # Within the interval the last result is republished without scanning again.
+    module._run.reset_mock()
+    later = 1_000.0 + module.LINEAGE_INTERVAL_SECONDS - 1
+    assert module._lineage_orphan_metrics(now=later) == (metrics, [])
+    module._run.assert_not_called()
+
+    # Once the interval has passed, it scans again.
+    monkeypatch.setattr(module, "_run", _lineage_run(orphans=0))
+    rescanned, _ = module._lineage_orphan_metrics(now=1_000.0 + module.LINEAGE_INTERVAL_SECONDS)
+    assert rescanned == [
+        module._metric("LineageOrphanRows", 0, "Count", "findb", "canonical-and-raw")
+    ]
+    module._run.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        Mock(returncode=1, stdout=""),
+        Mock(returncode=0, stdout="not json"),
+        Mock(returncode=0, stdout=json.dumps({"lineage_orphans": 0, "tables": 0})),
+    ],
+)
+def test_a_failed_lineage_scan_publishes_nothing_and_is_retried(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, result: Mock
+) -> None:
+    module = _load_module()
+    state = tmp_path / "lineage.json"
+    monkeypatch.setattr(module, "LINEAGE_STATE_PATH", state)
+    monkeypatch.setattr(module, "_run", Mock(return_value=result))
+
+    metrics, errors = module._lineage_orphan_metrics(now=1_000.0)
+
+    assert metrics == [] and len(errors) == 1
+    assert not state.exists()
 
 
 def test_invalid_credential_events_are_counted_without_log_dimensions(
@@ -511,6 +591,7 @@ def test_collector_failure_is_published_as_zero(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(module, "_scheduler_metrics", Mock(return_value=([], [])))
     monkeypatch.setattr(module, "_active_feed_ingestion_metrics", Mock(return_value=([], [])))
     monkeypatch.setattr(module, "_database_governance_metrics", Mock(return_value=([], [])))
+    monkeypatch.setattr(module, "_lineage_orphan_metrics", Mock(return_value=([], [])))
     monkeypatch.setattr(module, "_invalid_credential_event_metrics", Mock(return_value=([], [])))
     monkeypatch.setattr(module, "_rds_backup_lag_metric", Mock(return_value=([], [])))
     monkeypatch.setattr(module, "_dlm_policy_health_metric", Mock(return_value=([], [])))

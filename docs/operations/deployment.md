@@ -1129,6 +1129,19 @@ projection，以及 cutover 檢查。2026-11-28 production 約 66 萬列、883 M
 完成 run 的更新本來就不是 HOT，寫入成本不變。沿用停止 writers 後執行 migration 的部署程序即可。Downgrade
 只移除索引、不改資料；與所有 migration 相同，回退到舊 Backend image 前必須先 downgrade 到 `21e8f89c680b`。
 
+## 監控 publisher 的計數索引
+
+Migration `b3d9f1a7c2e4` 只新增兩個部分索引：
+- `idx_run_empty_snapshot`：`ingestion_run` 的 `COALESCE(completed_at, started_at)`，條件
+  `is_rerun IS false AND total_records = 0`。
+- `idx_dq_error_created`：`dq_issue.created_at`，條件 `severity = 'error'`。
+
+監控 publisher 每 5 分鐘計算 active feed 最近 10 分鐘的空快照與 DQ error。沒有索引時，空快照每次都要平行掃描
+全部 run（2026-12-01 production 約 130 萬列、2 GB），是 daily 以外最大的 DB 負載之一（#725）。兩個索引都只
+包含要計數的少數列，條件與查詢相同。完成 run 時本來就會更新有索引的 `status`，寫入成本不變。沿用停止 writers
+後執行 migration 的部署程序即可。Downgrade 只移除索引、不改資料；回退到舊 Backend image 前必須先 downgrade 到
+`6c4672ffadf3`。
+
 ## Provider work 執行線（lane）
 
 Migration `36bfabaae072` 為 `provider_work` 與 `provider_work_owner` 新增 `lane`（既有列一律
