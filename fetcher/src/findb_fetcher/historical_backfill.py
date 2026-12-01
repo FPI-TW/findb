@@ -51,7 +51,34 @@ class HistoricalWorkItem:
 
 
 class HistoricalWorkDeferredError(RuntimeError):
-    """Retain the lease/checkpoint for safe reclaim without failing its request."""
+    """Retain the lease/checkpoint for safe reclaim without failing its request.
+
+    ``reason`` is a bounded class of why the date waits (``provider_retry``,
+    ``source_unavailable``, ...); ``diagnostic`` holds the provider failure's bounded
+    fields (category, HTTP status, provider code). Both reach the settled attempt's
+    proof, never provider free text.
+    """
+
+    def __init__(
+        self,
+        message: str = "historical work deferred",
+        *,
+        reason: str = "deferred",
+        diagnostic: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.diagnostic = diagnostic
+
+    def proof(self) -> dict[str, Any]:
+        from findb_fetcher.failure_diagnostic import DEFERRAL_REASON, bounded
+
+        deferral: dict[str, Any] = {
+            "reason": self.reason if DEFERRAL_REASON.fullmatch(self.reason) else "deferred"
+        }
+        if self.diagnostic:
+            deferral.update(bounded(self.diagnostic))
+        return {"deferral": deferral}
 
 
 class HistoricalPreparedManualError(RuntimeError):
@@ -379,8 +406,8 @@ def _run_once(control: HistoricalControlClient, runner: HistoricalProviderRunner
                 raise
             owner.settle("retry", failure_code="ACQUISITION_SUSPENDED", delay=60)
         return True
-    except HistoricalWorkDeferredError:
-        owner.settle("retry", failure_code="DEFERRED", delay=60)
+    except HistoricalWorkDeferredError as exc:
+        owner.settle("retry", failure_code="DEFERRED", proof=exc.proof(), delay=60)
         return True
     except (HistoricalPreparedManualError, ProviderWorkBasisMismatchError):
         # The Source waiver settles the work failed with every original byte retained.

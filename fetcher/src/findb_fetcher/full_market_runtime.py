@@ -41,6 +41,7 @@ from findb_fetcher.execution_metadata import (
     lane_feeds,
     provider_platform_limits,
 )
+from findb_fetcher.failure_diagnostic import failure_diagnostic
 from findb_fetcher.full_market_client import (
     CALENDAR_UNPUBLISHED,
     DATED_UNIVERSE_REQUIRED,
@@ -2894,22 +2895,9 @@ class FullMarketRuntime:
             )
         elif _local_state_busy(exc):
             self.state.record_diagnostic(key, provider=self.provider, category="local_state_busy")
-        elif (fields := self.adapter.diagnostic(exc)) is not None:
-            self.state.record_diagnostic(key, provider=self.provider, **fields)
-        elif isinstance(exc, MemberUnavailableError):
-            self.state.record_diagnostic(key, provider=self.provider, category=f"member:{exc.code}")
-        elif isinstance(exc, QuotaBlockedError):
-            self.state.record_diagnostic(
-                key,
-                provider=self.provider,
-                category="quota_blocked",
-                http_status=exc.status_code,
-                dispatched=exc.dispatched,
-            )
         else:
-            name = re.sub(r"[^A-Za-z0-9_]", "", type(exc).__name__).lstrip("_0123456789")
             self.state.record_diagnostic(
-                key, provider=self.provider, category="exception:" + (name[:60] or "Unknown")
+                key, provider=self.provider, **failure_diagnostic(self.adapter, exc)
             )
 
     def _report_source_error(

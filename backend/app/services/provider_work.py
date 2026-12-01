@@ -12,6 +12,7 @@ which can only be acquired after every inheriting provider subprocess has exited
 
 import hashlib
 import json
+import re
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from typing import Any, TypedDict
@@ -1216,6 +1217,34 @@ async def close(db: AsyncSession, **identity) -> None:
         attempt.state = "closed"
 
 
+_DEFERRAL_REASON = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+_DEFERRAL_CATEGORY = re.compile(r"^[a-z][a-z0-9_]{0,39}(:[A-Za-z][A-Za-z0-9_]{0,59})?$")
+
+
+def valid_deferral(outcome: str, deferral: Any) -> bool:
+    """A retry's bounded wait class: reason, provider class, statuses; never free text."""
+    if outcome != "retry" or not isinstance(deferral, dict):
+        return False
+    if not set(deferral) <= {"reason", "category", "http_status", "provider_code", "dispatched"}:
+        return False
+    reason, category = deferral.get("reason"), deferral.get("category")
+    return (
+        isinstance(reason, str)
+        and bool(_DEFERRAL_REASON.fullmatch(reason))
+        and (
+            "category" not in deferral
+            or isinstance(category, str)
+            and bool(_DEFERRAL_CATEGORY.fullmatch(category))
+        )
+        and all(
+            type(deferral[name]) is int and 0 <= deferral[name] <= 999
+            for name in ("http_status", "provider_code")
+            if name in deferral
+        )
+        and ("dispatched" not in deferral or isinstance(deferral["dispatched"], bool))
+    )
+
+
 async def validate_mapping_gap_partial(db: AsyncSession, work: ProviderWork, proof: dict) -> None:
     """A per-member daily plan may end partial only when mapping gaps are all it lacks.
 
@@ -1450,6 +1479,11 @@ async def settle(
                 "pending Source outcomes differ from frozen daily scope",
                 code="PROVIDER_WORK_INVALID_PROOF",
             )
+    if "deferral" in proof and not valid_deferral(outcome, proof["deferral"]):
+        raise ProviderWorkError(
+            "deferral proof must be a bounded retry class",
+            code="PROVIDER_WORK_INVALID_PROOF",
+        )
     settled_at = utc_now()
     if outcome == "retry":
         if retry_at is None or retry_at.tzinfo is None:
@@ -1617,12 +1651,22 @@ async def projection(db: AsyncSession, *, provider: str | None = None) -> list[d
         .scalar_subquery()
     )
     member_failure = ProviderWorkAttempt.proof["scheduling"]["failures"][0]["reason"].as_string()
+    failed_attempt = (
+        ProviderWorkAttempt.work_id == ProviderWork.work_id,
+        or_(ProviderWorkAttempt.failure_code.is_not(None), member_failure.is_not(None)),
+    )
     last_failure = (
         select(func.coalesce(ProviderWorkAttempt.failure_code, member_failure))
-        .where(
-            ProviderWorkAttempt.work_id == ProviderWork.work_id,
-            or_(ProviderWorkAttempt.failure_code.is_not(None), member_failure.is_not(None)),
-        )
+        .where(*failed_attempt)
+        .order_by(ProviderWorkAttempt.attempt_number.desc())
+        .limit(1)
+        .correlate(ProviderWork)
+        .scalar_subquery()
+    )
+    # The same attempt's bounded deferral reason, provider failure class and HTTP status.
+    last_failure_detail = (
+        select(ProviderWorkAttempt.proof["deferral"])
+        .where(*failed_attempt)
         .order_by(ProviderWorkAttempt.attempt_number.desc())
         .limit(1)
         .correlate(ProviderWork)
@@ -1669,6 +1713,7 @@ async def projection(db: AsyncSession, *, provider: str | None = None) -> list[d
             .label("pending_run"),
             previous.label("last_batch"),
             last_failure.label("last_failure_code"),
+            last_failure_detail.label("last_failure_detail"),
         )
         .join(ProviderWorkAttempt)
         .where(
@@ -1775,6 +1820,9 @@ async def projection(db: AsyncSession, *, provider: str | None = None) -> list[d
                 "heartbeat_at": owner.heartbeat_at if active and owner else None,
                 "daily_runtime_window": runtime_window,
                 "last_batch": last_batch,
+                "last_failure_detail": work.last_failure_detail
+                if isinstance(work.last_failure_detail, dict)
+                else None,
                 "last_failure_code": work.last_failure_code
                 or (
                     last_batch["failures"][0]["reason"]

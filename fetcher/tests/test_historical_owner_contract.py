@@ -77,7 +77,6 @@ def test_closed_round_reuses_receipts_or_safely_retries(monkeypatch, state):
 @pytest.mark.parametrize(
     "fault,expected",
     [
-        (HistoricalWorkDeferredError(), "DEFERRED"),
         (SourceAPIResponseError(429, retry_after=90), "SOURCE_TEMPORARILY_UNAVAILABLE"),
         (SourceAPIResponseError(503), "SOURCE_TEMPORARILY_UNAVAILABLE"),
     ],
@@ -96,6 +95,46 @@ def test_exception_settlement_uses_same_validated_owner(monkeypatch, fault, expe
             "settle",
             "retry",
             {"failure_code": expected, "delay": max(60, int(getattr(fault, "retry_after", 0)))},
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "fault,deferral",
+    [
+        (HistoricalWorkDeferredError(), {"reason": "deferred"}),
+        (
+            HistoricalWorkDeferredError(
+                "historical provider retry",
+                reason="provider_retry",
+                diagnostic={"category": "twse_unavailable", "http_status": 403},
+            ),
+            {"reason": "provider_retry", "category": "twse_unavailable", "http_status": 403},
+        ),
+        (
+            # Unbounded fields never reach FinDB: free text, a bad class, a bad status.
+            HistoricalWorkDeferredError(
+                reason="Provider said: blocked",
+                diagnostic={"category": "blocked page!", "http_status": 4030, "body": "x"},
+            ),
+            {"reason": "deferred", "category": "exception:Unknown"},
+        ),
+    ],
+)
+def test_deferral_settles_with_its_bounded_reason_and_diagnostic(monkeypatch, fault, deferral):
+    _, control, runner, events = harness(monkeypatch)
+
+    def fail(item):
+        raise fault
+
+    runner.run = fail
+    assert _run_once(control, runner)
+    assert events == [
+        "claim",
+        (
+            "settle",
+            "retry",
+            {"failure_code": "DEFERRED", "proof": {"deferral": deferral}, "delay": 60},
         ),
     ]
 

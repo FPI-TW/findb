@@ -18,6 +18,7 @@ import httpx
 
 from findb_fetcher import rpc_timing
 from findb_fetcher.client import SourceAPIResponseError, SourceAPITransportError
+from findb_fetcher.failure_diagnostic import failure_diagnostic
 from findb_fetcher.historical_backfill import HistoricalWorkDeferredError
 
 # Accepted runs left unread while later members are acquired and delivered.
@@ -36,17 +37,27 @@ def terminal_run(delivery: Any, run_id: UUID, expected: Any, *, failed: threadin
     while True:
         try:
             terminal = delivery.get_run_status(run_id, expected=expected)
-        except (SourceAPITransportError, httpx.TransportError):
-            raise HistoricalWorkDeferredError("Source status unavailable") from None
+        except (SourceAPITransportError, httpx.TransportError) as exc:
+            raise HistoricalWorkDeferredError(
+                "Source status unavailable",
+                reason="source_unavailable",
+                diagnostic=failure_diagnostic(None, exc),
+            ) from None
         except SourceAPIResponseError as exc:
             if exc.status_code >= 500 or exc.status_code in {408, 429}:
-                raise HistoricalWorkDeferredError("Source status unavailable") from None
+                raise HistoricalWorkDeferredError(
+                    "Source status unavailable",
+                    reason="source_unavailable",
+                    diagnostic=failure_diagnostic(None, exc),
+                ) from None
             raise
         if terminal.status not in _PENDING:
             return terminal
         if time.monotonic() >= deadline or failed.is_set():
             # Settlement drains accepted runs before releasing ownership.
-            raise HistoricalWorkDeferredError("EOD normalization pending")
+            raise HistoricalWorkDeferredError(
+                "EOD normalization pending", reason="normalization_pending"
+            )
         with rpc_timing.timed("step normalization_wait"):
             time.sleep(CONFIRM_DELAYS[min(polls, len(CONFIRM_DELAYS) - 1)])
         polls += 1

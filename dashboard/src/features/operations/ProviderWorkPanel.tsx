@@ -23,6 +23,22 @@ const waitLabels: Record<string, string> = {
 
 type ProviderWork = z.infer<typeof providerWorkSchema>["data"][number]
 
+/** Why the round waits, then the provider's own failure class and HTTP status. */
+export function failureDetailText(
+  detail: NonNullable<ProviderWork["last_failure_detail"]>
+): string {
+  return [
+    detail.reason,
+    detail.category,
+    detail.http_status === undefined ? undefined : `HTTP ${detail.http_status}`,
+    detail.provider_code === undefined
+      ? undefined
+      : `代碼 ${detail.provider_code}`,
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
+
 const providerWorkColumns: ColumnDef<ProviderWork, unknown>[] = [
   {
     id: "scope",
@@ -107,7 +123,11 @@ const providerWorkColumns: ColumnDef<ProviderWork, unknown>[] = [
             <div>下次開窗：{work.daily_runtime_window.next_open_at}</div>
           )}
           {work.last_failure_code && (
-            <div>最近實際失敗：{work.last_failure_code}</div>
+            <div>
+              最近實際失敗：{work.last_failure_code}
+              {work.last_failure_detail &&
+                `（${failureDetailText(work.last_failure_detail)}）`}
+            </div>
           )}
         </>
       )

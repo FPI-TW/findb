@@ -40,6 +40,7 @@ from findb_fetcher.config import FetcherConfig
 from findb_fetcher.contracts import ContractRegistry
 from findb_fetcher.execution_metadata import historical_feed
 from findb_fetcher.factset_eod import completion_status
+from findb_fetcher.failure_diagnostic import failure_diagnostic
 from findb_fetcher.full_market_errors import ReadinessBlockedError
 from findb_fetcher.full_market_state import QuotaBlockedError
 from findb_fetcher.full_market_universe import (
@@ -91,7 +92,9 @@ def _require_open_round(owner) -> None:
     retries in the next attempt instead of failing the round's recovery.
     """
     if owner.work.get("state") in {"closed", "draining"}:
-        raise HistoricalWorkDeferredError("closed historical round resumes in a new attempt")
+        raise HistoricalWorkDeferredError(
+            "closed historical round resumes in a new attempt", reason="round_closed"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,9 +293,17 @@ class MemberHistoricalRunner:
             if exc.quota_wait and not exc.dispatched:
                 if owner.dispatch_observations == dispatch_before:
                     owner.journal.release_wait_attempt(_JOURNAL + "unlisted")
-            raise HistoricalWorkDeferredError("historical provider quota wait") from None
-        except Exception:
-            raise HistoricalWorkDeferredError("historical provider retry") from None
+            raise HistoricalWorkDeferredError(
+                "historical provider quota wait",
+                reason="provider_quota_wait",
+                diagnostic=failure_diagnostic(self.adapter, exc),
+            ) from None
+        except Exception as exc:
+            raise HistoricalWorkDeferredError(
+                "historical provider retry",
+                reason="provider_retry",
+                diagnostic=failure_diagnostic(self.adapter, exc),
+            ) from None
         accepted: dict[str, _Accepted] = {}
         day = item.trade_date.isoformat()
         for symbol, result in results:
@@ -442,8 +453,12 @@ class MemberHistoricalRunner:
             evidence = self.adapter.no_data_evidence(member, context)
         except (ProviderWorkAcquisitionStopped, ProviderWorkSourceUnavailableError):
             raise
-        except QuotaBlockedError:
-            raise HistoricalWorkDeferredError("historical evidence quota wait") from None
+        except QuotaBlockedError as exc:
+            raise HistoricalWorkDeferredError(
+                "historical evidence quota wait",
+                reason="evidence_quota_wait",
+                diagnostic=failure_diagnostic(self.adapter, exc),
+            ) from None
         except Exception:
             return None
         if evidence is None:
@@ -577,7 +592,11 @@ class MemberHistoricalRunner:
             if exc.quota_wait and not exc.dispatched:
                 if owner.dispatch_observations == dispatch_before:
                     owner.journal.release_wait_attempt(operation)
-            raise HistoricalWorkDeferredError("historical provider quota wait") from None
+            raise HistoricalWorkDeferredError(
+                "historical provider quota wait",
+                reason="provider_quota_wait",
+                diagnostic=failure_diagnostic(self.adapter, exc),
+            ) from None
         except Exception as exc:
             deterministic = self.adapter.member_outcome(exc)
             if deterministic is not None:
@@ -601,7 +620,11 @@ class MemberHistoricalRunner:
                 }
             # Rate limits, outages, an unpublished date or an SDK failure retry the
             # date later; the reserved attempt bounds how often this operation runs.
-            raise HistoricalWorkDeferredError("historical provider retry") from None
+            raise HistoricalWorkDeferredError(
+                "historical provider retry",
+                reason="provider_retry",
+                diagnostic=failure_diagnostic(self.adapter, exc),
+            ) from None
         if result.no_trade is not None:
             if result.raw_object is None:
                 raise ReadinessBlockedError("no-trade evidence lacks its raw observation")
@@ -636,7 +659,9 @@ class MemberHistoricalRunner:
         try:
             prepared = self.delivery.prepare(request, job_key=job_key)
         except ProviderWorkAcquisitionStopped:
-            raise HistoricalWorkDeferredError("historical acquisition is suspended") from None
+            raise HistoricalWorkDeferredError(
+                "historical acquisition is suspended", reason="acquisition_suspended"
+            ) from None
         receipt = _saved(
             owner,
             "receipt:" + key,
@@ -693,11 +718,19 @@ def _saved(owner, key: str, action: Callable[[], dict]) -> dict:
         if owner.dispatch_observations == dispatched_before:
             owner.journal.release_wait_attempt(key)
         raise
-    except (SourceAPITransportError, httpx.TransportError):
-        raise HistoricalWorkDeferredError("Source delivery unavailable") from None
+    except (SourceAPITransportError, httpx.TransportError) as exc:
+        raise HistoricalWorkDeferredError(
+            "Source delivery unavailable",
+            reason="source_unavailable",
+            diagnostic=failure_diagnostic(None, exc),
+        ) from None
     except SourceAPIResponseError as exc:
         if exc.status_code >= 500 or exc.status_code in {408, 429}:
-            raise HistoricalWorkDeferredError("Source delivery unavailable") from None
+            raise HistoricalWorkDeferredError(
+                "Source delivery unavailable",
+                reason="source_unavailable",
+                diagnostic=failure_diagnostic(None, exc),
+            ) from None
         raise
     saved = owner.journal.response(key, canonical_bytes(result))
     assert saved is not None

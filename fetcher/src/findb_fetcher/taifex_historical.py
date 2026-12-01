@@ -24,6 +24,7 @@ from findb_fetcher.client import (
 from findb_fetcher.config import FetcherConfig, app_environment
 from findb_fetcher.contracts import ContractRegistry
 from findb_fetcher.execution_metadata import historical_feed
+from findb_fetcher.failure_diagnostic import failure_diagnostic
 from findb_fetcher.full_market_state import FullMarketState, QuotaBlockedError
 from findb_fetcher.full_market_universe import TAIFEX_HISTORY_URL, canonical_bytes, checksum
 from findb_fetcher.historical_backfill import (
@@ -195,10 +196,12 @@ class TaifexHistoricalRunner:
             owner = active()
             if owner:
                 if owner.failed.is_set():
-                    raise HistoricalWorkDeferredError("provider work heartbeat unavailable")
+                    raise HistoricalWorkDeferredError(
+                        "provider work heartbeat unavailable", reason="heartbeat_unavailable"
+                    )
                 expiry = now + 900
             if max(now, ready) + 35 >= expiry:
-                raise HistoricalWorkDeferredError("lease boundary")
+                raise HistoricalWorkDeferredError("lease boundary", reason="lease_boundary")
             if ready > now:
                 self.sleep(min(30, ready - now))
                 continue
@@ -235,7 +238,9 @@ class TaifexHistoricalRunner:
                     attempt["next_at"] = max(self.clock() + 60, self._cooldown())
                     self._save(item, state)
                     if owner:
-                        raise HistoricalWorkDeferredError("account quota wait") from None
+                        raise HistoricalWorkDeferredError(
+                            "account quota wait", reason="provider_quota_wait"
+                        ) from None
                     continue
                 retryable = (
                     isinstance(
@@ -261,7 +266,9 @@ class TaifexHistoricalRunner:
                 self._save(item, state)
                 if owner:
                     raise HistoricalWorkDeferredError(
-                        "retryable operation retained for FIFO tail retry"
+                        "retryable operation retained for FIFO tail retry",
+                        reason="provider_retry",
+                        diagnostic=failure_diagnostic(None, exc),
                     ) from None
                 if attempt["attempts"] >= 3:
                     raise ValueError("historical operation retry exhausted") from None

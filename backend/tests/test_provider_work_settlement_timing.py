@@ -135,6 +135,7 @@ async def test_real_consumer_survives_slow_settlement_and_ack_replay(
         ("fence", "PROVIDER_WORK_FENCE_MISMATCH"),
         ("expired-owner", "PROVIDER_WORK_RECOVERY_REQUIRED"),
         ("proof", "PROVIDER_WORK_INVALID_PROOF"),
+        ("deferral", "PROVIDER_WORK_INVALID_PROOF"),
         ("missing-time", "PROVIDER_WORK_INVALID_RETRY"),
         ("naive-time", "PROVIDER_WORK_INVALID_RETRY"),
     ],
@@ -163,6 +164,9 @@ async def test_elapsed_retry_does_not_bypass_fence_proof_or_time_validation(
         "proof": {},
         "retry_at": (queue.utc_now() - timedelta(seconds=1)).isoformat(),
     }
+    if fault == "deferral":
+        # A retry's wait class stays bounded: no provider free text reaches the attempt.
+        body["proof"] = {"deferral": {"reason": "provider_retry", "message": "blocked page"}}
     if fault == "missing-time":
         body.pop("retry_at")
     elif fault == "naive-time":

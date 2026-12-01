@@ -210,6 +210,33 @@ it("distinguishes daily window, rotation progress and actual failure", () => {
             },
             last_failure_code: "retry_exhausted",
           },
+          {
+            work_id: "01982886-b452-7c71-b166-cb74cfd1d0aa",
+            provider: "twelve_data",
+            lane: "default",
+            dataset_key: "us_equity_eod",
+            kind: "historical",
+            stable_key: "historical:01982886-b452-7c71-b166-cb74cfd1d0ab",
+            trade_date: "2026-10-27",
+            execution_profile: null,
+            state: "queued",
+            queue_order: 6,
+            position: null,
+            active: false,
+            drain_only: false,
+            attempt_number: 3,
+            not_before: "2026-10-29T10:00:00Z",
+            heartbeat_at: null,
+            wait_reason: "not_before",
+            daily_runtime_window: null,
+            last_batch: null,
+            last_failure_code: "DEFERRED",
+            last_failure_detail: {
+              reason: "provider_retry",
+              category: "blocked",
+              http_status: 403,
+            },
+          },
         ],
       }),
     },
@@ -219,11 +246,17 @@ it("distinguishes daily window, rotation progress and actual failure", () => {
     refetch: vi.fn(),
   })
   render(<ProviderWorkPanel />)
-  fireEvent.click(screen.getByRole("tab", { name: "twelve_data (1)" }))
+  fireEvent.click(screen.getByRole("tab", { name: "twelve_data (2)" }))
   expect(screen.getByText("每日抓取窗口外")).toBeVisible()
   expect(screen.getByText("第 42 次執行")).toBeVisible()
   expect(screen.getByText("最近批次：25 個成員 · 12.5 秒")).toBeVisible()
   expect(screen.getByText("下次開窗：2026-10-29T18:00:00+08:00")).toBeVisible()
   expect(screen.getByText("最近實際失敗：retry_exhausted")).toBeVisible()
+  // A deferred historical date names its wait and the provider's class and status.
+  expect(
+    screen.getByText(
+      "最近實際失敗：DEFERRED（provider_retry · blocked · HTTP 403）"
+    )
+  ).toBeVisible()
   expect(screen.getByText("完成 50 · 待處理 150 · 人工處理 1")).toBeVisible()
 })

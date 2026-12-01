@@ -336,9 +336,18 @@ def test_twelve_data_member_failures_stay_member_scoped_and_replay(monkeypatch, 
     runner, owner, _ = _runner(monkeypatch, tmp_path, "twelve_data", item, delivery)
     try:
         # A rate limit retries the date; the members already settled are not refetched.
-        with pytest.raises(HistoricalWorkDeferredError):
+        with pytest.raises(HistoricalWorkDeferredError) as deferred:
             runner.run(item)
         assert calls == ["BADCCY", "LIMIT"]
+        # The settled attempt keeps the provider failure's bounded class and status.
+        assert deferred.value.proof() == {
+            "deferral": {
+                "reason": "provider_retry",
+                "category": "rate_limited",
+                "http_status": 429,
+                "dispatched": True,
+            }
+        }
         result = runner.run(item)
     finally:
         runner.close()

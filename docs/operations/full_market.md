@@ -628,9 +628,21 @@ Full daily 成員迴圈（`_deliver_plan`）中以下失敗會附加一列到 Fe
 `full_work_diagnostic`（work key、分類、HTTP status、provider code、是否已派送、時間）：
 Twelve Data provider 錯誤（上表分類）、已派送的 quota 失敗（`quota_blocked`）、價格基準不符
 （`price_basis_mismatch`），以及其他 provider 的未分類例外（`exception:<類別名稱>`）。
-Source 4xx 拒收、mapping gap、normalization 失敗、acquisition 停止／時間窗關閉、FinLab 尚未發布、
-FactSet 專用交付路徑與 historical 不寫診斷，仍以既有 `full_work.reason`、Source outcome 與
-historical failure code 追溯。診斷在 Source 回報之後以 best effort 寫入，寫入失敗不影響回報。
+Source 4xx 拒收、mapping gap、normalization 失敗、acquisition 停止／時間窗關閉、FinLab 尚未發布
+與 FactSet 專用交付路徑不寫診斷，仍以既有 `full_work.reason` 與 Source outcome 追溯。診斷在
+Source 回報之後以 best effort 寫入，寫入失敗不影響回報。
+
+Historical 日期延後重試（failure code `DEFERRED`）時，Fetcher 把同一組欄位寫進該次 attempt 的
+`proof.deferral`：`reason` 是延後原因（`provider_retry` 供應商失敗、`provider_quota_wait`／
+`evidence_quota_wait` 配額等待、`source_unavailable` Source 暫時無法使用、`normalization_pending`
+等待 normalization 超過 30 秒、`round_closed`、`acquisition_suspended`、`heartbeat_unavailable`、
+`lease_boundary`，舊 Fetcher 或未分類為 `deferred`），供應商失敗另附 `category`、`http_status`、
+`provider_code` 與 `dispatched`。例如 TWSE 擋下請求會記成
+`{"reason": "provider_retry", "category": "blocked", "http_status": 403}`，逾時或連線失敗是
+`category: "transport"` 且沒有 HTTP status。欄位與 `full_work_diagnostic` 相同規則，不保存供應商訊息
+或回應內容；Backend settle 驗證格式，不符時回 `PROVIDER_WORK_INVALID_PROOF`。Admin
+`/provider-work` 的 `last_failure_detail` 回傳與 `last_failure_code` 同一次 attempt 的
+`proof.deferral`，Dashboard 顯示為「最近實際失敗：DEFERRED（provider_retry · blocked · HTTP 403）」。
 `--health` 輸出的 `source_error_diagnostics` 為未完成成員最新分類的計數。歷史紀錄只會新增，
 不改寫 `full_work`、prepared bytes、receipts 或 failure budget。
 
