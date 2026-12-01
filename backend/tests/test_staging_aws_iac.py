@@ -976,6 +976,19 @@ def test_phase6_native_monitoring_is_private_encrypted_and_bounded() -> None:
         "ReadExactHostAssociationTags",
     ):
         assert f'"{sid}"' in permissions
+    # The plan role refreshes every SSM association, so each must be readable (#797
+    # added journald_limit without it and every staging plan failed).
+    association_tags = permissions.split('sid     = "ReadExactHostAssociationTags"', 1)[1].split(
+        "statement {", 1
+    )[0]
+    staging_dir = STAGING_ROOT
+    associations = re.findall(
+        r'resource "aws_ssm_association" "(\w+)"',
+        "".join(path.read_text() for path in sorted(staging_dir.glob("*.tf"))),
+    )
+    assert associations
+    for association in associations:
+        assert f"aws_ssm_association.{association}" in association_tags, association
     assert "cloudwatch:DescribeAlarms" in permissions
     assert "cloudwatch:ListTagsForResource" in permissions
     assert "sns:GetTopicAttributes" in permissions

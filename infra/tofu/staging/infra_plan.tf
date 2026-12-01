@@ -211,8 +211,10 @@ data "aws_iam_policy_document" "infra_plan_permissions" {
     sid     = "ReadExactHostAssociationTags"
     effect  = "Allow"
     actions = ["ssm:ListTagsForResource"]
+    # Every host association; a refresh reads each one's tags.
     resources = concat(
       [for association in aws_ssm_association.staging_metric_publisher : association.arn],
+      [for association in aws_ssm_association.journald_limit : association.arn],
       [aws_ssm_association.fetcher_swap.arn],
     )
   }
