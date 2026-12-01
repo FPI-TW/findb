@@ -177,6 +177,48 @@ async def test_dataset_catalog_is_active_provider_free_and_reports_configured_em
 
 
 @pytest.mark.asyncio
+async def test_futures_dataset_coverage_comes_from_the_read_stats(
+    client: AsyncClient, test_session
+):
+    tx, mtx, stock = uuid7(), uuid7(), uuid7()
+    test_session.add_all(
+        [
+            dataset("tw_futures_eod", market="TW", asset_class="future", schema_id="futures_eod"),
+            instrument(tx, "TX", asset_class="future"),
+            instrument(mtx, "MTX", asset_class="future"),
+            instrument(stock, "2330"),
+            InstrumentStats(
+                instrument_id=tx,
+                futures_first_date=date(1998, 7, 21),
+                futures_latest_date=date(2026, 11, 30),
+            ),
+            InstrumentStats(
+                instrument_id=mtx,
+                futures_first_date=date(2001, 4, 9),
+                futures_latest_date=date(2026, 11, 27),
+            ),
+            # An instrument of another scope is not counted.
+            InstrumentStats(
+                instrument_id=stock,
+                futures_first_date=date(1990, 1, 4),
+                futures_latest_date=date(2026, 12, 1),
+            ),
+        ]
+    )
+    await test_session.commit()
+
+    response = await client.get("/api/v1/serve/datasets")
+
+    assert response.status_code == 200, response.text
+    (futures,) = [row for row in response.json()["data"] if row["dataset_key"] == "tw_futures_eod"]
+    assert futures["coverage"] == {
+        "coverage_start_date": "1998-07-21",
+        "coverage_end_date": "2026-11-30",
+        "instrument_count": 2,
+    }
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("accepted", "current"), [([1, 2], 1), ([1, 2], 2), ([2], 2), ([2, 1], 2)])
 async def test_eod_v2_opt_in_preserves_canonical_reads_and_unrelated_scopes(
     client: AsyncClient, test_session, accepted, current
@@ -1108,7 +1150,7 @@ async def test_openapi_publishes_exactly_the_current_serve_routes(client: AsyncC
 async def test_two_datasets_may_share_a_canonical_scope_and_count_their_own_writes(
     client: AsyncClient, test_session
 ):
-    from app.models.registry import IngestionRun
+    from app.models.registry import IngestionRun, UniverseMember, UniverseRelease
 
     # Index groups fetched at different times write the same market and asset class.
     test_session.add(
@@ -1121,6 +1163,36 @@ async def test_two_datasets_may_share_a_canonical_scope_and_count_their_own_writ
     gspc, dxy = uuid7(), uuid7()
     test_session.add(instrument(gspc, "^GSPC", market="US", asset_class="index"))
     test_session.add(instrument(dxy, "DX-Y.NYB", market="US", asset_class="index"))
+    # Each dataset writes the members its releases list.
+    for key, symbol in (("us_index_eod", "^GSPC"), ("us_dollar_index_eod", "DX-Y.NYB")):
+        release = UniverseRelease(
+            dataset_key=key,
+            provider="fmp",
+            effective_date=date(2026, 11, 20),
+            observed_at=utc_now(),
+            source_timezone="America/New_York",
+            evidence=[{"url": "https://example.test/universe", "sha256": "a" * 64}],
+            member_sha256="b" * 64,
+            semantic_member_sha256="b" * 64,
+            member_count=1,
+            change_count=0,
+            change_ratio=Decimal(0),
+            status="published",
+        )
+        test_session.add(release)
+        await test_session.flush()
+        test_session.add(
+            UniverseMember(
+                release_id=release.release_id,
+                member_key=symbol,
+                symbol=symbol,
+                provider_symbol=symbol,
+                exchange="INDEX",
+                currency="USD",
+                asset_class="index",
+                mapping_status="mapped",
+            )
+        )
     runs = {}
     for key in ("us_index_eod", "us_dollar_index_eod"):
         run = IngestionRun(
