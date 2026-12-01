@@ -130,20 +130,31 @@ async def halted_members(
     dataset_key: str,
     evidence: EODCompletionEvidence,
     exclude: set[str],
-) -> set[str]:
-    """Missing members the exchange's own feed recorded halted for the date (#593)."""
+) -> dict[str, str]:
+    """Missing members the exchange's own feed recorded not trading, and its reason.
+
+    The reason is ``halted`` (#593) or ``no_trade``, a code neither report lists (#812).
+    """
     from app.services.official_halts import official_halts
 
     missing = {row.member_key for row in evidence.members if row.outcome == "missing"} - exclude
-    return set(
-        await official_halts(
-            db,
-            provider=provider,
-            dataset_key=dataset_key,
-            trade_date=evidence.trade_date,
-            keys=missing,
-        )
+    found = await official_halts(
+        db,
+        provider=provider,
+        dataset_key=dataset_key,
+        trade_date=evidence.trade_date,
+        keys=missing,
     )
+    return {key: record["source_status"] for key, record in found.items()}
+
+
+def official_no_data_proof(halted: dict[str, str]) -> dict[str, list[str]]:
+    """Settlement proof keys for members cited from the exchange's own feed."""
+    return {
+        reason: sorted(key for key, status in halted.items() if status == reason)
+        for reason in ("halted", "no_trade")
+        if reason in halted.values()
+    }
 
 
 async def _outside_runs(
@@ -307,7 +318,7 @@ async def validate_eod_completion(
         evidence=evidence,
         exclude=set(unavailable),
     )
-    gaps -= halted
+    gaps -= halted.keys()
     # A Fetcher cannot tell a not-yet-listed member or the exchange's halt record,
     # and one released before mapping gaps became unavailable counts them: any of
     # them may still report such a date partial.
@@ -324,8 +335,10 @@ async def validate_eod_completion(
         "no_data": sorted(no_data - written),
         "gaps": sorted(gaps),
         "unavailable": dict(sorted(unavailable.items())),
-        # Missing here, recorded halted by the exchange's own feed for the date.
-        "halted": sorted(halted),
+        # Missing here, recorded halted by the exchange's own feed for the date, or
+        # listed by neither of its reports (no_trade, #812).
+        "halted": [],
+        **official_no_data_proof(halted),
         # Served symbols written outside the frozen list; never part of expected.
         "unlisted": sorted(unlisted),
     }

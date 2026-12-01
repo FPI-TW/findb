@@ -4,8 +4,14 @@ FactSet writes no row for a suspended Hong Kong security, so its member is
 missing. HKEX's own daily feed reads the exchange's daily quotation report, which
 prints such a security as ``TRADING SUSPENDED`` or ``TRADING HALTED``, and keeps
 that line with the report's raw digest as its member's no-data evidence. A
-provider member with no row of its own counts as halted no-data when the
-exchange feed recorded it so for the same date; its own outcome stays as it was.
+provider member with no row of its own counts as no-data when the exchange feed
+recorded it halted for the same date; its own outcome stays as it was.
+
+The report also lists every security open for trading, so a listed code absent
+from both boards' reports had no trading under that code that day (#812), usually
+because a consolidation or rights issue moved trading to a temporary counter. The
+exchange feed records it ``no_data/no_trade`` with the same report as evidence, and
+a provider member with no row of its own counts as that no-data too.
 """
 
 from datetime import date
@@ -26,6 +32,11 @@ OFFICIAL_HALT_FEEDS: dict[tuple[str, str], tuple[str, str]] = {
 }
 
 
+# The exchange feed's no-data reasons a citing feed accepts: printed halted, or
+# listed by neither board's report (#812).
+OFFICIAL_NO_DATA_REASONS = ("halted", "no_trade")
+
+
 def citing_feeds(provider: str, dataset_key: str) -> list[tuple[str, str]]:
     """Provider feeds that cite this exchange feed's halt records."""
     return [
@@ -36,19 +47,24 @@ def citing_feeds(provider: str, dataset_key: str) -> list[tuple[str, str]]:
 async def official_halts(
     db: AsyncSession, *, provider: str, dataset_key: str, trade_date: date, keys: set[str]
 ) -> dict[str, dict]:
-    """The given members the exchange feed recorded halted on the date, with its evidence.
+    """The given members the exchange feed recorded not trading on the date, with its evidence.
 
     The exchange's daily plan records a halt as a ``no_data`` outcome with reason
-    ``halted`` and the report line. A historical date of the exchange feed proves it
-    by a ``no_data`` member citing the report kept in that feed's raw scope; the
-    exchange's report lists a security that did not trade only as halted.
+    ``halted`` and the report line, and a code neither report lists as ``no_trade``;
+    the evidence's ``source_status`` is that reason. A historical date of the
+    exchange feed proves either by a ``no_data`` member citing the report kept in
+    that feed's raw scope; its result names no reason, so it keeps ``halted``.
     """
     source = OFFICIAL_HALT_FEEDS.get((provider, dataset_key))
     if source is None or not keys:
         return {}
     official_provider, official_dataset = source
     rows = await db.execute(
-        select(DailyDeliveryMember.member_key, DailyDeliveryMember.outcome_evidence)
+        select(
+            DailyDeliveryMember.member_key,
+            DailyDeliveryMember.outcome_reason,
+            DailyDeliveryMember.outcome_evidence,
+        )
         .join(DailyDeliveryPlan, DailyDeliveryPlan.plan_id == DailyDeliveryMember.plan_id)
         .where(
             DailyDeliveryPlan.provider == official_provider,
@@ -56,13 +72,13 @@ async def official_halts(
             DailyDeliveryPlan.trade_date == trade_date,
             DailyDeliveryMember.member_key.in_(sorted(keys)),
             DailyDeliveryMember.outcome == "no_data",
-            DailyDeliveryMember.outcome_reason == "halted",
+            DailyDeliveryMember.outcome_reason.in_(OFFICIAL_NO_DATA_REASONS),
             DailyDeliveryMember.outcome_evidence.is_not(None),
         )
     )
     found: dict[str, dict] = {
-        key: {"dataset_key": official_dataset, **evidence}
-        for key, evidence in rows
+        key: {"dataset_key": official_dataset, **evidence, "source_status": reason}
+        for key, reason, evidence in rows
         if evidence.get("source_symbol") == key
         and evidence.get("trade_date") == trade_date.isoformat()
     }
