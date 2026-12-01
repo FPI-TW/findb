@@ -1464,7 +1464,7 @@ async def complete_item(
         raise HistoricalBackfillConflictError("backfill item is not leased")
     eod_evidence = None
     unavailable: dict[str, str] = {}
-    halted: set[str] = set()
+    halted: dict[str, str] = {}
     if outcome in {"completed", "partial"} and eod:
         try:
             eod_evidence = EODCompletionEvidence.model_validate(result_evidence)
@@ -1511,7 +1511,7 @@ async def complete_item(
             evidence=eod_evidence,
             exclude=set(unavailable),
         )
-        partial = _eod_partial(eod_evidence, unavailable.keys() | halted)
+        partial = _eod_partial(eod_evidence, unavailable.keys() | halted.keys())
         if member_cohort(item.request) and outcome != ("partial" if partial else "completed"):
             raise HistoricalBackfillValidationError("EOD outcome differs from its member evidence")
         if outcome == "partial" and not partial:
@@ -1545,6 +1545,8 @@ async def complete_item(
         if futures_report_feed(provider, item.request.dataset_key) and result_evidence
         else []
     )
+    from app.services.eod_completion import official_no_data_proof
+
     await queue.settle(
         db,
         **fence_identity,
@@ -1563,8 +1565,9 @@ async def complete_item(
             **({"eod": eod_evidence.model_dump(mode="json")} if eod_evidence else {}),
             # Members the provider cannot supply for the date, and why (#593).
             **({"unavailable": unavailable} if unavailable else {}),
-            # Missing members the exchange's own feed recorded halted for the date.
-            **({"halted": sorted(halted)} if halted else {}),
+            # Missing members the exchange's own feed recorded halted, or listed by
+            # neither of its reports (no_trade), for the date.
+            **official_no_data_proof(halted),
             **(
                 {
                     "manual_pending_prepared": await prepared_keys(db, owned_work.work_id),
@@ -1782,7 +1785,8 @@ def _contract_version(request: HistoricalBackfillRequest) -> int:
 def _eod_partial(evidence: EODCompletionEvidence, resolved: Collection[str]) -> bool:
     """A date stays partial only for a member the provider could still supply.
 
-    ``resolved`` names members that are unavailable or that the exchange recorded halted.
+    ``resolved`` names members that are unavailable or that the exchange recorded not
+    trading (halted, or listed by neither report).
     """
     return any(
         member.outcome not in {"data", "no_data"} and member.member_key not in resolved

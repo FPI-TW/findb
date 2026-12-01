@@ -1119,7 +1119,8 @@ async def classify_plan(
     from app.services.official_halts import official_halts
 
     # A member with no row and no outcome of its own that the exchange's own feed
-    # recorded halted for the date (#593); its outcome stays unrecorded.
+    # recorded halted or not trading for the date (#593, #812); its outcome stays
+    # unrecorded.
     halted = await official_halts(
         db,
         provider=plan.provider,
@@ -1146,7 +1147,7 @@ async def classify_plan(
             # blocked outcome; its settlement and member outcome stay as recorded.
             state = "no_data"
         elif member.member_key in halted:
-            state, reason = "no_data", "halted"
+            state, reason = "no_data", halted[member.member_key]["source_status"]
         elif mapping_gap or (member.outcome == "blocked" and reason == "mapping_gap"):
             # The provider cannot serve a member it has no symbol for: a known case,
             # counted apart from blocked members and not holding the plan open.
@@ -1825,11 +1826,12 @@ async def record_outcome(
     # An outcome reclassifies only its member's part; the response reuses the
     # stored counts instead of classifying the cohort again.
     await refresh_part_summary(db, plan.plan_id, member.part_id)
-    if body.outcome == "no_data" and body.reason == "halted":
-        from app.services.delivery_plan_summary import refresh_summaries_for_historical_members
-        from app.services.official_halts import citing_feeds
+    from app.services.official_halts import OFFICIAL_NO_DATA_REASONS, citing_feeds
 
-        # A provider feed of the same market that cites this halt reclassifies too.
+    if body.outcome == "no_data" and body.reason in OFFICIAL_NO_DATA_REASONS:
+        from app.services.delivery_plan_summary import refresh_summaries_for_historical_members
+
+        # A provider feed of the same market that cites this record reclassifies too.
         for cited_provider, cited_dataset in citing_feeds(plan.provider, plan.dataset_key):
             await refresh_summaries_for_historical_members(
                 db,
