@@ -17,7 +17,7 @@ from typing import Any
 from findb_fetcher.full_market_universe import canonical_bytes, checksum
 from findb_fetcher.sqlite_space import prefer_incremental_vacuum, release_free_pages
 
-_DIAGNOSTIC_CATEGORY = re.compile(r"^[a-z][a-z0-9_]{0,39}(:[A-Za-z][A-Za-z0-9_]{0,59})?$")
+DIAGNOSTIC_CATEGORY = re.compile(r"^[a-z][a-z0-9_]{0,39}(:[A-Za-z][A-Za-z0-9_]{0,59})?$")
 # Members other than no-data keep their own next_at; a no-data member waits for the plan's
 # retry round and is fetched at most once in it. Callers join full_no_data_round as r.
 _ELIGIBLE_WORK = (
@@ -1072,7 +1072,7 @@ class FullMarketState:
         now: float | None = None,
     ) -> None:
         """Append one bounded failure class; free-text provider messages are never kept."""
-        if not _DIAGNOSTIC_CATEGORY.fullmatch(category):
+        if not DIAGNOSTIC_CATEGORY.fullmatch(category):
             raise FullMarketStateError("diagnostic category is invalid")
         codes = []
         for code in (http_status, provider_code):

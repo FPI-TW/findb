@@ -15,6 +15,7 @@ from uuid import UUID
 import httpx
 
 from findb_fetcher.client import SourceAPIResponseError, SourceAPITransportError
+from findb_fetcher.failure_diagnostic import failure_diagnostic
 from findb_fetcher.full_market_state import QuotaBlockedError
 from findb_fetcher.full_market_universe import canonical_bytes, checksum
 from findb_fetcher.historical_backfill import HistoricalWorkDeferredError
@@ -77,7 +78,9 @@ class FactSetEOD:
             if isinstance(exc, ProviderWorkAcquisitionStopped):
                 if getattr(owner, "dispatch_observations", 0) == dispatched_before:
                     owner.journal.release_wait_attempt(key)
-                raise HistoricalWorkDeferredError("FactSet acquisition is suspended") from None
+                raise HistoricalWorkDeferredError(
+                    "FactSet acquisition is suspended", reason="acquisition_suspended"
+                ) from None
             retryable = (
                 isinstance(
                     exc, (SourceAPITransportError, httpx.TransportError, ProviderProcessError)
@@ -90,7 +93,9 @@ class FactSetEOD:
             )
             if retryable:
                 raise HistoricalWorkDeferredError(
-                    "FactSet operation requires FIFO tail retry"
+                    "FactSet operation requires FIFO tail retry",
+                    reason="provider_retry",
+                    diagnostic=failure_diagnostic(None, exc),
                 ) from None
             raise
         encoded = canonical_bytes(result)
@@ -242,7 +247,9 @@ class FactSetEOD:
             try:
                 prepared = self.delivery.prepare(request, job_key=job_key)
             except ProviderWorkAcquisitionStopped:
-                raise HistoricalWorkDeferredError("FactSet acquisition is suspended") from None
+                raise HistoricalWorkDeferredError(
+                    "FactSet acquisition is suspended", reason="acquisition_suspended"
+                ) from None
             receipt = self._saved(
                 "receipt:" + key, lambda: {"run_id": str(self.delivery.deliver(prepared).run_id)}
             )

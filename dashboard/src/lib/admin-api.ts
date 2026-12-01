@@ -867,6 +867,16 @@ export const providerWorkSchema = z.object({
         .nullable()
         .optional(),
       last_failure_code: z.string().nullable().optional(),
+      last_failure_detail: z
+        .object({
+          reason: z.string(),
+          category: z.string().optional(),
+          http_status: z.number().int().optional(),
+          provider_code: z.number().int().optional(),
+          dispatched: z.boolean().optional(),
+        })
+        .nullable()
+        .optional(),
     })
   ),
 })
