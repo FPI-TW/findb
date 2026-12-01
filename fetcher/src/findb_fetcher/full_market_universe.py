@@ -23,6 +23,9 @@ NASDAQ_URLS = (
 # Nasdaq's current trade halts across US listing markets (#593): a halt stays listed
 # until the issue resumes, so a long suspension is still present.
 NASDAQ_HALTS_URL = "https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts"
+# Twelve Data's public Nasdaq directory across countries. A symbol it lists under more
+# than one MIC needs that MIC named, or a request may resolve to an empty listing (#593).
+TWELVE_DATA_NASDAQ_LISTINGS_URL = "https://api.twelvedata.com/stocks?exchange=NASDAQ"
 _NASDAQ_HALTS_NS = "{http://www.nasdaqtrader.com/}"
 HKEX_URL = (
     "https://www.hkex.com.hk/eng/services/trading/securities/securitieslists/ListOfSecurities.xlsx"
@@ -98,7 +101,7 @@ def official_snapshot_dataset(url: str, datasets: Collection[str] = ()) -> str:
     The HKEX list serves FactSet's HK feed and the exchange's own; the runtime's
     installed ``datasets`` say which provider observed it.
     """
-    if url in NASDAQ_URLS or url == NASDAQ_HALTS_URL:
+    if url in NASDAQ_URLS or url in {NASDAQ_HALTS_URL, TWELVE_DATA_NASDAQ_LISTINGS_URL}:
         return "us_equity_eod"
     if url == HKEX_URL:
         return "hk_equity_official_eod" if "hk_equity_official_eod" in datasets else "hk_equity_eod"
@@ -446,6 +449,35 @@ def parse_tw_etfs(raw: bytes, *, otc: bool = False) -> list[dict[str, Any]]:
             )
         )
     return members
+
+
+def twelve_data_listing_mics(raw: bytes) -> dict[str, str]:
+    """The Nasdaq segment MIC of each USD symbol Twelve Data lists under several MICs.
+
+    Only an unambiguous US segment listing decides; any other symbol maps to nothing,
+    and its requests stay as they are.
+    """
+    value = json.loads(raw)
+    rows = value.get("data") if isinstance(value, dict) else None
+    if not isinstance(rows, list):
+        raise UniverseSnapshotError("Twelve Data listing directory shape invalid")
+    listings: dict[str, list[Mapping[str, Any]]] = {}
+    for row in rows:
+        if isinstance(row, dict) and row.get("currency") == "USD":
+            listings.setdefault(str(row.get("symbol", "")), []).append(row)
+    mics = {}
+    for symbol, listed in listings.items():
+        if len({str(row.get("mic_code", "")) for row in listed}) < 2:
+            continue
+        segments = {
+            str(row["mic_code"])
+            for row in listed
+            if row.get("country") == "United States"
+            and row.get("mic_code") in NASDAQ_LISTING_SEGMENTS
+        }
+        if len(segments) == 1:
+            mics[symbol] = segments.pop()
+    return mics
 
 
 def canonical_twelve_data_mic(mic: str) -> str:

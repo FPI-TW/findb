@@ -33,9 +33,12 @@ TWELVE_DATA_PRICE_ADJUSTMENT = "none"
 TWELVE_DATA_RESPONSE_BASIS = "adjust-" + TWELVE_DATA_PRICE_ADJUSTMENT + "-v1"
 TWELVE_DATA_DAILY_RESPONSE = "twelve_daily"
 TWELVE_DATA_DAILY_BATCH_RESPONSE = "twelve_daily_batch"
+# A single series of one named listing (``mic_code``), for a symbol listed more than once.
+TWELVE_DATA_DAILY_LISTING_RESPONSE = "twelve_daily_listing"
 # One frozen delivery part; the provider documents no batch ceiling.
 TWELVE_DATA_MAX_BATCH_SYMBOLS = 50
 _DAILY_RESPONSE_FIELDS = ("symbol", "start_date", "end_date", "outputsize", "exchange")
+_LISTING_RESPONSE_FIELDS = ("symbol", "mic_code", "start_date", "end_date")
 # Bounded diagnostic vocabulary. Provider messages never enter durable state.
 TWELVE_DATA_ERROR_CATEGORIES = frozenset(
     {
@@ -364,6 +367,59 @@ class TwelveDataClient:
         The provider upper bound is the following midnight; callers must map
         only their requested dates while retaining the exact raw response.
         """
+        return self._daily(
+            symbol,
+            start_date=start_date,
+            end_date=end_date,
+            outputsize=outputsize,
+            exchange=exchange,
+            max_response_bytes=max_response_bytes,
+            on_http_rate_limited=on_http_rate_limited,
+        )
+
+    @durable_response(
+        TWELVE_DATA_DAILY_LISTING_RESPONSE,
+        _LISTING_RESPONSE_FIELDS,
+        target_valid=_target_rows_present,
+        basis=TWELVE_DATA_RESPONSE_BASIS,
+    )
+    def fetch_daily_listing(
+        self,
+        symbol: str,
+        *,
+        mic_code: str,
+        start_date: date,
+        end_date: date,
+        max_response_bytes: int | None = None,
+        on_http_rate_limited: Callable[[], None] | None = None,
+    ) -> TwelveDataResponse:
+        """``fetch_daily`` of the listing ``mic_code`` names, for a symbol listed twice.
+
+        Its own journal name keeps the identity of every plain daily response unchanged.
+        """
+        if _MIC_CODE_PATTERN.fullmatch(mic_code) is None:
+            raise ValueError("mic_code must be a four-character MIC")
+        return self._daily(
+            symbol,
+            start_date=start_date,
+            end_date=end_date,
+            mic_code=mic_code,
+            max_response_bytes=max_response_bytes,
+            on_http_rate_limited=on_http_rate_limited,
+        )
+
+    def _daily(
+        self,
+        symbol: str,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        outputsize: int | None = None,
+        exchange: str | None = None,
+        mic_code: str | None = None,
+        max_response_bytes: int | None = None,
+        on_http_rate_limited: Callable[[], None] | None = None,
+    ) -> TwelveDataResponse:
         if end_date == date.max:
             raise ValueError("end_date must allow a following midnight")
         bound = self._config.max_response_bytes
@@ -399,6 +455,8 @@ class TwelveDataClient:
             if _EXCHANGE_PATTERN.fullmatch(normalized_exchange) is None:
                 raise ValueError("exchange must contain 1 to 100 supported ASCII characters")
             params["exchange"] = normalized_exchange
+        if mic_code is not None:
+            params["mic_code"] = mic_code
 
         payload, raw_bytes, operation = self._time_series(
             params, bound=bound, on_http_rate_limited=on_http_rate_limited
@@ -547,6 +605,7 @@ def build_market_eod_request(
     fetched_at: datetime,
     requested_symbol: str,
     requested_exchange: str | None = None,
+    requested_mic_code: str | None = None,
     canonical_symbol: str | None = None,
     allowed_instrument_types: Sequence[str] = tuple(_DEFAULT_ALLOWED_TYPES),
     from_trade_date: date | None = None,
@@ -597,6 +656,8 @@ def build_market_eod_request(
             raise TwelveDataPayloadError(
                 "Twelve Data exchange does not match the requested exchange"
             )
+    if requested_mic_code is not None and mic_code != requested_mic_code:
+        raise TwelveDataPayloadError("Twelve Data MIC code does not match the requested listing")
 
     target_symbol = (canonical_symbol or source_symbol).strip()
     if not target_symbol or len(target_symbol) > 50:

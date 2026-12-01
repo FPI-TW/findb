@@ -948,12 +948,32 @@ def _halted_twelve(monkeypatch, absent: set[str]) -> None:
     _single_requests(monkeypatch)
 
 
-def _halts_http(status: int = 200) -> tuple[httpx.Client, list[str]]:
-    from findb_fetcher.full_market_universe import NASDAQ_HALTS_URL
+def _listings(*rows: tuple[str, str, str]) -> bytes:
+    """Twelve Data's Nasdaq directory: (symbol, MIC, country) rows."""
+    return json.dumps(
+        {
+            "data": [
+                {"symbol": symbol, "mic_code": mic, "country": country, "currency": "USD"}
+                for symbol, mic, country in rows
+            ]
+        }
+    ).encode()
+
+
+def _halts_http(
+    status: int = 200, listings: bytes = b'{"data": []}'
+) -> tuple[httpx.Client, list[str]]:
+    """The halts feed (requests recorded) and Twelve Data's Nasdaq directory."""
+    from findb_fetcher.full_market_universe import (
+        NASDAQ_HALTS_URL,
+        TWELVE_DATA_NASDAQ_LISTINGS_URL,
+    )
 
     requested: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == TWELVE_DATA_NASDAQ_LISTINGS_URL:
+            return httpx.Response(200, content=listings)
         requested.append(str(request.url))
         assert str(request.url) == NASDAQ_HALTS_URL
         return httpx.Response(status, content=_HALTS if status == 200 else b"")
@@ -1022,3 +1042,33 @@ def test_a_historical_date_reads_no_other_official_snapshot(monkeypatch, tmp_pat
     finally:
         runner.close()
     assert requested == []
+
+
+def test_a_symbol_listed_twice_is_fetched_from_its_nasdaq_segment(monkeypatch, tmp_path):
+    """Twelve Data resolves WCCB to an empty listing unless the MIC is named (#593)."""
+    from findb_fetcher.providers.twelve_data import TwelveDataClient, TwelveDataResponse
+
+    _halted_twelve(monkeypatch, {"WCCB", "SVA"})
+    listed: list[tuple[str, str]] = []
+
+    def fetch_daily_listing(self, symbol, *, mic_code, start_date, end_date, **kwargs):
+        listed.append((symbol, mic_code))
+        payload = _twelve(symbol, kind="Common Stock")
+        payload["meta"].update(exchange="NASDAQ", mic_code=mic_code)
+        return TwelveDataResponse(payload, raw_bytes=canonical_bytes(payload))
+
+    monkeypatch.setattr(TwelveDataClient, "fetch_daily_listing", fetch_daily_listing)
+    members = [_member(symbol, "USD") for symbol in ("SVA", "WCCB")]
+    item = _item("twelve_data", "us_equity_eod", members)
+    runner, _, _ = _runner(monkeypatch, tmp_path, "twelve_data", item)
+    runner.http, _ = _halts_http(
+        listings=_listings(("WCCB", "XNAS", ""), ("WCCB", "XNCM", "United States"))
+    )
+    try:
+        result = runner.run(item)
+    finally:
+        runner.close()
+    evidence = {row["member_key"]: row["outcome"] for row in result.result_evidence["members"]}
+    # SVA is listed once and stays halted; only WCCB is asked again, from XNCM.
+    assert evidence == {"SVA": "no_data", "WCCB": "data"}
+    assert listed == [("WCCB", "XNCM")]

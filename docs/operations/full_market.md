@@ -545,6 +545,14 @@ Twelve Data 的 catalogue 以 Nasdaq MIC 規則比對：`XNCM`、`XNGS`、`XNMS`
 目錄的交易所常落後於實際轉板，因此不要求一致：同交易所優先；沒有時，其他交易所只有一筆同幣別
 商品且公司名稱相符才 mapped。同代號在其他交易所可能是無關的公司，名稱不符維持 mapping gap。
 成員保留官方交易所；日資料回應僅核對幣別與 frozen universe 相符，原始回應不改寫。
+同一代號在 Twelve Data 有多筆上市紀錄時，不帶 MIC 的請求可能解析到沒有行情的那筆（WCCB：目錄另有一筆
+country 空白的 `XNAS`，請求回 `No data is available`；指定 `mic_code=XNCM` 才有資料，#593）。
+`us_equity_eod` 的 XNAS 成員在單檔或 batch 回 `no_data`／`not_found` 時，Fetcher 讀 Twelve Data 公開的
+Nasdaq 目錄（`https://api.twelvedata.com/stocks?exchange=NASDAQ`，不帶 key、原始內容存入 raw；讀到後 6 小時、
+讀不到時 10 分鐘內不再讀）；該代號在目錄有多個 MIC、且恰好一筆是 country 為 United States 的 Nasdaq 板別
+（`XNCM`、`XNGS`、`XNMS`）時，以該 `mic_code` 單獨再請求一次（1 credit，journal 名稱
+`twelve_daily_listing`），回應的 `meta.mic_code` 必須等於要求的 MIC。其他成員維持原回答；目錄讀不到時也一樣，
+配額等待照常延後。Daily 與逐成員 historical 都適用，所以回補舊日期不需改名單。
 美股 universe 只含普通股、REIT、ADR，以及以普通單位交易的上市合夥與礦權信託：目錄 `type` 為
 `Common Stock`、`REIT`、`American Depositary Receipt`、`Depositary Receipt`、`Limited Partnership`、`Trust`
 才可 mapped（2026-11-22 起，#629；官方名單本來就把 EPD、SPH、SBR 等列為普通股，當時有 12 檔因型別而成為
