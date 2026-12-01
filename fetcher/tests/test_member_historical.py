@@ -31,6 +31,20 @@ ITEM = UUID("01982886-b452-7c71-b166-cb74cfd1d002")
 REQUEST = UUID("01982886-b452-7c71-b166-cb74cfd1d003")
 
 
+@pytest.fixture(autouse=True)
+def _ungoverned_official_reads(monkeypatch):
+    """Official evidence reads go through the account boundary, which needs a host owner."""
+    import contextlib
+
+    from findb_fetcher import acquisition
+
+    @contextlib.contextmanager
+    def http_acquisition(provider, client, *, url, **kwargs):
+        yield SimpleNamespace(rate_limited=lambda retry_after: None), {}
+
+    monkeypatch.setattr(acquisition, "http_acquisition", http_acquisition)
+
+
 class _S3:
     def __init__(self) -> None:
         self.puts: list[dict[str, Any]] = []
@@ -890,3 +904,121 @@ def test_a_current_release_cohort_serves_every_date_of_its_request(
         runner.close()
     assert result.status == "completed"
     assert owner.frozen[0]["universe_release_id"] == item.universe_snapshot["release_id"]
+
+
+_HALTS = b"""<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:ndaq="http://www.nasdaqtrader.com/">
+  <channel>
+    <item>
+      <ndaq:HaltDate>02/22/2019</ndaq:HaltDate>
+      <ndaq:IssueSymbol>SVA</ndaq:IssueSymbol>
+      <ndaq:ResumptionDate />
+    </item>
+    <item>
+      <ndaq:HaltDate>11/03/2026</ndaq:HaltDate>
+      <ndaq:IssueSymbol>LONG</ndaq:IssueSymbol>
+      <ndaq:ResumptionDate />
+    </item>
+    <item>
+      <ndaq:HaltDate>11/04/2026</ndaq:HaltDate>
+      <ndaq:IssueSymbol>SAMEDAY</ndaq:IssueSymbol>
+      <ndaq:ResumptionDate />
+    </item>
+  </channel>
+</rss>"""
+
+
+def _halted_twelve(monkeypatch, absent: set[str]) -> None:
+    from findb_fetcher.providers.twelve_data import (
+        TwelveDataClient,
+        TwelveDataConfig,
+        TwelveDataResponse,
+        TwelveDataResponseError,
+    )
+
+    monkeypatch.setattr(TwelveDataConfig, "from_env", classmethod(lambda cls: cls(api_key="k")))
+
+    def fetch_daily(self, symbol, *, start_date, end_date, **kwargs):
+        if symbol in absent:
+            raise TwelveDataResponseError("absent", status_code=404, dispatched=True)
+        payload = _twelve(symbol)
+        return TwelveDataResponse(payload, raw_bytes=canonical_bytes(payload))
+
+    monkeypatch.setattr(TwelveDataClient, "fetch_daily", fetch_daily)
+    _single_requests(monkeypatch)
+
+
+def _halts_http(status: int = 200) -> tuple[httpx.Client, list[str]]:
+    from findb_fetcher.full_market_universe import NASDAQ_HALTS_URL
+
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        assert str(request.url) == NASDAQ_HALTS_URL
+        return httpx.Response(status, content=_HALTS if status == 200 else b"")
+
+    return httpx.Client(transport=httpx.MockTransport(handler)), requested
+
+
+def test_a_member_nasdaq_lists_halted_before_the_date_is_proven_no_data(monkeypatch, tmp_path):
+    """A backfill proves a halted member no-data as Full daily does (#593)."""
+    _halted_twelve(monkeypatch, {"SVA", "LONG", "SAMEDAY", "GONE"})
+    members = [_member(symbol, "USD") for symbol in ("GONE", "LONG", "O", "SAMEDAY", "SVA")]
+    item = _item("twelve_data", "us_equity_eod", members)
+    runner, _, s3 = _runner(monkeypatch, tmp_path, "twelve_data", item)
+    runner.http, requested = _halts_http()
+    try:
+        result = runner.run(item)
+        # A replayed date settles from its journal without reading the feed again.
+        replay = runner.run(item)
+    finally:
+        runner.close()
+    evidence = {row["member_key"]: row for row in result.result_evidence["members"]}
+    assert {key: row["outcome"] for key, row in evidence.items()} == {
+        "GONE": "missing",
+        "LONG": "no_data",
+        "O": "data",
+        "SAMEDAY": "missing",
+        "SVA": "no_data",
+    }
+    # The feed is read once for the date and both halted members cite that object.
+    assert len(requested) == 1
+    halts = [put for put in s3.puts if put["Body"] == _HALTS]
+    assert len(halts) == 1
+    cited = evidence["SVA"]["raw"]
+    assert cited == evidence["LONG"]["raw"]
+    assert "/twelve_data/us_equity_eod/" in cited["ref"]
+    assert cited["ref"].endswith(f"/{cited['sha256']}.json")
+    assert cited["sha256"] == halts[0]["Key"].rsplit("/", 1)[1].removesuffix(".json")
+    # Not halted, or halted only on the day itself: the member stays a gap.
+    assert evidence["SAMEDAY"]["reason"] == evidence["GONE"]["reason"] == "no_source_row"
+    assert result.status == "partial"
+    assert replay.result_evidence == result.result_evidence and len(requested) == 1
+
+
+def test_an_unreadable_halts_feed_leaves_the_member_a_gap(monkeypatch, tmp_path):
+    _halted_twelve(monkeypatch, {"SVA"})
+    item = _item("twelve_data", "us_equity_eod", [_member("SVA", "USD")])
+    runner, _, _ = _runner(monkeypatch, tmp_path, "twelve_data", item)
+    runner.http, requested = _halts_http(status=503)
+    try:
+        result = runner.run(item)
+    finally:
+        runner.close()
+    (row,) = result.result_evidence["members"]
+    assert (row["outcome"], row["reason"]) == ("missing", "no_source_row")
+    assert len(requested) == 1
+
+
+def test_a_historical_date_reads_no_other_official_snapshot(monkeypatch, tmp_path):
+    item = _item("twelve_data", "us_equity_eod", [_member("SVA", "USD")])
+    runner, _, _ = _runner(monkeypatch, tmp_path, "twelve_data", item)
+    runner.http, requested = _halts_http()
+    feed = {"delivery": {"slot_id": "slot"}, "contract": {}}
+    try:
+        with pytest.raises(member_historical.ReadinessBlockedError, match="no official snapshot"):
+            runner._context(item, feed, [], []).snapshot("https://www.nasdaqtrader.com/other")
+    finally:
+        runner.close()
+    assert requested == []

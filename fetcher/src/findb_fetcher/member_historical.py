@@ -9,6 +9,10 @@ evidence; only shared or transient failures retry the date. Each member's
 prepared body, receipt and outcome are journaled under the fenced owner, so a
 reclaimed date replays them without acquiring or delivering again.
 
+A member the provider serves no row for may still be proven no-data by an official
+feed the adapter names, such as Nasdaq's trade halts for US equities (#593): the
+feed is read once per date and cited from Raw R2, as in Full daily.
+
 A delivered member's run is read back only after the next members are delivered,
 so normalization overlaps acquisition instead of holding each member. The backlog
 of unread runs is bounded, which keeps a deferred date cheap to resume.
@@ -38,7 +42,12 @@ from findb_fetcher.execution_metadata import historical_feed
 from findb_fetcher.factset_eod import completion_status
 from findb_fetcher.full_market_errors import ReadinessBlockedError
 from findb_fetcher.full_market_state import QuotaBlockedError
-from findb_fetcher.full_market_universe import canonical_bytes, checksum
+from findb_fetcher.full_market_universe import (
+    MAX_SNAPSHOT_BYTES,
+    NASDAQ_HALTS_URL,
+    canonical_bytes,
+    checksum,
+)
 from findb_fetcher.historical_backfill import (
     HistoricalRunResult,
     HistoricalWorkDeferredError,
@@ -68,6 +77,8 @@ MEMBER_ATTEMPTS = 5
 # One timing line per interval during a long date, in the Full daily format.
 TIMING_INTERVAL_SECONDS = 60
 _JOURNAL = "member-historical:"
+# Official feeds a historical date may read, only as a member's no-data evidence (#593).
+EVIDENCE_SNAPSHOT_URLS = frozenset({NASDAQ_HALTS_URL})
 
 
 def _require_open_round(owner) -> None:
@@ -124,6 +135,8 @@ class MemberHistoricalRunner:
         # Provider symbol -> the shared batch response it was served from (Twelve Data).
         self._batch_raw: dict[str, RawObject] = {}
         self._batch_symbols: tuple[str, ...] = ()
+        # Official evidence feeds read for the owned date: url -> (body, raw object).
+        self._evidence: dict[str, tuple[bytes, RawObject]] = {}
         self._timing: dict[str, Any] = {"item_id": None, "since": 0.0, "members": 0}
 
     @classmethod
@@ -201,6 +214,7 @@ class MemberHistoricalRunner:
         # The shared native observation (FinLab bundle) a member failure may cite.
         self._shared_raw = None
         self._batch_raw, self._batch_symbols = {}, ()
+        self._evidence = {}
         self._timing = {"item_id": str(item.item_id), "since": time.monotonic(), "members": 0}
         rpc_timing.drain()
         outcomes: dict[str, dict[str, Any]] = {}
@@ -357,7 +371,9 @@ class MemberHistoricalRunner:
                 raise ReadinessBlockedError("provider response exceeds transport size bound")
 
         def snapshot(url: str, *, provider_response: bool = False) -> bytes:
-            raise ReadinessBlockedError("historical acquisition reads no official snapshot")
+            if url not in EVIDENCE_SNAPSHOT_URLS:
+                raise ReadinessBlockedError("historical acquisition reads no official snapshot")
+            return self._evidence_snapshot(url, item.dataset_key, bound)
 
         return AcquisitionContext(
             dataset_key=item.dataset_key,
@@ -381,6 +397,61 @@ class MemberHistoricalRunner:
             snapshot=snapshot,
             cohort=cohort,
         )
+
+    def _evidence_snapshot(self, url: str, dataset: str, bound: int) -> bytes:
+        """One governed read of an official evidence feed per owned date, kept in Raw R2."""
+        from findb_fetcher.acquisition import http_acquisition
+        from findb_fetcher.http_response import read_identity_response
+
+        cached = self._evidence.get(url)
+        if cached is not None:
+            return cached[0]
+        with (
+            http_acquisition(self.provider, self.http, url=url) as (operation, extensions),
+            self.http.stream(
+                "GET", url, headers={"Accept-Encoding": "identity"}, extensions=extensions
+            ) as response,
+        ):
+            if response.status_code == 429:
+                operation.rate_limited(response.headers.get("Retry-After"))
+            if response.status_code != 200:
+                raise ReadinessBlockedError(
+                    f"official evidence feed unavailable: HTTP {response.status_code}"
+                )
+            body = read_identity_response(response, bound=min(bound, MAX_SNAPSHOT_BYTES))
+        stored = self._persist(body, dataset, "official_universe")
+        self._evidence[url] = (body, stored)
+        return body
+
+    def _official_no_data(
+        self,
+        item: HistoricalWorkItem,
+        feed: dict,
+        member: dict,
+        cohort: list[dict],
+    ) -> dict[str, Any] | None:
+        """The member's no-data outcome when an official feed proves it, else None.
+
+        As in Full daily, a feed that cannot be read or parsed proves nothing and the
+        member stays a gap; only a stop or a quota wait leaves the date for later.
+        """
+        context = self._context(item, feed, cohort, [])
+        try:
+            evidence = self.adapter.no_data_evidence(member, context)
+        except (ProviderWorkAcquisitionStopped, ProviderWorkSourceUnavailableError):
+            raise
+        except QuotaBlockedError:
+            raise HistoricalWorkDeferredError("historical evidence quota wait") from None
+        except Exception:
+            return None
+        if evidence is None:
+            return None
+        _, stored = self._evidence[evidence["url"]]
+        return {
+            "member_key": member["member_key"],
+            "outcome": "no_data",
+            "raw": {"ref": stored.ref, "sha256": stored.sha256},
+        }
 
     def _recorded_batch(self, symbol: str, stored: RawObject) -> RawObject:
         # A shared batch response is the lineage of every symbol it was requested for.
@@ -509,6 +580,10 @@ class MemberHistoricalRunner:
             deterministic = self.adapter.member_outcome(exc)
             if deterministic is not None:
                 outcome, reason = deterministic
+                if (outcome, reason) == ("missing", "no_source_row"):
+                    proven = self._official_no_data(item, feed, member, cohort)
+                    if proven is not None:
+                        return proven
                 # Cite the member's own raw response, else the shared batch or table
                 # it was read from.
                 raw = (
