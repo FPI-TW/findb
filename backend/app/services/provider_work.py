@@ -113,7 +113,7 @@ async def daily_readiness(db: AsyncSession, *, provider: str, values: dict) -> d
 
     existing = await _existing_work(db, provider, values["stable_key"])
     if existing is None:
-        await lock_lane(db, provider, work_lane(provider, values["kind"], values["dataset_key"]))
+        await lock_lane(db, provider, work_lane(provider, values["dataset_key"]))
         existing = await _existing_work(db, provider, values["stable_key"])
     if existing is not None:
         # Enqueue replays cannot rewrite a previously frozen calendar or an
@@ -451,7 +451,7 @@ async def enqueue(
         raise ProviderWorkError("not_before must be timezone-aware")
     # Identity rows are immutable once created, so an idempotent replay needs
     # neither the provider FIFO lock nor any retained preparation bytes.
-    lane = work_lane(provider, kind, dataset_key)
+    lane = work_lane(provider, dataset_key)
     existing = await _existing_work(db, provider, stable_key)
     if existing is None:
         await lock_lane(db, provider, lane)
@@ -597,11 +597,10 @@ async def claim(
         attempt.state = "open" if attempt.state == "recovery_blocked" else attempt.state
         work.state = "running"
     else:
-        if lane == DEFAULT_LANE:
-            # Historical work lives only in the default lane.
-            from app.services.historical_backfill import reconcile_cancelled_queue
+        # Historical work runs in its feed's lane, so each lane reconciles its own dates.
+        from app.services.historical_backfill import reconcile_cancelled_queue
 
-            await reconcile_cancelled_queue(db, provider=provider, now=now)
+        await reconcile_cancelled_queue(db, provider=provider, lane=lane, now=now)
         candidate = (
             await db.execute(
                 select(ProviderWork, ProviderWorkAttempt)

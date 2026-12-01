@@ -63,12 +63,19 @@ def provider_lanes(provider: str) -> tuple[str, ...]:
     return tuple(sorted(lanes, key=lambda lane: (lane != DEFAULT_LANE, lane)))
 
 
-def work_lane(provider: str, kind: str, dataset_key: str) -> str:
-    """The lane a new work runs in: historical always default, else its feed's lane."""
-    if kind == "historical":
-        return DEFAULT_LANE
+def work_lane(provider: str, dataset_key: str) -> str:
+    """The lane a new work of any kind runs in: its feed's; default for a feed not listed."""
     feed = catalog_feed(provider, dataset_key)
     return feed.lane if feed is not None else DEFAULT_LANE
+
+
+def other_lane_datasets(provider: str) -> dict[str, str]:
+    """The provider's datasets whose feeds left the default lane, with their lanes."""
+    return {
+        f.dataset_key: f.lane
+        for f in provider_catalog().feeds
+        if f.provider == provider and f.lane != DEFAULT_LANE
+    }
 
 
 def historical_cohort(provider: str, dataset_key: str) -> str | None:

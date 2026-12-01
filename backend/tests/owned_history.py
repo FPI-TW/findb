@@ -4,18 +4,22 @@ from app.services import historical_backfill as history
 from app.services import provider_work as queue
 
 
-async def claim_next_item(db, *, provider, allowed_datasets=None, now=None):
+async def claim_next_item(db, *, provider, allowed_datasets=None, now=None, lane="default"):
     now = now or history.utc_now()
-    await history.expire_requests(db, provider=provider, now=now)
+    await history.expire_requests(db, provider=provider, now=now, lane=lane)
     owner = await queue.lock_provider(db, provider)
     inode = f"{queue.environment()}:1:22"
     owner.host_lock_identity = inode
+    if lane != "default":
+        # Each lane's consumer holds its own host lock.
+        (await queue.lock_lane(db, provider, lane)).host_lock_identity = inode
     claimed = await queue.claim(
         db,
         provider=provider,
         datasets=allowed_datasets or [],
         host_lock_identity=inode,
         require_cutover=True,
+        lane=lane,
         now=now,
     )
     if claimed is None:

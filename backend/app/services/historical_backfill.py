@@ -52,7 +52,9 @@ from app.services.provider_metadata import (
     dataset_calendar_market,
     historical_cohort,
     historical_lookback_days,
+    other_lane_datasets,
     provider_catalog,
+    work_lane,
 )
 from app.services.universe_supplement import latest_supplement
 from app.utils import utc_now, uuid7
@@ -593,7 +595,7 @@ async def create_request(
     if cohort == "current_release":
         from app.services.provider_work import lock_lane
 
-        await lock_lane(db, provider, DEFAULT_LANE)
+        await lock_lane(db, provider, work_lane(provider, dataset_key))
     today = today or _request_today(provider, dataset_key)
     max_days = _max_backfill_days(provider, dataset_key)
     if start_date < today - timedelta(days=max_days - 1) or end_date > today:
@@ -1063,7 +1065,7 @@ async def cancel_request(
 
     initial = await db.get(HistoricalBackfillRequest, request_id)
     if initial is not None:
-        await lock_lane(db, initial.provider, DEFAULT_LANE)
+        await lock_lane(db, initial.provider, work_lane(initial.provider, initial.dataset_key))
     row = (
         await db.execute(
             select(HistoricalBackfillRequest)
@@ -1087,8 +1089,22 @@ async def cancel_request(
     return row
 
 
-async def expire_requests(db: AsyncSession, *, provider: str, now: datetime) -> None:
-    """Apply the original window under the provider lock, preserving retained drains."""
+def _in_lane(provider: str, lane: str):
+    """Requests whose dataset's work runs in ``lane``; historical follows the feed's lane."""
+    elsewhere = other_lane_datasets(provider)
+    if lane != DEFAULT_LANE:
+        return HistoricalBackfillRequest.dataset_key.in_(
+            sorted(key for key, other in elsewhere.items() if other == lane)
+        )
+    if not elsewhere:
+        return literal(True)
+    return HistoricalBackfillRequest.dataset_key.not_in(sorted(elsewhere))
+
+
+async def expire_requests(
+    db: AsyncSession, *, provider: str, now: datetime, lane: str = DEFAULT_LANE
+) -> None:
+    """Apply the original window under the lane lock, preserving retained drains."""
     # Rows past the latest feed cutoff are a superset; each is checked against its own feed.
     expiry_date = _latest_expiry_cutoff(provider, now)
     expired = (
@@ -1103,6 +1119,7 @@ async def expire_requests(db: AsyncSession, *, provider: str, now: datetime) -> 
                 )
                 .where(
                     HistoricalBackfillRequest.provider == provider,
+                    _in_lane(provider, lane),
                     HistoricalBackfillRequest.status.in_(("queued", "running")),
                     HistoricalBackfillItem.status.in_(("pending", "running")),
                     HistoricalBackfillItem.trade_date < expiry_date,
@@ -1142,13 +1159,13 @@ async def expire_requests(db: AsyncSession, *, provider: str, now: datetime) -> 
 
 
 async def reconcile_cancelled_queue(
-    db: AsyncSession, *, provider: str, now: datetime | None = None
+    db: AsyncSession, *, provider: str, lane: str = DEFAULT_LANE, now: datetime | None = None
 ) -> None:
-    """Defend FIFO eligibility against expiry or a terminal domain transition."""
+    """Defend the lane's FIFO eligibility against expiry or a terminal domain transition."""
     from app.models.provider_work import ProviderWork
     from app.services.provider_work import environment
 
-    await expire_requests(db, provider=provider, now=now or utc_now())
+    await expire_requests(db, provider=provider, now=now or utc_now(), lane=lane)
     # Cancelled dates stay cancelled; only those whose work is still queued need
     # projecting. Re-checking every one cost a statement each on every claim (#791).
     for item in await db.scalars(
@@ -1158,6 +1175,7 @@ async def reconcile_cancelled_queue(
             ProviderWork,
             (ProviderWork.environment == environment())
             & (ProviderWork.provider == provider)
+            & (ProviderWork.lane == lane)
             & (
                 ProviderWork.stable_key
                 == func.concat("historical:", cast(HistoricalBackfillItem.item_id, String))
@@ -1187,14 +1205,14 @@ async def claim_next_item(
     """
     now = now or utc_now()
 
-    from app.services.provider_work import ProviderWorkError, fence, has_prepared, lock_lane
-
-    await lock_lane(db, provider, DEFAULT_LANE)
-    await expire_requests(db, provider=provider, now=now)
+    from app.services.provider_work import ProviderWorkError, fence, has_prepared, lock_work_lane
 
     identity = db.info.get("provider_work")
     if identity is None:
         raise HistoricalBackfillConflictError("provider work protocol is required")
+    # The owner's work names the lane; a historical date runs in its feed's lane.
+    lane = (await lock_work_lane(db, provider, identity["work_id"])).lane
+    await expire_requests(db, provider=provider, now=now, lane=lane)
     try:
         work, _, owner = await fence(
             db,
@@ -1285,7 +1303,9 @@ async def authorize_item(
     from app.services.provider_work import environment
 
     owner = await db.get(
-        ProviderWorkOwner, (environment(), provider, DEFAULT_LANE), populate_existing=True
+        ProviderWorkOwner,
+        (environment(), provider, work_lane(provider, request.dataset_key)),
+        populate_existing=True,
     )
     attempt = (
         await db.get(ProviderWorkAttempt, owner.attempt_id) if owner and owner.attempt_id else None
@@ -1330,7 +1350,12 @@ async def complete_item(
 ) -> HistoricalBackfillItem:
     from app.services import provider_work as queue
 
-    await queue.lock_lane(db, provider, DEFAULT_LANE)
+    lock_identity = db.info.get("provider_work")
+    lane = (
+        await queue.lock_work_lane(db, provider, lock_identity["work_id"])
+        if lock_identity is not None
+        else await queue.lock_lane(db, provider, DEFAULT_LANE)
+    ).lane
     item = (
         await db.execute(
             select(HistoricalBackfillItem)
@@ -1391,7 +1416,7 @@ async def complete_item(
     from app.models.provider_work import ProviderWorkOwner
     from app.services.provider_work import environment, fence, prepared_keys
 
-    owner = await db.get(ProviderWorkOwner, (environment(), provider, DEFAULT_LANE))
+    owner = await db.get(ProviderWorkOwner, (environment(), provider, lane))
     identity = db.info.get("provider_work")
     if identity is None or owner is None:
         raise HistoricalBackfillConflictError("provider work protocol is required")
@@ -1407,7 +1432,7 @@ async def complete_item(
     # An active owner can cross the date boundary before another claim.
     # Apply the domain decision only on this authenticated write path;
     # authorization itself remains a pure observation.
-    await expire_requests(db, provider=provider, now=now)
+    await expire_requests(db, provider=provider, now=now, lane=lane)
     item.lease_expires_at = owner.expires_at
     if item.request.status == "cancelled" or (
         item.request.status == "failed" and item.status in {"cancelled", "failed"}
@@ -1898,7 +1923,12 @@ async def validate_futures_historical_delivery(db: AsyncSession, request) -> Non
         from app.services.provider_work import environment, fence
 
         owner = await db.get(
-            ProviderWorkOwner, (environment(), item.request.provider, DEFAULT_LANE)
+            ProviderWorkOwner,
+            (
+                environment(),
+                item.request.provider,
+                work_lane(item.request.provider, item.request.dataset_key),
+            ),
         )
         if owner is not None:
             item.lease_expires_at = owner.expires_at

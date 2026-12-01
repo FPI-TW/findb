@@ -22,6 +22,7 @@ from app.services.historical_backfill import (
     HistoricalBackfillConflictError,
     HistoricalBackfillError,
     HistoricalBackfillValidationError,
+    authorize_item,
     cancel_request,
     complete_item,
     create_request,
@@ -688,6 +689,141 @@ async def test_failure_stops_later_dates_without_manually_resolving_delivery_ale
         .all()
     )
     assert all(value != "pending" for value in statuses)
+
+
+def _equity_eod_in_lane(monkeypatch, lane: str) -> None:
+    """Move FinLab's equity EOD feed, a historical one, into its own lane."""
+    from app.provider_catalog import ProviderCatalog
+    from app.services import provider_metadata
+
+    data = provider_metadata.provider_catalog().model_dump(mode="json")
+    for feed in data["feeds"]:
+        if feed["dataset_key"] == "tw_equity_eod":
+            feed["lane"] = lane
+    catalog = ProviderCatalog.model_validate(data)
+    monkeypatch.setattr(provider_metadata, "provider_catalog", lambda: catalog)
+
+
+async def _work_lanes(session, request) -> set[str]:
+    from app.models.provider_work import ProviderWork
+
+    keys = [f"historical:{item.item_id}" for item in request.items]
+    return set(
+        (
+            await session.scalars(
+                select(ProviderWork.lane).where(ProviderWork.stable_key.in_(keys))
+            )
+        ).all()
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_historical_date_runs_in_its_feeds_lane(test_session, monkeypatch) -> None:
+    _equity_eod_in_lane(monkeypatch, "tables")
+    now = datetime(2026, 9, 1, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(historical_backfill, "utc_now", lambda: now)
+    today = date(2026, 9, 1)
+    await _seed_scope(test_session, today)
+    request, _ = await create_request(
+        test_session,
+        provider="finlab",
+        dataset_key="tw_equity_eod",
+        start_date=today - timedelta(days=2),
+        end_date=today,
+        request_key="historic-own-lane",
+        created_by="operator",
+        today=today,
+    )
+    assert await _work_lanes(test_session, request) == {"tables"}
+    datasets = ["tw_equity_eod"]
+    # The default lane's consumers never see a date of a feed that left it.
+    assert (
+        await claim_next_item(test_session, provider="finlab", allowed_datasets=datasets, now=now)
+        is None
+    )
+    item = await claim_next_item(
+        test_session, provider="finlab", allowed_datasets=datasets, now=now, lane="tables"
+    )
+    assert item is not None and item.trade_date == today - timedelta(days=2)
+    allowed, *_ = await authorize_item(
+        test_session,
+        item.item_id,
+        provider="finlab",
+        allowed_datasets=datasets,
+        lease_token=item.lease_token,
+    )
+    assert allowed
+    await complete_item(
+        test_session,
+        item.item_id,
+        provider="finlab",
+        outcome="failed",
+        lease_token=item.lease_token,
+        run_id=None,
+        failure_code="PROVIDER_FAILED",
+        failure_message="safe",
+    )
+    await test_session.refresh(request)
+    await test_session.refresh(item)
+    assert request.status == "failed"
+    assert item.failure_code == "PROVIDER_FAILED"
+
+
+@pytest.mark.asyncio
+async def test_a_lane_expires_and_cancels_only_its_own_dates(
+    test_session, historical_backfill_clock, monkeypatch
+) -> None:
+    from app.models.provider_work import ProviderWork
+
+    _equity_eod_in_lane(monkeypatch, "tables")
+    today = historical_backfill_clock.date()
+    await _seed_scope(test_session, today)
+
+    async def request_for(key: str):
+        request, _ = await create_request(
+            test_session,
+            provider="finlab",
+            dataset_key="tw_equity_eod",
+            start_date=today,
+            end_date=today,
+            request_key=key,
+            created_by="operator",
+            today=today,
+        )
+        return request
+
+    expired = await request_for("historic-lane-expired")
+    expired.items[0].trade_date = today - timedelta(days=MAX_BACKFILL_DAYS + 1)
+    await test_session.flush()
+    # The default lane's claim leaves another lane's date to that lane.
+    assert await claim_next_item(test_session, provider="finlab", allowed_datasets=None) is None
+    await test_session.refresh(expired)
+    assert expired.status == "queued"
+    assert (
+        await claim_next_item(test_session, provider="finlab", allowed_datasets=None, lane="tables")
+        is None
+    )
+    await test_session.refresh(expired)
+    assert expired.status == "failed"
+    assert (
+        await test_session.scalar(
+            select(HistoricalBackfillItem.failure_code).where(
+                HistoricalBackfillItem.request_id == expired.request_id
+            )
+        )
+        == "BACKFILL_EXPIRED"
+    )
+
+    cancelled = await request_for("historic-lane-cancelled")
+    await cancel_request(test_session, cancelled.request_id, actor="operator")
+    states = (
+        await test_session.scalars(
+            select(ProviderWork.state).where(
+                ProviderWork.stable_key == f"historical:{cancelled.items[0].item_id}"
+            )
+        )
+    ).all()
+    assert states == ["cancelled"]
 
 
 @pytest.mark.asyncio
