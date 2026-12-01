@@ -15,10 +15,13 @@ from findb_fetcher.full_market_errors import (
     ReadinessBlockedError,
     retryable_http_status,
 )
+from findb_fetcher.full_market_state import QuotaBlockedError
 from findb_fetcher.full_market_universe import (
     NASDAQ_HALTS_URL,
+    NASDAQ_LISTING_SEGMENTS,
     NASDAQ_URLS,
     TWELVE_DATA_EQUITY_TYPES,
+    TWELVE_DATA_NASDAQ_LISTINGS_URL,
     canonical_bytes,
     catalogue_supplement,
     checksum,
@@ -28,6 +31,7 @@ from findb_fetcher.full_market_universe import (
     nasdaq_security_names,
     parse_nasdaq,
     scope_us_members,
+    twelve_data_listing_mics,
 )
 from findb_fetcher.provider_adapters.base import (
     PASSTHROUGH,
@@ -62,6 +66,12 @@ from findb_fetcher.providers.twelve_data import (
 CATALOGUE_COUNTRIES = {"us_equity_eod": "United States"}
 # A batched series serves only the pass that fetched it; later rounds fetch anew.
 BATCH_SERIES_TTL_SECONDS = 300
+# Twelve Data's Nasdaq directory is read at most this often, and only after a member
+# answered without data; an unreadable directory is asked again after the shorter wait.
+LISTING_DIRECTORY_TTL_SECONDS = 6 * 3600
+LISTING_DIRECTORY_RETRY_SECONDS = 600
+# Members the provider answers this way may be resolved to another listing of the symbol.
+_UNRESOLVED_CATEGORIES = frozenset({"no_data", "not_found"})
 
 
 class TwelveDataAdapter(ProviderAdapter):
@@ -79,6 +89,8 @@ class TwelveDataAdapter(ProviderAdapter):
         self.client: TwelveDataClient | None = None
         # (dataset, date, provider symbol) -> (fetched monotonic, batch, stored raw)
         self.batched: dict[tuple[str, Any, str], tuple[float, TwelveDataResponse, Any]] = {}
+        # (read monotonic, symbol -> Nasdaq segment MIC, whether the directory was read)
+        self.listing_mics: tuple[float, dict[str, str], bool] | None = None
 
     def reset(self) -> None:
         self.batched.clear()
@@ -143,6 +155,31 @@ class TwelveDataAdapter(ProviderAdapter):
             stored,
         )
 
+    def _listing_mic(self, member: Mapping[str, Any], context: AcquisitionContext) -> str | None:
+        """The Nasdaq segment to name for a US member Twelve Data lists more than once.
+
+        Without a MIC the provider may resolve such a symbol to a listing that has no
+        series (WCCB, #593). The directory is optional evidence: when it cannot be read
+        the member keeps its original answer.
+        """
+        if context.dataset_key != "us_equity_eod" or member.get("exchange") != "XNAS":
+            return None
+        now = time.monotonic()
+        cached = self.listing_mics
+        if cached is None or now - cached[0] > (
+            LISTING_DIRECTORY_TTL_SECONDS if cached[2] else LISTING_DIRECTORY_RETRY_SECONDS
+        ):
+            try:
+                mics = twelve_data_listing_mics(context.snapshot(TWELVE_DATA_NASDAQ_LISTINGS_URL))
+                cached = (now, mics, True)
+            except QuotaBlockedError:
+                raise  # A quota wait defers the member like its own request would.
+            except Exception:  # Stops and recovery fences are BaseExceptions and still escape.
+                cached = (now, {}, False)
+            self.listing_mics = cached
+        mic = cached[1].get(member["provider_symbol"])
+        return mic if mic in NASDAQ_LISTING_SEGMENTS else None
+
     def acquire(self, member: Mapping[str, Any], context: AcquisitionContext) -> AcquisitionResult:
         day = context.trade_date
         if self.client is None:
@@ -154,29 +191,52 @@ class TwelveDataAdapter(ProviderAdapter):
                 )
             )
         client = self.client
-        served = self._batched_series(member, context)
-        if served is not None:
-            response, stored = served
-        else:
+        symbol = member["provider_symbol"]
+        mic_code = None
+        try:
+            served = self._batched_series(member, context)
+            if served is not None:
+                response, stored = served
+            else:
+                response = self._native(
+                    context,
+                    lambda: client.fetch_daily(
+                        symbol,
+                        start_date=day,
+                        end_date=day,
+                        max_response_bytes=context.max_response_bytes,
+                        on_http_rate_limited=context.rate_limited,
+                    ),
+                )
+                context.observe_response(len(response.raw_bytes))
+                stored = context.persist(response.raw_bytes, symbol)
+        except TwelveDataResponseError as exc:
+            if exc.category not in _UNRESOLVED_CATEGORIES:
+                raise
+            mic_code = self._listing_mic(member, context)
+            if mic_code is None:
+                raise
+            listing = mic_code
             response = self._native(
                 context,
-                lambda: client.fetch_daily(
-                    member["provider_symbol"],
+                lambda: client.fetch_daily_listing(
+                    symbol,
+                    mic_code=listing,
                     start_date=day,
                     end_date=day,
                     max_response_bytes=context.max_response_bytes,
                     on_http_rate_limited=context.rate_limited,
                 ),
             )
-            raw = response.raw_bytes
-            context.observe_response(len(raw))
-            stored = context.persist(raw, member["provider_symbol"])
+            context.observe_response(len(response.raw_bytes))
+            stored = context.persist(response.raw_bytes, symbol)
         try:
             request = td_request(
                 response,
                 dataset_key=context.dataset_key,
                 fetched_at=context.fetched_at,
-                requested_symbol=member["provider_symbol"],
+                requested_symbol=symbol,
+                requested_mic_code=mic_code,
                 canonical_symbol=member["symbol"],
                 allowed_instrument_types=tuple(TWELVE_DATA_EQUITY_TYPES),
                 after_trade_date=day - timedelta(days=1),

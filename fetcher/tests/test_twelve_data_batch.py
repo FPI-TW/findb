@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime, timezone
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -211,3 +212,154 @@ def test_unserved_batch_entries_expire_with_their_pass(monkeypatch):
         assert adapter.batched == {}
     finally:
         adapter.close()
+
+
+def _listings(*rows: tuple[str, str, str], currency: str = "USD") -> bytes:
+    """Twelve Data's Nasdaq directory: (symbol, MIC, country) rows."""
+    return json.dumps(
+        {
+            "data": [
+                {"symbol": symbol, "mic_code": mic, "country": country, "currency": currency}
+                for symbol, mic, country in rows
+            ]
+        }
+    ).encode()
+
+
+def test_only_a_symbol_listed_under_several_mics_names_its_nasdaq_segment():
+    from findb_fetcher.full_market_universe import twelve_data_listing_mics
+
+    raw = _listings(
+        ("WCCB", "XNAS", ""),
+        ("WCCB", "XNCM", "United States"),
+        ("AAPL", "XNGS", "United States"),
+        # Two US segments, or no US segment, leave the request as it is.
+        ("TWIN", "XNCM", "United States"),
+        ("TWIN", "XNGS", "United States"),
+        ("ABRD", "XNAS", ""),
+        ("ABRD", "XNMS", "Thailand"),
+    )
+    assert twelve_data_listing_mics(raw) == {"WCCB": "XNCM"}
+    assert twelve_data_listing_mics(_listings(("WCCB", "XNAS", ""), currency="EUR")) == {}
+    with pytest.raises(ValueError):
+        twelve_data_listing_mics(b"[]")
+
+
+def test_listing_request_names_the_mic_and_checks_the_served_listing():
+    from findb_fetcher.providers.twelve_data import TwelveDataPayloadError, build_market_eod_request
+
+    requests: list[httpx.Request] = []
+    served = _twelve_payload("WCCB", "11")
+    served["meta"]["mic_code"] = "XNCM"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json=served, request=request)
+
+    client = _client(handler)
+    response = client.fetch_daily_listing("WCCB", mic_code="XNCM", start_date=DAY, end_date=DAY)
+    params = requests[0].url.params
+    assert (params["symbol"], params["mic_code"], params["adjust"]) == ("WCCB", "XNCM", "none")
+    with pytest.raises(ValueError):
+        client.fetch_daily_listing("WCCB", mic_code="xncm", start_date=DAY, end_date=DAY)
+    assert len(requests) == 1
+    arguments = {
+        "dataset_key": "us_equity_eod",
+        "fetched_at": datetime(2026, 10, 2, tzinfo=timezone.utc),
+        "requested_symbol": "WCCB",
+    }
+    build_market_eod_request(response, requested_mic_code="XNCM", **arguments)
+    with pytest.raises(TwelveDataPayloadError, match="requested listing"):
+        build_market_eod_request(response, requested_mic_code="XNAS", **arguments)
+
+
+def _twice_listed_runtime(tmp_path, monkeypatch, snapshot):
+    """A part whose batch answers WCCB and NODATA without data."""
+    _clock(monkeypatch)
+    monkeypatch.setattr(TwelveDataConfig, "from_env", classmethod(lambda cls: cls(api_key="k")))
+    listed: list[tuple[str, str]] = []
+
+    def fetch_daily_batch(self, symbols, *, start_date, end_date, **kwargs):
+        payload: dict[str, Any] = {
+            symbol: NO_DATA if symbol in {"WCCB", "NODATA"} else _twelve_payload(symbol, "11")
+            for symbol in symbols
+        }
+        return TwelveDataResponse(payload, raw_bytes=canonical_bytes(payload))
+
+    def fetch_daily_listing(self, symbol, *, mic_code, start_date, end_date, **kwargs):
+        listed.append((symbol, mic_code))
+        payload = _twelve_payload(symbol, "12")
+        payload["meta"]["mic_code"] = mic_code
+        return TwelveDataResponse(payload, raw_bytes=canonical_bytes(payload))
+
+    monkeypatch.setattr(TwelveDataClient, "fetch_daily_batch", fetch_daily_batch)
+    monkeypatch.setattr(TwelveDataClient, "fetch_daily_listing", fetch_daily_listing)
+    runtime, source, delivery, _ = _runtime(tmp_path, "twelve_data")
+    runtime._snapshot = snapshot
+    keys = ["AAPL", "NODATA", "WCCB"]
+    plan = _plan("us_equity_eod", keys)
+    runtime.state.record_plan(plan, "twelve_data")
+    try:
+        runtime._deliver_plan(
+            plan,
+            {"release_id": "r", "members": [_us(key) for key in keys]},
+            _feed("twelve_data", "us_equity_eod"),
+        )
+    finally:
+        runtime.close()
+    delivered = [json.loads(body)["payload"]["data"][0] for body in delivery.prepared]
+    return delivered, source, listed
+
+
+def test_daily_asks_a_twice_listed_symbol_again_from_its_segment(tmp_path, monkeypatch):
+    from findb_fetcher.full_market_universe import TWELVE_DATA_NASDAQ_LISTINGS_URL
+
+    reads: list[str] = []
+
+    def snapshot(url, **kwargs):
+        reads.append(url)
+        return _listings(("WCCB", "XNAS", ""), ("WCCB", "XNCM", "United States"))
+
+    delivered, source, listed = _twice_listed_runtime(tmp_path, monkeypatch, snapshot)
+    assert [(row["symbol"], row["close"]) for row in delivered] == [
+        ("AAPL", "11"),
+        ("WCCB", "12"),
+    ]
+    # Read once for both unanswered members; a symbol listed once keeps its answer.
+    assert reads == [TWELVE_DATA_NASDAQ_LISTINGS_URL]
+    assert listed == [("WCCB", "XNCM")]
+    assert [(o["member_key"], o["reason"]) for o in source.outcomes] == [("NODATA", "source_error")]
+
+
+def test_an_unreadable_directory_leaves_the_answer_and_is_not_asked_per_member(
+    tmp_path, monkeypatch
+):
+    from findb_fetcher.full_market_errors import ProviderHTTPError
+
+    reads: list[str] = []
+
+    def snapshot(url, **kwargs):
+        reads.append(url)
+        raise ProviderHTTPError("official exchange snapshot unavailable", 503)
+
+    delivered, source, listed = _twice_listed_runtime(tmp_path, monkeypatch, snapshot)
+    assert [row["symbol"] for row in delivered] == ["AAPL"]
+    assert len(reads) == 1 and listed == []
+    assert sorted(o["member_key"] for o in source.outcomes) == ["NODATA", "WCCB"]
+
+
+def test_a_quota_wait_reading_the_directory_is_not_swallowed():
+    from findb_fetcher.full_market_state import QuotaBlockedError
+    from findb_fetcher.provider_adapters.twelve_data import TwelveDataAdapter
+
+    def snapshot(url, **kwargs):
+        raise QuotaBlockedError("provider quota wait")
+
+    context = SimpleNamespace(dataset_key="us_equity_eod", snapshot=snapshot)
+    adapter = TwelveDataAdapter()
+    with pytest.raises(QuotaBlockedError):
+        adapter._listing_mic(_us("WCCB"), context)
+    # Other datasets and non-Nasdaq members never read the directory.
+    other = SimpleNamespace(dataset_key="us_index_eod", snapshot=snapshot)
+    assert adapter._listing_mic(_us("WCCB"), other) is None
+    assert adapter._listing_mic({**_us("IBM"), "exchange": "XNYS"}, context) is None

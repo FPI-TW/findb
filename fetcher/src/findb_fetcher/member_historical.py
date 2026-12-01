@@ -45,6 +45,7 @@ from findb_fetcher.full_market_state import QuotaBlockedError
 from findb_fetcher.full_market_universe import (
     MAX_SNAPSHOT_BYTES,
     NASDAQ_HALTS_URL,
+    TWELVE_DATA_NASDAQ_LISTINGS_URL,
     canonical_bytes,
     checksum,
 )
@@ -78,7 +79,8 @@ MEMBER_ATTEMPTS = 5
 TIMING_INTERVAL_SECONDS = 60
 _JOURNAL = "member-historical:"
 # Official feeds a historical date may read, only as a member's no-data evidence (#593).
-EVIDENCE_SNAPSHOT_URLS = frozenset({NASDAQ_HALTS_URL})
+# Twelve Data's Nasdaq directory names the listing of a symbol it lists twice.
+EVIDENCE_SNAPSHOT_URLS = frozenset({NASDAQ_HALTS_URL, TWELVE_DATA_NASDAQ_LISTINGS_URL})
 
 
 def _require_open_round(owner) -> None:
