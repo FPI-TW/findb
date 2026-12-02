@@ -53,6 +53,22 @@ def _is_partition_diff(diff: Any, partitions: set[str]) -> bool:
     return table is not None and table.name in partitions
 
 
+# The retired futures expiry date (#733): the ORM stopped mapping the column and its
+# index one release before the schema drops them.
+RETIRED_COLUMNS = {("futures_contract", "expiry_date")}
+RETIRED_INDEXES = {"idx_futures_expiry"}
+
+
+def _retired_diff(diff: Any) -> tuple[str, str] | None:
+    if not isinstance(diff, tuple):
+        return None
+    if diff[0] == "remove_column" and (diff[2], diff[3].name) in RETIRED_COLUMNS:
+        return ("column", f"{diff[2]}.{diff[3].name}")
+    if diff[0] == "remove_index" and diff[1].name in RETIRED_INDEXES:
+        return ("index", diff[1].name)
+    return None
+
+
 def _flatten(diffs: list[Any]) -> list[Any]:
     # Column-level modifications are grouped in lists; flatten them for filtering.
     flattened: list[Any] = []
@@ -73,11 +89,18 @@ def _metadata_diffs(connection: Connection) -> list[Any]:
         },
     )
     partitions = _partition_names(connection)
-    return [
+    diffs = [
         diff
         for diff in _flatten(compare_metadata(context, Base.metadata))
         if not _is_partition_diff(diff, partitions)
     ]
+    retired = {found for diff in diffs if (found := _retired_diff(diff)) is not None}
+    # Fails once the drop migration lands, so this allowance is removed with it.
+    assert retired == {
+        *(("column", f"{table}.{column}") for table, column in RETIRED_COLUMNS),
+        *(("index", name) for name in RETIRED_INDEXES),
+    }
+    return [diff for diff in diffs if _retired_diff(diff) is None]
 
 
 def _check_constraint_diffs(connection: Connection) -> list[str]:

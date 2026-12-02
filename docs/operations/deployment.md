@@ -1144,6 +1144,18 @@ Migration `b3d9f1a7c2e4` 只新增兩個部分索引：
 後執行 migration 的部署程序即可。Downgrade 只移除索引、不改資料；回退到舊 Backend image 前必須先 downgrade 到
 `6c4672ffadf3`。
 
+## 期貨到期日欄位退役
+
+FinDB 不記錄期貨的到期日與最後結算日（Owner 2026-12-02 決定，#733）。`futures_contract.expiry_date` 從來沒有
+寫入過，所以分兩版移除：
+
+1. **ORM 不再映射**：`FuturesContract` 移除 `expiry_date` 與 `idx_futures_expiry`，Serve 的 `expiry_date`
+   也已移除（#836）。DB 的欄位與索引保留，schema drift 測試暫時允許兩者只存在於 DB。沒有 migration。
+2. **刪欄**：下一版 migration 刪除欄位與索引，同時移除 drift 測試的允許清單。
+
+**Production 必須先 promote 第 1 版，再 promote 第 2 版，不得跳過。** 舊版 ORM 讀 `futures_contract` 時會
+SELECT 這個欄位：如果直接升到刪欄版本，部署切換期間仍在執行的舊版，以及回退後的舊版，查期貨合約都會失敗。
+
 ## 歷史回補項目的 `skipped_no_members`
 
 Migration `e8a4c2f6b1d9` 只放寬 `historical_backfill_item.status` 的檢查，加入 `skipped_no_members`（#731）。

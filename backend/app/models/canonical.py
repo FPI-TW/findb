@@ -927,7 +927,6 @@ class FuturesContract(Base):
     __tablename__ = "futures_contract"
     __table_args__ = (
         UniqueConstraint("instrument_id", "contract_code", name="uq_futures_contract"),
-        Index("idx_futures_expiry", "expiry_date"),
     )
 
     contract_id: Mapped[UUID] = mapped_column(
@@ -940,7 +939,8 @@ class FuturesContract(Base):
     )
     contract_code: Mapped[str] = mapped_column(String(50), nullable=False)
     contract_month: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
-    expiry_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    # FinDB records no expiry date (#733): the retired ``expiry_date`` column and its
+    # index stay in the schema, unmapped, until the next release drops them.
     currency: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     extra: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
