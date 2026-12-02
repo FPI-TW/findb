@@ -278,9 +278,11 @@ async def test_request_cohort_stays_frozen_and_partial_day_continues(
     assert await _historical_repairs(test_session, plan, daily_members) == {"00001"}
     daily_members[0].provider_symbol = "CCCCCC-L"
     assert await _historical_repairs(test_session, plan, daily_members) == set()
-    daily_members[0].provider_symbol = "AAAAAA-L"
+    # A member the plan froze as a mapping gap has no symbol to hold the work to:
+    # the mapped symbol the historical work froze counts, whatever the plan kept.
     daily_members[0].mapping_status = "gap"
-    assert await _historical_repairs(test_session, plan, daily_members) == set()
+    assert await _historical_repairs(test_session, plan, daily_members) == {"00001"}
+    daily_members[0].provider_symbol = "AAAAAA-L"
     daily_members[0].mapping_status = "mapped"
     plan.trade_date = date(2026, 10, 17)
     assert await _historical_repairs(test_session, plan, daily_members) == set()

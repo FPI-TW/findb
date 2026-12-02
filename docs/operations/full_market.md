@@ -883,7 +883,8 @@ FinLab 對回補成員的回答與結果：
 
 - **Item 狀態**：Fetcher 對盤中日期可能回報 `partial`，由 Source 依佐證結果決定 `completed` 或 `partial`。
 - **Plan 修復**：同日 plan 的成員有回補的寫入證據就算 `data`，有回補的 no_data 證據（含日 K 佐證的無分區）就算
-  `no_data`；成員的 `outcome` 與 daily work 的結算都不改寫。
+  `no_data`；成員的 `outcome` 與 daily work 的結算都不改寫。Plan 凍結時是 mapping gap、之後名單才補上的成員，
+  寫入後同樣算 `data`（no_data 證據不適用，仍算 unavailable）。
 - **用量**：每個日期結束時，若這次有呼叫 FinLab，就讀一次帳號用量，記錄方式與 daily 每輪相同（`finlab_quota`、
   `acquisition_usage`）。
 - **操作規則**：
@@ -1062,13 +1063,17 @@ queue worker 只在 terminal commit 前刷新一次，直接呼叫 normalizer �
 Historical 實際寫入的修復會更新同 dataset／provider／date 的 plan 摘要：FactSet、Twelve Data 與
 FinLab 的 historical work 只要以相同契約、相同 provider symbol 凍結該成員並有本 work 的 receipt 與
 canonical 寫入證據，該成員即算 data，解除 gap 與 missing-delivery 告警；原 Full work 的結算不改寫。
+Plan 凍結時是 mapping gap 的成員沒有 provider symbol 可比對：之後名單補上對應（例如 7869 在 2026-11-26），
+historical work 以 mapped 凍結它並寫入時同樣算 data，不再是 unavailable；成員的 `mapping_status` 與 outcome
+不改寫。這條修正上線前已完成的回補，用下面的 `rebuild_delivery_plan_summaries.py` 重建該 dataset 的摘要。
 Historical 的 no_data 證據同樣會讓同 dataset／provider／date 的 plan 成員算 no_data（#595），條件是：
 
 - 回補項目（`historical_backfill_item`）以 completed 或 partial 結束；request 之後被取消不影響已完成的項目。
 - 該成員在項目的完成證據（`result_evidence`）是 `no_data`，並附原始檔（R2 ref 與 SHA-256）。
   `missing`、`invalid` 與沒有原始檔的列都不算，供應商的空回應不會變成 no_data。
 - 該項目的 work 以證據所列的契約、相同的 provider symbol 凍結該成員，與 data 的條件相同。
-- 成員在 plan 上不是 mapping gap（`mapping_status = gap` 或 outcome reason 為 `mapping_gap`），gap 仍算 unavailable。
+- 成員在 plan 上不是 mapping gap（`mapping_status = gap` 或 outcome reason 為 `mapping_gap`），gap 仍算 unavailable
+  （只有實際寫入能讓 gap 成員算 data，見上段）。
 
 這份證據優先於 daily 記下的 blocked（例如舊版的 `blocked / source_error`），但 canonical 寫入仍優先於 no_data。
 成員的 `outcome`、原 Full work 的結算與 receipts 都不改寫，只影響 plan 的統計、lateness 與告警。
