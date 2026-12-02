@@ -39,6 +39,8 @@ import {
 } from "../../components/OperationsRefresh"
 import { QueryStatus } from "../../components/AsyncState"
 import { datasetLabel } from "../../lib/vocabulary"
+import { INTRADAY_DATASETS } from "../../lib/generated/provider-catalog"
+import { backfillSymbolsError, parseBackfillSymbols } from "./backfill-symbols"
 
 export type DeliveriesSearchUpdate =
   | DeliveriesPageSearch
@@ -350,6 +352,8 @@ export function HistoricalBackfillsPanel({
     start: "",
     end: "",
   })
+  // Optional and only for intraday datasets, so it never gates draft completion.
+  const [symbolText, setSymbolText] = useState("")
   const refresh = () =>
     queryClient.invalidateQueries({
       queryKey: ["operations", "delivery-resource"],
@@ -396,6 +400,28 @@ export function HistoricalBackfillsPanel({
     previewResult?.scope_valid && previewResult.days.length > 0
   )
   const draftComplete = Object.values(backfillDraft).every(Boolean)
+  const intraday = INTRADAY_DATASETS.includes(backfillDraft.dataset)
+  const parsedSymbols = parseBackfillSymbols(intraday ? symbolText : "")
+  const symbolError = backfillSymbolsError(parsedSymbols)
+  // Without a list an intraday date fetches its gaps.
+  const requestSymbols =
+    parsedSymbols.symbols.length > 0 ? parsedSymbols.symbols : undefined
+  const draftKey = [
+    backfillDraft.provider,
+    backfillDraft.dataset,
+    backfillDraft.start,
+    backfillDraft.end,
+    requestSymbols?.join(",") ?? "",
+  ].join(":")
+  // The members each open date would fetch, as the preview counted them.
+  const memberDays = intraday
+    ? openDays.filter(day => typeof day.members === "number")
+    : []
+  const memberTotal = memberDays.reduce(
+    (total, day) => total + (day.members ?? 0),
+    0
+  )
+  const emptyDays = memberDays.filter(day => day.members === 0)
   const datasetsForProvider = (provider: string) =>
     scopes
       .filter(scope => scope.provider === provider)
@@ -443,6 +469,7 @@ export function HistoricalBackfillsPanel({
       start: seed.expected_data_date,
       end: seed.expected_data_date,
     })
+    setSymbolText("")
     invalidatePreview()
     setActionError("")
   }, [seed, invalidatePreview])
@@ -503,15 +530,9 @@ export function HistoricalBackfillsPanel({
                 setActionError("請先確認同一 provider 會依日期順序執行。")
                 return
               }
-              const currentKey = [
-                backfillDraft.provider,
-                backfillDraft.dataset,
-                backfillDraft.start,
-                backfillDraft.end,
-              ].join(":")
               if (
                 !previewResult ||
-                previewKey !== currentKey ||
+                previewKey !== draftKey ||
                 !previewCanCreate
               ) {
                 setActionError("範圍內所有日期都必須通過交易日驗證。")
@@ -526,6 +547,7 @@ export function HistoricalBackfillsPanel({
                   startDate: backfillDraft.start,
                   endDate: backfillDraft.end,
                   requestKey: crypto.randomUUID(),
+                  symbols: requestSymbols,
                 },
               })
                 .then(() => {
@@ -637,6 +659,37 @@ export function HistoricalBackfillsPanel({
                   />
                 </div>
               </div>
+              {intraday && (
+                <div className="grid gap-1.5">
+                  <Label htmlFor="backfill-symbols">代號清單（選填）</Label>
+                  <textarea
+                    id="backfill-symbols"
+                    name="symbols"
+                    className="min-h-20 rounded-lg border border-line-strong bg-surface p-3 font-mono text-sm text-ink"
+                    placeholder="例如 2330 7869"
+                    aria-describedby="backfill-symbols-help"
+                    aria-invalid={symbolError ? true : undefined}
+                    value={symbolText}
+                    onChange={event => {
+                      setSymbolText(event.target.value)
+                      invalidatePreview()
+                      setActionError("")
+                    }}
+                  />
+                  <p
+                    id="backfill-symbols-help"
+                    className="m-0 text-xs leading-relaxed text-muted"
+                  >
+                    留空時每個日期只抓缺口：還沒有盤中資料、也還不知道當天無成交的成員。填入代號時只抓這些代號，不論是否已有資料；以空白、逗號或換行分隔，最多
+                    200 個。
+                  </p>
+                  {symbolError && (
+                    <p className="m-0 text-xs text-danger" role="alert">
+                      {symbolError}
+                    </p>
+                  )}
+                </div>
+              )}
             </section>
 
             <section className="grid gap-4 border-t border-line bg-surface-soft/50 p-4 sm:p-5">
@@ -656,7 +709,9 @@ export function HistoricalBackfillsPanel({
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={!draftComplete || previewing}
+                  disabled={
+                    !draftComplete || previewing || Boolean(symbolError)
+                  }
                   aria-busy={previewing}
                   onClick={() => {
                     const input = {
@@ -664,13 +719,9 @@ export function HistoricalBackfillsPanel({
                       datasetKey: backfillDraft.dataset,
                       startDate: backfillDraft.start,
                       endDate: backfillDraft.end,
+                      symbols: requestSymbols,
                     }
-                    const key = [
-                      input.provider,
-                      input.datasetKey,
-                      input.startDate,
-                      input.endDate,
-                    ].join(":")
+                    const key = draftKey
                     const revision = ++previewRevision.current
                     setPreviewing(true)
                     setPreviewResult(null)
@@ -725,6 +776,19 @@ export function HistoricalBackfillsPanel({
                       <>
                         略過日期：
                         {closedDays.map(day => day.trade_date).join("、")}。
+                      </>
+                    )}
+                    {previewCanCreate && memberDays.length > 0 && (
+                      <>
+                        {" "}
+                        {requestSymbols ? "指定代號" : "缺口"}共 {memberTotal}{" "}
+                        檔次：
+                        {memberDays
+                          .map(day => `${day.trade_date} ${day.members} 檔`)
+                          .join("、")}
+                        。
+                        {emptyDays.length > 0 &&
+                          ` 沒有要抓的成員的 ${emptyDays.length} 個日期會在建立時直接結束。`}
                       </>
                     )}
                   </AlertDescription>

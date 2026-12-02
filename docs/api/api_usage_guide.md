@@ -578,6 +578,16 @@ Admin 計畫查詢支援 `dataset_key` 與 `trade_date`；指定任一 `page/pag
   一律為 null，所以一頁的大小不隨證據量成長。
 - **`include_items=false`**：不帶 items，只看件數。
 
+`POST /admin/historical-backfills`（operator 以上）建立回補請求，`POST /admin/historical-backfills/preview`
+先預覽每個日期是否可執行。
+- **`symbols`**（選填，只用於盤中 feed，1–200 個）：只抓這些代號，不論是否已有資料；不帶時盤中 feed 的每個日期
+  只抓缺口（規則見 [FinLab 盤中回補](../operations/full_market.md#盤中回補)）。非盤中 feed 帶 `symbols` 時，建立回
+  422、預覽回 `scope_reason: symbols_unsupported`；任何日期名單都沒有的代號回 422；同一個 `request_key` 帶不同
+  清單回 409。
+- **預覽的 `members`**：每個日期凍結的成員數；盤中 feed 是實際要抓的成員數。
+- **`skipped_no_members`**：沒有成員可抓的盤中日期，建立時就以這個 item 狀態結束，與休市日的 `skipped_calendar`
+  相同，不會被執行。
+
 `GET /admin/historical-backfills/{request_id}/items` 依交易日分頁列出單一請求的 items（`page`、`page_size`，
 每頁上限 500）。加上 `include_evidence=true` 才會帶 `calendar_snapshot` 與 `result_evidence`；
 請求不存在時回 404。

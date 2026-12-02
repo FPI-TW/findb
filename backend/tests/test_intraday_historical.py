@@ -1,8 +1,4 @@
-"""A historical intraday date: selected, delivered and completed member by member (#731).
-
-FinLab's intraday feeds keep ``historical: unsupported`` until the Fetcher can run them;
-these tests open the capability in a patched catalog to drive Source end to end.
-"""
+"""A historical intraday date: selected, delivered and completed member by member (#731)."""
 
 import hashlib
 from datetime import date, datetime, timezone
@@ -23,7 +19,6 @@ from app.models.registry import (
     HistoricalBackfillItem,
     HistoricalBackfillRequest,
 )
-from app.provider_catalog import ProviderCatalog
 from app.services import historical_backfill, provider_metadata
 from app.services.delivery_plan_summary import refresh_plan_summary
 from app.services.normalize import intraday
@@ -52,21 +47,14 @@ def stores(monkeypatch) -> Stores:
     return stores
 
 
-def _historical_intraday(monkeypatch) -> None:
-    """Open FinLab's 1-minute bars to historical work, in the feed's own lane."""
-    data = provider_metadata.provider_catalog().model_dump(mode="json")
-    for feed in data["feeds"]:
-        if feed["dataset_key"] == DATASET:
-            feed["capabilities"]["historical"] = "executable"
-            feed["historical_cohort"] = "dated_release"
-            feed["historical_requests_per_date"] = "per_member"
-    catalog = ProviderCatalog.model_validate(data)
-    monkeypatch.setattr(provider_metadata, "provider_catalog", lambda: catalog)
-    monkeypatch.setitem(historical_backfill.CAPABILITIES, ("finlab", DATASET), "executable")
+def test_finlab_intraday_feeds_run_historical_dates_in_their_lane():
+    for dataset in ("tw_equity_bar_1m", "tw_etf_bar_1m", "tw_equity_tick", "tw_etf_tick"):
+        assert historical_backfill.CAPABILITIES[("finlab", dataset)] == "executable"
+        assert provider_metadata.work_lane("finlab", dataset) == "intraday"
+        assert historical_backfill.member_selection_feed("finlab", dataset)
 
 
 async def _setup(db, monkeypatch):
-    _historical_intraday(monkeypatch)
     monkeypatch.setattr(get_settings(), "PROVIDER_WORK_REQUIRED", True)
     monkeypatch.setattr("app.services.provider_work.utc_now", lambda: NOW)
     monkeypatch.setattr("app.services.full_market.utc_now", lambda: NOW)

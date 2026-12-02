@@ -137,7 +137,15 @@ def build_artifacts(catalog: ProviderCatalog) -> dict[Path, str]:
     }
     inventory["projection_sha256"] = projection_digest(inventory)
     dataset_markets = {feed["dataset_key"]: feed["market"] for feed in data["feeds"]}
-    dashboard_metadata = {"source_scopes": source_scopes, "dataset_markets": dataset_markets}
+    # Feeds delivering minute bars or trades: their backfills select gaps or symbols.
+    intraday_datasets = sorted(
+        {feed["dataset_key"] for feed in data["feeds"] if feed["frequency"] != "daily"}
+    )
+    dashboard_metadata = {
+        "source_scopes": source_scopes,
+        "dataset_markets": dataset_markets,
+        "intraday_datasets": intraday_datasets,
+    }
     # Render small TypeScript literals in the repository's Prettier style, without
     # requiring Node in the Python-only contract-export job.
     lines = [
@@ -162,6 +170,9 @@ def build_artifacts(catalog: ProviderCatalog) -> dict[Path, str]:
             for feed in sorted(catalog.feeds, key=lambda f: f.dataset_key)
         ),
         "}",
+        "export const INTRADAY_DATASETS: readonly string[] = [",
+        *(f'  "{dataset}",' for dataset in intraday_datasets),
+        "]",
         "",
     ]
     provider_type = (

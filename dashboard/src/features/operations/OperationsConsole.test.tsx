@@ -1872,6 +1872,116 @@ describe("Operations presentation", () => {
     expect(screen.getByRole("button", { name: "建立回補" })).not.toBeDisabled()
   })
 
+  it("backfills an intraday dataset's gaps or pasted symbols and shows each date's members", async () => {
+    const response = deliveriesResponse()
+    response.backfillScopes.data.data.push({
+      provider: "finlab",
+      dataset_key: "tw_equity_bar_1m",
+      market: "TW",
+      executable: true,
+    })
+    mocks.loadDashboard.mockResolvedValue(response)
+    mocks.previewHistoricalBackfill.mockResolvedValue({
+      provider: "finlab",
+      dataset_key: "tw_equity_bar_1m",
+      market: "TW",
+      scope_valid: true,
+      scope_reason: null,
+      days: [
+        { trade_date: "2026-11-26", valid: true, reason: null, members: 2 },
+        { trade_date: "2026-11-27", valid: true, reason: null, members: 0 },
+      ],
+    })
+    mocks.createHistoricalBackfill.mockResolvedValue({})
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DeliveriesPage
+          role="operator"
+          search={deliveriesSearchSchema.parse({ tab: "backfills" })}
+        />
+      </QueryClientProvider>
+    )
+    await waitForBackfillScopes()
+    // A daily dataset takes no symbol list.
+    chooseBackfillScope("finlab", "tw_equity_eod")
+    expect(screen.queryByLabelText("代號清單（選填）")).not.toBeInTheDocument()
+    chooseBackfillOption("資料集", datasetLabel("tw_equity_bar_1m"))
+    fireEvent.change(screen.getByLabelText("回補起始日期"), {
+      target: { value: "2026-11-26" },
+    })
+    fireEvent.change(screen.getByLabelText("回補結束日期"), {
+      target: { value: "2026-11-27" },
+    })
+    // Without a list each date fetches its gaps.
+    fireEvent.click(screen.getByRole("button", { name: "驗證交易日" }))
+    await screen.findByText(/缺口共 2 檔次：2026-11-26 2 檔、2026-11-27 0 檔。/)
+    expect(
+      screen.getByText(/沒有要抓的成員的 1 個日期會在建立時直接結束。/)
+    ).toBeInTheDocument()
+    expect(mocks.previewHistoricalBackfill).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ symbols: undefined }),
+    })
+
+    // Pasting a list asks again, and the request carries it once per symbol.
+    fireEvent.change(screen.getByLabelText("代號清單（選填）"), {
+      target: { value: "7869, 2330\n7869" },
+    })
+    expect(
+      screen.queryByText("範圍有效；抓取與略過日期會在建立時凍結。")
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "驗證交易日" }))
+    await screen.findByText(/指定代號共 2 檔次/)
+    expect(mocks.previewHistoricalBackfill).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ symbols: ["7869", "2330"] }),
+    })
+    fireEvent.click(screen.getByRole("checkbox"))
+    fireEvent.click(screen.getByRole("button", { name: "建立回補" }))
+    await waitFor(() =>
+      expect(mocks.createHistoricalBackfill).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          provider: "finlab",
+          datasetKey: "tw_equity_bar_1m",
+          symbols: ["7869", "2330"],
+        }),
+      })
+    )
+  })
+
+  it("refuses a malformed intraday symbol list before asking the Backend", async () => {
+    const response = deliveriesResponse()
+    response.backfillScopes.data.data.push({
+      provider: "finlab",
+      dataset_key: "tw_etf_tick",
+      market: "TW",
+      executable: true,
+    })
+    mocks.loadDashboard.mockResolvedValue(response)
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DeliveriesPage
+          role="operator"
+          search={deliveriesSearchSchema.parse({ tab: "backfills" })}
+        />
+      </QueryClientProvider>
+    )
+    await waitForBackfillScopes()
+    chooseBackfillScope("finlab", "tw_etf_tick")
+    fireEvent.change(screen.getByLabelText("回補起始日期"), {
+      target: { value: "2026-11-26" },
+    })
+    fireEvent.change(screen.getByLabelText("回補結束日期"), {
+      target: { value: "2026-11-26" },
+    })
+    fireEvent.change(screen.getByLabelText("代號清單（選填）"), {
+      target: { value: "0050 台積電" },
+    })
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "代號格式不正確：台積電。"
+    )
+    expect(screen.getByRole("button", { name: "驗證交易日" })).toBeDisabled()
+    expect(mocks.previewHistoricalBackfill).not.toHaveBeenCalled()
+  })
+
   it("lists only the selected provider's datasets in the backfill scope", async () => {
     mocks.loadDashboard.mockResolvedValue(deliveriesResponse())
     render(

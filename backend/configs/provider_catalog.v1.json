@@ -406,7 +406,7 @@
       "capabilities": {
         "source": true,
         "acquisition": true,
-        "historical": "unsupported"
+        "historical": "executable"
       },
       "schedule": {
         "timezone": "Asia/Taipei",
@@ -425,8 +425,8 @@
       "delivery": {
         "slot_id": "taiwan_market_window"
       },
-      "historical_cohort": null,
-      "historical_requests_per_date": null,
+      "historical_cohort": "dated_release",
+      "historical_requests_per_date": "per_member",
       "historical_lookback_days": null,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",
@@ -451,7 +451,7 @@
       "capabilities": {
         "source": true,
         "acquisition": true,
-        "historical": "unsupported"
+        "historical": "executable"
       },
       "schedule": {
         "timezone": "Asia/Taipei",
@@ -470,8 +470,8 @@
       "delivery": {
         "slot_id": "taiwan_market_window"
       },
-      "historical_cohort": null,
-      "historical_requests_per_date": null,
+      "historical_cohort": "dated_release",
+      "historical_requests_per_date": "per_member",
       "historical_lookback_days": null,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",
@@ -496,7 +496,7 @@
       "capabilities": {
         "source": true,
         "acquisition": true,
-        "historical": "unsupported"
+        "historical": "executable"
       },
       "schedule": {
         "timezone": "Asia/Taipei",
@@ -515,8 +515,8 @@
       "delivery": {
         "slot_id": "taiwan_market_window"
       },
-      "historical_cohort": null,
-      "historical_requests_per_date": null,
+      "historical_cohort": "dated_release",
+      "historical_requests_per_date": "per_member",
       "historical_lookback_days": null,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",
@@ -541,7 +541,7 @@
       "capabilities": {
         "source": true,
         "acquisition": true,
-        "historical": "unsupported"
+        "historical": "executable"
       },
       "schedule": {
         "timezone": "Asia/Taipei",
@@ -560,8 +560,8 @@
       "delivery": {
         "slot_id": "taiwan_market_window"
       },
-      "historical_cohort": null,
-      "historical_requests_per_date": null,
+      "historical_cohort": "dated_release",
+      "historical_requests_per_date": "per_member",
       "historical_lookback_days": null,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",

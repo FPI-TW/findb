@@ -602,13 +602,18 @@ def test_historical_cohorts_are_catalog_fields():
         ("tpex", "tw_tpex_institutional_stock"): "current_release",
         ("finlab", "tw_equity_eod"): "dated_release",
         ("finlab", "tw_etf_eod"): "dated_release",
+        # Each date freezes its own intraday list (#731).
+        ("finlab", "tw_equity_bar_1m"): "dated_release",
+        ("finlab", "tw_etf_bar_1m"): "dated_release",
+        ("finlab", "tw_equity_tick"): "dated_release",
+        ("finlab", "tw_etf_tick"): "dated_release",
         ("taifex", "tw_futures_eod"): "daily_report",
         ("twelve_data", "us_equity_eod"): "dated_release",
     }
 
 
 def test_historical_cohort_rules(declaration):
-    feed = next(f for f in declaration["feeds"] if f["dataset_key"] == "tw_equity_bar_1m")
+    feed = next(f for f in declaration["feeds"] if f["dataset_key"] == "hk_index_changes")
     feed["historical_cohort"] = "dated_release"
     with pytest.raises(ValidationError, match="declare a historical cohort"):
         ProviderCatalog.model_validate(declaration)
@@ -737,6 +742,11 @@ def test_historical_requests_per_date_rules(declaration):
         ("tpex", "tw_tpex_institutional_stock"): 1,
         ("finlab", "tw_equity_eod"): 5,
         ("finlab", "tw_etf_eod"): 5,
+        # One partition request per member.
+        ("finlab", "tw_equity_bar_1m"): "per_member",
+        ("finlab", "tw_etf_bar_1m"): "per_member",
+        ("finlab", "tw_equity_tick"): "per_member",
+        ("finlab", "tw_etf_tick"): "per_member",
         ("taifex", "tw_futures_eod"): 5,
         ("twelve_data", "us_equity_eod"): "per_member",
     }

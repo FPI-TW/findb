@@ -1178,8 +1178,14 @@ historical consumer，新增第十八個 consumer `findb-historical-intraday-fin
   容許 v7 到 v9 主機缺少這個 consumer（本版安裝）；盤中 Full consumer 與它各自成組判斷。
 - **依賴**：image 須含 historical CLI 的 `--lane`（#731 第 4 個 PR，與本版同一個 release）。Backend 要先有
   historical 跟著 lane 的 claim（#731 第 1 至 3 個 PR）；較舊的 Backend 從不在 `intraday` 給 historical work，
-  這個 consumer 只會閒置。四條盤中 feed 的 historical 在第 6 個 PR 開放前一律 `unsupported`，所以部署後它也
-  只是閒置等待。
+  這個 consumer 只會閒置。
+- **開放盤中回補**（catalog 把四條盤中 feed 改為 `historical: executable`，#731 第 6 個 PR）：沒有 migration，
+  Backend 的 metadata 與 Fetcher 的 descriptors 都由 catalog 重產，兩個 unit 都要部署。順序是**先 Fetcher、後 FinDB**：
+  - Fetcher 較新時，Backend 仍視盤中回補為不支援，不會建立 request，沒有影響。
+  - FinDB 較新時，Owner 可以建立盤中回補，但舊 image 的 descriptors 沒有盤中 historical，回補 consumer 拿到
+    日期會以 `PROVIDER_ACQUISITION_FAILED` 結束該日期，連帶停止整筆 request。兩個 unit 都部署完成前不要建立
+    盤中回補。
+  - Daily 不受影響：execution-config 不含 historical capability。
 - **部署順序**：
   1. Owner 停止所有 controls；確認 FinLab 兩條 lane 都沒有執行中的 work，包含 historical（停止 controls
      不會停止 historical）。
