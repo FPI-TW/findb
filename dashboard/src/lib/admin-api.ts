@@ -492,12 +492,23 @@ export const historicalBackfillScopesSchema = z.object({
   ),
 })
 export type HistoricalBackfill = z.infer<typeof historicalBackfillSchema>
+// The symbols an intraday backfill fetches instead of each date's gaps; the
+// Backend's own symbol rule and limit.
+export const HISTORICAL_BACKFILL_SYMBOL_PATTERN =
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$/
+export const HISTORICAL_BACKFILL_MAX_SYMBOLS = 200
+const historicalBackfillSymbolsSchema = z
+  .array(z.string().regex(HISTORICAL_BACKFILL_SYMBOL_PATTERN))
+  .min(1)
+  .max(HISTORICAL_BACKFILL_MAX_SYMBOLS)
+  .optional()
 export const historicalBackfillCreateSchema = z.object({
   provider: z.string().regex(/^[a-z0-9_]+$/),
   datasetKey: z.string().min(1).max(50),
   startDate: z.iso.date(),
   endDate: z.iso.date(),
   requestKey: z.string().min(8).max(100),
+  symbols: historicalBackfillSymbolsSchema,
 })
 export const historicalBackfillCancelSchema = z.object({ requestId: z.uuid() })
 export const historicalBackfillPreviewSchema = z.object({
@@ -505,6 +516,7 @@ export const historicalBackfillPreviewSchema = z.object({
   datasetKey: z.string().min(1).max(50),
   startDate: z.iso.date(),
   endDate: z.iso.date(),
+  symbols: historicalBackfillSymbolsSchema,
 })
 export const historicalBackfillPreviewResponseSchema = z.object({
   provider: z.string(),
@@ -517,7 +529,8 @@ export const historicalBackfillPreviewResponseSchema = z.object({
       trade_date: z.iso.date(),
       valid: z.boolean(),
       reason: z.string().nullable(),
-      // Members the date would freeze; absent from an older Backend.
+      // Members the date would freeze (for an intraday feed, the ones it would
+      // fetch); absent from an older Backend.
       members: z.number().int().nonnegative().nullable().optional(),
     })
   ),

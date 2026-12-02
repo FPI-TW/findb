@@ -56,7 +56,7 @@
       "calendar_required": false,
       "capabilities": {
         "acquisition": true,
-        "historical": "unsupported",
+        "historical": "executable",
         "source": true
       },
       "completion_deadline": {
@@ -76,9 +76,9 @@
         "slot_id": "taiwan_market_window"
       },
       "frequency": "minute",
-      "historical_cohort": null,
+      "historical_cohort": "dated_release",
       "historical_lookback_days": null,
-      "historical_requests_per_date": null,
+      "historical_requests_per_date": "per_member",
       "lane": "intraday",
       "lifecycle": "active",
       "market": "TW",
@@ -150,7 +150,7 @@
       "calendar_required": false,
       "capabilities": {
         "acquisition": true,
-        "historical": "unsupported",
+        "historical": "executable",
         "source": true
       },
       "completion_deadline": {
@@ -170,9 +170,9 @@
         "slot_id": "taiwan_market_window"
       },
       "frequency": "tick",
-      "historical_cohort": null,
+      "historical_cohort": "dated_release",
       "historical_lookback_days": null,
-      "historical_requests_per_date": null,
+      "historical_requests_per_date": "per_member",
       "lane": "intraday",
       "lifecycle": "active",
       "market": "TW",
@@ -195,7 +195,7 @@
       "calendar_required": false,
       "capabilities": {
         "acquisition": true,
-        "historical": "unsupported",
+        "historical": "executable",
         "source": true
       },
       "completion_deadline": {
@@ -215,9 +215,9 @@
         "slot_id": "taiwan_market_window"
       },
       "frequency": "minute",
-      "historical_cohort": null,
+      "historical_cohort": "dated_release",
       "historical_lookback_days": null,
-      "historical_requests_per_date": null,
+      "historical_requests_per_date": "per_member",
       "lane": "intraday",
       "lifecycle": "active",
       "market": "TW",
@@ -285,7 +285,7 @@
       "calendar_required": false,
       "capabilities": {
         "acquisition": true,
-        "historical": "unsupported",
+        "historical": "executable",
         "source": true
       },
       "completion_deadline": {
@@ -305,9 +305,9 @@
         "slot_id": "taiwan_market_window"
       },
       "frequency": "tick",
-      "historical_cohort": null,
+      "historical_cohort": "dated_release",
       "historical_lookback_days": null,
-      "historical_requests_per_date": null,
+      "historical_requests_per_date": "per_member",
       "lane": "intraday",
       "lifecycle": "active",
       "market": "TW",
@@ -1192,5 +1192,5 @@
       "tw_twse_institutional_summary"
     ]
   },
-  "source_sha256": "c807975b456add6ea42f36feb11b8c60dfb52e8ca06ca98fb337533bc663f116"
+  "source_sha256": "24023bc57de50fb8491d8139ec435808cfab94024b76bd5ec10da607d59f6068"
 }

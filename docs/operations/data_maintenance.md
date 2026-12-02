@@ -297,8 +297,8 @@ Twelve Data 與 FinLab 的 historical request 不使用靜態清單：每個日�
 已全部結束，舊 executor 與靜態 reviewed universe 已移除（2026-11-27）。
 
 Production EOD historical control plane允許最近366個calendar days；catalog 的 `historical_lookback_days`
-可為個別 feed 延長（見 [Provider metadata](../architecture/provider_metadata.md)；除了 HKEX 官方港股日線，
-所有 historical feed 都已延長），但一筆 request 最多 366 個 calendar days。Shioaji 已停止新申請，既有 minute request 的 31 天視窗語意保留。
+可為個別 feed 延長（見 [Provider metadata](../architecture/provider_metadata.md)；除了 HKEX 官方港股日線與
+FinLab 四條盤中 feed，所有 historical feed 都已延長），但一筆 request 最多 366 個 calendar days。Shioaji 已停止新申請，既有 minute request 的 31 天視窗語意保留。
 日期視窗以 provider 日曆市場的當地今天計算（Twelve Data 為紐約、FinLab／TAIFEX 為台北、FactSet 為香港），
 建立、preview、claim 與過期判定共用同一個邊界。休市日是否略過，所有 provider 都跟 daily 使用同一個
 `*_SKIP_NON_TRADING_DAYS`；preview 與建立 request 套用相同規則。

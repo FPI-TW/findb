@@ -637,6 +637,46 @@ describe("direct backfill authentication boundary", () => {
       )
     }
   )
+  it("sends an intraday symbol list and keeps the body without one unchanged", async () => {
+    const bodies: unknown[] = []
+    const transport: typeof fetch = async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json({ detail: "conflict" }, { status: 409 })
+    }
+    const intraday = {
+      provider: "finlab",
+      datasetKey: "tw_equity_bar_1m",
+      startDate: "2026-11-26",
+      endDate: "2026-11-26",
+    }
+    await expect(
+      previewHistoricalBackfillData(
+        { ...intraday, symbols: ["7869", "2330"] },
+        "session",
+        undefined,
+        transport
+      )
+    ).rejects.toThrow("(409)")
+    await expect(
+      createHistoricalBackfillData(input, "session", undefined, transport)
+    ).rejects.toThrow("(409)")
+    expect(bodies).toEqual([
+      {
+        provider: "finlab",
+        dataset_key: "tw_equity_bar_1m",
+        start_date: "2026-11-26",
+        end_date: "2026-11-26",
+        symbols: ["7869", "2330"],
+      },
+      {
+        provider: "taifex",
+        dataset_key: "tw_futures_eod",
+        start_date: "2026-10-07",
+        end_date: "2026-10-07",
+        request_key: "fixture-request",
+      },
+    ])
+  })
   it("recognizes only the existing invalid-credential 403 contract as expiry", async () => {
     await expect(
       previewHistoricalBackfillData(input, "session", undefined, async () =>

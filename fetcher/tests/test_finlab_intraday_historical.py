@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from findb_fetcher import member_historical
-from findb_fetcher.execution_metadata import acquisition_feeds
+from findb_fetcher.execution_metadata import feed_lane, historical_feed
 from findb_fetcher.historical_backfill import HistoricalWorkDeferredError
 from findb_fetcher.provider_adapters import finlab as adapter_module
 from findb_fetcher.provider_adapters.finlab import FinLabAdapter
@@ -29,9 +29,6 @@ def _intraday(monkeypatch, tmp_path, answers: dict[str, list]):
     members = [{**_member(symbol, "TWD"), "exchange": "XTAI"} for symbol in answers]
     item = _item("finlab", DATASET, members)
     runner, owner, s3 = _runner(monkeypatch, tmp_path, "finlab", item, _Delivery())
-    feed = next(row for row in acquisition_feeds("finlab") if row["dataset_key"] == DATASET)
-    # The catalog opens intraday historical dates later (PR 6); the adapter is the same.
-    monkeypatch.setattr(member_historical, "historical_feed", lambda provider, dataset: feed)
     monkeypatch.setenv("FETCHER_CONTRACTS_DIR", str(CONTRACTS))
     calls: list[str] = []
     queues = {symbol: list(values) for symbol, values in answers.items()}
@@ -56,6 +53,13 @@ def _intraday(monkeypatch, tmp_path, answers: dict[str, list]):
     return SimpleNamespace(
         runner=runner, owner=owner, item=item, calls=calls, usage=usage, sleeps=sleeps, s3=s3
     )
+
+
+def test_every_finlab_intraday_feed_runs_historical_dates_in_its_lane():
+    for dataset in ("tw_equity_bar_1m", "tw_etf_bar_1m", "tw_equity_tick", "tw_etf_tick"):
+        feed = historical_feed("finlab", dataset)
+        assert feed["historical_cohort"] == "dated_release"
+        assert feed_lane(feed) == "intraday"
 
 
 def _symbol_error(code: str = "sdk_error") -> FinLabIntradaySymbolError:

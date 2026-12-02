@@ -806,7 +806,7 @@ docker exec findb-ingest python scripts/reconcile_taifex_rollover.py \
   FinLab 沒有拒絕，回應只慢約 4%。FinLab 的 control 顯示的是該
   provider 最早的 feed 時間（19:30）；feeds 的時區不同時，以同一天換算成 UTC 的時刻比較。每條 lane 內，同一個交易日
   的工作依排程時間排入佇列；跨日補抓時仍是日期優先。
-- **Historical**：不支援，回補不在第 1 批範圍。
+- **Historical**：以指定日期回補補缺口或指定代號，見下方「盤中回補」。
 
 FinLab 對單一成員的回答與結果：
 
@@ -849,6 +849,48 @@ FinLab 的回覆分不出來，所以由 Source 對照同一個 provider 同一�
 - `now_published` 大於 0 時另外輸出一行 `{"finlab_no_trade_partition_found": {...}}`，內容相同，給 log 告警使用（CloudWatch 告警規則尚未設定）。這些成員要人工回補。
 - 只輸出 log，不改任何已交付的結果；回查失敗或 control 停止時就不輸出，不影響這一輪。
 - 前一交易日的計劃取自 Fetcher 本機的 checkpoint（工作結束後保留 7 天），不在本機時不回查。
+
+#### 盤中回補
+
+四條盤中 feed 的 historical 為 `executable`、`dated_release`、每成員一次請求（#731）。回補窗口沿用預設
+（production 366 天、staging 31 天）；把 2023-01-03 以來的歷史大量補進來（直接寫月檔）在 #801 另行規劃。
+
+- **執行線**：回補 work 排在 `intraday`，由 `findb-historical-intraday-finlab` 執行（見
+  [部署](deployment.md#盤中執行線的回補-consumer)）。它與盤中 daily 共用 host lock 與 FIFO，一次只跑一個；
+  日 K 與其他 FinLab 回補留在 `default`，不受影響。
+- **成員**：每個日期照[日線的規則](#以-historical-回補-full-缺漏twelve-datafinlab)凍結名單，再依 request 選出要抓的成員，
+  記在 binding 的 `selected`（request 的 `universe_snapshot.selection` 記模式）：
+  - **缺口**（預設）：該日期在 `intraday_partition` 沒有索引列的成員，減去已知無成交的成員：同日 plan 已算
+    `no_data` 的，以及之前回補證明的（FinLab `no_trades`，或日 K 佐證的無分區）。早於盤中 daily 的日期沒有 plan
+    也沒有索引，缺口就是整份名單。
+  - **代號清單**（`symbols`）：只抓這些代號，不論現在有沒有資料，用於隔天回查列出的
+    `finlab_no_trade_partition_found` 代號（它們在 plan 上已是 `no_data`，缺口模式不會選到）。最多 200 個，只用於
+    盤中 feed；任何日期名單都沒有的代號，建立時拒絕；同一個 `request_key` 帶不同清單回 409。
+  - 之後名單才補上的成員（例如 7869 在 2026-11-26）被選中時算一般成員，照樣回報逐成員結果。
+  - 沒有成員可抓的日期，建立時就記為 `skipped_no_members`，不排入 provider work。
+  - 預覽（`members`）是實際要抓的成員數。缺口以建立當下的 plan 為準：當天的盤中 daily 還沒結束時，會選到
+    daily 還在抓的成員。
+
+FinLab 對回補成員的回答與結果：
+
+| FinLab 的回答 | 成員結果 |
+| --- | --- |
+| 分區已發布 | `data`；這次 run 寫入索引列，作為逐成員的寫入證據 |
+| manifest 標示 `no_trades` | `no_data`，附 manifest 原始檔 |
+| 沒有分區 | Fetcher 回報 `missing`（`no_source_row`）並附 manifest 原始檔；Source 完成時以 daily 相同的規則對照同日日 K（plan 成員為 `no_data`，或 canonical 日 K 由 FinLab 寫入且開高低收都等於前一筆收盤），成立就算無成交（記在結算 proof 的 `no_trade`），不成立維持 `missing`。過去日期的日 K 已定案，不再重判 |
+| 單檔的 `sdk_error`、`bad_response`、`os_error`，或分區列在 manifest 但還沒建好 | 只重試該成員：其他成員照常抓，整輪結束後隔 10 秒再問，5 次用完記為 `missing`。連續 3 檔都是這類錯誤時，整個日期延後重試 |
+| FinLab 尚未驗證該交易日、帳號／網路／額度問題 | 整個日期稍後重試，已完成的成員不重抓 |
+
+- **Item 狀態**：Fetcher 對盤中日期可能回報 `partial`，由 Source 依佐證結果決定 `completed` 或 `partial`。
+- **Plan 修復**：同日 plan 的成員有回補的寫入證據就算 `data`，有回補的 no_data 證據（含日 K 佐證的無分區）就算
+  `no_data`；成員的 `outcome` 與 daily work 的結算都不改寫。
+- **用量**：每個日期結束時，若這次有呼叫 FinLab，就讀一次帳號用量，記錄方式與 daily 每輪相同（`finlab_quota`、
+  `acquisition_usage`）。
+- **操作規則**：
+  - 在盤中 daily 結束後建立（平常台北 23:00 前結束），並確保在隔天 19:35 前跑完。全名單的日期約 3.4 小時（四條合計），
+    一筆 request 以不超過 3 個全名單日期為原則；缺口模式通常只有幾檔。
+  - staging 與 production 共用 FinLab 帳號：回補期間 staging 不啟動 FinLab。
+  - 全名單一個日期約 70 MB，daily 每天約 150–250 MB，帳號每日上限 5,000 MB。
 
 ## 設定與啟動
 
