@@ -1151,7 +1151,8 @@ FinDB 不記錄期貨的到期日與最後結算日（Owner 2026-12-02 決定，
 
 1. **ORM 不再映射**：`FuturesContract` 移除 `expiry_date` 與 `idx_futures_expiry`，Serve 的 `expiry_date`
    也已移除（#836）。DB 的欄位與索引保留，schema drift 測試暫時允許兩者只存在於 DB。沒有 migration。
-2. **刪欄**：下一版 migration 刪除欄位與索引，同時移除 drift 測試的允許清單。
+2. **刪欄**：migration `7f2aee5ed129` 刪除欄位與索引，同時移除 drift 測試的允許清單。Downgrade 以空值加回
+   可為空的欄位與索引；回退到第 1 版的 Backend image 前必須先 downgrade 到 `e8a4c2f6b1d9`。
 
 **Production 必須先 promote 第 1 版，再 promote 第 2 版，不得跳過。** 舊版 ORM 讀 `futures_contract` 時會
 SELECT 這個欄位：如果直接升到刪欄版本，部署切換期間仍在執行的舊版，以及回退後的舊版，查期貨合約都會失敗。

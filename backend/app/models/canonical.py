@@ -939,8 +939,7 @@ class FuturesContract(Base):
     )
     contract_code: Mapped[str] = mapped_column(String(50), nullable=False)
     contract_month: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
-    # FinDB records no expiry date (#733): the retired ``expiry_date`` column and its
-    # index stay in the schema, unmapped, until the next release drops them.
+    # FinDB records no expiry date (#733); migration 7f2aee5ed129 dropped the column.
     currency: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     extra: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
