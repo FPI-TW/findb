@@ -117,6 +117,34 @@ async def revoke_api_key(db: AsyncSession, key_id: UUID, *, commit: bool = True)
     return row
 
 
+API_KEY_LIMIT_FIELDS = (
+    "rate_limit_requests",
+    "rate_limit_window",
+    "page_size_limit",
+    "intraday_download_daily_limit",
+)
+
+
+async def update_api_key_limits(
+    db: AsyncSession, row: APIKey, limits: dict[str, int], *, commit: bool = True
+) -> dict[str, dict[str, int]]:
+    """Set the given limits on ``row`` in place and return what changed as before/after."""
+    changes: dict[str, dict[str, int]] = {}
+    for field, value in limits.items():
+        if field not in API_KEY_LIMIT_FIELDS:
+            raise ValueError(f"{field} is not an API key limit")
+        before = getattr(row, field)
+        if before != value:
+            setattr(row, field, value)
+            changes[field] = {"before": before, "after": value}
+    if commit:
+        await db.commit()
+        await db.refresh(row)
+    else:
+        await db.flush()
+    return changes
+
+
 async def rotate_api_key(
     db: AsyncSession, row: APIKey, *, commit: bool = True
 ) -> tuple[APIKey, str]:

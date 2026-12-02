@@ -11,14 +11,14 @@ from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.canonical import Instrument, InstrumentStats, MarketDataEOD
 from app.models.correction import CanonicalCorrection
 from app.models.raw import RawMarketPayload
-from app.models.registry import APIKey, DatasetRegistry, DQIssue, IngestionRun
+from app.models.registry import AdminAuditEvent, APIKey, DatasetRegistry, DQIssue, IngestionRun
 from app.services import instrument_cache as instrument_cache_service
 from app.services.admin import eod_record_id
 from app.services.ingestion import IngestionService
@@ -264,6 +264,119 @@ class TestAPIKeyAdmin:
         )
         assert revoke_response.status_code == 200
         assert revoke_response.json()["revoked_at"] is not None
+
+    @pytest.mark.asyncio
+    async def test_a_serve_key_may_allow_a_billion_downloads_a_day(
+        self,
+        client: AsyncClient,
+        admin_headers: dict,
+    ):
+        body = {"owner": "research", "scopes": ["serve", "intraday_download"]}
+        accepted = await client.post(
+            "/api/v1/admin/api-keys",
+            headers=admin_headers,
+            json={**body, "intraday_download_daily_limit": 1_000_000_000},
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["data"]["intraday_download_daily_limit"] == 1_000_000_000
+        refused = await client.post(
+            "/api/v1/admin/api-keys",
+            headers=admin_headers,
+            json={**body, "intraday_download_daily_limit": 1_000_000_001},
+        )
+        assert refused.status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_updated_limits_apply_at_once_and_are_audited(
+        self,
+        client: AsyncClient,
+        test_session: AsyncSession,
+        admin_headers: dict,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        settings = get_settings()
+        monkeypatch.setattr(settings, "SERVE_REQUIRE_AUTH", True)
+        created = await client.post(
+            "/api/v1/admin/api-keys",
+            headers=admin_headers,
+            json={"owner": "llm-client", "page_size_limit": 2},
+        )
+        assert created.status_code == 200, created.text
+        plaintext_key = created.json()["api_key"]
+        key_id = created.json()["data"]["key_id"]
+        serve_headers = {settings.API_KEY_HEADER: plaintext_key}
+
+        refused = await client.get("/api/v1/serve/instruments", headers=serve_headers)
+        assert refused.json()["detail"]["code"] == "PAGE_SIZE_EXCEEDS_KEY_LIMIT"
+
+        updated = await client.patch(
+            f"/api/v1/admin/api-keys/{key_id}",
+            headers=admin_headers,
+            json={
+                "rate_limit_requests": 1000,
+                "page_size_limit": 200,
+                "intraday_download_daily_limit": 1_000_000_000,
+            },
+        )
+        assert updated.status_code == 200, updated.text
+        data = updated.json()
+        assert data["key_id"] == key_id
+        assert data["rate_limit_requests"] == 1000
+        assert data["rate_limit_window"] == 60
+        assert data["page_size_limit"] == 200
+        assert data["intraday_download_daily_limit"] == 1_000_000_000
+
+        # Same plaintext key, new limit: the default page of 50 now fits.
+        accepted = await client.get("/api/v1/serve/instruments", headers=serve_headers)
+        assert accepted.status_code == 200, accepted.text
+
+        audit = (
+            await test_session.execute(
+                select(AdminAuditEvent).where(
+                    AdminAuditEvent.action == "update_limits",
+                    AdminAuditEvent.resource_id == key_id,
+                )
+            )
+        ).scalar_one()
+        assert audit.resource_type == "serve_credential"
+        assert audit.details == {
+            "changes": {
+                "rate_limit_requests": {"before": 100, "after": 1000},
+                "page_size_limit": {"before": 2, "after": 200},
+                "intraday_download_daily_limit": {"before": 5000, "after": 1_000_000_000},
+            }
+        }
+
+    @pytest.mark.asyncio
+    async def test_limit_update_refuses_bad_requests(
+        self,
+        client: AsyncClient,
+        admin_headers: dict,
+    ):
+        created = await client.post(
+            "/api/v1/admin/api-keys", headers=admin_headers, json={"owner": "llm-client"}
+        )
+        key_id = created.json()["data"]["key_id"]
+        url = f"/api/v1/admin/api-keys/{key_id}"
+
+        for body in (
+            {},
+            {"page_size_limit": None},
+            {"page_size_limit": 5001},
+            {"intraday_download_daily_limit": 1_000_000_001},
+            {"rate_limit_requests": 0},
+        ):
+            response = await client.patch(url, headers=admin_headers, json=body)
+            assert response.status_code == 422, body
+
+        missing = await client.patch(
+            f"/api/v1/admin/api-keys/{uuid7()}", headers=admin_headers, json={"page_size_limit": 1}
+        )
+        assert missing.status_code == 404
+
+        await client.delete(url, headers=admin_headers)
+        revoked = await client.patch(url, headers=admin_headers, json={"page_size_limit": 1})
+        assert revoked.status_code == 409
 
 
 # ── Instrument Cache Tests ────────────────────────────────────────────────────

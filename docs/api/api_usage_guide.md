@@ -309,7 +309,7 @@ Serve只讀canonical tables，且只公開active registry可解析的EOD／minut
       可能與當時的實際名單略有差異。
     - `as_of` 省略時是香港當天；早於 `history_start` 回 `DATE_BEFORE_HISTORY`。
   - `GET /serve/indexes/{code}/changes`：HSIL 變動檔列出的已生效加入與刪除，新到舊，含當日變動後檔數；
-    `start_date`／`end_date` 篩選，cursor 分頁（預設 500、最多 2,500 列）。
+    `start_date`／`end_date` 篩選，cursor 分頁（預設 200、最多 2,500 列）。
   - `GET /serve/classifications/hsics?as_of=&industry=&symbols=`：HSCI 成分股在某日的 HSICS 行業（12 類），
     由所屬的 HSCI 行業指數推得；只有 HSCI 成分股有分類。`symbols` 最多 50 個 HKEX 代號，前導 0 可省略。
 - `GET /serve/minute`：單一`instrument_id`；明確日期需成對且最多五個曆年。省略日期時以
@@ -412,8 +412,20 @@ Serve role 只掛 Serve 路由，所以該文件只含 Serve：
 `backend/tests/test_openapi_bilingual.py` 檢查整份 OpenAPI（含 Source 與 Admin）的說明都是英文在前、繁體中文在後。
 
 Serve key的`page_size_limit`只套用於分頁路由，並以路由實際預設值檢查：instrument list為50，
-EOD、minute、futures EOD與calendar為100，盤中 bars 與 ticks 為1000。未分頁的datasets、單筆instrument、published calendar year
+EOD、minute、futures EOD與calendar為100，盤中 bars、ticks 與指數變動為200。未分頁的datasets、單筆instrument、published calendar year
 與market freshness不套用page-size限制。
+
+### Key 的限制與修改
+
+每把 Serve key 有四個限制：`rate_limit_requests`／`rate_limit_window`（限流）、`page_size_limit`（1–5000）與
+`intraday_download_daily_limit`（0–1,000,000,000）。建立 key 時的預設是每 60 秒 100 次、1000 與 5000；
+production 現行的 key 統一為每 60 秒 1,000 次、`page_size_limit` 200、下載額度 1,000,000,000，
+OpenAPI 的 Serve API tag 說明也寫明這組上限，改 production key 時要一併更新 `backend/app/main.py`。
+
+`PATCH /api/v1/admin/api-keys/{key_id}`（operator 以上）修改既有 Serve key 的限制，只送要改的欄位；
+key 明文不變，Serve 每次請求都從 DB 讀限制，所以立即生效。修改前後的值寫入 admin audit
+（`action=update_limits`）；已撤銷的 key 回 409。限流計數存在各 process 的記憶體，production 的 serve
+跑兩個 uvicorn worker，各自計數，所以同一把 key 實際可用量最多是設定值的兩倍。
 
 ### 盤中資料
 
@@ -423,7 +435,7 @@ FinLab 的台股與 ETF 1 分 K、逐筆成交存在 Canonical R2 的 Parquet �
 
 - **一次只查一檔**：必須指定 `instrument_id`，不提供跨標的查詢。
 - **一律需要 Serve API key**，不受 `SERVE_REQUIRE_AUTH` 影響；`page_size` 仍受 key 的 `page_size_limit` 限制。
-  Key 的 `page_size_limit` 最多可設 5000（逐筆單頁的上限），預設 1000，所以逐筆單頁超過 1000 列要另外調高。
+  Key 的 `page_size_limit` 最多可設 5000（逐筆單頁的上限）；production key 是 200，單頁超過 200 列要另外調高。
 - **單位**：每個回應帶 `units`。成交量是**張**（與以股計的日 K 不同）、價格未還原、時間是 UTC，
   `trade_date` 是交易所當地日期（`market_timezone`）。每列附該日的 `source` 與 `source_fetched_at`。
 - **順序**：依時間由舊到新；以 `pagination.next_cursor` 是否為 null 判斷是否還有資料。一頁可能少於
@@ -434,7 +446,7 @@ FinLab 的台股與 ETF 1 分 K、逐筆成交存在 Canonical R2 的 Parquet �
 | 參數 | `instrument_id`、`interval`（`1m`、`5m`、`15m`、`30m`、`60m`，預設 `1m`）、`start_date`／`end_date`（成對）、`cursor`、`page_size` | `instrument_id`、`trade_date`、可選的 `start_time`／`end_time`（交易所當地時間，含端點）、`cursor`、`page_size` |
 | 範圍上限 | `1m`：31 個日曆日；其他刻度：366 個日曆日 | 一個交易日 |
 | 省略日期 | 該標的最新一個有資料的交易日（`range.anchor = latest_available`） | 同左（`anchor = latest_available`） |
-| `page_size` | 1–1000，預設 1000 | 1–5000，預設 1000 |
+| `page_size` | 1–1000，預設 200 | 1–5000，預設 200 |
 | 限流權重 | 每次 1 | 每 1,000 列 1（`page_size` 2,500 計 3） |
 
 **彙總刻度**照 FinLab 的定義，由 1 分 K 在查詢時計算：以 09:00 起算，每個區間以結束時間標示，
@@ -492,8 +504,8 @@ for item in manifest["objects"]:
 
 - 下載時物件已被取代（`ETag` 與 `object_etag` 不同），或日檔已在合併後刪除（404），重新取一份清單即可。
 - 需要 key 同時有 `serve` 與 `intraday_download` 兩個 scope；Dashboard 查詢頁經 nginx 帶入的 key 沒有後者。
-- **每日額度**：清單裡每個物件計 1，以 key 的 `intraday_download_daily_limit`（預設 5000，建立 key 時設定、
-  rotate 時沿用）為每個 UTC 日的上限。剩餘額度不足以涵蓋整份清單時回 429 `DOWNLOAD_QUOTA_EXCEEDED`，
+- **每日額度**：清單裡每個物件計 1，以 key 的 `intraday_download_daily_limit`（預設 5000、最多 1,000,000,000，建立 key
+  時設定、可用 Admin API 修改、rotate 時沿用）為每個 UTC 日的上限。剩餘額度不足以涵蓋整份清單時回 429 `DOWNLOAD_QUOTA_EXCEEDED`，
   `Retry-After` 為到下一個 UTC 日的秒數，不會只給部分網址。用量在發出網址前原子扣減，多個 Serve process
   同時請求也不會超過上限。
 - 這是 Serve 唯一會寫入的地方：只寫 `intraday_download_usage` 的每日計數，不寫任何行情資料。每次發出清單會

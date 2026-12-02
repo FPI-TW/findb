@@ -781,8 +781,8 @@ async def get_intraday_bars(
     start_date: StartDateQuery = None,
     end_date: EndDateQuery = None,
     cursor: CursorQuery = None,
-    page_size: Annotated[int, _page_size(1000, 1000)] = 1000,
-    _: str = Depends(require_intraday_serve_api_key(1000, cost=lambda page_size: 1)),
+    page_size: Annotated[int, _page_size(200, 1000)] = 200,
+    _: str = Depends(require_intraday_serve_api_key(200, cost=lambda page_size: 1)),
     db: AsyncSession = Depends(get_db),
 ) -> IntradayBarListResponse:
     return await serve_intraday.list_intraday_bars(
@@ -852,10 +852,10 @@ async def get_intraday_ticks(
         ),
     ] = None,
     cursor: CursorQuery = None,
-    page_size: Annotated[int, _page_size(1000, 5000)] = 1000,
+    page_size: Annotated[int, _page_size(200, 5000)] = 200,
     # A tick page counts one unit per started thousand rows.
     _: str = Depends(
-        require_intraday_serve_api_key(1000, cost=lambda page_size: -(-page_size // 1000))
+        require_intraday_serve_api_key(200, cost=lambda page_size: -(-page_size // 1000))
     ),
     db: AsyncSession = Depends(get_db),
 ) -> IntradayTickListResponse:
@@ -1522,8 +1522,8 @@ async def list_index_changes(
     start_date: StartDateQuery = None,
     end_date: EndDateQuery = None,
     cursor: CursorQuery = None,
-    page_size: Annotated[int, _page_size(500, 2500)] = 500,
-    _: str | None = Depends(verify_paginated_serve_api_key(500)),
+    page_size: Annotated[int, _page_size(200, 2500)] = 200,
+    _: str | None = Depends(verify_paginated_serve_api_key(200)),
     db: AsyncSession = Depends(get_db),
 ) -> IndexChangeListResponse:
     return await serve_indexes.list_index_changes(

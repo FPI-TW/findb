@@ -47,6 +47,7 @@ from app.schemas.admin import (
     AdminUserUpdateRequest,
     APIKeyCreateRequest,
     APIKeyCreateResponse,
+    APIKeyLimitsUpdateRequest,
     APIKeyListResponse,
     APIKeyResponse,
     BootstrapRequest,
@@ -165,6 +166,7 @@ from app.services.api_keys import (
     list_api_keys,
     revoke_api_key,
     rotate_api_key,
+    update_api_key_limits,
 )
 from app.services.calendar_management import (
     CalendarError,
@@ -1617,6 +1619,46 @@ async def list_api_keys_endpoint(
     """
     rows = await list_api_keys(db)
     return APIKeyListResponse(data=[APIKeyResponse.model_validate(row) for row in rows])
+
+
+@router.patch(
+    "/api-keys/{key_id}",
+    response_model=APIKeyResponse,
+    summary="Update Serve API key limits / 修改 Serve API key 限制",
+)
+async def update_api_key_limits_endpoint(
+    key_id: UUID,
+    body: APIKeyLimitsUpdateRequest,
+    api_key: AdminPrincipal = Depends(require_operator),
+    db: AsyncSession = Depends(get_db),
+):
+    """Change the rate limit, page-size limit or daily download limit of an active Serve key.
+
+    The key keeps its secret, so clients need no change. Serve reads the limits on every
+    request, so they apply at once. The before and after values are written to the admin
+    audit.
+
+    修改一把有效 Serve key 的限流、page_size 上限或每日下載額度。Key 的明文不變，用戶端不需更換。
+    Serve 每次請求都讀取這些限制，修改後立即生效。修改前後的值寫入 admin audit。
+    """
+    row = await db.get(APIKey, key_id)
+    if row is None or row.kind != "serve":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found")
+    if row.revoked_at is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="API key is revoked")
+    changes = await update_api_key_limits(
+        db, row, body.model_dump(exclude_unset=True), commit=False
+    )
+    if changes:
+        await record_admin_audit(
+            db,
+            api_key,
+            action="update_limits",
+            resource_type="serve_credential",
+            resource_id=str(key_id),
+            details={"changes": changes},
+        )
+    return APIKeyResponse.model_validate(row)
 
 
 @router.delete(
