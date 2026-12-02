@@ -11,7 +11,12 @@ import threading
 from typing import cast
 
 from findb_fetcher.config import FetcherConfig
-from findb_fetcher.execution_metadata import historical_feeds, historical_provider_ids
+from findb_fetcher.execution_metadata import (
+    DEFAULT_LANE,
+    historical_feeds,
+    historical_provider_ids,
+    provider_lanes,
+)
 from findb_fetcher.factset_historical import FactSetHistoricalRunner
 from findb_fetcher.historical_backfill import (
     HistoricalControlClient,
@@ -41,11 +46,15 @@ def main(argv: list[str] | None = None) -> int:
         required=True,
         choices=historical_provider_ids(),
     )
+    # One consumer per provider lane: a feed's historical dates run in its own lane (#731).
+    parser.add_argument("--lane", default=DEFAULT_LANE)
     parser.add_argument("--run-forever", action="store_true")
     parser.add_argument(
         "--check", action="store_true", help="Validate configuration without claiming work"
     )
     args = parser.parse_args(argv)
+    if args.lane not in provider_lanes(args.provider):
+        parser.error(f"--lane {args.lane!r} is not a lane of provider {args.provider!r}")
     if args.check:
         FetcherConfig.from_env()
         historical_feeds(args.provider)
@@ -64,7 +73,9 @@ def main(argv: list[str] | None = None) -> int:
                 "tpex": TpexHistoricalRunner.from_env,
             }[args.provider](),
         )
-        with HistoricalControlClient(FetcherConfig.from_env(), provider=args.provider) as control:
+        with HistoricalControlClient(
+            FetcherConfig.from_env(), provider=args.provider, lane=args.lane
+        ) as control:
             try:
                 run_worker(control, runner, run_forever=args.run_forever, stop_event=stopper)
             except Exception as exc:

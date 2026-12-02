@@ -264,7 +264,10 @@ class ProviderAdapter:
         """
 
     def round_finished(self, dataset_key: str) -> None:
-        """A daily round of ``dataset_key`` is about to settle; the owner still holds it."""
+        """A daily round or historical date of ``dataset_key`` is about to settle.
+
+        The owner still holds it. A historical date calls it only after a provider call.
+        """
 
     def close(self) -> None:
         """Release native clients."""
@@ -318,6 +321,14 @@ class ProviderAdapter:
                 ("missing", "no_source_row") if exc.absent else ("invalid", "row_structure_invalid")
             )
         return None
+
+    def member_retry(self, exc: BaseException) -> bool:
+        """Whether a historical member's failure is its own and may clear on a retry.
+
+        The member keeps its bounded attempts while the date's other members go on;
+        anything else retries the whole date later.
+        """
+        return False
 
     def no_data_evidence(
         self, member: Mapping[str, Any], context: AcquisitionContext

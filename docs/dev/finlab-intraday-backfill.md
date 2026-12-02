@@ -124,6 +124,19 @@ historical work 改為依 feed 的 `lane` 入列，盤中回補排在 `intraday`
 - **用量紀錄**：每個日期結束時讀一次帳號用量，記錄方式與 daily 相同（`finlab_quota`、`acquisition_usage`），
   前後相減即是該日期的用量。
 
+實作（第 4 個 PR）：
+
+- **執行線**：`findb-fetch-historical-backfill --lane <lane>`（預設 `default`，只接受該 provider 的 lane）。
+  claim 帶 lane；claim 到別條 lane 的 work 時以 `LANE_MISMATCH` 延後 10 分鐘。
+- **無分區**：回報 `missing`、`no_source_row` 並附 manifest 原始檔，由 Backend 在 `complete_item` 以日 K 佐證
+  （第 2 個 PR）。Fetcher 對盤中日期一律可能回報 `partial`。
+- **單檔錯誤**：adapter 新增 `member_retry`。FinLab 的 `sdk_error`、`bad_response`、`os_error` 與分區尚未建好
+  算該成員自己的錯誤：用掉一次嘗試，其他成員照常抓，整輪結束後隔 10 秒再問；5 次用完記為 `missing`。
+  連續 3 檔都是這類錯誤時，整個日期延後重試（與 daily 的 `FULL_WORK_FAILURE_BREAKER` 相同）。FinLab 尚未
+  驗證該交易日仍是整日重試。
+- **用量**：日期結束時（含延後）若這次有呼叫 FinLab，呼叫 `round_finished` 讀一次帳號用量；重播已完成的
+  日期不讀。
+
 ### 4. Dashboard
 
 - 「交付監控 → 歷史回補」選 FinLab 時列出四條盤中 dataset。
