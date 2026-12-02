@@ -47,7 +47,8 @@ EOD，一般（regular）與盤後（after_hours）分開保存；價差與 cont
   故障起始時間存於各 profile checkpoint 的 `full_provider_outage` table；Fetcher 啟動時以
   `CREATE TABLE IF NOT EXISTS` 新增，不改寫既有 rows 或 quota debt。
 - Canonical 每商品一個 instrument、每實際契約一筆 `futures_contract`，行情以契約＋交易日＋
-  時段為鍵；`expiry_date` 目前不填。
+  時段為鍵；不記錄到期日與最後結算日（Owner 2026-12-02 決定，#733），`futures_contract.expiry_date`
+  維持空值。
 - 歷史回補每日期固定五份 CSV 加 whole-day manifest；任何商品報表為空或未發布完成，該 request
   fail closed 並取消後續日期，須修正日曆或縮小範圍後另建 request。
 

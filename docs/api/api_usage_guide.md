@@ -321,7 +321,8 @@ Serve只讀canonical tables，且只公開active registry可解析的EOD／minut
 - `GET /serve/futures/contracts`：TAIFEX 各到期合約與 FinDB 有報價的第一個、最後一個交易日
   （`first_trade_date`／`last_trade_date`），依最後報價日新到舊。`active_on` 只列該交易日落在兩者之間的
   合約（例如找當天的近月合約），`contract_type` 由 `contract_month` 判斷（`monthly`、`weekly`、
-  `friday_weekly`）。`expiry_date` 尚未寫入，目前一律 null。
+  `friday_weekly`）。FinDB 不記錄到期日與最後結算日，回應沒有這兩個欄位；`last_trade_date` 只是最後一天有
+  報價的日期，不等於到期日（2008-11 以前到期的契約，最後結算日是最後交易日的次一交易日）。
 - `GET /serve/exchange-quotes?instruments=HK:700`：交易所官方每日報表的列，目前只有 HKEX 港股。含前收、
   官方收盤、最高、最低、收盤買賣價、`board`（`main`／`gem`）與 `trading_status`（`traded`／`no_trade`，
   停牌不在報表內所以沒有列），不含開盤價。官方收盤、最高、最低與成交量已覆寫進 `/eod`，這個端點用於前收、

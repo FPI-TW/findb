@@ -2149,7 +2149,6 @@ async def list_futures_contracts(
                 contract_code=contract.contract_code,
                 contract_month=contract.contract_month,
                 contract_type=_contract_type(contract.contract_month),
-                expiry_date=contract.expiry_date,
                 first_trade_date=first_trade,
                 last_trade_date=last_trade,
             )

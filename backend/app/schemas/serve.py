@@ -934,21 +934,16 @@ class FuturesContractResponse(BaseModel):
             "\n\n由 `contract_month` 判斷：單純 `YYYYMM`、帶 `W` 後綴或帶 `F` 後綴。"
         ),
     )
-    expiry_date: date | None = Field(
-        default=None,
-        description=(
-            "Expiry date; not yet recorded by FinDB, so currently null."
-            "\n\n到期日；FinDB 尚未記錄，因此目前為 null。"
-        ),
-    )
     first_trade_date: date = Field(
         description=("First trade date FinDB holds a quote for.\n\nFinDB 有行情的第一個交易日。")
     )
     last_trade_date: date = Field(
         description=(
             "Latest trade date FinDB holds a quote for; for a live contract this is the latest "
-            "stored trading day."
-            "\n\nFinDB 有行情的最新交易日；尚未到期的合約則為已儲存的最新交易日。"
+            "stored trading day. It is not an expiry date: FinDB records neither expiry nor "
+            "final settlement dates."
+            "\n\nFinDB 有行情的最新交易日；尚未到期的合約則為已儲存的最新交易日。這不是到期日："
+            "FinDB 不記錄到期日，也不記錄最後結算日。"
         )
     )
 
