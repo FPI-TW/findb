@@ -91,7 +91,13 @@ class FetcherHostPreflightTests(unittest.TestCase):
         # The installed consumers of the current catalog, as the guard expects them.
         for name, provider, profile, lane, image_key in host.CONSUMERS:
             args = (
-                ["findb-fetch-historical-backfill", "--provider", provider, "--run-forever"]
+                [
+                    "findb-fetch-historical-backfill",
+                    "--provider",
+                    provider,
+                    *([] if lane == "default" else ["--lane", lane]),
+                    "--run-forever",
+                ]
                 if profile == "historical"
                 else self.runtime_args(profile, provider, lane)
             )
@@ -253,8 +259,13 @@ class FetcherHostPreflightTests(unittest.TestCase):
                 self.rows = rows
 
     LANE_CONSUMER = "/findb-full-market-intraday-finlab"
+    HISTORICAL_LANE_CONSUMER = "/findb-historical-intraday-finlab"
     # The topology marker each newer bundle adds to the deploy script.
-    MARKERS = {8: "# finlab-intraday-lane-v1:", 9: "# twse-tpex-consumers-v1:"}
+    MARKERS = {
+        8: "# finlab-intraday-lane-v1:",
+        9: "# twse-tpex-consumers-v1:",
+        10: "# historical-lanes-v1:",
+    }
     TW_OFFICIAL = {
         provider: {f"/findb-full-market-{provider}", f"/findb-historical-{provider}"}
         for provider in ("twse", "tpex")
@@ -331,11 +342,43 @@ class FetcherHostPreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown consumer"):
             self.check()
 
-    def test_a_v9_host_requires_every_consumer(self):
-        self.assertEqual(release.FETCHER_BUNDLE_VERSION, 9)
+    def test_a_v9_host_may_lack_the_lane_historical_consumer(self):
+        self.install_version(9)
+        everything = self.rows
+        # Before this release installs it, only the intraday historical consumer is absent...
+        self.rows = self.without(self.HISTORICAL_LANE_CONSUMER)
+        self.assertEqual(self.check(), "drained")
+        self.rows = everything
+        self.assertEqual(self.check(), "drained")
+        # ...and the intraday Full consumer a v8 release installed stays required.
+        self.rows = self.without(self.HISTORICAL_LANE_CONSUMER, self.LANE_CONSUMER)
+        with self.assertRaisesRegex(ValueError, "unknown consumer"):
+            self.check()
+
+    def test_lane_historical_consumer_claims_its_own_lane(self):
+        self.assertEqual(
+            host.runtime_command("production", "finlab", "historical", "intraday"),
+            [
+                "findb-fetch-historical-backfill",
+                "--provider",
+                "finlab",
+                "--lane",
+                "intraday",
+                "--run-forever",
+            ],
+        )
+        # The default lane keeps the pre-lane command.
+        self.assertEqual(
+            host.runtime_command("production", "finlab", "historical"),
+            ["findb-fetch-historical-backfill", "--provider", "finlab", "--run-forever"],
+        )
+
+    def test_a_v10_host_requires_every_consumer(self):
+        self.assertEqual(release.FETCHER_BUNDLE_VERSION, 10)
         everything = self.rows
         for missing in (
             (self.LANE_CONSUMER,),
+            (self.HISTORICAL_LANE_CONSUMER,),
             tuple(self.TW_OFFICIAL["twse"]),
             tuple(self.TW_OFFICIAL["tpex"]),
         ):

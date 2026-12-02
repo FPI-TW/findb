@@ -62,7 +62,8 @@ def test_mount_contract_matches_fetcher_deployment_paths() -> None:
     suffixes = {
         row[0].removeprefix("findb-historical-")
         for row in module.CONSUMERS
-        if row[2] == "historical"
+        # Every lane's historical consumer shares its provider's directory.
+        if row[2] == "historical" and row[3] == "default"
     }
 
     # Every consumer loop reads the deploy script's single host layout table.

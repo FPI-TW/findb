@@ -17,7 +17,8 @@ Fetcher 是獨立 application，不 import Backend、不連 FinDB DB；透過受
 Daily runtime 使用 published universe、calendar、provider adapters、Raw R2、Source 與 retry/catchup 流程；
 plan 建立後凍結，重試、重啟、補抓及 universe 發布不得改寫它。歷史回補另由 historical consumers 執行。
 
-兩環境每個 provider 安裝一個 daily `full_market` consumer 與一個獨立 historical consumer。
+兩環境每個 provider 的每條執行線（lane）安裝一個 daily `full_market` consumer 與一個獨立 historical consumer
+（FinLab 另有 `intraday` lane 的兩個）。
 新抓取只受 Backend scheduler control（`full_market_<provider>_v1`）與 Source acquisition authorization 管控；
 沒有本機 enable flag。部署只接受 stopped controls；Owner 操作啟停。同環境 consumers 共用帳號 governor。
 provider-specific scheduler、Twelve Data one-shot、FinLab／Shioaji smoke 與 TAIFEX pilot 等舊 CLI 已移除；

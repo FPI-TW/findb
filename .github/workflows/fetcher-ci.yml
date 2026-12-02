@@ -122,6 +122,8 @@ jobs:
               findb-fetch-runtime --provider "$1" --execution-profile full_market --config /app/configs/bootstrap.local.v1.json --state-path /tmp/full_market/state.sqlite3 --initialize-state
               findb-fetch-runtime --provider "$1" --execution-profile full_market --config /app/configs/bootstrap.local.v1.json --state-path /tmp/full_market/state.sqlite3 --health
               findb-fetch-historical-backfill --provider "$1" --check
+              # Every lane of the provider has its historical consumer (#731).
+              [ "$1" != finlab ] || findb-fetch-historical-backfill --provider finlab --lane intraday --check
             ' sh "$provider"
           done
 

@@ -80,14 +80,14 @@ def test_production_container_arguments_bind_full_and_historical_inspection(
     ]:
         (tmp_path / name).write_text(json.dumps(value))
     actual = {}
-    # Every generated consumer of the provider: FinLab also has its intraday lane's.
+    # Every generated consumer of the provider: FinLab also has its intraday lane's two.
     inventory = json.loads(
         (REPO_ROOT / "infra/deploy/generated/provider_inventory.v1.json").read_text()
     )
     installed = [
         (row["role"], row["name"]) for row in inventory["consumers"] if row["provider"] == provider
     ]
-    assert len(installed) == (3 if provider == "finlab" else 2)
+    assert len(installed) == (4 if provider == "finlab" else 2)
     for consumer, name in installed:
         args_env = {
             **script_env(),

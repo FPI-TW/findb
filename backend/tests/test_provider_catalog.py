@@ -369,8 +369,8 @@ def test_inventory_preserves_image_sharing_and_all_roles(declaration):
     artifacts = build_artifacts(ProviderCatalog.model_validate(declaration))
     inventory = json.loads(artifacts[Path("infra/deploy/generated/provider_inventory.v1.json")])
     assert inventory["images"] == ["factset", "finlab", "twelve_data"]
-    # One historical and one Full consumer per provider, plus FinLab's intraday lane.
-    assert len(inventory["consumers"]) == 17
+    # One historical and one Full consumer per provider lane: FinLab's intraday lane adds two.
+    assert len(inventory["consumers"]) == 18
     # The public exchange providers and FMP run on the Twelve Data image.
     for provider in ("taifex", "hkex", "fmp", "twse", "tpex"):
         assert {c["name"] for c in inventory["consumers"] if c["provider"] == provider} == {
@@ -433,14 +433,14 @@ def test_fetcher_descriptors_and_inventory_carry_each_lane(declaration):
             )
 
 
-def test_a_lane_adds_one_full_consumer_and_no_historical_one(declaration):
+def test_a_lane_adds_one_full_and_one_historical_consumer(declaration):
     artifacts = build_artifacts(ProviderCatalog.model_validate(_intraday_lane(declaration)))
     descriptors = json.loads(artifacts[DESCRIPTORS])
     assert {
         feed["dataset_key"] for feed in descriptors["feeds"] if feed["lane"] == "intraday"
     } == set(FINLAB_INTRADAY)
     inventory = json.loads(artifacts[INVENTORY])
-    assert len(inventory["consumers"]) == 17
+    assert len(inventory["consumers"]) == 18
     finlab = sorted(
         (row["name"], row["role"], row["lane"])
         for row in inventory["consumers"]
@@ -450,6 +450,8 @@ def test_a_lane_adds_one_full_consumer_and_no_historical_one(declaration):
         ("findb-full-market-finlab", "full_market", "default"),
         ("findb-full-market-intraday-finlab", "full_market", "intraday"),
         ("findb-historical-finlab", "historical", "default"),
+        # The lane's historical dates run in it too (#731).
+        ("findb-historical-intraday-finlab", "historical", "intraday"),
     ]
     assert all(
         row["image_key"] == "finlab"
@@ -460,6 +462,10 @@ def test_a_lane_adds_one_full_consumer_and_no_historical_one(declaration):
         if path.suffix == ".py" and "BEGIN GENERATED PROVIDER INVENTORY" in text:
             assert (
                 '("findb-full-market-intraday-finlab", "finlab", "full_market", "intraday", "finlab")'
+                in text
+            )
+            assert (
+                '("findb-historical-intraday-finlab", "finlab", "historical", "intraday", "finlab")'
                 in text
             )
 
@@ -492,7 +498,7 @@ def test_new_feed_and_drain_derive_consumer_views(declaration):
     declaration["feeds"].append(feed)
     artifacts = build_artifacts(ProviderCatalog.model_validate(declaration))
     inventory = json.loads(artifacts[Path("infra/deploy/generated/provider_inventory.v1.json")])
-    assert len(inventory["consumers"]) == 19
+    assert len(inventory["consumers"]) == 20
     assert (
         'example: ["example_eod"]'
         in artifacts[Path("dashboard/src/lib/generated/provider-catalog.ts")]

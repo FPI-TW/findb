@@ -28,6 +28,7 @@ CONSUMERS = (
     ("findb-historical-finlab", "finlab", "historical", "default", "finlab"),
     ("findb-historical-fmp", "fmp", "historical", "default", "twelve_data"),
     ("findb-historical-hkex", "hkex", "historical", "default", "twelve_data"),
+    ("findb-historical-intraday-finlab", "finlab", "historical", "intraday", "finlab"),
     ("findb-historical-taifex", "taifex", "historical", "default", "twelve_data"),
     ("findb-historical-tpex", "tpex", "historical", "default", "twelve_data"),
     ("findb-historical-twelve-data", "twelve_data", "historical", "default", "twelve_data"),
@@ -39,18 +40,19 @@ EXPECTED_RUNTIMES = tuple(row[0] for row in CONSUMERS)
 # Consumers of providers a newer bundle first installs, by provider: before that
 # release a provider's are absent as a whole, after it they recover like every other.
 NEWER_PROVIDERS = ("hkex", "fmp", "twse", "tpex")
-# Likewise a provider lane's consumer a newer bundle first installs (v8: FinLab intraday).
-NEWER_LANES = (("finlab", "intraday"),)
+# Likewise a provider lane's consumer a newer bundle first installs, by role
+# (v8: FinLab intraday Full; v10: FinLab intraday historical).
+NEWER_LANES = (("finlab", "full_market", "intraday"), ("finlab", "historical", "intraday"))
 NEWER_RUNTIMES = {
     **{
         provider: frozenset(row[0] for row in CONSUMERS if row[1] == provider)
         for provider in NEWER_PROVIDERS
     },
     **{
-        f"{provider}:{lane}": frozenset(
-            row[0] for row in CONSUMERS if (row[1], row[3]) == (provider, lane)
+        f"{provider}:{role}:{lane}": frozenset(
+            row[0] for row in CONSUMERS if (row[1], row[2], row[3]) == (provider, role, lane)
         )
-        for provider, lane in NEWER_LANES
+        for provider, role, lane in NEWER_LANES
     },
 }
 

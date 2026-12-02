@@ -134,13 +134,15 @@ try:
         rows = [c for c in consumers if c["provider"] == provider]
         if any(type(c["lane"]) is not str or not re.fullmatch(r"[a-z][a-z0-9_]{0,29}", c["lane"]) for c in rows):
             raise ValueError()
-        # One historical and one default Full consumer, plus one Full consumer per other lane.
-        defaults = sorted(c["role"] for c in rows if c["lane"] == "default")
-        lanes = [c["lane"] for c in rows if c["lane"] != "default"]
-        if defaults != ["full_market", "historical"] or len(set(lanes)) != len(lanes):
+        # One Full and one historical consumer per lane, the default lane included.
+        roles = {}
+        for c in rows:
+            roles.setdefault(c["lane"], []).append(c["role"])
+        if "default" not in roles or any(
+            sorted(lane_roles) != ["full_market", "historical"] for lane_roles in roles.values()
+        ):
             raise ValueError()
-        if any(c["role"] != "full_market" for c in rows if c["lane"] != "default"):
-            raise ValueError()
+        lanes = [lane for lane in roles if lane != "default"]
         suffix = provider.replace("_", "-")
         for c in rows:
             lane = "" if c["lane"] == "default" else c["lane"].replace("_", "-") + "-"
@@ -162,7 +164,7 @@ while read -r provider image_key lanes; do
   consumer_count=$((consumer_count + 2))
   if [ "$lanes" != - ]; then
     IFS=, read -r -a provider_lane_list <<< "$lanes"
-    consumer_count=$((consumer_count + ${#provider_lane_list[@]}))
+    consumer_count=$((consumer_count + 2 * ${#provider_lane_list[@]}))
   fi
   case "$seen_image_keys" in
     *" $image_key "*) ;;
@@ -189,8 +191,9 @@ provider_image() {
   done <<< "$provider_inventory"
   return 1
 }
-# A provider's non-default Full lanes (comma-separated, or - for none). The default
-# lane keeps every pre-lane container, checkpoint and command.
+# A provider's non-default lanes (comma-separated, or - for none), each with a Full
+# and a historical consumer. The default lane keeps every pre-lane container,
+# checkpoint and command.
 provider_lanes() {
   local provider image_key lanes
   while read -r provider image_key lanes; do
@@ -209,6 +212,16 @@ provider_full_names() {
   [ "$lanes" != - ] || return 0
   for lane in ${lanes//,/ }; do
     printf '%s\n' "findb-full-market-${lane//_/-}-$1"
+  done
+}
+# Historical consumer names of a provider: default lane first, then each other lane.
+provider_historical_names() {
+  local lanes lane
+  lanes="$(provider_lanes "$1")" || return 1
+  printf '%s\n' "findb-historical-$1"
+  [ "$lanes" != - ] || return 0
+  for lane in ${lanes//,/ }; do
+    printf '%s\n' "findb-historical-${lane//_/-}-$1"
   done
 }
 # Existing durable host directories (historical state, optional SDK cache). They
@@ -400,7 +413,9 @@ retained_full_market=false
 for provider in "${providers[@]}"; do
   full_names=()
   while IFS= read -r name; do full_names+=("$name"); done < <(provider_full_names "$provider")
-  for base in "${full_names[@]}" "findb-historical-$provider"; do
+  historical_names=()
+  while IFS= read -r name; do historical_names+=("$name"); done < <(provider_historical_names "$provider")
+  for base in "${full_names[@]}" "${historical_names[@]}"; do
     for installed in "$base" "${base}-previous" "${base}-candidate" "${base}-transaction-backup" "${base}-legacy-previous" "${base}-preflight" "${base}-preflight-state" "${base}-preflight-control"; do
       if initial_runtime_exists "$installed"; then
         initial_runtime_state "$installed"
@@ -747,7 +762,7 @@ verify_activated_runtimes() {
   done
 }
 
-# Every generated consumer: one historical and one Full consumer per provider lane.
+# Every generated consumer: one Full and one historical consumer per provider lane.
 provider_count="$consumer_count"
 if [ "$FETCHER_DEPLOY_MODE" = apply ]; then
   for provider in "${providers[@]}"; do
@@ -757,19 +772,22 @@ if [ "$FETCHER_DEPLOY_MODE" = apply ]; then
     lanes="$(provider_lanes "$provider")"
     stables=()
     while IFS= read -r name; do stables+=("$name"); done < <(provider_full_names "$provider")
-    stables+=("findb-historical-$provider")
+    while IFS= read -r name; do stables+=("$name"); done < <(provider_historical_names "$provider")
     for stable in "${stables[@]}"; do
       register_provider "$stable" "${stable}-previous"
     done
     run_runtime --consumer "$provider" -- bash -s -- "$provider_helper" "$provider" "$image" "$full_market_state" "$history" "$cache" "$lanes" <<'PROVIDER_PROFILES'
 set -euo pipefail
 helper="$1"; provider="$2"; image="$3"; full="$4"; history="$5"; cache="$6"; lanes="$7"
-# The default lane first, then each other Full lane, then historical (always default).
+# The default lane first, then each other lane: every Full consumer, then historical.
 consumers=(full_market:default)
 if [ "$lanes" != - ]; then
   for lane in ${lanes//,/ }; do consumers+=("full_market:$lane"); done
 fi
 consumers+=(historical:default)
+if [ "$lanes" != - ]; then
+  for lane in ${lanes//,/ }; do consumers+=("historical:$lane"); done
+fi
 for consumer in "${consumers[@]}"; do
   profile="${consumer%%:*}"; lane="${consumer#*:}"
   export FETCHER_CONSUMER_PROFILE="$profile"
@@ -779,7 +797,8 @@ for consumer in "${consumers[@]}"; do
     full_market) state="$full" ;;
     historical) state="$history" ;;
   esac
-  # Each Full consumer owns its checkpoint file; historical keeps its own directory.
+  # Each Full consumer owns its checkpoint file; every historical lane shares the
+  # provider's historical directory.
   checkpoint="$state/state.sqlite3"
   if [ "$profile" != historical ]; then
     checkpoint="$state/state-${provider//-/_}.sqlite3"
@@ -787,7 +806,10 @@ for consumer in "${consumers[@]}"; do
   fi
   command=(findb-fetch-runtime --execution-profile "$profile" --config "/app/configs/bootstrap.$APP_ENVIRONMENT.v1.json" --state-path "$checkpoint" --provider "${provider//-/_}")
   [ "$lane" = default ] || command+=(--lane "$lane")
-  if [ "$profile" = historical ]; then command=(findb-fetch-historical-backfill --provider "${provider//-/_}"); fi
+  if [ "$profile" = historical ]; then
+    command=(findb-fetch-historical-backfill --provider "${provider//-/_}")
+    [ "$lane" = default ] || command+=(--lane "$lane")
+  fi
   "$helper" "$provider" "$image" "$state" "$checkpoint" "$stable" "$stable-candidate" "$stable-previous" "$stable-preflight" "$cache" "${command[@]}"
 done
 PROVIDER_PROFILES
@@ -838,17 +860,28 @@ export FETCHER_CONSUMER_PROFILE=historical
 # fmp-consumers-v1: accepted installations require the FMP consumers (six providers, twelve consumers).
 # finlab-intraday-lane-v1: accepted installations require FinLab's intraday-lane consumer (six providers, thirteen consumers).
 # twse-tpex-consumers-v1: accepted installations require the TWSE and TPEx consumers (eight providers, seventeen consumers).
+# historical-lanes-v1: accepted installations require a historical consumer per provider lane (eight providers, eighteen consumers).
 for provider in "${providers[@]}"; do
   image="$(provider_image "$provider")"
   layout="$(provider_host_layout "$provider")"
   read -r state_dir cache_dir <<< "$layout"
-  stable="findb-historical-$provider"
-  register_provider "$stable" "${stable}-previous"
-  run_runtime --consumer "$provider" -- \
-    "$provider_helper" "$provider" "$image" "$state_dir" "$state_dir/state.sqlite3" \
-    "$stable" "${stable}-candidate" "${stable}-previous" "${stable}-preflight" "$cache_dir" \
-    findb-fetch-historical-backfill --provider "${provider//-/_}"
-  record_activated_runtime "$stable" "$image"
+  lanes="$(provider_lanes "$provider")"
+  consumer_lanes=(default)
+  [ "$lanes" = - ] || consumer_lanes+=(${lanes//,/ })
+  for lane in "${consumer_lanes[@]}"; do
+    stable="findb-historical-$provider"
+    lane_args=()
+    if [ "$lane" != default ]; then
+      stable="findb-historical-${lane//_/-}-$provider"
+      lane_args=(--lane "$lane")
+    fi
+    register_provider "$stable" "${stable}-previous"
+    run_runtime --consumer "$provider" -- \
+      "$provider_helper" "$provider" "$image" "$state_dir" "$state_dir/state.sqlite3" \
+      "$stable" "${stable}-candidate" "${stable}-previous" "${stable}-preflight" "$cache_dir" \
+      findb-fetch-historical-backfill --provider "${provider//-/_}" ${lane_args[@]+"${lane_args[@]}"}
+    record_activated_runtime "$stable" "$image"
+  done
 done
 
 fi

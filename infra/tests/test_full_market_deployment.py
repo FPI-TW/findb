@@ -453,12 +453,17 @@ class InstallationReceiptTests(unittest.TestCase):
                 receipt["source_key_sha256"], hashlib.sha256(b"private-key").hexdigest()
             )
             self.assertNotIn("private-key", json.dumps(receipt))
-            # Every FinLab consumer's allocation (two Full lanes and historical) plus
+            # Every FinLab consumer's allocation (Full and historical in two lanes) plus
             # the actual config, twice.
-            self.assertEqual(len(calls), 8)
+            self.assertEqual(len(calls), 10)
             self.assertEqual(
                 [(item["consumer"], item.get("lane")) for item in receipt["installed_consumers"]],
-                [("full_market", None), ("full_market", "intraday"), ("historical", None)],
+                [
+                    ("full_market", None),
+                    ("full_market", "intraday"),
+                    ("historical", None),
+                    ("historical", "intraday"),
+                ],
             )
             self.assertEqual(receipt["consumers"], ["full_market", "historical", "maintenance"])
             environment_fields[:] = ["DEPLOYMENT_TARGET=staging"]
@@ -513,6 +518,7 @@ class InstallationReceiptTests(unittest.TestCase):
             "full_market_installation_lanes", "infra/deploy/inspect_full_market_installation.py"
         )
         lane = ("findb-full-market-intraday-finlab", "finlab", "full_market", "intraday", "finlab")
+        historical = "findb-historical-intraday-finlab"
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             manifest = {
@@ -578,8 +584,8 @@ class InstallationReceiptTests(unittest.TestCase):
                 "/account/governor.sqlite3",
                 base / "allocation",
             )
+            self.assertIn(lane, inspection.CONSUMERS)
             with (
-                patch.object(inspection, "CONSUMERS", (*inspection.CONSUMERS, lane)),
                 patch.object(inspection, "inspect", side_effect=row),
                 patch.object(inspection.subprocess, "check_output", side_effect=output),
             ):
@@ -589,14 +595,14 @@ class InstallationReceiptTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "different Source credentials"):
                     inspection.build(*arguments)
             self.assertEqual(
-                inspected[:3],
-                ["findb-full-market-finlab", lane[0], "findb-historical-finlab"],
+                inspected[:4],
+                ["findb-full-market-finlab", lane[0], "findb-historical-finlab", historical],
             )
             self.assertEqual(receipt["runtime_id"], "findb-full-market-finlab-id")
             self.assertEqual(receipt["consumers"], ["full_market", "historical", "maintenance"])
             self.assertEqual(
                 [item.get("lane") for item in receipt["installed_consumers"]],
-                [None, "intraday", None],
+                [None, "intraday", None, "intraday"],
             )
 
 
