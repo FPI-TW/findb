@@ -86,9 +86,13 @@ PostgreSQL `provider_work` 保存穩定工作，`provider_work_attempt` 以 sequ
 （#691）。
 
 - **lane 怎麼決定**：lane 由 catalog 的 feed 宣告（`lane`）。work 在 enqueue 時依 feed 決定 lane，
-  之後不再改變。historical 一律在 `default`；maintenance、rerun 與 daily 跟著 feed 的 lane。
-- **catalog 檢查**：只有能抓取、且不支援 historical 的 feed 可以離開 `default`。有其他 lane 的 provider，
-  `default` 必須仍有能抓取的 feed，因為它的 consumer 也負責 historical 與 maintenance。
+  之後不再改變。daily、historical、maintenance 與 rerun 都跟著 feed 的 lane；catalog 已不列出的 feed
+  （退役）在 `default`。
+- **catalog 檢查**：只有能抓取的 feed 可以離開 `default`。有其他 lane 的 provider，`default` 必須仍有
+  能抓取的 feed，因為它的 consumer 也負責退役 feed 的 maintenance 與 rerun。
+- **historical**：建立、取消、claim、授權與完成都取該 item 所屬 lane 的鎖與 owner；過期與取消後的排空
+  也由各 lane 的 claim 處理自己的日期（#731）。目前所有支援 historical 的 feed 都在 `default`，Fetcher 的
+  historical consumer 也只 claim `default`。
 - **鎖**：每條 lane 一把 advisory lock。`default` 沿用原本的 provider key，所以只有一條 lane 的 provider
   行為與以前完全相同。control 的 start／stop、緊急停止與 cutover 要取得整個 provider 的鎖：先 `default`，
   再依名稱取其他 lane。只持有非 default lane 的 transaction 不再取其他 lane 的鎖。

@@ -64,9 +64,7 @@ async def request_refresh(
     if await db.get(DatasetRegistry, dataset_key) is None:
         raise UniverseRefreshError("Dataset is not registered", 404)
     # The lane lock serializes requests, so two clicks cannot both pass the check.
-    await provider_work.lock_lane(
-        db, provider, provider_work.work_lane(provider, "maintenance", dataset_key)
-    )
+    await provider_work.lock_lane(db, provider, provider_work.work_lane(provider, dataset_key))
     pending = await db.scalar(
         _manual_works(provider, dataset_key).where(ProviderWork.completed_at.is_(None)).limit(1)
     )

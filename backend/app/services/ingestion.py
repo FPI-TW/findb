@@ -572,7 +572,7 @@ class IngestionService:
         await queue.lock_lane(
             self.db,
             raw_payload.source,
-            work_lane(raw_payload.source, "rerun", raw_payload.dataset_key),
+            work_lane(raw_payload.source, raw_payload.dataset_key),
         )
         if (
             self.bound_source is not None

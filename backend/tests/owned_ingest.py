@@ -34,7 +34,7 @@ async def owned_headers(db, body: dict, headers: dict) -> dict:
     if await db.get(DatasetRegistry, dataset) is None:
         return headers
     # The work runs in its feed's lane, under that lane's owner and lock file.
-    lane = queue.work_lane(provider, "maintenance", dataset)
+    lane = queue.work_lane(provider, dataset)
     owner = await queue.lock_lane(db, provider, lane)
     inode = _lane_inode(lane)
     owner.host_lock_identity = inode
@@ -175,7 +175,7 @@ async def execute_owned_rerun(db, run_id):
     from app.services.ingestion import IngestionService
 
     run = await db.get(IngestionRun, run_id)
-    lane = queue.work_lane(run.source, "rerun", run.dataset_key)
+    lane = queue.work_lane(run.source, run.dataset_key)
     await finish_contract_scope(db, run.source, lane)
     result = await queue.claim(
         db,

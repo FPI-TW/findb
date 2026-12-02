@@ -14,7 +14,7 @@ from app.services.slot_identity import CanonicalSlotId
 
 Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$", max_length=100)]
 # A provider's execution lane: its own FIFO, owner and consumer. Every provider keeps
-# the default lane; historical work always runs there.
+# the default lane; every work, historical included, runs in its feed's lane.
 DEFAULT_LANE = "default"
 LaneName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,29}$")]
 EnvName = Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]*$", max_length=100)]
@@ -230,12 +230,11 @@ class FeedDefinition(CatalogModel):
             raise ValueError("only refreshed market_eod feeds deliver unlisted symbols")
         if self.lifecycle == "retired" and (caps.source or self.bounded_monitor.enabled):
             raise ValueError("retired feed cannot accept Source writes or monitor new deliveries")
-        if self.lane != DEFAULT_LANE and (not caps.acquisition or caps.historical != "unsupported"):
-            # Historical, maintenance of retired feeds and reruns of non-acquiring feeds
-            # all run in the default lane; only a daily-acquiring feed may leave it.
-            raise ValueError(
-                "only acquiring feeds without historical capability leave the default lane"
-            )
+        if self.lane != DEFAULT_LANE and not caps.acquisition:
+            # Maintenance of retired feeds and reruns of non-acquiring feeds run in the
+            # default lane; only a daily-acquiring feed may leave it, and its historical
+            # work follows it.
+            raise ValueError("only acquiring feeds leave the default lane")
         return self
 
 
@@ -289,8 +288,8 @@ class ProviderCatalog(CatalogModel):
                 and feed.capabilities.acquisition
                 for feed in self.feeds
             ):
-                # The default lane's consumer is the provider's only historical and
-                # maintenance runner; it must have an acquiring feed of its own.
+                # The default lane also runs the work of feeds the catalog no longer
+                # acquires (retired maintenance, reruns); it needs an acquiring feed.
                 raise ValueError("a provider with lanes needs an acquiring default-lane feed")
         for provider in self.providers:
             if provider.image_key not in providers:

@@ -407,11 +407,9 @@ def test_only_finlab_intraday_feeds_leave_the_default_lane(declaration):
     assert provider_lanes("finlab") == ("default", "intraday")
     assert all(provider_lanes(p) == ("default",) for p in ("twelve_data", "fmp", "taifex"))
     for key in FINLAB_INTRADAY:
-        assert work_lane("finlab", "daily", key) == "intraday"
-        assert work_lane("finlab", "maintenance", key) == "intraday"
+        assert work_lane("finlab", key) == "intraday"
     for key in ("tw_equity_eod", "tw_etf_eod"):
-        assert work_lane("finlab", "daily", key) == "default"
-        assert work_lane("finlab", "historical", key) == "default"
+        assert work_lane("finlab", key) == "default"
 
 
 def test_fetcher_descriptors_and_inventory_carry_each_lane(declaration):

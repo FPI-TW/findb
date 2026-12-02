@@ -80,12 +80,10 @@ def test_only_finlab_intraday_feeds_run_outside_the_default_lane():
 @pytest.mark.parametrize(
     ("lanes", "message"),
     [
-        # Historical and its retries run where the provider's backfills are.
-        ({"tw_etf_eod": "tables"}, "only acquiring feeds without historical capability"),
-        # Nothing would be left to run historical and maintenance work.
+        # Nothing would be left in the default lane to run retired maintenance.
         (
             {"tw_equity_eod": "tables", "tw_etf_eod": "tables", **dict.fromkeys(INTRADAY, "x")},
-            "only acquiring feeds without historical capability",
+            "acquiring default-lane feed",
         ),
         ({"tw_equity_bar_1m": "Intraday"}, "String should match pattern"),
     ],
@@ -93,6 +91,22 @@ def test_only_finlab_intraday_feeds_run_outside_the_default_lane():
 def test_the_catalog_rejects_a_lane_that_strands_the_default_runner(lanes, message):
     with pytest.raises(ValidationError, match=message):
         ProviderCatalog.model_validate(_catalog_data(**lanes))
+
+
+def test_only_an_acquiring_feed_leaves_the_default_lane():
+    data = _catalog_data()
+    feed = next(f for f in data["feeds"] if f["dataset_key"] == "tw_etf_tick")
+    feed["capabilities"]["acquisition"] = False
+    feed["schedule"] = feed["completion_deadline"] = None
+    with pytest.raises(ValidationError, match="only acquiring feeds leave the default lane"):
+        ProviderCatalog.model_validate(data)
+    feed["lane"] = "default"
+    ProviderCatalog.model_validate(data)
+
+
+def test_a_historical_feed_may_leave_the_default_lane():
+    # Its backfills follow it instead of queueing behind the default lane's daily work.
+    ProviderCatalog.model_validate(_catalog_data(tw_etf_eod="tables"))
 
 
 def test_a_provider_needs_an_acquiring_feed_in_its_default_lane():
@@ -106,12 +120,15 @@ def test_a_provider_needs_an_acquiring_feed_in_its_default_lane():
         ProviderCatalog.model_validate(data)
 
 
-def test_a_work_takes_its_feed_lane_and_historical_always_runs_in_default(intraday_lane):
+def test_every_work_takes_its_feed_lane(intraday_lane):
     assert provider_metadata.provider_lanes("finlab") == ("default", "intraday")
-    assert provider_metadata.work_lane("finlab", "daily", "tw_equity_tick") == "intraday"
-    assert provider_metadata.work_lane("finlab", "maintenance", "tw_etf_bar_1m") == "intraday"
-    assert provider_metadata.work_lane("finlab", "historical", "tw_etf_bar_1m") == "default"
-    assert provider_metadata.work_lane("finlab", "daily", "tw_equity_eod") == "default"
+    assert provider_metadata.work_lane("finlab", "tw_equity_tick") == "intraday"
+    assert provider_metadata.work_lane("finlab", "tw_etf_bar_1m") == "intraday"
+    assert provider_metadata.work_lane("finlab", "tw_equity_eod") == "default"
+    # A dataset the catalog no longer lists keeps the default lane.
+    assert provider_metadata.work_lane("shioaji", "tw_equity_minute") == "default"
+    assert provider_metadata.other_lane_datasets("finlab") == dict.fromkeys(INTRADAY, "intraday")
+    assert provider_metadata.other_lane_datasets("taifex") == {}
 
 
 def test_a_claim_request_names_a_lane_only_in_the_catalog_shape():
