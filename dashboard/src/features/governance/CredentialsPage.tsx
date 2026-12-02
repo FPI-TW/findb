@@ -770,6 +770,7 @@ export function CredentialsPage({
         <SecretDialog
           title={secret.title}
           secret={secret.value}
+          downloadApiKeyJson
           onClose={() => setSecret(null)}
         />
       )}
