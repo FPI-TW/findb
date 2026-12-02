@@ -46,7 +46,7 @@ def consumer_name(role: str, lane: str, container_suffix: str) -> str:
 
 
 def provider_consumers(data: dict) -> list[dict[str, str]]:
-    """One historical consumer per provider and one Full consumer per provider lane."""
+    """One Full and one historical consumer per provider lane (#731)."""
     rows = []
     for p in data["providers"]:
         lanes = sorted(
@@ -55,7 +55,7 @@ def provider_consumers(data: dict) -> list[dict[str, str]]:
             key=lambda lane: (lane != DEFAULT_LANE, lane),
         )
         for role in p["consumer_roles"]:
-            for lane in lanes if role == "full_market" else [DEFAULT_LANE]:
+            for lane in lanes:
                 rows.append(
                     {
                         "name": consumer_name(role, lane, p["container_suffix"]),

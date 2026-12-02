@@ -709,8 +709,8 @@ def test_a_new_consumer_that_was_killed_or_did_not_drain_still_fails_closed(faul
     assert {row["id"] for row in original.values()} <= kept
 
 
-def _intraday_consumer(value):
-    (row,) = [row for row in value["consumers"] if row["lane"] == "intraday"]
+def _intraday_consumer(value, role="full_market"):
+    (row,) = [row for row in value["consumers"] if (row["role"], row["lane"]) == (role, "intraday")]
     return row
 
 
@@ -750,6 +750,13 @@ def test_lane_consumer_is_released_on_its_own_lane_and_checkpoint(mode):
     # The default lane keeps its pre-lane command.
     assert "--lane" not in default
     assert default[3] == default[2] + "/state-finlab.sqlite3"
+    # The lane's historical consumer shares the provider's historical directory (#731).
+    history = calls["findb-historical-intraday-finlab"]
+    default_history = calls["findb-historical-finlab"]
+    assert history[1:4] == default_history[1:4] and history[8] == default_history[8]
+    assert history[4] == "findb-historical-intraday-finlab"
+    assert history[9:] == [*default_history[9:], "--lane", "intraday"]
+    assert default_history[9:] == ["findb-fetch-historical-backfill", "--provider", "finlab"]
 
 
 def _malformed_lane(change):
@@ -770,6 +777,8 @@ def _malformed_lane(change):
         lambda row, _: row.pop("lane"),
         lambda row, value: value["consumers"].append(dict(row)),
         lambda row, _: row.update(image_key="twelve_data"),
+        # Every lane has both consumers: a lane without its historical one is refused.
+        lambda _, value: value["consumers"].remove(_intraday_consumer(value, "historical")),
     ],
 )
 def test_malformed_lane_inventory_fails_before_docker(change):
@@ -780,7 +789,7 @@ def test_malformed_lane_inventory_fails_before_docker(change):
     assert pointer == "b" * 64 + "-122-1"
 
 
-def test_apply_installs_every_lane_between_default_and_historical(tmp_path):
+def test_apply_installs_every_full_lane_then_every_historical_lane(tmp_path):
     source = DEPLOY.read_text()
     start = source.index("<<'PROVIDER_PROFILES'\n") + len("<<'PROVIDER_PROFILES'\n")
     script = source[start : source.index("\nPROVIDER_PROFILES\n", start)]
@@ -822,16 +831,29 @@ def test_apply_installs_every_lane_between_default_and_historical(tmp_path):
         "findb-full-market-intraday-finlab",
         "findb-full-market-intra-day-finlab",
         "findb-historical-finlab",
+        "findb-historical-intraday-finlab",
+        "findb-historical-intra-day-finlab",
     ]
     # Without lanes the commands are exactly the pre-lane ones.
-    assert calls["-"] == [lanes[0], lanes[-1]]
+    assert calls["-"] == [lanes[0], lanes[3]]
     assert lanes[1][0] == "full_market"
     assert lanes[1][4] == "/full/state-finlab-intraday.sqlite3"
     assert lanes[1][-2:] == ["--lane", "intraday"]
     assert lanes[2][4] == "/full/state-finlab-intra_day.sqlite3"
     assert lanes[2][-2:] == ["--lane", "intra_day"]
-    assert lanes[-1][0] == "historical"
-    assert lanes[-1][-3:] == ["findb-fetch-historical-backfill", "--provider", "finlab"]
+    assert lanes[3][0] == "historical"
+    assert lanes[3][-3:] == ["findb-fetch-historical-backfill", "--provider", "finlab"]
+    # Each historical lane shares the historical directory and names its lane.
+    for call, lane in ((lanes[4], "intraday"), (lanes[5], "intra_day")):
+        assert call[0] == "historical"
+        assert call[3:5] == ["/history", "/history/state.sqlite3"]
+        assert call[-5:] == [
+            "findb-fetch-historical-backfill",
+            "--provider",
+            "finlab",
+            "--lane",
+            lane,
+        ]
 
 
 @pytest.mark.parametrize("mode", ["candidate", "activate"])

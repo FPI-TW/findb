@@ -642,20 +642,21 @@ Staging replay 不執行 image publish；FinDB／Fetcher CD 的 deploy job 使�
 
 ## Runtime 與持久化狀態
 
-每次 Fetcher bundle v9 部署固定安裝十七個 consumers：每個 provider 一個 `findb-full-market-<suffix>`
-與一個 `findb-historical-<suffix>`，再加上 FinLab `intraday` 執行線的 `findb-full-market-intraday-finlab`。Daily 使用 `findb-fetch-runtime --execution-profile full_market`、
+每次 Fetcher bundle v10 部署固定安裝十八個 consumers：每個 provider 一個 `findb-full-market-<suffix>`
+與一個 `findb-historical-<suffix>`，再加上 FinLab `intraday` 執行線的 `findb-full-market-intraday-finlab` 與
+`findb-historical-intraday-finlab`。Daily 使用 `findb-fetch-runtime --execution-profile full_market`、
 catalog 的 feeds 與 calendar；沒有 Pilot profile 或 enable flag，安裝拓撲不隨設定改變。
 
 Consumer 拓撲由 catalog 產生的 `infra/deploy/generated/provider_inventory.v1.json` 決定，每列有
-`name`、`provider`、`role`、`lane`、`image_key`：每個 provider 一個 historical consumer（lane 一律
-`default`），每條[執行線](../architecture/provider_work.md#權威範圍與排序)一個 Full consumer。目前只有
-FinLab 的四條盤中 feed 在 `intraday`，其他 consumers 的指令與檔名都不變。非 default lane 的 consumer 名稱是
-`findb-full-market-<lane>-<suffix>`（lane 的 `_` 換成 `-`），指令多帶 `--lane <lane>`，checkpoint 是
-`<Full 目錄>/state-<provider>-<lane>.sqlite3`，與 default 共用同一 provider image、Full 目錄與 SDK cache。
+`name`、`provider`、`role`、`lane`、`image_key`：每條[執行線](../architecture/provider_work.md#權威範圍與排序)
+一個 Full 與一個 historical consumer。目前只有 FinLab 的四條盤中 feed 在 `intraday`，其他 consumers 的指令與
+檔名都不變。非 default lane 的 consumer 名稱是 `findb-full-market-<lane>-<suffix>` 與
+`findb-historical-<lane>-<suffix>`（lane 的 `_` 換成 `-`），指令多帶 `--lane <lane>`。Full 的 checkpoint 是
+`<Full 目錄>/state-<provider>-<lane>.sqlite3`；historical 與 default 共用 provider 的 historical 目錄。兩者都與
+default 共用同一 provider image 與 SDK cache。
 lane 放在 provider 前面，因為部署交易把「consumer 名稱加 `-`」開頭的容器都視為該 consumer 的替換中容器；
 exporter 與部署腳本都拒絕任何一個 consumer 名稱是另一個名稱加 `-` 的開頭。部署腳本驗證 inventory 時，
-每個 provider 要恰好一個 historical 與一個 default Full consumer，另可有零或多個不重複 lane 的 Full
-consumer。
+每個 provider 的每條 lane（含 default）要恰好一個 Full 與一個 historical consumer。
 
 | 狀態 | 路徑 |
 | --- | --- |
@@ -699,10 +700,11 @@ Backend API 以 `exec uvicorn` 接收停止訊號，dispatcher 使用 init 轉�
 - Backend：migration `c7e9a1b3d5f8`（[交付計畫 unavailable 計數](#交付計畫-unavailable-計數的-rollback-下限)）。
   Migration 測試從前一版 `1587769858c0` 開始，container regression 從此 revision 升級。
 - Fetcher：`fetcher-v0.1.51`（provider-work journal 與 Full checkpoint 分檔，見下節）與 bundle v7
-  （十二個 consumers，見 [FMP provider 加入](#fmp-provider-加入與-rollback-下限)）。CD 只部署 bundle v9
-  （[TWSE 與 TPEx provider 加入](#twse-與-tpex-provider-加入)）；host preflight 接受已安裝 v7、v8 或 v9：
-  v7 主機可以整組缺少 FinLab 盤中 lane 的 consumer，v7／v8 主機可以整組缺少 TWSE 或 TPEx 的兩個 consumers
-  （每個 provider 各自整組，不能只缺一個），v9 主機必須十七個齊全。主機上只能有這些 consumers：
+  （十二個 consumers，見 [FMP provider 加入](#fmp-provider-加入與-rollback-下限)）。CD 只部署 bundle v10
+  （[盤中執行線的回補 consumer](#盤中執行線的回補-consumer)）；host preflight 接受已安裝 v7 到 v10：
+  v7 主機可以整組缺少 FinLab 盤中 lane 的 Full consumer，v7／v8 主機可以整組缺少 TWSE 或 TPEx 的兩個 consumers
+  （每個 provider 各自整組，不能只缺一個），v7 到 v9 主機可以缺少 `findb-historical-intraday-finlab`，v10 主機
+  必須十八個齊全。主機上只能有這些 consumers：
   Pilot／Shioaji 殘留與統一版以前的 scheduler 一律以 unknown consumer 拒絕，部署不再自動封存或移除它們。
   兩環境都 accepted bundle v8 與 migration `e5979e281ba9` 之後，下限前進到這兩項，host preflight 改為只接受 v8。
 
@@ -1151,6 +1153,30 @@ provider work，與休市日的 `skipped_calendar` 相同。不改既有資料�
 
 - **Downgrade**：有項目是 `skipped_no_members` 時拒絕。
 - **Rollback**：回退到舊 Backend image 前必須先 downgrade 到 `b3d9f1a7c2e4`。
+
+## 盤中執行線的回補 consumer
+
+FinLab 盤中回補跟著 feed 排在 `intraday` 執行線（#731），所以 inventory 改為每條 lane 一個 Full 與一個
+historical consumer，新增第十八個 consumer `findb-historical-intraday-finlab`
+（`findb-fetch-historical-backfill --provider finlab --lane intraday`）。它與 `findb-full-market-intraday-finlab`
+共用 intraday 的 host lock 與 work journal（一次只有一個在跑），與 `findb-historical-finlab` 共用 historical
+目錄、SDK cache 與 Source key。沒有 migration。
+
+- **Fetcher bundle v10**（marker `# historical-lanes-v1:`）：CD 只接受 v10。Host preflight 與 runtime recovery
+  容許 v7 到 v9 主機缺少這個 consumer（本版安裝）；盤中 Full consumer 與它各自成組判斷。
+- **依賴**：image 須含 historical CLI 的 `--lane`（#731 第 4 個 PR，與本版同一個 release）。Backend 要先有
+  historical 跟著 lane 的 claim（#731 第 1 至 3 個 PR）；較舊的 Backend 從不在 `intraday` 給 historical work，
+  這個 consumer 只會閒置。四條盤中 feed 的 historical 在第 6 個 PR 開放前一律 `unsupported`，所以部署後它也
+  只是閒置等待。
+- **部署順序**：
+  1. Owner 停止所有 controls；確認 FinLab 兩條 lane 都沒有執行中的 work，包含 historical（停止 controls
+     不會停止 historical）。
+  2. 部署 Fetcher。intraday lane 的 host lock 已在 bundle v8 登記，不需要重做 provider-work cutover。
+  3. 兩個環境各自完整 `tofu apply`，建立新 container 的告警（由 inventory 產生，apply 前沒有告警）。
+  4. Owner 依原本的方式啟動 controls。
+- **Rollback**：本變更後的 workflow 只部署 v10，主機裝上 v10 之後 CD 無法回退到 v9 bundle，只能往前修。
+- **SSM 大小**：preflight 命令內嵌 gzip 後的 host guard 與 validator，測試要求整個命令小於 24 KiB；v10 之後
+  只剩約 20 bytes 的餘裕，下一次改 host guard 或 validator 時要一併縮減。
 
 ## Provider work 執行線（lane）
 

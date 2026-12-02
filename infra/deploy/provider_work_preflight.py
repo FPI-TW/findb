@@ -24,6 +24,7 @@ CONSUMERS = (
     ("findb-historical-finlab", "finlab", "historical", "default", "finlab"),
     ("findb-historical-fmp", "fmp", "historical", "default", "twelve_data"),
     ("findb-historical-hkex", "hkex", "historical", "default", "twelve_data"),
+    ("findb-historical-intraday-finlab", "finlab", "historical", "intraday", "finlab"),
     ("findb-historical-taifex", "taifex", "historical", "default", "twelve_data"),
     ("findb-historical-tpex", "tpex", "historical", "default", "twelve_data"),
     ("findb-historical-twelve-data", "twelve_data", "historical", "default", "twelve_data"),

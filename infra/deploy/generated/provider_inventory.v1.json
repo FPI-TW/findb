@@ -92,6 +92,13 @@
       "role": "historical"
     },
     {
+      "image_key": "finlab",
+      "lane": "intraday",
+      "name": "findb-historical-intraday-finlab",
+      "provider": "finlab",
+      "role": "historical"
+    },
+    {
       "image_key": "twelve_data",
       "lane": "default",
       "name": "findb-historical-taifex",
@@ -125,7 +132,7 @@
     "finlab",
     "twelve_data"
   ],
-  "projection_sha256": "8a70fa170ad7f1fe9fdb0da13e8990b97bb8d54fc5c073b162f86fe90816cc71",
+  "projection_sha256": "d22c5f4fe82fca6a7a3cfd4956a148025e515c29b21b48ef81625f1acc21bdb6",
   "providers": [
     "factset",
     "finlab",

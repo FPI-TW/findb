@@ -27,6 +27,7 @@ CONSUMERS = (
     ("findb-historical-finlab", "finlab", "historical", "default", "finlab"),
     ("findb-historical-fmp", "fmp", "historical", "default", "twelve_data"),
     ("findb-historical-hkex", "hkex", "historical", "default", "twelve_data"),
+    ("findb-historical-intraday-finlab", "finlab", "historical", "intraday", "finlab"),
     ("findb-historical-taifex", "taifex", "historical", "default", "twelve_data"),
     ("findb-historical-tpex", "tpex", "historical", "default", "twelve_data"),
     ("findb-historical-twelve-data", "twelve_data", "historical", "default", "twelve_data"),
@@ -66,17 +67,16 @@ def build(
         or accepted.get("images") != manifest["images"]
     ):
         raise ValueError("immutable acceptance does not bind this installation")
-    # One Full consumer per provider lane (default first) and one historical consumer.
+    # One Full and one historical consumer per provider lane, the default lane first.
     consumers = {
         (role, lane): (name, image)
         for name, owner, role, lane, image in CONSUMERS
         if owner == provider
     }
-    if (
-        ("full_market", "default") not in consumers
-        or {key for key in consumers if key[0] == "historical"} != {("historical", "default")}
-        or {role for role, _ in consumers} != {"full_market", "historical"}
-    ):
+    lanes = {lane for _, lane in consumers}
+    if "default" not in lanes or set(consumers) != {
+        (role, lane) for role in ("full_market", "historical") for lane in lanes
+    }:
         raise ValueError("provider is not in the generated consumer inventory")
     full_name, image_key = consumers[("full_market", "default")]
     order = sorted(consumers, key=lambda key: (key[0] != "full_market", key[1] != "default", key))

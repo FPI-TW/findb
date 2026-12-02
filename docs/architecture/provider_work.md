@@ -102,7 +102,8 @@ PostgreSQL `provider_work` 保存穩定工作，`provider_work_attempt` 以 sequ
 - **Fetcher consumer**：每條 lane 一個 Full consumer（`findb-fetch-runtime --lane <lane>`，預設 `default`；
   只接受該 provider 在 packaged descriptors 裡的 lane）。它只規劃、claim 與執行自己 lane 的 feed，
   feed 屬於哪條 lane 由 image 內的 descriptors 決定，不看 Backend 發布的 execution-config。historical
-  consumer 也是每條 lane 一個（`findb-fetch-historical-backfill --lane <lane>`，預設 `default`），與同 lane
+  consumer 也是每條 lane 一個（`findb-fetch-historical-backfill --lane <lane>`，預設 `default`；FinLab 的是
+  `findb-historical-intraday-finlab`），與同 lane
   的 Full consumer 共用 host lock 與 work journal；claim 到的 work 不在自己的 lane（尚未支援 lane 的 Source
   一律從 `default` 回答）時以 `LANE_MISMATCH` 延後 10 分鐘，不執行。
 - **本機檔案**：`default` 沿用原本的檔名；其他 lane 各自有一份：

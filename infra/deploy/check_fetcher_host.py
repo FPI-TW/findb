@@ -28,6 +28,7 @@ CONSUMERS = (
     ("findb-historical-finlab", "finlab", "historical", "default", "finlab"),
     ("findb-historical-fmp", "fmp", "historical", "default", "twelve_data"),
     ("findb-historical-hkex", "hkex", "historical", "default", "twelve_data"),
+    ("findb-historical-intraday-finlab", "finlab", "historical", "intraday", "finlab"),
     ("findb-historical-taifex", "taifex", "historical", "default", "twelve_data"),
     ("findb-historical-tpex", "tpex", "historical", "default", "twelve_data"),
     ("findb-historical-twelve-data", "twelve_data", "historical", "default", "twelve_data"),
@@ -38,13 +39,16 @@ EXPECTED_RUNTIMES = tuple(row[0] for row in CONSUMERS)
 
 # Lanes and providers a bundle first installs: an older host lacks each whole
 # group, never part of one.
-LANE_SINCE_BUNDLE = {("finlab", "intraday"): 8}
+LANE_SINCE_BUNDLE = {
+    ("finlab", "full_market", "intraday"): 8,
+    ("finlab", "historical", "intraday"): 10,
+}
 PROVIDER_SINCE_BUNDLE = {"twse": 9, "tpex": 9}
 
 
 def _newer_groups():
     for key, since in LANE_SINCE_BUNDLE.items():
-        yield since, {row[0] for row in CONSUMERS if (row[1], row[3]) == key}
+        yield since, {row[0] for row in CONSUMERS if row[1:4] == key}
     for provider, since in PROVIDER_SINCE_BUNDLE.items():
         yield since, {row[0] for row in CONSUMERS if row[1] == provider}
 
@@ -87,8 +91,8 @@ def installed_manifest(base, validator, target, registry):
         manifest = validator._load_manifest_bytes(source.read("release-manifest.json"))
         if type(manifest.get("fetcher_bundle_version")) is not int or manifest[
             "fetcher_bundle_version"
-        ] not in (7, 8, 9):
-            # Bundle v7 is the rollback floor; v8 adds FinLab's intraday lane, v9 TWSE and TPEx.
+        ] not in (7, 8, 9, 10):
+            # v7 is the rollback floor; see LANE_SINCE_BUNDLE and PROVIDER_SINCE_BUNDLE.
             raise ValueError("installed fetcher bundle format identity invalid")
         contracts = source.load_selected_contract_manifest(root / "contracts/manifest.json")
         validator.validate_manifest(manifest, contracts, source)
@@ -102,19 +106,20 @@ def installed_manifest(base, validator, target, registry):
 
 
 def runtime_command(target, provider, profile, lane="default"):
+    # The default lane keeps the pre-lane command; another lane names itself and
+    # runs on its own checkpoint.
+    suffix, lane_args = ("", []) if lane == "default" else (f"-{lane}", ["--lane", lane])
     if profile == "historical":
         return [
             "findb-fetch-historical-backfill",
             "--provider",
             provider,
+            *lane_args,
             "--run-forever",
         ]
     state_dir = f"/var/lib/findb-{profile.replace('_', '-')}/{target}"
     if profile == "full_market" and target == "production":
         state_dir = "/var/lib/findb-full-market"
-    # The default lane keeps the pre-lane command; another lane names itself and
-    # runs on its own checkpoint.
-    suffix, lane_args = ("", []) if lane == "default" else (f"-{lane}", ["--lane", lane])
     return [
         "findb-fetch-runtime",
         "--execution-profile",

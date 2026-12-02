@@ -74,6 +74,11 @@ historical work 改為依 feed 的 `lane` 入列，盤中回補排在 `intraday`
 - 盤中回補與盤中 daily 共用 `intraday` 的 FIFO。在 daily 優先（#615）完成以前，靠操作規則避免延後 daily：
   見「操作規則」。
 
+實作（第 5 個 PR）：inventory 改為每條 lane 一個 Full 與一個 historical consumer（產生器
+`provider_consumers`），所以只多出 `findb-historical-intraday-finlab`。它與 default 的 historical 共用 historical
+目錄、SDK cache 與 Source key。Fetcher bundle 升為 v10（marker `# historical-lanes-v1:`），host preflight 與
+runtime recovery 容許 v7 到 v9 主機缺少它。部署步驟見[部署](../operations/deployment.md#盤中執行線的回補-consumer)。
+
 ### 2. 只補缺口
 
 盤中分區一經 FinLab 發布就不會改，重抓已有的分區只是浪費配額與時間（全名單一個日期約 70 MB、3.4 小時）。
