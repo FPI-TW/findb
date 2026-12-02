@@ -88,6 +88,18 @@ historical work 改為依 feed 的 `lane` 入列，盤中回補排在 `intraday`
 凍結的成員與 digest 照現行的 binding 保存，claim 時重讀核對；`expected` 只算凍結的成員。日期早於 2026-11-18
 （沒有 plan、也沒有索引）時，缺口就是整份名單。
 
+實作（第 3 個 PR）：
+
+- Binding 多記 `selected`（該日期要抓的 member key），request 的 `universe_snapshot.selection` 記
+  `{"mode": "gaps"}` 或 `{"mode": "symbols", "symbols": [...]}`。同一個 `request_key` 帶不同代號清單時回 409。
+- 「已知無成交」除了 plan 的 `no_data` 成員，也算之前回補已證明的無成交（manifest 的 `no_trades`，以及結算時
+  日 K 佐證的無分區成員）。
+- 之後名單才補上的成員（例如 7869 在 2026-11-26）原本是不計入 `expected` 的 supplement；被選中時改為一般成員，
+  照樣回報逐成員結果。否則只選到 supplement 的日期沒有成員可回報。
+- 沒有成員可抓的日期，建立時就記為 `skipped_no_members`，不排入 provider work（migration `e8a4c2f6b1d9`）。
+- 代號清單最多 200 個，只用於盤中 feed；任何日期名單都沒有的代號，建立時拒絕。預覽（`members`）算的是實際要抓的
+  成員數。
+
 ### 3. 成員結果與證據
 
 | FinLab 的回答 | 成員結果 | 證據 |

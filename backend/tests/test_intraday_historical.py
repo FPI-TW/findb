@@ -1,4 +1,4 @@
-"""A historical intraday date: delivered, normalized and completed member by member (#731).
+"""A historical intraday date: selected, delivered and completed member by member (#731).
 
 FinLab's intraday feeds keep ``historical: unsupported`` until the Fetcher can run them;
 these tests open the capability in a patched catalog to drive Source end to end.
@@ -13,11 +13,19 @@ import pytest
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.models.canonical import Instrument, MarketDataEOD
+from app.models.canonical import Instrument, IntradayPartition, MarketDataEOD
 from app.models.provider_work import ProviderWork, ProviderWorkAttempt
-from app.models.registry import HistoricalBackfillItem, HistoricalBackfillRequest
+from app.models.registry import (
+    DailyDeliveryMember,
+    DailyDeliveryPart,
+    DailyDeliveryPlan,
+    DailyDeliveryPlanSummary,
+    HistoricalBackfillItem,
+    HistoricalBackfillRequest,
+)
 from app.provider_catalog import ProviderCatalog
 from app.services import historical_backfill, provider_metadata
+from app.services.delivery_plan_summary import refresh_plan_summary
 from app.services.normalize import intraday
 from app.services.source_clients import create_source_client
 from app.utils import uuid7
@@ -65,7 +73,7 @@ async def _setup(db, monkeypatch):
     monkeypatch.setattr(historical_backfill, "utc_now", lambda: NOW)
     await seed_datasets(db)
     await attest_cutover(db)
-    await _publish(db, _universe(DATASET, 3, date(2026, 10, 1)), first=True)
+    release = await _publish(db, _universe(DATASET, 3, date(2026, 10, 1)), first=True)
     _, key = await create_source_client(
         db,
         name="finlab",
@@ -76,7 +84,83 @@ async def _setup(db, monkeypatch):
         commit=False,
     )
     await db.commit()
-    return {"X-API-Key": key}
+    return {"X-API-Key": key}, release
+
+
+async def _plan(db, release_id, outcomes: dict[str, str | None]) -> UUID:
+    """The date's Full intraday plan; each member keeps the outcome its daily work left."""
+    plan = DailyDeliveryPlan(
+        plan_id=uuid7(),
+        dataset_key=DATASET,
+        provider="finlab",
+        trade_date=DAY,
+        release_id=release_id,
+        execution_profile="full_market",
+        activation_cutoff=DAY,
+        deadline_at=NOW,
+        member_sha256="a" * 64,
+        expected_count=len(outcomes),
+    )
+    db.add(plan)
+    await db.flush()
+    part = DailyDeliveryPart(
+        part_id=uuid7(),
+        plan_id=plan.plan_id,
+        part_number=1,
+        work_item_id="fp1:" + uuid7().hex,
+        member_sha256="a" * 64,
+        expected_count=len(outcomes),
+    )
+    db.add(part)
+    await db.flush()
+    for key, outcome in outcomes.items():
+        db.add(
+            DailyDeliveryMember(
+                member_id=uuid7(),
+                plan_id=plan.plan_id,
+                part_id=part.part_id,
+                member_key=key,
+                symbol=key,
+                provider_symbol=key,
+                mapping_status="mapped",
+                outcome=outcome,
+                outcome_reason="no_trades" if outcome == "no_data" else None,
+            )
+        )
+    await refresh_plan_summary(db, plan.plan_id)
+    await db.commit()
+    return plan.plan_id
+
+
+async def _stored(db, symbol: str, day: date) -> None:
+    """A day already in the canonical store, as a daily delivery leaves it."""
+    db.add(
+        IntradayPartition(
+            dataset_key=DATASET,
+            symbol=symbol,
+            trade_date=day,
+            row_count=3,
+            source="finlab",
+            source_raw_sha256="d" * 64,
+            source_rows_sha256="e" * 64,
+            source_fetched_at=NOW,
+            object_layout="day",
+            object_key=f"{DATASET}/{symbol}/{day.isoformat()}.parquet",
+            object_etag="etag",
+        )
+    )
+    await db.commit()
+
+
+async def _summary(db, plan_id: UUID) -> tuple[int, ...]:
+    summary = await db.get(DailyDeliveryPlanSummary, plan_id, populate_existing=True)
+    return (
+        summary.data_count,
+        summary.no_data_count,
+        summary.missing_count,
+        summary.blocked_count,
+        summary.unavailable_count,
+    )
 
 
 async def _daily_bars(db, symbol: str, closes: tuple[str, str]) -> None:
@@ -184,7 +268,9 @@ def _delivery(item: dict, member: dict, stores: Stores, **batch) -> dict:
 async def test_an_intraday_date_completes_by_member_evidence(
     client, test_session, test_engine, monkeypatch, stores, carried
 ):
-    headers = await _setup(test_session, monkeypatch)
+    headers, release = await _setup(test_session, monkeypatch)
+    # The daily work left every member of the date's plan without an outcome.
+    plan_id = await _plan(test_session, release.release_id, dict.fromkeys(("0001", "0002", "0003")))
     # 0002 had no partition: its daily bar either carries the earlier close (no board
     # lot traded) or shows a trade, which leaves the member a gap.
     await _daily_bars(test_session, "0002", ("10", "10") if carried else ("10", "11"))
@@ -308,3 +394,146 @@ async def test_an_intraday_date_completes_by_member_evidence(
         "missing",
         "no_data",
     ]
+    # The backfill repairs the date's plan: the write is data, FinLab's no-trade answer
+    # and the daily bar's corroboration are no-data, an unexplained one stays missing.
+    # Completion refreshes the stored counts; a full rebuild agrees.
+    expected = (1, 2, 0, 0, 0) if carried else (1, 1, 1, 0, 0)
+    assert await _summary(test_session, plan_id) == expected
+    await refresh_plan_summary(test_session, plan_id)
+    assert await _summary(test_session, plan_id) == expected
+    # The plan's own members keep the outcomes their daily work recorded.
+    assert set(
+        await test_session.scalars(
+            select(DailyDeliveryMember.outcome).where(DailyDeliveryMember.plan_id == plan_id)
+        )
+    ) == {None}
+
+
+async def _request(db, request_key: str, start: date, **options):
+    request, _ = await historical_backfill.create_request(
+        db,
+        provider="finlab",
+        dataset_key=DATASET,
+        start_date=start,
+        end_date=DAY,
+        request_key=request_key,
+        created_by="owner",
+        **options,
+    )
+    await db.commit()
+    return request
+
+
+def _selected(request) -> dict[str, list[str]]:
+    return {day: binding["selected"] for day, binding in request.universe_snapshot["dates"].items()}
+
+
+@pytest.mark.asyncio
+async def test_an_intraday_date_fetches_only_its_gaps(client, test_session, monkeypatch, stores):
+    headers, release = await _setup(test_session, monkeypatch)
+    # A later list names 0004, which the date's own list missed (a late listing,
+    # as 7869 on 2026-11-26): it is a gap too, and counts like any member.
+    later = _universe(DATASET, 4, date(2026, 10, 16))
+    await _publish(test_session, later, first=False)
+    # On the date 0001 is stored and the daily work found 0003 untraded; the day
+    # before has every member stored.
+    await _plan(test_session, release.release_id, {"0001": None, "0002": None, "0003": "no_data"})
+    await _stored(test_session, "0001", DAY)
+    for symbol in ("0001", "0002", "0003", "0004"):
+        await _stored(test_session, symbol, EARLIER)
+
+    preview = await historical_backfill.preview_member_counts(
+        test_session, provider="finlab", dataset_key=DATASET, days=[EARLIER, DAY]
+    )
+    assert preview == {EARLIER: 0, DAY: 2}
+    request = await _request(test_session, "intraday-gaps", EARLIER)
+    assert request.universe_snapshot["selection"] == {"mode": "gaps"}
+    assert _selected(request) == {EARLIER.isoformat(): [], DAY.isoformat(): ["0002", "0004"]}
+    statuses = {
+        item.trade_date: item.status
+        for item in await test_session.scalars(
+            select(HistoricalBackfillItem).where(
+                HistoricalBackfillItem.request_id == request.request_id
+            )
+        )
+    }
+    # A date with nothing to fetch ends at creation, without provider work.
+    assert statuses == {EARLIER: "skipped_no_members", DAY: "pending"}
+    works = set(
+        await test_session.scalars(
+            select(ProviderWork.trade_date).where(ProviderWork.dataset_key == DATASET)
+        )
+    )
+    assert works == {DAY}
+
+    _, _, item = await _claim(client, headers)
+    snapshot = item["universe_snapshot"]
+    assert [m["member_key"] for m in snapshot["members"]] == ["0002", "0004"]
+    assert snapshot["supplementary"] == []
+
+
+@pytest.mark.asyncio
+async def test_an_intraday_request_may_choose_its_symbols(test_session, monkeypatch, stores):
+    _, release = await _setup(test_session, monkeypatch)
+    await _plan(test_session, release.release_id, {"0001": None, "0002": None, "0003": "no_data"})
+    await _stored(test_session, "0001", DAY)
+
+    # Chosen symbols are fetched whether or not the date has them: a member the
+    # daily work found untraded may have been published later.
+    preview = await historical_backfill.preview_member_counts(
+        test_session, provider="finlab", dataset_key=DATASET, days=[DAY], symbols=["0001", "0003"]
+    )
+    assert preview == {DAY: 2}
+    request = await _request(test_session, "intraday-chosen", DAY, symbols=["0003", "0001"])
+    assert request.universe_snapshot["selection"] == {
+        "mode": "symbols",
+        "symbols": ["0001", "0003"],
+    }
+    assert _selected(request) == {DAY.isoformat(): ["0001", "0003"]}
+    # The same key is the same request only with the same symbols.
+    same, duplicate = await historical_backfill.create_request(
+        test_session,
+        provider="finlab",
+        dataset_key=DATASET,
+        start_date=DAY,
+        end_date=DAY,
+        request_key="intraday-chosen",
+        created_by="owner",
+        symbols=["0001", "0003"],
+    )
+    assert duplicate and same.request_id == request.request_id
+    with pytest.raises(historical_backfill.HistoricalBackfillConflictError):
+        await historical_backfill.create_request(
+            test_session,
+            provider="finlab",
+            dataset_key=DATASET,
+            start_date=DAY,
+            end_date=DAY,
+            request_key="intraday-chosen",
+            created_by="owner",
+            symbols=["0001"],
+        )
+    with pytest.raises(historical_backfill.HistoricalBackfillError, match="9999"):
+        await _request(test_session, "intraday-unknown", DAY, symbols=["0001", "9999"])
+    await test_session.rollback()
+    # A feed that fetches its whole cohort takes no symbol list.
+    with pytest.raises(historical_backfill.HistoricalBackfillError, match="intraday"):
+        await historical_backfill.create_request(
+            test_session,
+            provider="finlab",
+            dataset_key="tw_equity_eod",
+            start_date=DAY,
+            end_date=DAY,
+            request_key="daily-chosen",
+            created_by="owner",
+            symbols=["0001"],
+        )
+    _, reason, _ = await historical_backfill.preview_request(
+        test_session,
+        provider="finlab",
+        dataset_key="tw_equity_eod",
+        start_date=DAY,
+        end_date=DAY,
+        symbols=["0001"],
+    )
+    assert reason == "symbols_unsupported"

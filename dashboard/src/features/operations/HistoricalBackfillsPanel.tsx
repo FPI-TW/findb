@@ -51,6 +51,7 @@ const backfillScopeReasonLabels: Record<string, string> = {
   provider_dataset_unsupported: "供應商不支援此資料集的歷史回補",
   provider_scope_inactive: "供應商與資料集的回補範圍尚未啟用",
   calendar_unpublished: "範圍內有日期還沒有已發布的交易所日曆",
+  symbols_unsupported: "只有盤中資料集可以指定代號",
 }
 
 function formatBackfillScopeReason(reason: string | null) {
@@ -133,6 +134,7 @@ function BackfillStatusBadge({
 
 function backfillItemStatusLabel(status: string) {
   if (status === "skipped_calendar") return "依設定略過"
+  if (status === "skipped_no_members") return "沒有要抓的成員"
   if (status === "partial") return "部分完成，保留缺漏"
   return status
 }

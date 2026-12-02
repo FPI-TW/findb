@@ -1142,6 +1142,16 @@ Migration `b3d9f1a7c2e4` 只新增兩個部分索引：
 後執行 migration 的部署程序即可。Downgrade 只移除索引、不改資料；回退到舊 Backend image 前必須先 downgrade 到
 `6c4672ffadf3`。
 
+## 歷史回補項目的 `skipped_no_members`
+
+Migration `e8a4c2f6b1d9` 只放寬 `historical_backfill_item.status` 的檢查，加入 `skipped_no_members`（#731）。
+盤中回補的每個日期只抓缺口或指定代號；沒有成員可抓的日期在建立 request 時就以這個狀態結束，不排入
+provider work，與休市日的 `skipped_calendar` 相同。不改既有資料，沿用停止 writers 後執行 migration 的部署
+程序即可。
+
+- **Downgrade**：有項目是 `skipped_no_members` 時拒絕。
+- **Rollback**：回退到舊 Backend image 前必須先 downgrade 到 `b3d9f1a7c2e4`。
+
 ## Provider work 執行線（lane）
 
 Migration `36bfabaae072` 為 `provider_work` 與 `provider_work_owner` 新增 `lane`（既有列一律

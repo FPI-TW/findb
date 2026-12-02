@@ -21,7 +21,7 @@ from app.models.registry import (
     IngestionRun,
 )
 from app.schemas.full_market import DeliverySummaryResponse
-from app.services.eod_completion import MEMBER_EOD_SCHEMAS
+from app.services.eod_completion import MEMBER_COMPLETION_SCHEMAS
 from app.utils import utc_now
 
 if TYPE_CHECKING:
@@ -535,7 +535,7 @@ async def refresh_summaries_for_run(db: AsyncSession, run: IngestionRun) -> None
         return
     if (
         run.batch_data_date is None
-        or run.schema_id not in MEMBER_EOD_SCHEMAS
+        or run.schema_id not in MEMBER_COMPLETION_SCHEMAS
         or run.status not in ("completed", "completed_with_errors")
     ):
         return
