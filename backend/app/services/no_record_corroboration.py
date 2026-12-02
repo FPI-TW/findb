@@ -10,6 +10,7 @@ odd-lot trades add volume without a price, so volume cannot tell this apart.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from sqlalchemy import select
@@ -30,10 +31,10 @@ NO_RECORD = "no_record"
 BOARD_LOT_PRICED_MARKETS = frozenset({"TW"})
 
 
-def _daily_feed(dataset: DatasetRegistry, provider: str) -> FeedDefinition | None:
+def _daily_feed(dataset_key: str, provider: str) -> FeedDefinition | None:
     """The same provider's daily feed of the same market and asset class, if exactly one."""
     feeds = {feed.dataset_key: feed for feed in acquisition_feeds()}
-    intraday = feeds.get(dataset.dataset_key)
+    intraday = feeds.get(dataset_key)
     if (
         intraday is None
         or intraday.provider != provider
@@ -59,7 +60,27 @@ async def corroborate_no_record(
     dataset: DatasetRegistry,
 ) -> dict[str, Any] | None:
     """How the daily bar shows the member traded no board lot that day, or ``None``."""
-    feed = _daily_feed(dataset, plan.provider)
+    return await corroborate_no_record_on(
+        db,
+        provider=plan.provider,
+        dataset_key=dataset.dataset_key,
+        trade_date=plan.trade_date,
+        symbol=member.symbol,
+        execution_profile=plan.execution_profile,
+    )
+
+
+async def corroborate_no_record_on(
+    db: AsyncSession,
+    *,
+    provider: str,
+    dataset_key: str,
+    trade_date: date,
+    symbol: str,
+    execution_profile: str = "full_market",
+) -> dict[str, Any] | None:
+    """The same, for a date alone: a historical date has no plan of its own (#731)."""
+    feed = _daily_feed(dataset_key, provider)
     if feed is None or feed.market not in BOARD_LOT_PRICED_MARKETS:
         return None
     basis = {"dataset_key": feed.dataset_key}
@@ -73,18 +94,18 @@ async def corroborate_no_record(
             .where(
                 Instrument.market == feed.market,
                 Instrument.asset_class == feed.asset_class,
-                Instrument.symbol == member.symbol,
-                MarketDataEOD.trade_date <= plan.trade_date,
+                Instrument.symbol == symbol,
+                MarketDataEOD.trade_date <= trade_date,
             )
             .order_by(MarketDataEOD.trade_date.desc())
             .limit(2)
         )
     ).all()
-    row = rows[0] if rows and rows[0].trade_date == plan.trade_date else None
+    row = rows[0] if rows and rows[0].trade_date == trade_date else None
     if row is not None:
         earlier = rows[1] if len(rows) == 2 else None
         if (
-            row.source != plan.provider
+            row.source != provider
             or earlier is None
             or row.close is None
             or earlier.close is None
@@ -97,10 +118,10 @@ async def corroborate_no_record(
         .join(DailyDeliveryPlan, DailyDeliveryPlan.plan_id == DailyDeliveryMember.plan_id)
         .where(
             DailyDeliveryPlan.dataset_key == feed.dataset_key,
-            DailyDeliveryPlan.provider == plan.provider,
-            DailyDeliveryPlan.trade_date == plan.trade_date,
-            DailyDeliveryPlan.execution_profile == plan.execution_profile,
-            DailyDeliveryMember.symbol == member.symbol,
+            DailyDeliveryPlan.provider == provider,
+            DailyDeliveryPlan.trade_date == trade_date,
+            DailyDeliveryPlan.execution_profile == execution_profile,
+            DailyDeliveryMember.symbol == symbol,
         )
     )
     if daily is None or daily.outcome != "no_data":
