@@ -201,6 +201,9 @@ describe("governance pages", () => {
 
     expect(await screen.findByText("findb_src_one_time")).toBeInTheDocument()
     expect(screen.getByText("此密鑰只會顯示一次")).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "下載 JSON" })
+    ).toBeInTheDocument()
     expect(mocks.issueCredential).toHaveBeenCalledWith({
       data: expect.objectContaining({
         kind: "source",
