@@ -75,8 +75,13 @@ async def _setup(db, monkeypatch):
     return {"X-API-Key": key}, release
 
 
-async def _plan(db, release_id, outcomes: dict[str, str | None]) -> UUID:
-    """The date's Full intraday plan; each member keeps the outcome its daily work left."""
+async def _plan(
+    db, release_id, outcomes: dict[str, str | None], gaps: frozenset[str] = frozenset()
+) -> UUID:
+    """The date's Full intraday plan; each member keeps the outcome its daily work left.
+
+    A member in ``gaps`` had no provider symbol when the plan froze.
+    """
     plan = DailyDeliveryPlan(
         plan_id=uuid7(),
         dataset_key=DATASET,
@@ -110,9 +115,11 @@ async def _plan(db, release_id, outcomes: dict[str, str | None]) -> UUID:
                 member_key=key,
                 symbol=key,
                 provider_symbol=key,
-                mapping_status="mapped",
-                outcome=outcome,
-                outcome_reason="no_trades" if outcome == "no_data" else None,
+                mapping_status="gap" if key in gaps else "mapped",
+                outcome="blocked" if key in gaps else outcome,
+                outcome_reason=(
+                    "mapping_gap" if key in gaps else "no_trades" if outcome == "no_data" else None
+                ),
             )
         )
     await refresh_plan_summary(db, plan.plan_id)
@@ -525,3 +532,91 @@ async def test_an_intraday_request_may_choose_its_symbols(test_session, monkeypa
         symbols=["0001"],
     )
     assert reason == "symbols_unsupported"
+
+
+@pytest.mark.asyncio
+async def test_a_backfilled_mapping_gap_counts_as_data(
+    client, test_session, test_engine, monkeypatch, stores
+):
+    headers, release = await _setup(test_session, monkeypatch)
+    # The date's plan froze 0001 as a mapping gap: a late listing the list named only
+    # afterwards, as 7869 on 2026-11-26. The other members are stored.
+    plan_id = await _plan(
+        test_session,
+        release.release_id,
+        dict.fromkeys(("0001", "0002", "0003")),
+        frozenset({"0001"}),
+    )
+    for symbol in ("0002", "0003"):
+        await _stored(test_session, symbol, DAY)
+    before = await _summary(test_session, plan_id)
+    assert before[4] == 1
+    request = await _request(test_session, "intraday-late-listing", DAY)
+    assert _selected(request) == {DAY.isoformat(): ["0001"]}
+    request_id = request.request_id
+
+    owner, work_headers, item = await _claim(client, headers)
+    [member] = item["universe_snapshot"]["members"]
+    assert (member["member_key"], member["mapping_status"]) == ("0001", "mapped")
+    manifest = {
+        "mode": "canonical",
+        "contract": {"schema_id": "intraday_partition", "schema_version": 1},
+        "universe_release_id": item["universe_snapshot"]["release_id"],
+        "members": [
+            {
+                "key": member["member_key"],
+                "source_symbol": member["provider_symbol"],
+                "mapping_status": member["mapping_status"],
+            }
+        ],
+    }
+    frozen = await client.post(
+        f"/api/v1/source/provider-work/{owner['work_id']}/manifest",
+        headers=headers,
+        json={"generation": owner["generation"], "token": owner["token"], "manifest": manifest},
+    )
+    assert frozen.status_code == 200, frozen.text
+    delivered = _delivery(item, member, stores)
+    accepted = await client.post(
+        "/api/v1/source/ingest",
+        headers={**work_headers, "X-FinDB-Work-Member": delivered["idempotency_key"]},
+        json=delivered,
+    )
+    assert accepted.status_code == 202, accepted.text
+    await _execute_run(test_session, test_engine, UUID(accepted.json()["run_id"]))
+    complete = await client.post(
+        f"/api/v1/source/historical-backfills/{item['item_id']}/complete",
+        headers=work_headers,
+        json={
+            "status": "completed",
+            "lease_token": owner["token"],
+            "result_evidence": {
+                "version": 2,
+                "schema_id": "intraday_partition",
+                "schema_version": 1,
+                "trade_date": DAY.isoformat(),
+                "item_id": item["item_id"],
+                "request_id": str(request_id),
+                "members": [{"member_key": "0001", "outcome": "data"}],
+            },
+        },
+    )
+    assert complete.status_code == 200, complete.text
+
+    # The write counts as data, no longer unavailable; a full rebuild agrees.
+    after = (before[0] + 1, *before[1:4], 0)
+    assert await _summary(test_session, plan_id) == after
+    await refresh_plan_summary(test_session, plan_id)
+    assert await _summary(test_session, plan_id) == after
+    # The plan's member keeps the outcome its daily work recorded.
+    gap = await test_session.scalar(
+        select(DailyDeliveryMember).where(
+            DailyDeliveryMember.plan_id == plan_id, DailyDeliveryMember.member_key == "0001"
+        )
+    )
+    await test_session.refresh(gap)
+    assert (gap.mapping_status, gap.outcome, gap.outcome_reason) == (
+        "gap",
+        "blocked",
+        "mapping_gap",
+    )

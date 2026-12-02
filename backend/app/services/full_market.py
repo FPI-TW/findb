@@ -1352,8 +1352,11 @@ async def _historical_repairs(
 ) -> set[str]:
     """Historical actual writes may resolve monitoring, never settle another work.
 
-    A member counts only when the historical work froze it with the same provider
-    symbol under the contract its run actually wrote.
+    A member counts only when the historical work froze it mapped under the
+    contract its run actually wrote, with the same provider symbol as the plan.
+    A member the plan froze as a mapping gap has no symbol of its own to compare:
+    once a later list maps it (7869 on 2026-11-26, #731), the symbol the
+    historical work froze is its mapping, and the write counts.
     """
     from app.config import get_settings
     from app.models.provider_work import ProviderWork, ProviderWorkReceipt
@@ -1386,10 +1389,10 @@ async def _historical_repairs(
             DeliveryMemberEvidence.member_key.in_([member.member_key for member in members])
         )
     evidence = (await db.execute(query)).all()
-    expected = {
-        member.member_key: member.provider_symbol
+    # None: a mapping gap, which accepts whatever mapped symbol the work froze.
+    expected: dict[str, str | None] = {
+        member.member_key: member.provider_symbol if member.mapping_status == "mapped" else None
         for member in members
-        if member.mapping_status == "mapped"
     }
     manifests: dict[UUID, tuple[dict | None, dict[str, str]]] = {}
     repaired = set()
@@ -1414,7 +1417,8 @@ async def _historical_repairs(
         contract, frozen = manifests[work_id]
         if (
             contract == {"schema_id": schema_id, "schema_version": schema_version}
-            and frozen.get(key) == expected[key]
+            and key in frozen
+            and expected[key] in (None, frozen[key])
         ):
             repaired.add(key)
     return repaired

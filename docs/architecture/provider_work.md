@@ -214,7 +214,8 @@ plan 約 100 次呼叫（5 × 20 個 member），小型 plan 另含每輪未滿 
 沒有未結成員且 plan 未完整時也是 `failed`，缺漏由 Source canonical evidence 判定，不計為成功或 no_data。
 對應缺口（`mapping_gap`）在 plan 統計中是 `unavailable`，不是 blocked（#593）：provider 沒有這個代號，不會呼叫
 provider，也沒有重試能解決。Plan 只缺 unavailable 成員時就是完整，daily work 以 `completed` 結算。之後 universe
-取得對應時，該成員在 plan 上變成 missing，以 historical 回補。舊版 Fetcher 依舊統計（blocked 全是 `mapping_gap`）送出的
+取得對應時，以 historical 回補該日期；回補實際寫入後，該成員在 plan 上算 data（見
+[Full market](../operations/full_market.md)的 historical 修復）。舊版 Fetcher 依舊統計（blocked 全是 `mapping_gap`）送出的
 `partial` 結算（proof 的 `mapping_gaps` 列出這些成員），Source 仍以現行統計（`blocked` 與 `missing` 為 0、
 `unavailable` 全是 `mapping_gap`）驗證後接受。FactSet daily 走整批路徑，原本就以逐成員 evidence 結算 `partial`。
 Tail round 不再對已終結、退避中或等待重試輪的 member 查詢 prepared。
