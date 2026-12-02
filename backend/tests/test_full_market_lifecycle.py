@@ -177,7 +177,8 @@ async def test_futures_contract_list_shows_quoted_dates_and_filters_by_day(clien
         ("TX:202609", "monthly", DAY.isoformat(), DAY.isoformat()),
         ("TX:202607W4", "weekly", earlier.isoformat(), earlier.isoformat()),
     ]
-    assert all(row["expiry_date"] is None for row in rows)
+    # FinDB records no expiry date, so the response carries none.
+    assert all("expiry_date" not in row for row in rows)
 
     on_day = await client.get(
         "/api/v1/serve/futures/contracts", params={"active_on": DAY.isoformat()}

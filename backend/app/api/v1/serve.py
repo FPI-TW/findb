@@ -1019,10 +1019,12 @@ async def get_futures_eod(
         "Lists TAIFEX expiry contracts with the first and latest trade date FinDB holds quotes "
         "for, most recently quoted first. Use `active_on` to find the contracts that traded on "
         "a date (e.g. today's near-month contract), then pass `contract_code` to "
-        "`list_futures_eod`. Expiry dates are not recorded yet."
+        "`list_futures_eod`. FinDB records neither expiry nor final settlement dates; the latest "
+        "trade date is only the last day FinDB holds a quote for."
         "\n\n列出期交所各到期月合約，以及 FinDB 持有行情的第一個與最新交易日，最近有行情者在前。"
         "用 `active_on` 找出某日有交易的合約（例如今天的近月合約），再把 `contract_code` 傳給 "
-        "`list_futures_eod`。尚未記錄到期日。"
+        "`list_futures_eod`。FinDB 不記錄到期日，也不記錄最後結算日；最新交易日只是 FinDB 最後一天"
+        "持有行情的日期。"
     ),
     responses=_errors(
         {
