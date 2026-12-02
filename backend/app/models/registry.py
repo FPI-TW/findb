@@ -1191,7 +1191,7 @@ class HistoricalBackfillItem(Base):
     __table_args__ = (
         UniqueConstraint("request_id", "trade_date", name="uq_historical_backfill_item_date"),
         CheckConstraint(
-            "status IN ('pending', 'running', 'completed', 'partial', 'failed', 'cancelled', 'skipped_calendar')",
+            "status IN ('pending', 'running', 'completed', 'partial', 'failed', 'cancelled', 'skipped_calendar', 'skipped_no_members')",
             name="historical_backfill_item_status_valid",
         ),
         Index("idx_historical_backfill_item_claim", "status", "trade_date"),

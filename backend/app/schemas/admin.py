@@ -3,11 +3,11 @@
 from base64 import b64decode
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from app.execution_profiles import ExecutionProfile
 from app.schemas.common import PaginatedResponse, PaginationInfo
@@ -37,8 +37,27 @@ HistoricalBackfillStatus = Literal[
     "queued", "running", "completed", "partial", "failed", "cancelled"
 ]
 HistoricalBackfillItemStatus = Literal[
-    "pending", "running", "completed", "partial", "failed", "cancelled", "skipped_calendar"
+    "pending",
+    "running",
+    "completed",
+    "partial",
+    "failed",
+    "cancelled",
+    "skipped_calendar",
+    "skipped_no_members",
 ]
+# A symbol an intraday request may choose; the same shape its stored day keeps.
+HistoricalBackfillSymbol = Annotated[
+    str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$")
+]
+SYMBOLS_DESCRIPTION = (
+    "Intraday feeds only: fetch just these symbols on each date that lists them, "
+    "whether or not the date already has them. Without it an intraday date "
+    "fetches only its gaps, members with no stored day that no evidence shows "
+    "untraded.\n\n"
+    "僅限盤中 feed：每個日期只抓名單中有的這些代號，不論該日是否已有資料。"
+    "未指定時，盤中日期只抓缺口，也就是沒有已存的日資料、也沒有證據顯示無成交的成員。"
+)
 
 
 class HistoricalBackfillCreateRequest(BaseModel):
@@ -47,6 +66,9 @@ class HistoricalBackfillCreateRequest(BaseModel):
     start_date: date
     end_date: date
     request_key: str = Field(min_length=8, max_length=100, pattern=r"^[A-Za-z0-9._:-]+$")
+    symbols: list[HistoricalBackfillSymbol] | None = Field(
+        default=None, min_length=1, max_length=200, description=SYMBOLS_DESCRIPTION
+    )
 
     @field_validator("end_date")
     @classmethod
@@ -124,6 +146,9 @@ class HistoricalBackfillPreviewRequest(BaseModel):
     dataset_key: str = Field(min_length=1, max_length=50)
     start_date: date
     end_date: date
+    symbols: list[HistoricalBackfillSymbol] | None = Field(
+        default=None, min_length=1, max_length=200, description=SYMBOLS_DESCRIPTION
+    )
 
 
 class HistoricalBackfillPreviewDay(BaseModel):
@@ -131,7 +156,8 @@ class HistoricalBackfillPreviewDay(BaseModel):
     valid: bool
     reason: str | None = None
     # Members a request created now would freeze for the date; None when the
-    # date's own report decides them or no release applies yet.
+    # date's own report decides them or no release applies yet. An intraday date
+    # counts only the members it would fetch: its gaps or the chosen symbols.
     members: int | None = None
 
 

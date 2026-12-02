@@ -277,9 +277,9 @@ def full_release_cohort(monkeypatch):
 
     bind = historical_backfill._bind_full_releases
 
-    async def bind_published(db, *, provider, dataset_key, days):
+    async def bind_published(db, *, provider, dataset_key, days, **options):
         if not days:
-            return await bind(db, provider=provider, dataset_key=dataset_key, days=days)
+            return await bind(db, provider=provider, dataset_key=dataset_key, days=days, **options)
         first = min(days)
         published = await db.scalar(
             select(UniverseRelease.release_id).where(
@@ -325,6 +325,6 @@ def full_release_cohort(monkeypatch):
                 for symbol in symbols
             )
             await db.flush()
-        return await bind(db, provider=provider, dataset_key=dataset_key, days=days)
+        return await bind(db, provider=provider, dataset_key=dataset_key, days=days, **options)
 
     monkeypatch.setattr(historical_backfill, "_bind_full_releases", bind_published)

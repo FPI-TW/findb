@@ -77,7 +77,7 @@ from app.services.effective_calendar import (
     execution_snapshot,
     market_timezone,
 )
-from app.services.eod_completion import MEMBER_EOD_SCHEMAS
+from app.services.eod_completion import MEMBER_COMPLETION_SCHEMAS
 from app.services.ingress_contracts import parse_dataset_contract_declaration
 from app.services.no_record_corroboration import NO_RECORD, corroborate_no_record
 from app.services.provider_metadata import (
@@ -1372,7 +1372,7 @@ async def _historical_repairs(
             IngestionRun.source == plan.provider,
             IngestionRun.dataset_key == plan.dataset_key,
             IngestionRun.batch_data_date == plan.trade_date,
-            IngestionRun.schema_id.in_(MEMBER_EOD_SCHEMAS),
+            IngestionRun.schema_id.in_(MEMBER_COMPLETION_SCHEMAS),
             IngestionRun.status.in_(("completed", "completed_with_errors")),
             ProviderWork.kind == "historical",
             ProviderWork.environment == get_settings().APP_ENVIRONMENT,
@@ -1432,10 +1432,6 @@ async def _historical_no_data(
     that item's work froze it with the same provider symbol under the contract
     the evidence names. A mapping gap stays blocked.
     """
-    from app.config import get_settings
-    from app.models.registry import HistoricalBackfillItem, HistoricalBackfillRequest
-    from app.schemas.eod_completion import EODCompletionEvidence
-
     expected = {
         member.member_key: member.provider_symbol
         for member in members
@@ -1443,57 +1439,116 @@ async def _historical_no_data(
     }
     if not expected:
         return set()
+    return await historical_no_data(
+        db,
+        provider=plan.provider,
+        dataset_key=plan.dataset_key,
+        trade_date=plan.trade_date,
+        expected=expected,
+    )
+
+
+async def historical_no_data(
+    db: AsyncSession,
+    *,
+    provider: str,
+    dataset_key: str,
+    trade_date: date,
+    expected: dict[str, str] | None = None,
+) -> set[str]:
+    """Members completed or partial historical items of the date proved no-data.
+
+    A no-data member cites its raw observation. An intraday member reported
+    without a partition counts once its settlement found the daily bar showing
+    no trade (#731); its reported outcome stays as the Fetcher sent it. With
+    ``expected``, only those members frozen with the same provider symbol count.
+    """
+    from app.config import get_settings
+    from app.models.provider_work import ProviderWorkAttempt
+    from app.models.registry import HistoricalBackfillItem, HistoricalBackfillRequest
+    from app.schemas.eod_completion import EODCompletionEvidence
+
     items = (
         await db.execute(
             select(HistoricalBackfillItem.item_id, HistoricalBackfillItem.result_evidence)
             .join(HistoricalBackfillRequest)
             .where(
-                HistoricalBackfillRequest.provider == plan.provider,
-                HistoricalBackfillRequest.dataset_key == plan.dataset_key,
-                HistoricalBackfillItem.trade_date == plan.trade_date,
+                HistoricalBackfillRequest.provider == provider,
+                HistoricalBackfillRequest.dataset_key == dataset_key,
+                HistoricalBackfillItem.trade_date == trade_date,
                 HistoricalBackfillItem.status.in_(("completed", "partial")),
                 HistoricalBackfillItem.result_evidence.is_not(None),
             )
         )
     ).all()
-    proven: dict[UUID, tuple[dict, set[str]]] = {}
+    # Per item: the evidence contract, its no-data members, and members without a
+    # partition whose settlement may have found them untraded.
+    proven: dict[UUID, tuple[dict, set[str], set[str]]] = {}
     for item_id, raw_evidence in items:
         try:
             evidence = EODCompletionEvidence.model_validate(raw_evidence)
         except ValueError:
             continue
-        keys = {
-            row.member_key
+        if evidence.trade_date != trade_date:
+            continue
+        cited = [
+            row
             for row in evidence.members
-            if row.outcome == "no_data" and row.raw is not None and row.member_key in expected
-        }
-        if evidence.trade_date == plan.trade_date and keys:
+            if row.raw is not None and (expected is None or row.member_key in expected)
+        ]
+        keys = {row.member_key for row in cited if row.outcome == "no_data"}
+        unpartitioned = (
+            {
+                row.member_key
+                for row in cited
+                if row.outcome == "missing" and row.reason == "no_source_row"
+            }
+            if evidence.schema_id == "intraday_partition"
+            else set()
+        )
+        if keys or unpartitioned:
             contract = {"schema_id": evidence.schema_id, "schema_version": evidence.schema_version}
-            proven[item_id] = (contract, keys)
+            proven[item_id] = (contract, keys, unpartitioned)
     if not proven:
         return set()
     works = await db.scalars(
         select(ProviderWork).where(
             ProviderWork.environment == get_settings().APP_ENVIRONMENT,
-            ProviderWork.provider == plan.provider,
+            ProviderWork.provider == provider,
             ProviderWork.kind == "historical",
-            ProviderWork.dataset_key == plan.dataset_key,
-            ProviderWork.trade_date == plan.trade_date,
+            ProviderWork.dataset_key == dataset_key,
+            ProviderWork.trade_date == trade_date,
             ProviderWork.stable_key.in_([f"historical:{item_id}" for item_id in proven]),
         )
     )
     no_data: set[str] = set()
     for work in works:
         manifest = work.manifest or {}
-        contract, keys = proven[UUID(work.stable_key.removeprefix("historical:"))]
+        contract, keys, unpartitioned = proven[UUID(work.stable_key.removeprefix("historical:"))]
         if manifest.get("contract") != contract:
             continue
+        if unpartitioned:
+            # Source's own finding at settlement: the daily bar showed no trade.
+            proof = await db.scalar(
+                select(ProviderWorkAttempt.proof)
+                .where(
+                    ProviderWorkAttempt.work_id == work.work_id,
+                    ProviderWorkAttempt.state == "settled",
+                )
+                .order_by(ProviderWorkAttempt.attempt_number.desc())
+                .limit(1)
+            )
+            keys = keys | (unpartitioned & set((proof or {}).get("no_trade", [])))
         frozen = {
             row["key"]: row["source_symbol"]
             for row in manifest.get("members", [])
             if row.get("mapping_status") == "mapped"
         }
-        no_data.update(key for key in keys if frozen.get(key) == expected[key])
+        no_data.update(
+            key
+            for key in keys
+            if key in frozen and (expected is None or frozen[key] == expected[key])
+        )
     return no_data
 
 
