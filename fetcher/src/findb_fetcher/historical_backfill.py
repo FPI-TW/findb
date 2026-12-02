@@ -16,7 +16,7 @@ import httpx
 
 from findb_fetcher.client import SourceAPIResponseError, permanent_source_failure
 from findb_fetcher.config import FetcherConfig
-from findb_fetcher.execution_metadata import historical_feed
+from findb_fetcher.execution_metadata import DEFAULT_LANE, historical_feed
 from findb_fetcher.full_market_client import FullMarketProtocolError, FullMarketSourceClient
 from findb_fetcher.provider_work import ProviderWorkAcquisitionStopped
 
@@ -112,8 +112,11 @@ class HistoricalControlClient:
         *,
         client: httpx.Client | None = None,
         provider: str | None = None,
+        lane: str = DEFAULT_LANE,
     ) -> None:
         self.provider = provider
+        # The provider lane whose historical FIFO this consumer claims from (#731).
+        self.lane = lane
         self._config, self._client = (
             config,
             client or httpx.Client(timeout=config.request_timeout_seconds),
@@ -314,8 +317,17 @@ def _basis_blocked(owner) -> bool:
     return bool(getattr(owner, "basis_blocked", None))
 
 
+# A work claimed in another lane waits this long for the consumer that owns it.
+LANE_MISMATCH_RETRY_SECONDS = 10 * 60
+
+
 def run_once(control: HistoricalControlClient, runner: HistoricalProviderRunner) -> bool:
-    from findb_fetcher.provider_work import ProviderWorkWaitingError, claimed_work, enabled
+    from findb_fetcher.provider_work import (
+        ProviderWorkWaitingError,
+        claimed_work,
+        enabled,
+        work_lane,
+    )
 
     enabled()
     if not control.provider:
@@ -323,9 +335,30 @@ def run_once(control: HistoricalControlClient, runner: HistoricalProviderRunner)
     try:
         with (
             FullMarketSourceClient(control._config) as source,
-            claimed_work(source, control.provider, accepted_kinds=["historical", "rerun"]) as owner,
+            claimed_work(
+                source,
+                control.provider,
+                accepted_kinds=["historical", "rerun"],
+                lane=control.lane,
+            ) as owner,
         ):
             if owner is None:
+                return False
+            claimed_lane = work_lane(owner.work)
+            if claimed_lane != control.lane:
+                # A Source that predates lanes answers every claim from the default
+                # lane; the work waits for its own consumer instead of running here.
+                owner.settle(
+                    "retry",
+                    delay=LANE_MISMATCH_RETRY_SECONDS,
+                    failure_code="LANE_MISMATCH",
+                    proof={
+                        "lane_mismatch": {
+                            "consumer_lane": control.lane,
+                            "claimed_lane": claimed_lane,
+                        }
+                    },
+                )
                 return False
             if owner.work["kind"] == "rerun":
                 owner.request("execute-rerun")

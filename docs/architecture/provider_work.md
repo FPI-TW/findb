@@ -91,8 +91,7 @@ PostgreSQL `provider_work` 保存穩定工作，`provider_work_attempt` 以 sequ
 - **catalog 檢查**：只有能抓取的 feed 可以離開 `default`。有其他 lane 的 provider，`default` 必須仍有
   能抓取的 feed，因為它的 consumer 也負責退役 feed 的 maintenance 與 rerun。
 - **historical**：建立、取消、claim、授權與完成都取該 item 所屬 lane 的鎖與 owner；過期與取消後的排空
-  也由各 lane 的 claim 處理自己的日期（#731）。目前所有支援 historical 的 feed 都在 `default`，Fetcher 的
-  historical consumer 也只 claim `default`。
+  也由各 lane 的 claim 處理自己的日期（#731）。目前所有支援 historical 的 feed 都在 `default`。
 - **鎖**：每條 lane 一把 advisory lock。`default` 沿用原本的 provider key，所以只有一條 lane 的 provider
   行為與以前完全相同。control 的 start／stop、緊急停止與 cutover 要取得整個 provider 的鎖：先 `default`，
   再依名稱取其他 lane。只持有非 default lane 的 transaction 不再取其他 lane 的鎖。
@@ -103,7 +102,9 @@ PostgreSQL `provider_work` 保存穩定工作，`provider_work_attempt` 以 sequ
 - **Fetcher consumer**：每條 lane 一個 Full consumer（`findb-fetch-runtime --lane <lane>`，預設 `default`；
   只接受該 provider 在 packaged descriptors 裡的 lane）。它只規劃、claim 與執行自己 lane 的 feed，
   feed 屬於哪條 lane 由 image 內的 descriptors 決定，不看 Backend 發布的 execution-config。historical
-  consumer 一律在 `default`，與 default 的 Full consumer 共用 host lock。
+  consumer 也是每條 lane 一個（`findb-fetch-historical-backfill --lane <lane>`，預設 `default`），與同 lane
+  的 Full consumer 共用 host lock 與 work journal；claim 到的 work 不在自己的 lane（尚未支援 lane 的 Source
+  一律從 `default` 回答）時以 `LANE_MISMATCH` 延後 10 分鐘，不執行。
 - **本機檔案**：`default` 沿用原本的檔名；其他 lane 各自有一份：
 
   | 檔案 | `default` | 其他 lane |

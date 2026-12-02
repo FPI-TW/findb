@@ -12,7 +12,7 @@ from findb_fetcher.config import app_environment
 
 METADATA_PATH = Path(__file__).parent / "data/execution_descriptors.v1.json"
 # A provider's execution lane: its own Source FIFO, owner, consumer and local files.
-# The default lane keeps every pre-lane name; historical work always runs there.
+# The default lane keeps every pre-lane name; a feed's historical work runs in its lane.
 DEFAULT_LANE = "default"
 
 

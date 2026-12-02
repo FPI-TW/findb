@@ -960,6 +960,12 @@ class FinLabAdapter(ProviderAdapter):
             return ("invalid", "row_structure_invalid")
         return super().member_outcome(exc)
 
+    def member_retry(self, exc: BaseException) -> bool:
+        # One symbol's SDK error, malformed reply, local OS error, or a partition the
+        # manifest lists but has not built: the same answers Full daily retries per
+        # member (see ``classify``). FinLab not having verified the date stays date-wide.
+        return self._member_own(exc)
+
     def diagnostic(self, exc: BaseException) -> dict[str, Any] | None:
         if isinstance(exc, FinLabValueError):
             return {"category": f"finlab_value:{exc.code}"}

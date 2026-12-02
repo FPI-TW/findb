@@ -5,7 +5,9 @@ release use the same provider adapters as Full daily: the same provider
 symbols, instrument types, identity checks, one five-table download per date
 for FinLab and, for Twelve Data, one comma-separated request for up to 50
 members still to acquire. A deterministic one-member failure becomes that member's
-evidence; only shared or transient failures retry the date. Each member's
+evidence; a failure that is one member's own and transient (a FinLab intraday
+symbol's SDK error) retries that member after the others, and only shared or
+transient failures retry the date. Each member's
 prepared body, receipt and outcome are journaled under the fenced owner, so a
 reclaimed date replays them without acquiring or delivering again.
 
@@ -42,7 +44,7 @@ from findb_fetcher.execution_metadata import historical_feed
 from findb_fetcher.factset_eod import completion_status
 from findb_fetcher.failure_diagnostic import failure_diagnostic
 from findb_fetcher.full_market_errors import ReadinessBlockedError
-from findb_fetcher.full_market_state import QuotaBlockedError
+from findb_fetcher.full_market_state import FULL_WORK_FAILURE_BREAKER, QuotaBlockedError
 from findb_fetcher.full_market_universe import (
     MAX_SNAPSHOT_BYTES,
     NASDAQ_HALTS_URL,
@@ -76,6 +78,8 @@ FULL_RELEASE_COHORT = "full_release"
 CURRENT_RELEASE_COHORT = "current_hkex"
 # Native acquisitions per member, and per shared date table, before giving up.
 MEMBER_ATTEMPTS = 5
+# The pause before members whose own failure left attempts are asked again.
+MEMBER_RETRY_DELAY_SECONDS = 10
 # One timing line per interval during a long date, in the Full daily format.
 TIMING_INTERVAL_SECONDS = 60
 _JOURNAL = "member-historical:"
@@ -95,6 +99,14 @@ def _require_open_round(owner) -> None:
         raise HistoricalWorkDeferredError(
             "closed historical round resumes in a new attempt", reason="round_closed"
         )
+
+
+class _MemberRetryError(Exception):
+    """One member's own transient failure; it keeps its attempts while the others go on."""
+
+    def __init__(self, diagnostic: dict[str, Any]) -> None:
+        super().__init__("historical member retry")
+        self.diagnostic = diagnostic
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,29 +236,54 @@ class MemberHistoricalRunner:
         rpc_timing.drain()
         outcomes: dict[str, dict[str, Any]] = {}
         accepted: dict[str, _Accepted] = {}
+        dispatch_before = owner.dispatch_observations
         try:
             try:
                 expected = {member["member_key"] for member in members}
-                for member in cohort:
-                    try:
-                        step = self._member(owner, item, feed, member, cohort)
-                    except SourceAPIResponseError as exc:
-                        # Source refuses a requested supplement row; members never wait on it.
-                        if member["member_key"] in expected or not _refusal(exc):
-                            raise
-                        step = {"member_key": member["member_key"], "outcome": "refused"}
-                        owner.journal.response(
-                            _JOURNAL + "outcome:" + member["member_key"], canonical_bytes(step)
-                        )
-                    if isinstance(step, _Accepted):
-                        accepted[member["member_key"]] = step
-                    else:
-                        outcomes[member["member_key"]] = step
-                    while len(accepted) > UNCONFIRMED_WINDOW:
-                        oldest = next(iter(accepted))
-                        outcomes[oldest] = self._confirm(owner, oldest, accepted.pop(oldest))
-                    self._timing["members"] += 1
-                    self._log_timing()
+                pending = cohort
+                while pending:
+                    retry: list[dict] = []
+                    # Members in a row failing for a reason claimed as their own.
+                    streak = 0
+                    for member in pending:
+                        try:
+                            step = self._member(owner, item, feed, member, cohort)
+                        except _MemberRetryError as exc:
+                            # Its attempt is spent; it is asked again after the others,
+                            # until its attempts run out and it is missing. A run of
+                            # them points at the provider and retries the date instead.
+                            retry.append(member)
+                            streak += 1
+                            if streak >= FULL_WORK_FAILURE_BREAKER:
+                                raise HistoricalWorkDeferredError(
+                                    "historical provider retry",
+                                    reason="provider_retry",
+                                    diagnostic=exc.diagnostic,
+                                ) from None
+                            continue
+                        except SourceAPIResponseError as exc:
+                            # Source refuses a requested supplement row; members never
+                            # wait on it.
+                            if member["member_key"] in expected or not _refusal(exc):
+                                raise
+                            step = {"member_key": member["member_key"], "outcome": "refused"}
+                            owner.journal.response(
+                                _JOURNAL + "outcome:" + member["member_key"],
+                                canonical_bytes(step),
+                            )
+                        streak = 0
+                        if isinstance(step, _Accepted):
+                            accepted[member["member_key"]] = step
+                        else:
+                            outcomes[member["member_key"]] = step
+                        while len(accepted) > UNCONFIRMED_WINDOW:
+                            oldest = next(iter(accepted))
+                            outcomes[oldest] = self._confirm(owner, oldest, accepted.pop(oldest))
+                        self._timing["members"] += 1
+                        self._log_timing()
+                    pending = retry
+                    if pending:
+                        time.sleep(MEMBER_RETRY_DELAY_SECONDS)
                 # Served symbols outside every frozen list, once the cohort is done.
                 accepted.update(self._unlisted(owner, item, feed, cohort))
             finally:
@@ -256,6 +293,10 @@ class MemberHistoricalRunner:
                 outcomes[key] = self._confirm(owner, key, run)
         finally:
             self._log_timing(final=True)
+            if owner.dispatch_observations != dispatch_before:
+                # Paths that fetch no table read the account's usage once per date,
+                # as Full daily does once per round (FinLab intraday, #601).
+                self.adapter.round_finished(item.dataset_key)
         evidence = {
             "version": 2,
             "schema_id": contract["schema_id"],
@@ -618,6 +659,8 @@ class MemberHistoricalRunner:
                     "reason": reason,
                     **({"raw": {"ref": raw.ref, "sha256": raw.sha256}} if raw else {}),
                 }
+            if self.adapter.member_retry(exc):
+                raise _MemberRetryError(failure_diagnostic(self.adapter, exc)) from None
             # Rate limits, outages, an unpublished date or an SDK failure retry the
             # date later; the reserved attempt bounds how often this operation runs.
             raise HistoricalWorkDeferredError(
@@ -628,6 +671,16 @@ class MemberHistoricalRunner:
         if result.no_trade is not None:
             if result.raw_object is None:
                 raise ReadinessBlockedError("no-trade evidence lacks its raw observation")
+            if result.unconfirmed is not None:
+                # A claim only Source can corroborate (FinLab held no partition): it is
+                # missing with its observation, and Source accepts it as no trade when
+                # the same day's daily bar explains it.
+                return {
+                    "member_key": key,
+                    "outcome": "missing",
+                    "reason": "no_source_row",
+                    "raw": {"ref": result.raw_object.ref, "sha256": result.raw_object.sha256},
+                }
             return {
                 "member_key": key,
                 "outcome": "no_data",
