@@ -1569,3 +1569,83 @@ HSIL 只保留約 36 個交易日的報告。要補 HSIL 已移除的日期，�
   3. 把 `hk_index_constituents` 的首日與名單生效日改到要補的第一天，Owner start；runtime 從首日逐日補 plan。
      `hk_index_changes` 的首日不得早於 xlsx 的最新生效日，否則該日 blocked（`document_later_than_date`）。
   4. 補完後停止 control、刪除主機上的目錄，再重新部署 Fetcher 移除掛載與環境變數，最後 Owner start。
+
+## TWSE／TPEx 官方指數與三大法人
+
+`twse` 與 `tpex` 讀取臺灣證券交易所與證券櫃檯買賣中心的公開網頁，提供加權指數、櫃買指數，以及兩個交易所的
+三大法人市場彙總（金額）與個股買賣超（股數）。乖離率由 Serve 依 canonical 收盤價即時計算，不另存。部署與
+migration 見 [TWSE 與 TPEx provider 加入](deployment.md#twse-與-tpex-provider-加入) 與
+[三大法人 feeds](deployment.md#twse-與-tpex-三大法人-feeds)，契約見
+[`institutional_flow_summary.v1` 與 `institutional_flow_stock.v1`](../architecture/ingress_contracts.md#institutional_flow_summaryv1-與-institutional_flow_stockv1)，
+Serve 端點（`/serve/eod/bias-ratios`、`/serve/institutional-flows`、`/rankings`、`/summary`）見
+[API 使用說明](../api/api_usage_guide.md)。
+
+### 範圍與決定（Owner，2026-11-24）
+
+- **僅供內部使用**。
+- **兩個 provider**，各自的 Source credential、control、consumer 與速率。一個 dataset 只能有一條 Source feed（seed
+  規定、排程投影只取第一條、首日以 dataset 為單位），所以兩檔指數各一個 dataset，Serve 允許同一個
+  `(market_eod, TW, index)` 範圍有多個 dataset（#715）。
+- **指數代號** `^TWII`（加權指數）、`^TWOII`（櫃買指數），不收 `^TSE50`；`asset_class` 為 `index`、幣別 TWD、
+  TW 日曆，`calendar_required`。
+- **個股表整張收，含權證**：TWSE T86 用 `selectType=ALL`（`ALLBUT0999` 會排除權證），TPEx dailyTrade 用
+  `sect=AL`。以代號儲存，只有對得到既有 TW 股票或 ETF 的列才連 instrument，不替權證建 instrument。
+- **一列自相矛盾就整張擋下**（DQ error），等重抓。官方「三大法人合計」不含外資自營商：兩邊附註都寫明外資自營商
+  已計入自營商。
+- **乖離率**：(收盤 − SMA_n) ÷ SMA_n × 100，均線固定 5／10／20／60／120／240，原始收盤價，範圍是 TW 股票、ETF 與
+  指數。
+- 和 #564 FinLab 第二波重疊的三項（`taiex_total_index`、兩張三大法人彙總）改由官方來源取得，已從 FinLab 第二波移除。
+
+### Feeds 與排程
+
+| Dataset | 來源端點 | 排程（台北） | 完成期限 |
+| --- | --- | --- | --- |
+| `tw_twse_index_eod`（`^TWII`） | `/rwd/zh/TAIEX/MI_5MINS_HIST`（月資料） | 14:15 | 隔日 02:15 |
+| `tw_tpex_index_eod`（`^TWOII`） | `/www/zh-tw/indexInfo/inx`（月資料） | 14:15 | 隔日 02:15 |
+| `tw_twse_institutional_summary` | `/rwd/zh/fund/BFI82U` | 15:30 | 隔日 03:30 |
+| `tw_twse_institutional_stock` | `/rwd/zh/fund/T86` | 16:45 | 隔日 04:45 |
+| `tw_tpex_institutional_summary` | `/www/zh-tw/insti/summary` | 17:30 | 隔日 05:30 |
+| `tw_tpex_institutional_stock` | `/www/zh-tw/insti/dailyTrade` | 17:30 | 隔日 05:30 |
+
+- 排程取 2026-11-25～27 每分鐘觀測的最後一次變動時間加 15 分鐘，再進位到 15 分；期限是排程後 12 小時。
+
+  | 端點 | 第一次出現 | 最後一次變動 |
+  | --- | --- | --- |
+  | 加權指數 | 13:42～13:44 | 同左 |
+  | 櫃買指數 | 13:48～13:51 | 同左 |
+  | TWSE 彙總（BFI82U） | 15:03～15:12 | 同左 |
+  | TWSE 個股（T86） | 16:18～16:21 | 之後只有列的順序變動 |
+  | TPEx 彙總、個股 | 約 15:03 | 每天 17:14～17:15 修正一次外資買進、賣出（買賣超不變） |
+
+- **指數**的月資料端點一次回整個月，Fetcher 在同一輪內重複使用，只在缺目標日時重抓。
+- **三大法人**每個（provider, 表）一個 dataset，每天一個固定成員：板別 `TWSE`／`TPEX`。名單證據是不帶日期的
+  請求（交易所回最新一天的表）。個股表轉成具名欄位後超過 Source 單次 1 MB 上限，rows JSON 存進 Raw R2，以
+  by-reference 交付（比照 `intraday_partition`）。兩個三大法人 contract 都在 `eod_completion.MEMBER_EOD_SCHEMAS`。
+
+### 速率與存取
+
+2026-11-25 從 staging Fetcher 主機實測：
+
+- **TWSE** 擋的是密集請求：間隔 2 秒時回 HTTP 200 加 HTML 封鎖頁，約 3.5 分鐘後解除；間隔 4、6、10 秒各 20 次都
+  正常。Catalog 設每分鐘 10 次，adapter 把封鎖頁當成 outage，等待後重試。
+- **TPEx** 每秒 4 次也沒有限制，catalog 設每分鐘 30 次。
+- Fetcher 的 httpx 預設 TLS 設定（Python 3.13）連兩邊都正常，不需另外設定。
+- Production 的 T86 在發布時段偶有 TWSE 連線錯誤或 HTTP 502（2026-12-01 16:46～17:13 重試 18 次後完成）。
+  原因記在 Fetcher `state-twse.sqlite3` 的 `full_work_diagnostic`（`transport`、`server_error`），不是尚未發布；
+  在期限內會自行恢復。
+
+### 歷史範圍與回補
+
+- **來源可查的範圍**：
+  - TWSE 指數至少到 1999 年，TPEx 指數從 2000 年起。
+  - T86 從 2012-05-02 起，欄數 2012～14 年 12 欄、2016 年 16 欄、2018 年起 19 欄；TPEx 三大法人約從 2018 年起。
+  - 一年抽樣 52 個交易日：四張表的表頭不變、等式都成立，外資自營商每天都是 0；指數近兩年沒有開盤或收盤落在
+    高低之外。
+- **回補窗口**（catalog `historical_lookback_days`，見 [provider metadata](../architecture/provider_metadata.md)）：
+  兩檔指數 10200 天（到 2000 年），四張三大法人表 3700 天。早於現行格式（TWSE 2017-12-18、TPEx 2018-01-15）的表
+  欄位不同，Fetcher 不接受，要改 contract 與解析程式。
+- **Production 已補範圍**（2026-12-02，#799、#800）：
+  - 兩檔指數從 2000-01-04 起。
+  - 兩張彙總表從現行格式起點起。
+  - 兩張個股表從 2025-12-01 起。
+  - 和交易日逐日比對都沒有缺日。
