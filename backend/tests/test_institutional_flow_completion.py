@@ -11,7 +11,12 @@ from app.models.registry import DatasetRegistry, DeliveryMemberEvidence, Ingesti
 from app.schemas.eod_completion import EODCompletionEvidence
 from app.schemas.source import HistoricalBackfillItemUpdateRequest
 from app.services import provider_work as queue
-from app.services.eod_completion import MEMBER_EOD_SCHEMAS, eod_contract, validate_eod_completion
+from app.services.eod_completion import (
+    MEMBER_COMPLETION_SCHEMAS,
+    MEMBER_EOD_SCHEMAS,
+    eod_contract,
+    validate_eod_completion,
+)
 from app.utils import uuid7
 
 DAY = date(2026, 11, 23)
@@ -24,9 +29,10 @@ FEEDS = [
 
 
 def test_completion_evidence_accepts_every_member_eod_contract():
-    """Settlement routes by MEMBER_EOD_SCHEMAS, so its evidence must parse each one."""
+    """Settlement routes by MEMBER_COMPLETION_SCHEMAS, so its evidence must parse each one."""
     accepted = typing.get_args(EODCompletionEvidence.model_fields["schema_id"].annotation)
-    assert set(accepted) == MEMBER_EOD_SCHEMAS
+    assert set(accepted) == MEMBER_COMPLETION_SCHEMAS
+    assert MEMBER_COMPLETION_SCHEMAS - MEMBER_EOD_SCHEMAS == {"intraday_partition"}
 
 
 @pytest.mark.asyncio

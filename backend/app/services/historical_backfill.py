@@ -41,6 +41,7 @@ from app.schemas.ingress import (
     ExchangeDailyQuoteIngressRequest,
     InstitutionalFlowStockIngressRequest,
     InstitutionalFlowSummaryIngressRequest,
+    IntradayPartitionIngressRequest,
     MarketEODIngressRequest,
     MarketEODIngressRequestV2,
 )
@@ -1537,7 +1538,13 @@ async def complete_item(
             exclude=set(unavailable),
         )
         partial = _eod_partial(eod_evidence, unavailable.keys() | halted.keys())
-        if member_cohort(item.request) and outcome != ("partial" if partial else "completed"):
+        if (
+            member_cohort(item.request)
+            and outcome != ("partial" if partial else "completed")
+            # The Fetcher cannot tell which intraday member without a partition the
+            # daily bar explains; Source decides that here (#731).
+            and not (outcome == "partial" and eod_evidence.schema_id == "intraday_partition")
+        ):
             raise HistoricalBackfillValidationError("EOD outcome differs from its member evidence")
         if outcome == "partial" and not partial:
             # Only unavailable or exchange-halted members are absent: the Fetcher
@@ -1685,9 +1692,10 @@ async def validate_eod_historical_delivery(
     | MarketEODIngressRequestV2
     | ExchangeDailyQuoteIngressRequest
     | InstitutionalFlowSummaryIngressRequest
-    | InstitutionalFlowStockIngressRequest,
+    | InstitutionalFlowStockIngressRequest
+    | IntradayPartitionIngressRequest,
 ) -> None:
-    """One frozen-cohort EOD delivery (current or dated release cohort) of a leased date."""
+    """One frozen-cohort member delivery (current or dated release cohort) of a leased date."""
     from app.services.provider_work import fence, prepared_descriptors
 
     provider = request.source
@@ -1738,7 +1746,8 @@ async def validate_eod_historical_delivery(
             declaration is None
             or any(
                 row.symbol in unlisted
-                and (row.currency or declaration.defaults.currency) != declaration.defaults.currency
+                and (getattr(row, "currency", None) or declaration.defaults.currency)
+                != declaration.defaults.currency
                 for row in request.payload.data
             )
             or not await unlisted_allowed(
@@ -1778,8 +1787,9 @@ async def validate_eod_historical_delivery(
             members[row.symbol]["mapping_status"] != "mapped"
             or (strict_symbol or _source_symbol(row) is not None)
             and _source_symbol(row) != members[row.symbol]["provider_symbol"]
-            or (strict_symbol or row.currency is not None)
-            and row.currency != members[row.symbol]["currency"]
+            # An intraday partition row states no currency.
+            or (strict_symbol or getattr(row, "currency", None) is not None)
+            and getattr(row, "currency", None) != members[row.symbol]["currency"]
             for row in request.payload.data
             if row.symbol in members
         )

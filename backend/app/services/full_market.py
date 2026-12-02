@@ -63,6 +63,7 @@ from app.schemas.ingress import (
     IngressRequest,
     InstitutionalFlowStockRow,
     InstitutionalFlowSummaryRow,
+    IntradayPartitionIngressRequest,
     IntradayPartitionRow,
     MarketEODIngressRequest,
     MarketEODIngressRequestV2,
@@ -1894,6 +1895,7 @@ async def validate_ingest_part(
                 MarketEODIngressRequest,
                 MarketEODIngressRequestV2,
                 ExchangeDailyQuoteIngressRequest,
+                IntradayPartitionIngressRequest,
                 *INSTITUTIONAL_FLOW_REQUESTS,
             ),
         )

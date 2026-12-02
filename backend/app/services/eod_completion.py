@@ -8,7 +8,9 @@ attempt failed to fetch, as missing; such a date settles partial. Members the
 provider cannot supply are unavailable and never make a date partial: a mapping
 gap, and in a current-release cohort a member no release in effect on the date
 listed yet (#593). A missing member the exchange's own feed recorded halted for
-the date is no-data, not a gap either.
+the date is no-data, not a gap either. A historical intraday date freezes
+``intraday_partition``: a member the provider served no partition for is no-data
+when the same provider's daily bar shows it traded no board lot (#731).
 """
 
 from uuid import UUID
@@ -32,6 +34,9 @@ from app.schemas.eod_completion import EODCompletionEvidence
 MEMBER_EOD_SCHEMAS = frozenset(
     {"market_eod", "exchange_daily_quote", "institutional_flow_summary", "institutional_flow_stock"}
 )
+# Contracts a historical date settles member by member: the EOD ones, and an intraday
+# partition, one member's day of bars or ticks (#731).
+MEMBER_COMPLETION_SCHEMAS = MEMBER_EOD_SCHEMAS | {"intraday_partition"}
 # Row-level DQ errors: the member's row was unusable, the delivery itself sound.
 ROW_DQ_ERRORS = frozenset(
     {
@@ -45,16 +50,18 @@ ROW_DQ_ERRORS = frozenset(
         "QUOTE_TURNOVER_WITHOUT_VOLUME",
         # The whole table broke a printed relation: its board member is invalid.
         "INSTITUTIONAL_TABLE_REJECTED",
+        # One member's day of intraday rows broke a contract rule.
+        "INTRADAY_PARTITION_REJECTED",
     }
 )
 
 
 def eod_contract(work: ProviderWork) -> dict | None:
-    """The feed's current per-member EOD contract as frozen; None for other feeds."""
+    """The feed's current per-member contract as frozen; None for other feeds."""
     from app.services.provider_metadata import catalog_feed
 
     feed = catalog_feed(work.provider, work.dataset_key)
-    if feed is None or feed.contract.schema_id not in MEMBER_EOD_SCHEMAS:
+    if feed is None or feed.contract.schema_id not in MEMBER_COMPLETION_SCHEMAS:
         return None
     return {"schema_id": feed.contract.schema_id, "schema_version": feed.contract.current_version}
 
@@ -134,10 +141,16 @@ async def halted_members(
     """Missing members the exchange's own feed recorded not trading, and its reason.
 
     The reason is ``halted`` (#593) or ``no_trade``, a code neither report lists (#812).
+    An intraday member the provider served no partition for is ``no_trade`` when the
+    same provider's daily bar shows no board lot that day (#731).
     """
     from app.services.official_halts import official_halts
 
     missing = {row.member_key for row in evidence.members if row.outcome == "missing"} - exclude
+    if evidence.schema_id == "intraday_partition":
+        return await _corroborated_no_record(
+            db, provider=provider, dataset_key=dataset_key, evidence=evidence, keys=missing
+        )
     found = await official_halts(
         db,
         provider=provider,
@@ -146,6 +159,41 @@ async def halted_members(
         keys=missing,
     )
     return {key: record["source_status"] for key, record in found.items()}
+
+
+async def _corroborated_no_record(
+    db: AsyncSession,
+    *,
+    provider: str,
+    dataset_key: str,
+    evidence: EODCompletionEvidence,
+    keys: set[str],
+) -> dict[str, str]:
+    """Missing intraday members whose provider observation the daily bar explains.
+
+    Only a member the provider answered without a partition, citing that answer, is
+    considered; one never answered stays a gap. A member key is its symbol.
+    """
+    from app.services.no_record_corroboration import corroborate_no_record_on
+
+    found: dict[str, str] = {}
+    for row in evidence.members:
+        if (
+            row.member_key in keys
+            and row.reason == "no_source_row"
+            and row.raw is not None
+            and f"/{provider}/{dataset_key}/" in row.raw.ref
+            and await corroborate_no_record_on(
+                db,
+                provider=provider,
+                dataset_key=dataset_key,
+                trade_date=evidence.trade_date,
+                symbol=row.member_key,
+            )
+            is not None
+        ):
+            found[row.member_key] = "no_trade"
+    return found
 
 
 def official_no_data_proof(halted: dict[str, str]) -> dict[str, list[str]]:
