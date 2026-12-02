@@ -7,7 +7,14 @@ from typing import Annotated, Any, Literal, Optional
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.execution_profiles import ExecutionProfile
 from app.schemas.common import PaginatedResponse, PaginationInfo
@@ -875,6 +882,7 @@ class CacheTriggerResponse(BaseModel):
 
 
 MAX_SERVE_PAGE_SIZE = 5000
+MAX_INTRADAY_DOWNLOAD_DAILY_LIMIT = 1_000_000_000
 
 
 class APIKeyCreateRequest(BaseModel):
@@ -886,7 +894,9 @@ class APIKeyCreateRequest(BaseModel):
     # Up to the largest page any Serve route accepts (intraday ticks: 5000).
     page_size_limit: int = Field(default=1000, ge=1, le=MAX_SERVE_PAGE_SIZE)
     # Intraday download object URLs per UTC day; needs the intraday_download scope.
-    intraday_download_daily_limit: int = Field(default=5000, ge=0, le=1_000_000)
+    intraday_download_daily_limit: int = Field(
+        default=5000, ge=0, le=MAX_INTRADAY_DOWNLOAD_DAILY_LIMIT
+    )
     name: Optional[str] = Field(default=None, max_length=100)
     description: Optional[str] = None
     expires_at: Optional[datetime] = None
@@ -900,6 +910,47 @@ class APIKeyCreateRequest(BaseModel):
         if value <= utc_now():
             raise ValueError("expires_at must be in the future")
         return value
+
+
+class APIKeyLimitsUpdateRequest(BaseModel):
+    """New limits for a Serve API key; omitted fields keep their value.
+
+    Serve API key 的新限制；省略的欄位維持原值。
+    """
+
+    rate_limit_requests: Optional[int] = Field(
+        default=None,
+        ge=1,
+        description="Requests allowed per window.\n\n每個時間窗允許的請求數。",
+    )
+    rate_limit_window: Optional[int] = Field(
+        default=None,
+        ge=1,
+        description="Rate-limit window in seconds.\n\n限流時間窗（秒）。",
+    )
+    page_size_limit: Optional[int] = Field(
+        default=None,
+        ge=1,
+        le=MAX_SERVE_PAGE_SIZE,
+        description="Largest `page_size` the key may request.\n\n此 key 可要求的最大 `page_size`。",
+    )
+    intraday_download_daily_limit: Optional[int] = Field(
+        default=None,
+        ge=0,
+        le=MAX_INTRADAY_DOWNLOAD_DAILY_LIMIT,
+        description=(
+            "Intraday download object URLs per UTC day.\n\n每個 UTC 日可取得的盤中下載物件網址數。"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def require_a_change(self) -> "APIKeyLimitsUpdateRequest":
+        if not self.model_fields_set:
+            raise ValueError("at least one limit must be given")
+        for field in self.model_fields_set:
+            if getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        return self
 
 
 class APIKeyResponse(BaseModel):
@@ -1102,7 +1153,9 @@ class CredentialCreateRequest(BaseModel):
     # Up to the largest page any Serve route accepts (intraday ticks: 5000).
     page_size_limit: int = Field(default=1000, ge=1, le=MAX_SERVE_PAGE_SIZE)
     # Intraday download object URLs per UTC day; needs the intraday_download scope.
-    intraday_download_daily_limit: int = Field(default=5000, ge=0, le=1_000_000)
+    intraday_download_daily_limit: int = Field(
+        default=5000, ge=0, le=MAX_INTRADAY_DOWNLOAD_DAILY_LIMIT
+    )
 
     @field_validator("expires_at")
     @classmethod
