@@ -1922,7 +1922,7 @@ def test_official_download_keeps_the_control_heartbeat(tmp_path, monkeypatch):
         runtime.close()
 
 
-def test_the_worker_installs_the_heartbeat_only_for_the_cycle(monkeypatch):
+def test_the_worker_keeps_the_heartbeat_through_the_drain_and_the_cycle(monkeypatch):
     import threading
 
     monkeypatch.setattr(full_market_cli, "prune_ledger", lambda: None)
@@ -1933,7 +1933,7 @@ def test_the_worker_installs_the_heartbeat_only_for_the_cycle(monkeypatch):
         polls.append(kwargs["observed_state"])
         return SimpleNamespace(desired_state="running")
 
-    def cycle() -> dict:
+    def beat() -> dict:
         seen.append(runtime.heartbeat is not None)
         runtime.heartbeat()
         return {"status": "ok"}
@@ -1941,9 +1941,9 @@ def test_the_worker_installs_the_heartbeat_only_for_the_cycle(monkeypatch):
     runtime = SimpleNamespace(
         heartbeat=None,
         prune_closed_state=lambda: None,
-        drain=lambda: seen.append(runtime.heartbeat is not None),
+        drain=beat,
         pause=lambda: None,
-        cycle=cycle,
+        cycle=beat,
     )
     control = SimpleNamespace(poll=poll)
 
@@ -1958,6 +1958,28 @@ def test_the_worker_installs_the_heartbeat_only_for_the_cycle(monkeypatch):
         )
         == 0
     )
-    # Drain runs without it; the cycle has it; afterwards it is gone again.
-    assert seen == [False, True] and runtime.heartbeat is None
-    assert polls == ["stopped", "running", "running", "stopped"]
+    # Both have it; afterwards it is gone again.
+    assert seen == [True, True] and runtime.heartbeat is None
+    # A drained retry runs whatever the desired state, so it keeps reporting stopped.
+    assert polls == ["stopped", "stopped", "running", "running", "stopped"]
+
+
+def test_a_long_member_loop_keeps_the_heartbeat_at_most_once_a_minute(tmp_path, monkeypatch):
+    runtime, _, _ = _runtime(tmp_path)
+    now = [1000.0]
+    monkeypatch.setattr(
+        runtime_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: now[0], sleep=time.sleep, time=time.time),
+    )
+    beats: list[float] = []
+    try:
+        # Without a worker heartbeat the loop has nothing to report.
+        runtime._member_progress()
+        runtime.heartbeat = lambda: beats.append(now[0])
+        for _ in range(200):
+            now[0] += 1.5
+            runtime._member_progress()
+        assert beats == [1060.0, 1120.0, 1180.0, 1240.0, 1300.0]
+    finally:
+        runtime.close()

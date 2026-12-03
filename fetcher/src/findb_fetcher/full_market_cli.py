@@ -166,7 +166,13 @@ def run_worker(
                 retired["code"] = code
         if retired is not None:
             print(json.dumps({"closed_work_retention": retired}), flush=True)
-        runtime.drain()
+        # Retained work drains whatever the desired state, so the drain keeps the
+        # stopped observation and only refreshes the heartbeat.
+        runtime.heartbeat = lambda: control.poll(observed_state="stopped")
+        try:
+            runtime.drain()
+        finally:
+            runtime.heartbeat = None
         observed = control.poll(observed_state="stopped")
         if observed.desired_state == "running" and can_acquire():
             control.poll(observed_state="running", cycle_started_at=datetime.now(timezone.utc))

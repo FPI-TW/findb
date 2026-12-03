@@ -322,6 +322,8 @@ checkpoint 不必等待該 provider 空閒；原 inode、原工作鎖與帳號�
 preflight 仍必須成功取得同一 inode 的排他鎖；初始化成功不是 drain／attestation 證據。
 
 Owner 每 20 秒 heartbeat，兩分鐘沒有心跳後需復原。TTL **不釋放 owner，也不自動選下一工作**。
+結束 work 時等 heartbeat thread 停止的時限涵蓋一次 Source 請求的最壞情況（全部重試都逾時再加上重試間隔，
+預設約 245 秒）；Source 慢時，進行中的 heartbeat 不會被誤判為卡住而讓程序重啟。
 重啟先取得相同 shared lock inode，旋轉 fencing generation／token 並恢復原 work。
 Closed／draining round 可重送完全相同的 frozen manifest、確認／交付原 prepared、replay receipt 與
 重試 proof settlement；這些操作不重新開啟 acquisition。Closed round 的未抓取 scope 先安全 tail retry，

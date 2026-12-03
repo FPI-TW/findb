@@ -289,3 +289,52 @@ def test_factset_first_snapshot_checks_calendar_only_for_daily_work(
         assert _attempts(runtime) == {"00001": ("pending", None, 0)}
     finally:
         runtime.close()
+
+
+def test_every_batch_receipt_keeps_the_control_heartbeat(tmp_path):
+    from findb_fetcher.provider_work import WorkJournal
+
+    runtime, _, _ = _runtime(tmp_path, provider="factset", execution_profile="full_market")
+    feed = runtime.feeds[0]
+    feed.update(
+        dataset_key="hk_equity_eod",
+        slot_id="asia_pacific_markets_window",
+        completion_window_seconds=16200,
+    )
+    keys = ["00001", "00002", "00003"]
+    plan = {
+        "plan_id": "plan:hk_equity_eod",
+        "dataset_key": "hk_equity_eod",
+        "trade_date": "2026-10-01",
+        "parts": [{"work_item_id": "hk_equity_eod", "member_keys": keys}],
+    }
+    release = {
+        "members": [
+            {"member_key": key, "provider_symbol": f"{key}-L", "mapping_status": "mapped"}
+            for key in keys
+        ]
+    }
+    runtime.state.record_plan(plan, "factset")
+    owner = _owner([], kind="historical")
+    owner.freeze = lambda manifest: manifest
+    owner.journal = WorkJournal(tmp_path / "provider-work.sqlite3", "work")
+    feed.update(scheduled_at(datetime(2026, 10, 1, tzinfo=timezone.utc), plan["trade_date"]))
+    progress: list[str] = []
+
+    def acquire_batch(members, context):
+        # One whole-cohort query delivers every member before it returns.
+        for member in members:
+            key = member["member_key"]
+            context.on_receipt(key, {"idempotency_key": "idem-" + key}, "run-" + key)
+            progress.append("receipt")
+        raise _SnapshotStopError
+
+    runtime.adapter.acquire_batch = acquire_batch
+    runtime._member_progress = lambda: progress.append("heartbeat")
+    runtime.source.authorization = lambda *args, **kwargs: {}
+    try:
+        with pytest.raises(_SnapshotStopError):
+            runtime._deliver_batch_plan(owner, plan, release, feed)
+        assert progress == ["heartbeat", "receipt"] * 3
+    finally:
+        runtime.close()

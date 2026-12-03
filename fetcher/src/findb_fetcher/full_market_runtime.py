@@ -109,6 +109,9 @@ from findb_fetcher.raw_storage import (
 
 # Fetcher logs one delivery timing line per interval during a long plan delivery.
 DELIVERY_TIMING_INTERVAL_SECONDS = 60
+# A member loop reports liveness at most this often; the heartbeat alarm fires after
+# 180 seconds without one.
+MEMBER_HEARTBEAT_INTERVAL_SECONDS = 60
 # One official listing download, start to finish. The client's read timeout only
 # bounds each chunk; the slowest page observed took just under nine minutes.
 OFFICIAL_SNAPSHOT_TIME_LIMIT_SECONDS = 20 * 60
@@ -447,8 +450,10 @@ class FullMarketRuntime:
         self.snapshot_objects: dict[str, RawObject] = {}
         # url -> (downloaded at, body, R2 object), for sibling maintenance works only.
         self._recent_snapshots: dict[str, tuple[float, bytes, RawObject]] = {}
-        # Set by the worker around a cycle: reports liveness to the scheduler control.
+        # Set by the worker around a cycle or a drain: reports liveness to the
+        # scheduler control.
         self.heartbeat: Callable[[], Any] | None = None
+        self._member_heartbeat_at = 0.0
         self.catalogue_evidence: dict[str, bytes] = {}
         # Source stable work identity is immutable, so one acknowledged enqueue
         # per process is enough; every later cycle would only replay it.
@@ -547,6 +552,18 @@ class FullMarketRuntime:
             window=datetime.now(timezone.utc).date().isoformat(),
             until=time.time() + 60,
         )
+
+    def _member_progress(self) -> None:
+        """Keep the control heartbeat alive through a long member loop.
+
+        A daily retry drained from the queue delivers every member in one pass; the
+        FactSet cohort is 2,813 members over half an hour.
+        """
+        now = time.monotonic()
+        if now - self._member_heartbeat_at < MEMBER_HEARTBEAT_INTERVAL_SECONDS:
+            return
+        self._member_heartbeat_at = now
+        self._download_progress()
 
     def _download_progress(self) -> None:
         """Keep the control heartbeat alive while one long download blocks the cycle."""
@@ -1524,6 +1541,8 @@ class FullMarketRuntime:
         )
 
         def checkpoint_receipt(key: str, request: dict, run_id: str) -> None:
+            # One whole-cohort pass delivers every member before returning.
+            self._member_progress()
             work_key = deliveries[key]["work_item_id"] + ":" + key
             self.state.prepare(work_key, canonical_bytes([request]))
             self.state.save_sequence_receipt(work_key, request["idempotency_key"], run_id)
@@ -2247,6 +2266,7 @@ class FullMarketRuntime:
             key = part["work_item_id"] + ":" + member_key
             if drain_keys is not None and key not in drain_keys:
                 continue
+            self._member_progress()
             member = members[member_key]
             if self.daily_policy:
                 if (

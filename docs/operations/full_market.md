@@ -1203,6 +1203,9 @@ universe request 的未來日期檢查亦依 source timezone 判定。
   universe refresh 讀的網址不同，所以只有同一個 dataset 在 30 分鐘內再次 refresh 時才會沿用。Daily 與 historical
   讀的是會隨發布更新的報表，不沿用。
 - 下載期間每 30 秒回報一次 scheduler control 的 heartbeat，長時間下載不再讓 heartbeat 超過告警門檻。
+- 逐檔交付迴圈（含 batch provider 每收到一檔回執）每 60 秒最多回報一次 scheduler control 的 heartbeat；
+  排空佇列（drain）時也一樣，此時 observed state 仍回報 `stopped`。以前重試排入的 daily 由 drain 一次交付全部
+  成員（FactSet 2,813 檔約 30 分鐘），期間 heartbeat 不更新，每天觸發 heartbeat 告警。
 - FinLab 取一張表的子程序時限是 10 分鐘（`FINLAB_GET_TIMEOUT_SECONDS`，原本沿用 30 分鐘的預設值）；逾時記為
   `finlab_sdk` 的 `process_timeout`。
 
