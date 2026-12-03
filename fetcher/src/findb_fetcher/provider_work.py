@@ -1026,9 +1026,24 @@ class ProviderWorkSession:
 
     def stop(self) -> None:
         self._stop.set()
-        self._heartbeat.join(timeout=30)
+        # An in-flight heartbeat finishes its Source request, retries included,
+        # before the thread sees the stop; a slow Source must not look like a stuck
+        # thread.
+        self._heartbeat.join(timeout=heartbeat_join_seconds(getattr(self.source, "config", None)))
         if self._heartbeat.is_alive():
             raise ProviderWorkRecoveryBlockedError("heartbeat thread has not stopped")
+
+
+def heartbeat_join_seconds(config: Any) -> float:
+    """How long one Source request can take: every attempt times out and waits."""
+    try:
+        attempts = int(config.max_attempts)
+        timeout = float(config.request_timeout_seconds)
+        retry_after = float(config.max_retry_after_seconds)
+    except (AttributeError, TypeError, ValueError):
+        return 30.0
+    # httpx applies the timeout per phase; connect and read can each take it.
+    return max(30.0, attempts * 2 * timeout + max(0, attempts - 1) * retry_after + 5)
 
 
 def journal_path(

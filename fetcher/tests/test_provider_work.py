@@ -459,3 +459,20 @@ def test_an_unchanged_observation_is_recorded_once(tmp_path):
         ("other-work", "finlab_dataset:close", "native", b"not-ready-a"),
     ]
     assert journal.has_response_observation("finlab_dataset:", prefix=True)
+
+
+def test_stopping_a_session_waits_out_one_source_request_with_retries():
+    from findb_fetcher.config import FetcherConfig
+    from findb_fetcher.provider_work import heartbeat_join_seconds
+
+    defaults = FetcherConfig.__dataclass_fields__
+    config = SimpleNamespace(
+        max_attempts=defaults["max_attempts"].default,
+        request_timeout_seconds=defaults["request_timeout_seconds"].default,
+        max_retry_after_seconds=defaults["max_retry_after_seconds"].default,
+    )
+    # Three attempts, each connecting and reading up to 30 seconds, two 30-second
+    # retry waits: a heartbeat in flight finished well past the old 30-second join.
+    assert heartbeat_join_seconds(config) == 245.0
+    # A test double without a config keeps the original bound.
+    assert heartbeat_join_seconds(None) == 30.0
