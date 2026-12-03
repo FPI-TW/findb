@@ -792,6 +792,55 @@ def test_finlab_date_delivers_served_unlisted_rows_of_its_own_class(
     assert delivery.prepared[-1]["payload"]["batch"]["delivery_mode"] == "backfill"
 
 
+@pytest.mark.parametrize("selection", ["gaps", "symbols"])
+def test_a_selected_finlab_date_delivers_no_unlisted_rows(monkeypatch, tmp_path, selection):
+    from findb_fetcher.providers.finlab import (
+        FINLAB_SDK_VERSION,
+        FinLabDatasetTable,
+        FinLabSdkGateway,
+    )
+
+    real = importlib.metadata.version
+    monkeypatch.setattr(
+        importlib.metadata,
+        "version",
+        lambda name: FINLAB_SDK_VERSION if name == "finlab" else real(name),
+    )
+    # 2317 is in the date's list but was not selected: the narrowed cohort only
+    # holds 2330, so it must not come back as an unlisted row.
+    served = ("2330", "2317", "7799")
+
+    class Gateway:
+        def fetch_market_dataset(self, name, *, target_date, symbols):
+            value = "1000" if name == "price:成交股數" else "10"
+            return FinLabDatasetTable(
+                dates=(target_date.isoformat(),),
+                symbols=served,
+                values=(tuple(value for _ in served),),
+                unlisted=served[1:],
+            )
+
+        def fetch_security_types(self):
+            raise AssertionError("a selected date never classifies unlisted rows")
+
+    monkeypatch.setattr(FinLabSdkGateway, "from_env", classmethod(lambda cls, **kw: Gateway()))
+    item = _item(
+        "finlab",
+        "tw_equity_eod",
+        [{**_member("2330", "TWD"), "exchange": "XTAI", "asset_class": "equity"}],
+    )
+    item = replace(item, universe_snapshot={**item.universe_snapshot, "selection": selection})
+    delivery = _Delivery()
+    runner, _, _ = _runner(monkeypatch, tmp_path, "finlab", item, delivery)
+    try:
+        result = runner.run(item)
+    finally:
+        runner.close()
+    assert result.status == "completed"
+    assert [body["payload"]["data"][0]["symbol"] for body in delivery.prepared] == ["2330"]
+    assert not any(key.startswith("historical-unlisted:") for key in delivery.job_keys)
+
+
 def test_a_refused_unlisted_row_never_fails_its_date(monkeypatch, tmp_path):
     from findb_fetcher.client import SourceAPIResponseError
     from findb_fetcher.providers.finlab import (
