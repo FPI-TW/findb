@@ -223,7 +223,7 @@ normal metrics can be seeded before the breaching-on-missing alarms are created.
 | Both hosts | Root `DiskUsedPercent >= 85%`, `InodeUsedPercent >= 90%`, collector success `< 1` for 2 × 5 minutes |
 | Required containers | Health `< 1` for 2 × 5 minutes; current-container restart count `>= 3` |
 | RabbitMQ | Local disk or memory alarm flag `>= 1`; collected from `rabbitmq-diagnostics`, without credentials |
-| Active Fetcher schedulers | Persisted heartbeat age `>= 180` seconds, or feed freshness `< 1` (a feed is partial, late, failed or never received), for 2 × 5 minutes for each running `full_market_<provider>_v1` control from the generated inventory; a stopped control publishes no datum and is not breaching |
+| Active Fetcher schedulers | Persisted heartbeat age `>= 180` seconds, or feed freshness `< 1` (a feed is overdue: late, failed or never received, or still partial at its completion deadline; a daily still delivering before the deadline is partial without being overdue), for 2 × 5 minutes for each running `full_market_<provider>_v1` control from the generated inventory; a stopped control publishes no datum and is not breaching |
 | RDS recovery | `LatestRestorableTime` lag `>= 1800` seconds, providing a continuous PITR/backup-lag signal |
 | DLM control plane | Exact root-volume policy health `< 1` for 2 × 5 minutes; query failure or missing data also breaches |
 | Public TLS certificate | Verified `notAfter` days remaining `<= 30` for 2 × 5 minutes; TLS query/verification failure suppresses the healthy datum and missing data breaches |

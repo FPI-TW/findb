@@ -459,10 +459,15 @@ def _scheduler_metrics() -> tuple[list[dict[str, Any]], list[str]]:
                     )
                 )
             if "status" in scheduler:
+                # A daily still delivering reports ``partial`` before its deadline;
+                # only an overdue feed is unhealthy. A Backend without ``overdue``
+                # falls back to the status alone.
+                overdue = scheduler.get("overdue")
+                healthy = scheduler.get("status") in {"not_due", "fresh"} or overdue is False
                 metrics.append(
                     _metric(
                         "FeedFreshnessHealthy",
-                        int(scheduler.get("status") in {"not_due", "fresh"}),
+                        int(healthy),
                         "Count",
                         "fetcher",
                         scheduler_key,
