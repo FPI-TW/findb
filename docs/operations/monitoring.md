@@ -69,13 +69,15 @@ collector hand-maintains current consumer names.
   policy. They have no notification actions, `notBreaching` missing data and
   `RuntimeStatus=retired`. The collector no longer publishes them, so they settle to
   `OK`. Physically deleting them needs a separately approved retirement plan.
-- Staging controls are normally stopped, and the collector publishes neither a
-  heartbeat nor a freshness datum for a stopped control. Staging heartbeat and
-  freshness alarms therefore treat missing data as not breaching, so an unstarted
-  scheduler stays quiet. A running control always reports its persisted heartbeat age
-  and freshness status, so a dead consumer or a late feed still breaches, and container
-  health covers an absent consumer. Production keeps breaching on missing data, so an
-  unexpectedly stopped production control is visible.
+- The collector publishes neither a heartbeat nor a freshness datum for a stopped
+  control, so heartbeat and freshness alarms in both environments treat missing data
+  as not breaching. Staging controls are normally stopped, and production controls
+  are stopped by the Owner before every deployment; production used to breach
+  on missing data, and each stop sent every provider's heartbeat and freshness alarm
+  at once. A running control always reports its persisted heartbeat age and freshness
+  status, so a dead consumer or a late feed still breaches, container health covers an
+  absent consumer, and a failed scheduler query clears `CollectorSuccess`. A stopped
+  control shows on the Dashboard overview.
 - The production alert topic is encrypted with the `logs` KMS key. Its policy grants
   `cloudwatch.amazonaws.com` `kms:Decrypt` and `kms:GenerateDataKey*`, scoped to this
   account and `findb-production-*` alarm ARNs. Without that grant every alarm action
@@ -170,7 +172,6 @@ staging values; production differs only in these reviewed ways:
 
 | Difference | Staging | Production | Reason |
 | --- | --- | --- | --- |
-| Missing scheduler heartbeat or freshness datum | Not breaching | Breaching | Staging controls are normally stopped; a stopped production control must be visible |
 | RDS `FreeStorageSpace` threshold | `<= 5 GiB` | `<= 10 GiB` | 20 GiB allocated on staging, 100 GiB on production |
 | Alarm names and retired identities | `findb-staging-*` | `findb-production-*` | The zero-delete plan policy forbids renaming an existing alarm |
 | Notifications | Disabled (`alarm_notifications_enabled = false`) | Enabled | Staging controls are normally stopped and run one provider at a time for tests |
@@ -222,13 +223,13 @@ normal metrics can be seeded before the breaching-on-missing alarms are created.
 | Both hosts | Root `DiskUsedPercent >= 85%`, `InodeUsedPercent >= 90%`, collector success `< 1` for 2 × 5 minutes |
 | Required containers | Health `< 1` for 2 × 5 minutes; current-container restart count `>= 3` |
 | RabbitMQ | Local disk or memory alarm flag `>= 1`; collected from `rabbitmq-diagnostics`, without credentials |
-| Active Fetcher schedulers | Persisted heartbeat age `>= 180` seconds, or feed freshness `< 1` (a feed is partial, late, failed or never received), for 2 × 5 minutes for each running `full_market_<provider>_v1` control from the generated inventory; a stopped staging control publishes no datum and is not breaching |
+| Active Fetcher schedulers | Persisted heartbeat age `>= 180` seconds, or feed freshness `< 1` (a feed is partial, late, failed or never received), for 2 × 5 minutes for each running `full_market_<provider>_v1` control from the generated inventory; a stopped control publishes no datum and is not breaching |
 | RDS recovery | `LatestRestorableTime` lag `>= 1800` seconds, providing a continuous PITR/backup-lag signal |
 | DLM control plane | Exact root-volume policy health `< 1` for 2 × 5 minutes; query failure or missing data also breaches |
 | Public TLS certificate | Verified `notAfter` days remaining `<= 30` for 2 × 5 minutes; TLS query/verification failure suppresses the healthy datum and missing data breaches |
 | Fetcher runtime security | Each generated-inventory consumer must preserve non-root `10001:10001`, read-only root, `Privileged=false`, `CapDrop=ALL`, no added capabilities, `no-new-privileges`, exact `/tmp` tmpfs protections, and the exact bind-mount allowlist (anonymous volumes only at image `VOLUME` paths); violation or missing data breaches |
 | Active-feed contract | Rejected ingress-schema/required-field/completeness attempt count `>= 1` in the overlapping ten-minute window, over every active catalog feed |
-| Active-feed completeness | Non-rerun ingestion run with zero records `>= 1` in the overlapping ten-minute window; read through the partial index `idx_run_empty_snapshot` |
+| Active-feed completeness | Non-rerun ingestion run that completed with zero records `>= 1` in the overlapping ten-minute window; a run still normalizing also holds zero records, so only `completed_at` counts; read through the partial index `idx_run_empty_snapshot` |
 | Active-feed DQ | Blocking DQ error count `>= 1` in the overlapping ten-minute window; read through the partial index `idx_dq_error_created` |
 | Lineage integrity | Aggregate orphan count across every PostgreSQL `public`／`raw` table whose `run_id` has no foreign key to `ingestion_run` (a foreign key already rules orphans out), read from the catalog so a new table is covered; the scan runs at most every six hours and each five-minute run republishes the last result from `/var/lib/findb-monitoring/lineage-orphans.json` (#725); any row or missing metric breaches |
 | EOD partition routing | `market_data_eod_default` row count; any row or missing metric breaches |

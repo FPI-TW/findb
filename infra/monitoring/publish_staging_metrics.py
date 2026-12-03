@@ -525,6 +525,8 @@ SELECT
         WHERE r.is_rerun IS false
           AND r.total_records = 0
           AND COALESCE(r.completed_at, r.started_at) >= now() - interval '10 minutes'
+          -- A run still normalizing holds zero records until it finishes.
+          AND r.completed_at IS NOT NULL
     ) AS empty_snapshots,
     (
         SELECT count(*)

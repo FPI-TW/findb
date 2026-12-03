@@ -42,7 +42,9 @@ locals {
   # stack; backend/tests/test_monitoring_alarm_parity.py holds the contract and
   # the reviewed differences. An event counter that publishes zero each run
   # does not breach on a missing datum, because the collector alarm covers a
-  # failed or stopped collector.
+  # failed or stopped collector. Scheduler heartbeat and freshness follow the
+  # same rule: the collector publishes nothing for a control the Owner stopped,
+  # and a failed scheduler query clears CollectorSuccess instead.
   custom_alarms = merge(
     {
       for unit in keys(local.units) : "${unit}_disk" => { unit = unit, metric = "DiskUsedPercent", resource = "/", op = "GreaterThanOrEqualToThreshold", threshold = 85, periods = 2, datapoints = 2, missing = "breaching" }
@@ -63,10 +65,10 @@ locals {
       for container in local.monitored_containers.fetcher : "fetcher_${container}_runtime_security" => { unit = "fetcher", metric = "DockerRuntimeSecurityHealthy", resource = container, op = "LessThanThreshold", threshold = 1, periods = 2, datapoints = 2, missing = "breaching" }
     },
     {
-      for key in local.retained_alarm_scheduler_keys : "scheduler_${key}_heartbeat" => { unit = "fetcher", metric = "SchedulerHeartbeatAgeSeconds", resource = key, op = "GreaterThanOrEqualToThreshold", threshold = 180, periods = 2, datapoints = 2, missing = "breaching" }
+      for key in local.retained_alarm_scheduler_keys : "scheduler_${key}_heartbeat" => { unit = "fetcher", metric = "SchedulerHeartbeatAgeSeconds", resource = key, op = "GreaterThanOrEqualToThreshold", threshold = 180, periods = 2, datapoints = 2, missing = "notBreaching" }
     },
     {
-      for key in local.retained_alarm_scheduler_keys : "scheduler_${key}_freshness" => { unit = "fetcher", metric = "FeedFreshnessHealthy", resource = key, op = "LessThanThreshold", threshold = 1, periods = 2, datapoints = 2, missing = "breaching" }
+      for key in local.retained_alarm_scheduler_keys : "scheduler_${key}_freshness" => { unit = "fetcher", metric = "FeedFreshnessHealthy", resource = key, op = "LessThanThreshold", threshold = 1, periods = 2, datapoints = 2, missing = "notBreaching" }
     },
     {
       rabbitmq_disk             = { unit = "findb", metric = "RabbitMQDiskAlarm", resource = "findb-rabbitmq", op = "GreaterThanOrEqualToThreshold", threshold = 1, periods = 1, datapoints = 1, missing = "breaching" }

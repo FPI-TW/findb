@@ -38,8 +38,6 @@ CONTRACT: dict[tuple[str, str], Rule] = {
     ("FinDB", "CollectorSuccess"): Rule(LT, 1, 2, 2, "breaching"),
     ("FinDB", "DockerContainerHealthy"): Rule(LT, 1, 2, 2, "breaching"),
     ("FinDB", "DockerRuntimeSecurityHealthy"): Rule(LT, 1, 2, 2, "breaching"),
-    ("FinDB", "SchedulerHeartbeatAgeSeconds"): Rule(GTE, 180, 2, 2, "breaching"),
-    ("FinDB", "FeedFreshnessHealthy"): Rule(LT, 1, 2, 2, "breaching"),
     ("FinDB", "TLSCertificateDaysRemaining"): Rule(LTE, 30, 2, 2, "breaching"),
     ("FinDB", "RDSBackupLagSeconds"): Rule(GTE, 1800, 2, 2, "breaching"),
     ("FinDB", "DLMPolicyHealthy"): Rule(LT, 1, 2, 2, "breaching"),
@@ -50,6 +48,10 @@ CONTRACT: dict[tuple[str, str], Rule] = {
     ("FinDB", "LineageOrphanRows"): Rule(GTE, 1, 1, 1, "breaching"),
     ("FinDB", "EODDefaultPartitionRows"): Rule(GTE, 1, 1, 1, "breaching"),
     ("FinDB", "CredentialUsageAggregateMismatches"): Rule(GTE, 1, 1, 1, "breaching"),
+    # The collector publishes nothing for a stopped control, and a failed
+    # scheduler query clears CollectorSuccess, so a missing datum does not breach.
+    ("FinDB", "SchedulerHeartbeatAgeSeconds"): Rule(GTE, 180, 2, 2, "notBreaching"),
+    ("FinDB", "FeedFreshnessHealthy"): Rule(LT, 1, 2, 2, "notBreaching"),
     # Event counters: the collector alarm covers a missing datum.
     ("FinDB", "DockerRestartCount"): Rule(GTE, 3, 1, 1, "notBreaching"),
     ("FinDB", "InvalidCredentialEvents"): Rule(GTE, 1, 1, 1, "notBreaching"),
@@ -63,10 +65,6 @@ CONTRACT: dict[tuple[str, str], Rule] = {
 
 # Reviewed differences; every other field must match production.
 STAGING_DIFFERENCES: dict[tuple[str, str], dict[str, object]] = {
-    # Staging controls are normally stopped, and the collector publishes nothing
-    # for a stopped control, so an unstarted scheduler must not alarm.
-    ("FinDB", "SchedulerHeartbeatAgeSeconds"): {"treat_missing_data": "notBreaching"},
-    ("FinDB", "FeedFreshnessHealthy"): {"treat_missing_data": "notBreaching"},
     # The staging database has 20 GiB allocated against 100 GiB in production.
     ("AWS/RDS", "FreeStorageSpace"): {"threshold": 5 * 1024**3},
 }
