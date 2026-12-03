@@ -705,6 +705,8 @@ class MarketFreshnessFeedResponse(BaseModel):
     runtime_eligible: bool = True
     activation_blockers: list[str] = Field(default_factory=list)
     status: Literal["not_due", "fresh", "partial", "late", "failed", "never_received"]
+    # Not fresh past the completion deadline; ``partial`` alone may still be delivering.
+    overdue: bool = False
 
 
 class PendingMarketFeedResponse(BaseModel):
@@ -749,6 +751,8 @@ class MarketFreshnessResponse(BaseModel):
     feed_count: int
     fresh_feed_count: int
     late_feed_count: int
+    # Any runtime feed overdue; the freshness alarm reads this instead of ``status``.
+    overdue: bool = False
     feeds: list[MarketFreshnessFeedResponse] = Field(default_factory=list)
 
 

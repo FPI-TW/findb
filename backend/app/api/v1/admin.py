@@ -1538,6 +1538,7 @@ async def list_market_freshness_endpoint(
             "feed_count": row.feed_count,
             "fresh_feed_count": row.fresh_feed_count,
             "late_feed_count": row.late_feed_count,
+            "overdue": row.overdue,
             "feeds": [
                 {
                     "dataset_key": feed.dataset_key,
@@ -1560,6 +1561,7 @@ async def list_market_freshness_endpoint(
                     "runtime_eligible": feed.runtime_eligible,
                     "activation_blockers": list(feed.activation_blockers),
                     "status": feed.status,
+                    "overdue": feed.overdue,
                 }
                 for feed in row.feeds
             ]

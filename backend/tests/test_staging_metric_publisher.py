@@ -394,6 +394,38 @@ def test_scheduler_metrics_use_only_safe_low_cardinality_fields(
     assert "last_error" not in json.dumps(metrics)
 
 
+@pytest.mark.parametrize(
+    "row,healthy",
+    [
+        # A daily still delivering before its deadline.
+        ({"status": "partial", "overdue": False}, 1),
+        ({"status": "partial", "overdue": True}, 0),
+        ({"status": "late", "overdue": True}, 0),
+        ({"status": "fresh", "overdue": False}, 1),
+        # A Backend without ``overdue`` keeps the status rule.
+        ({"status": "partial"}, 0),
+        ({"status": "not_due"}, 1),
+    ],
+)
+def test_feed_freshness_is_unhealthy_only_when_overdue(
+    monkeypatch: pytest.MonkeyPatch, row: dict, healthy: int
+) -> None:
+    module = _load_module()
+    payload = [{"scheduler_key": "full_market_fmp_v1", **row}]
+    monkeypatch.setattr(
+        module,
+        "_run",
+        Mock(return_value=Mock(returncode=0, stdout=json.dumps(payload))),
+    )
+
+    metrics, errors = module._scheduler_metrics()
+
+    assert errors == []
+    assert metrics == [
+        module._metric("FeedFreshnessHealthy", healthy, "Count", "fetcher", "full_market_fmp_v1")
+    ]
+
+
 def test_active_feed_ingestion_metrics_are_bounded_and_low_cardinality(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

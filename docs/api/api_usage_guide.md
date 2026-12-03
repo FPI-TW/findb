@@ -222,6 +222,8 @@ publish／rollback，draft 不影響抓取。Source 依 Backend 各 provider 的
 feed 的市場）、`slot_ids`（control 底下各 feed 的 slot，排序後的清單；`slot_id` 仍是 control 自己的 slot）。
 `slot_id` 篩選依 `slot_ids`，一個 control 可出現在多個 slot，回傳的 `slot_id` 不一定等於篩選值。
 `include_feeds=false` 仍保留待啟用前提。
+`overdue` 表示 enabled 範圍內有 feed 已過完成期限仍未 fresh；Feed 明細各有自己的 `overdue`。
+`status=partial` 也涵蓋 daily 仍在交付、尚未到期限的情況，CloudWatch freshness 告警只看 `overdue`。
 Feed 明細新增 `runtime_eligible` 與 `activation_blockers`；全市場 aggregate freshness、
 coverage 與 feed counts 只計入 enabled 範圍，歷史 fetched／completed 與 Feed 明細仍可查詢。
 `configuration_status=ready` 不代表已啟用、已部署或通過 full-market acceptance。

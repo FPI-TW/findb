@@ -70,6 +70,9 @@ class FreshnessFeed:
     last_failure_code: str | None
     configuration_error: str | None
     status: FreshnessStatus
+    # Whether the feed is not fresh past its completion deadline. A daily that is
+    # still delivering shows ``partial`` before the deadline without being overdue.
+    overdue: bool = False
     schedule: FeedScheduleView | None = None
     runtime_eligible: bool = True
     activation_blockers: tuple[str, ...] = ()
@@ -113,6 +116,9 @@ class MarketFreshness:
     fresh_feed_count: int
     late_feed_count: int
     feeds: tuple[FreshnessFeed, ...]
+    # Whether any runtime feed is overdue; alarms read this instead of ``status``,
+    # which also reports a daily still delivering before its deadline.
+    overdue: bool
     monitor_kind: Literal["bounded", "full_market"]
     execution_profile: ExecutionProfile
     activation_state: Literal["not_activated", "activated", "deactivated"] | None
@@ -450,6 +456,8 @@ async def _feed_freshness(
         last_failure_code=failure.failure_code if failure else None,
         configuration_error=config_error,
         status=state,
+        # This path has no completion deadline: a feed becomes expected once due.
+        overdue=state not in {"fresh", "not_due"},
     )
 
 
@@ -686,6 +694,7 @@ def _profile_feed_row(
     completion_deadline_at: Any,
 ) -> FreshnessFeed:
     state: FreshnessStatus = "not_due" if expected is None else "never_received"
+    deadline: datetime | None = None
     if expected is not None:
         deadline = (
             ensure_utc(snapshot["deadline_at"])
@@ -707,6 +716,13 @@ def _profile_feed_row(
             if evaluated_at > ensure_utc(snapshot["deadline_at"])
             else "not_due"
         )
+    if snapshot["deadline_at"] is not None:
+        deadline = ensure_utc(snapshot["deadline_at"])
+    # ``partial`` also covers a daily still delivering; it is overdue only once the
+    # deadline passes. ``late`` and ``never_received`` already imply a passed deadline.
+    overdue = state in {"late", "never_received", "failed"} or (
+        state == "partial" and (deadline is None or evaluated_at >= deadline)
+    )
     return FreshnessFeed(
         dataset_key=feed.dataset.dataset_key,
         source=feed.source,
@@ -735,6 +751,7 @@ def _profile_feed_row(
         )
         or None,
         status=state,
+        overdue=overdue,
     )
 
 
@@ -1098,6 +1115,7 @@ async def _build_scheduler_freshness(
             ),
         ),
         feed_count=len(runtime_feeds),
+        overdue=any(feed.overdue for feed in runtime_feeds),
         fresh_feed_count=fresh_count,
         late_feed_count=late_count,
         feeds=tuple(feed_rows),

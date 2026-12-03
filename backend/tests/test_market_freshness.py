@@ -279,6 +279,7 @@ async def test_partial_full_market_aggregates_enabled_scope_and_keeps_bounded_de
     # An unrelated bounded run does not complete a full-market plan. The shared
     # trigger is 18:00 Taipei; this evaluation is before the first trigger.
     assert row.status == "not_due"
+    assert row.overdue is False
     assert row.feed_count == 1
     assert row.fresh_feed_count == 0
     # Every other FinLab dataset, the intraday ones included, only waits for its baseline.
@@ -884,6 +885,8 @@ async def test_admin_filters_and_serve_redacts_feed_internals(
     assert detailed.status_code == 200
     [card] = detailed.json()["data"]
     assert card["feeds"]
+    assert isinstance(card["overdue"], bool)
+    assert all(isinstance(feed["overdue"], bool) for feed in card["feeds"])
     status = card["status"]
     other_status = next(value for value in ("fresh", "failed") if value != status)
 
@@ -973,3 +976,49 @@ async def test_profile_freshness_deadline_without_summary_uses_frozen_plan_first
     overdue = "never_received" if summary_pending or frozen_hour is None else "late"
     assert before.status == (overdue if frozen_hour == 22 else "not_due")
     assert after.status == ("not_due" if frozen_hour == 26 else overdue)
+
+
+# A frozen plan's deadline; a daily delivering before it is partial but not overdue.
+_PLAN_DEADLINE = datetime(2026, 7, 22, 23, 30, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    "counts,evaluated_at,status,overdue",
+    [
+        ((1, 0, 0), _PLAN_DEADLINE - timedelta(hours=11), "partial", False),
+        ((1, 0, 0), _PLAN_DEADLINE, "partial", True),
+        ((0, 0, 0), _PLAN_DEADLINE - timedelta(hours=11), "not_due", False),
+        ((0, 0, 0), _PLAN_DEADLINE + timedelta(minutes=1), "late", True),
+        ((2, 0, 1), _PLAN_DEADLINE + timedelta(hours=1), "fresh", False),
+    ],
+)
+def test_partial_daily_is_overdue_only_after_its_deadline(counts, evaluated_at, status, overdue):
+    from app.models.registry import DatasetRegistry
+    from app.services.market_freshness import (
+        _SNAPSHOT_DEFAULTS,
+        _ConfiguredFeed,
+        _profile_feed_row,
+    )
+
+    data, no_data, unavailable = counts
+    snapshot = {
+        **_SNAPSHOT_DEFAULTS,
+        "expected_count": 3,
+        "data_count": data,
+        "no_data_count": no_data,
+        "unavailable_count": unavailable,
+        "blocked_count": 0,
+        "deadline_at": _PLAN_DEADLINE,
+    }
+    feed = _ConfiguredFeed(
+        DatasetRegistry(dataset_key="tw_equity_eod"), "finlab", "market_eod", 1, None, ()
+    )
+    row = _profile_feed_row(
+        feed,
+        evaluated_at,
+        date(2026, 7, 22),
+        snapshot,
+        False,
+        lambda *_: pytest.fail("a frozen plan deadline wins"),
+    )
+    assert (row.status, row.overdue) == (status, overdue)
