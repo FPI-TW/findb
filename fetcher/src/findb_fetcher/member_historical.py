@@ -284,8 +284,12 @@ class MemberHistoricalRunner:
                     pending = retry
                     if pending:
                         time.sleep(MEMBER_RETRY_DELAY_SECONDS)
-                # Served symbols outside every frozen list, once the cohort is done.
-                accepted.update(self._unlisted(owner, item, feed, cohort))
+                # Served symbols outside every frozen list, once the cohort is done. A
+                # date that fetches only its gaps or chosen symbols (#827) narrowed
+                # its list to them, so every other served symbol would look unlisted
+                # and be written again; such a date delivers its selection only.
+                if snapshot.get("selection") is None:
+                    accepted.update(self._unlisted(owner, item, feed, cohort))
             finally:
                 # Native tables never outlive the owned date.
                 self.adapter.reset()
