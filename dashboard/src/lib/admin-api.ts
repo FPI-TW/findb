@@ -492,8 +492,8 @@ export const historicalBackfillScopesSchema = z.object({
   ),
 })
 export type HistoricalBackfill = z.infer<typeof historicalBackfillSchema>
-// The symbols an intraday backfill fetches instead of each date's gaps; the
-// Backend's own symbol rule and limit.
+// The symbols a member-selecting backfill fetches instead of each date's gaps;
+// the Backend's own symbol rule and limit.
 export const HISTORICAL_BACKFILL_SYMBOL_PATTERN =
   /^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$/
 export const HISTORICAL_BACKFILL_MAX_SYMBOLS = 200
@@ -502,6 +502,9 @@ const historicalBackfillSymbolsSchema = z
   .min(1)
   .max(HISTORICAL_BACKFILL_MAX_SYMBOLS)
   .optional()
+// A daily feed's request may fetch every member instead of its gaps (#827);
+// a symbol list implies the symbols scope, so only `all` is ever sent.
+const historicalBackfillMemberScopeSchema = z.enum(["all"]).optional()
 export const historicalBackfillCreateSchema = z.object({
   provider: z.string().regex(/^[a-z0-9_]+$/),
   datasetKey: z.string().min(1).max(50),
@@ -509,6 +512,7 @@ export const historicalBackfillCreateSchema = z.object({
   endDate: z.iso.date(),
   requestKey: z.string().min(8).max(100),
   symbols: historicalBackfillSymbolsSchema,
+  memberScope: historicalBackfillMemberScopeSchema,
 })
 export const historicalBackfillCancelSchema = z.object({ requestId: z.uuid() })
 export const historicalBackfillPreviewSchema = z.object({
@@ -517,6 +521,7 @@ export const historicalBackfillPreviewSchema = z.object({
   startDate: z.iso.date(),
   endDate: z.iso.date(),
   symbols: historicalBackfillSymbolsSchema,
+  memberScope: historicalBackfillMemberScopeSchema,
 })
 export const historicalBackfillPreviewResponseSchema = z.object({
   provider: z.string(),

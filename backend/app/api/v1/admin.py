@@ -601,12 +601,15 @@ async def create_historical_backfill_endpoint(
 ):
     """Queue immutable, calendar-gated work; Fetcher performs acquisition.
 
-    An intraday date fetches only its gaps, or the chosen ``symbols``; a date left
-    with none ends ``skipped_no_members`` without provider work.
+    On a feed that selects members (intraday, and the member-by-member daily feeds)
+    a date fetches only its gaps by default, the chosen ``symbols``, or with
+    ``member_scope=all`` every member; a date left with none ends
+    ``skipped_no_members`` without provider work.
 
     排入不可變且受交易日曆把關的工作；由 Fetcher 執行抓取。
 
-    盤中日期只抓缺口，或指定的 ``symbols``；沒有成員可抓的日期記為 ``skipped_no_members``，不排入抓取。
+    可選成員的 feed（盤中與逐成員的日線）每個日期預設只抓缺口，也可只抓指定的 ``symbols``，
+    或以 ``member_scope=all`` 抓全部成員；沒有成員可抓的日期記為 ``skipped_no_members``，不排入抓取。
     """
     try:
         row, duplicate = await create_historical_backfill(
@@ -618,6 +621,7 @@ async def create_historical_backfill_endpoint(
             request_key=body.request_key,
             created_by=api_key.display_name,
             symbols=body.symbols,
+            member_scope=body.member_scope,
         )
     except HistoricalBackfillConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -635,6 +639,7 @@ async def create_historical_backfill_endpoint(
                 "dataset_key": row.dataset_key,
                 "request_key": row.request_key,
                 **({"symbols": body.symbols} if body.symbols else {}),
+                **({"member_scope": body.member_scope} if body.member_scope else {}),
             },
         )
     else:
@@ -679,6 +684,7 @@ async def preview_historical_backfill_endpoint(
         start_date=body.start_date,
         end_date=body.end_date,
         symbols=body.symbols,
+        member_scope=body.member_scope,
     )
     members = await preview_historical_members(
         db,
@@ -686,6 +692,7 @@ async def preview_historical_backfill_endpoint(
         dataset_key=body.dataset_key,
         days=[value for value, valid, _ in days if valid],
         symbols=body.symbols,
+        member_scope=body.member_scope,
     )
     return HistoricalBackfillPreviewResponse(
         provider=body.provider,

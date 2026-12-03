@@ -58,12 +58,24 @@ HistoricalBackfillSymbol = Annotated[
     str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$")
 ]
 SYMBOLS_DESCRIPTION = (
-    "Intraday feeds only: fetch just these symbols on each date that lists them, "
-    "whether or not the date already has them. Without it an intraday date "
-    "fetches only its gaps, members with no stored day that no evidence shows "
-    "untraded.\n\n"
-    "僅限盤中 feed：每個日期只抓名單中有的這些代號，不論該日是否已有資料。"
-    "未指定時，盤中日期只抓缺口，也就是沒有已存的日資料、也沒有證據顯示無成交的成員。"
+    "Feeds that select members only (intraday feeds and the member-by-member daily "
+    "feeds: Twelve Data US equities, FinLab TW equities and ETFs): fetch just these "
+    "symbols on each date that lists them, whether or not the date already has them. "
+    "Implies `member_scope=symbols`.\n\n"
+    "僅限可選成員的 feed（盤中 feed，以及逐成員的日線：Twelve Data 美股、FinLab 台股與 ETF）："
+    "每個日期只抓名單中有的這些代號，不論該日是否已有資料。指定時範圍即為 `symbols`。"
+)
+MEMBER_SCOPE_DESCRIPTION = (
+    "Which members each date fetches, for feeds that select members. `gaps` (the "
+    "default) fetches members the date has no result for: no row written by this "
+    "provider, no no-data proof, not known unavailable. `symbols` fetches the given "
+    "`symbols`. `all` fetches every member to replace stored values, such as a "
+    "provider's preliminary daily values; daily feeds only. Other feeds always fetch "
+    "every member and accept only `all` or no value.\n\n"
+    "可選成員的 feed 每個日期要抓哪些成員。`gaps`（預設）只抓該日還沒有結果的成員："
+    "沒有這個 provider 寫入的資料、沒有無資料證據、也不是已知取不到。`symbols` 只抓指定的 `symbols`。"
+    "`all` 抓全部成員以取代已存的值，例如 provider 的每日初值；僅限日線 feed。"
+    "其他 feed 一律抓全部成員，只接受 `all` 或不指定。"
 )
 
 
@@ -75,6 +87,9 @@ class HistoricalBackfillCreateRequest(BaseModel):
     request_key: str = Field(min_length=8, max_length=100, pattern=r"^[A-Za-z0-9._:-]+$")
     symbols: list[HistoricalBackfillSymbol] | None = Field(
         default=None, min_length=1, max_length=200, description=SYMBOLS_DESCRIPTION
+    )
+    member_scope: Literal["gaps", "symbols", "all"] | None = Field(
+        default=None, description=MEMBER_SCOPE_DESCRIPTION
     )
 
     @field_validator("end_date")
@@ -155,6 +170,9 @@ class HistoricalBackfillPreviewRequest(BaseModel):
     end_date: date
     symbols: list[HistoricalBackfillSymbol] | None = Field(
         default=None, min_length=1, max_length=200, description=SYMBOLS_DESCRIPTION
+    )
+    member_scope: Literal["gaps", "symbols", "all"] | None = Field(
+        default=None, description=MEMBER_SCOPE_DESCRIPTION
     )
 
 

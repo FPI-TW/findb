@@ -141,10 +141,21 @@ def build_artifacts(catalog: ProviderCatalog) -> dict[Path, str]:
     intraday_datasets = sorted(
         {feed["dataset_key"] for feed in data["feeds"] if feed["frequency"] != "daily"}
     )
+    # Member-by-member daily feeds binding each date's release: their backfills fetch
+    # gaps, chosen symbols or every member (#827).
+    daily_selection_datasets = sorted(
+        {
+            feed["dataset_key"]
+            for feed in data["feeds"]
+            if feed["contract"]["schema_id"] == "market_eod"
+            and feed.get("historical_cohort") == "dated_release"
+        }
+    )
     dashboard_metadata = {
         "source_scopes": source_scopes,
         "dataset_markets": dataset_markets,
         "intraday_datasets": intraday_datasets,
+        "daily_selection_datasets": daily_selection_datasets,
     }
     # Render small TypeScript literals in the repository's Prettier style, without
     # requiring Node in the Python-only contract-export job.
@@ -172,6 +183,9 @@ def build_artifacts(catalog: ProviderCatalog) -> dict[Path, str]:
         "}",
         "export const INTRADAY_DATASETS: readonly string[] = [",
         *(f'  "{dataset}",' for dataset in intraday_datasets),
+        "]",
+        "export const DAILY_SELECTION_DATASETS: readonly string[] = [",
+        *(f'  "{dataset}",' for dataset in daily_selection_datasets),
         "]",
         "",
     ]
