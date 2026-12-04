@@ -63,6 +63,7 @@ from app.schemas.ingress import (
     IngressRequest,
     InstitutionalFlowStockRow,
     InstitutionalFlowSummaryRow,
+    IntradayMonthIngressRequest,
     IntradayPartitionIngressRequest,
     IntradayPartitionRow,
     MarketEODIngressRequest,
@@ -1946,6 +1947,10 @@ async def validate_ingest_part(
     db: AsyncSession, request: IngressRequest, dataset: DatasetRegistry
 ) -> UUID | None:
     """Bind a full-market request to one frozen part before raw persistence."""
+    if isinstance(request, IntradayMonthIngressRequest):
+        # A month of history belongs to no daily part; its own admission comes with
+        # the month backfill (#731).
+        raise FullMarketError("Intraday month history is not a daily delivery", 409)
     governance = (dataset.config or {}).get("full_market") or {}
     delivery = getattr(request, "delivery", None)
     work_item_id = getattr(delivery, "work_item_id", None)

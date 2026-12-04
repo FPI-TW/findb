@@ -609,6 +609,16 @@ async def execute_normalization(
                     await settle_run_summaries(session, run)
                     await session.commit()
                     committed = time.perf_counter()
+                    # Object cleanup that is only safe once the index change is committed.
+                    # The run is settled; a failed cleanup leaves only harmless leftovers.
+                    after_commit = getattr(normalizer, "after_commit", None)
+                    if after_commit is not None:
+                        try:
+                            await after_commit()
+                        except Exception:
+                            logger.warning(
+                                "Post-commit cleanup failed (run_id=%s)", run_id, exc_info=True
+                            )
                     logger.info(
                         "Normalization settled: run_id=%s dataset=%s status=%s attempt=%s "
                         "queue_wait_ms=%.0f normalize_ms=%.1f settle_ms=%.1f",

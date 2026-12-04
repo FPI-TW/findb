@@ -16,7 +16,10 @@ from app.services.normalize.institutional_flow import (
     InstitutionalFlowStockNormalizer,
     InstitutionalFlowSummaryNormalizer,
 )
-from app.services.normalize.intraday import IntradayPartitionContractNormalizer
+from app.services.normalize.intraday import (
+    IntradayMonthContractNormalizer,
+    IntradayPartitionContractNormalizer,
+)
 from app.services.normalize.types import MappedRecord, MarketMinuteRecord
 
 __all__ = [
@@ -28,6 +31,7 @@ __all__ = [
     "MarketEODV2ContractNormalizer",
     "MarketMinuteContractNormalizer",
     "FuturesEODContractNormalizer",
+    "IntradayMonthContractNormalizer",
     "IntradayPartitionContractNormalizer",
     "ExchangeDailyQuoteNormalizer",
     "InstitutionalFlowSummaryNormalizer",
