@@ -196,6 +196,9 @@ class HistoricalBackfillPreviewRequest(BaseModel):
     member_scope: Literal["gaps", "symbols", "all"] | None = Field(
         default=None, description=MEMBER_SCOPE_DESCRIPTION
     )
+    granularity: Literal["date", "month"] = Field(
+        default="date", description=GRANULARITY_DESCRIPTION
+    )
 
 
 class HistoricalBackfillPreviewDay(BaseModel):
@@ -208,6 +211,27 @@ class HistoricalBackfillPreviewDay(BaseModel):
     members: int | None = None
 
 
+class HistoricalBackfillPreviewMonth(BaseModel):
+    """One month of a month backfill preview (#731).
+
+    一個月份回補預覽中的月份（#731）。
+    """
+
+    month: date = Field(description="The month's first day.\n\n該月第一天。")
+    days: int = Field(
+        description=(
+            "Open trading days to fetch: those without a daily plan.\n\n"
+            "要抓的開市日：沒有 daily plan 的交易日。"
+        )
+    )
+    members: int | None = Field(
+        default=None,
+        description=(
+            "Members of the current list, or the chosen symbols.\n\n目前名單的成員數，或指定代號數。"
+        ),
+    )
+
+
 class HistoricalBackfillPreviewResponse(BaseModel):
     provider: str
     dataset_key: str
@@ -215,6 +239,8 @@ class HistoricalBackfillPreviewResponse(BaseModel):
     scope_valid: bool
     scope_reason: str | None = None
     days: list[HistoricalBackfillPreviewDay]
+    # A month backfill's preview lists months instead of days.
+    months: list[HistoricalBackfillPreviewMonth] = Field(default_factory=list)
 
 
 # ── Managed trading calendars ───────────────────────────────────────────────

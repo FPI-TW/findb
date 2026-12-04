@@ -433,3 +433,59 @@ async def test_a_month_member_without_stored_or_written_days_is_not_data(
     # Nothing was stored or written for these months: their data claim is refused.
     assert complete.status_code == 409, complete.text
     assert complete.json()["detail"] == "EOD v2 completion evidence is invalid"
+
+
+@pytest.mark.asyncio
+async def test_a_month_preview_counts_each_months_days_and_members(test_session, monkeypatch):
+    _, release = await _setup(test_session, monkeypatch)
+    await _daily_plan(test_session, release.release_id, SEPTEMBER[1])
+
+    market, reason, months = await historical_backfill.preview_month_request(
+        test_session,
+        provider="finlab",
+        dataset_key=DATASET,
+        start_date=date(2026, 8, 1),
+        end_date=SEPTEMBER[1],
+    )
+
+    assert (market, reason) == ("TW", None)
+    # September's 30th has a daily plan; it is left to daily delivery.
+    assert months == [(date(2026, 8, 1), 21, 3), (date(2026, 9, 1), 21, 3)]
+    _, _, chosen = await historical_backfill.preview_month_request(
+        test_session,
+        provider="finlab",
+        dataset_key=DATASET,
+        start_date=SEPTEMBER[0],
+        end_date=SEPTEMBER[1],
+        symbols=["0002"],
+    )
+    assert chosen == [(date(2026, 9, 1), 21, 1)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("dataset", "start", "end", "symbols", "reason"),
+    [
+        ("tw_equity_eod", SEPTEMBER[0], SEPTEMBER[1], None, "month_unsupported"),
+        (DATASET, date(2026, 9, 2), SEPTEMBER[1], None, "month_range_invalid"),
+        (DATASET, SEPTEMBER[0], date(2026, 10, 31), None, "month_not_finished"),
+        (DATASET, date(2021, 1, 1), SEPTEMBER[1], None, "month_span_exceeds_60"),
+        (DATASET, SEPTEMBER[1], SEPTEMBER[0], None, "date_order_invalid"),
+        (DATASET, SEPTEMBER[0], SEPTEMBER[1], ["9999"], "symbols_not_listed"),
+    ],
+)
+async def test_a_month_preview_names_why_a_scope_is_refused(
+    test_session, monkeypatch, dataset, start, end, symbols, reason
+):
+    await _setup(test_session, monkeypatch)
+
+    _, refused, months = await historical_backfill.preview_month_request(
+        test_session,
+        provider="finlab",
+        dataset_key=dataset,
+        start_date=start,
+        end_date=end,
+        symbols=symbols,
+    )
+
+    assert (refused, months) == (reason, [])

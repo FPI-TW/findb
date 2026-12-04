@@ -170,8 +170,8 @@ reference 與 count validation；原始 TAIFEX 訊息由 Fetcher mapping，不�
 ## `intraday_partition.v1`
 
 盤中資料（1 分 K、逐筆成交）以物件參照交付：一個 request 代表一檔標的的一個交易日，資料列不在
-request 內，而在 producer 已存進 Raw R2 的 Parquet 物件裡。契約已發布並有對應的 normalizer，但目前
-沒有 dataset 接受它，送入的 request 會被拒絕。接受之後的處理見[盤中資料的儲存](intraday_storage.md)。
+request 內，而在 producer 已存進 Raw R2 的 Parquet 物件裡。FinLab 的四條盤中 dataset 接受它（daily 與
+單日回補），處理見[盤中資料的儲存](intraday_storage.md)。
 
 `data` 固定只有一筆，描述該分區：
 
@@ -191,6 +191,23 @@ Batch 的 `source_raw_ref`／`source_raw_sha256` 必填，指向 provider 原始
 Arrow 型別、可否為空，依序排列）。Provider 欄位到這份配置的對應由 Fetcher 完成：時間一律是 UTC、
 `trade_date` 是交易所當地日期、`symbol` 是字串、價格未還原、成交量單位是張。當日沒有成交時不送
 request，沿用官方 no-data 證據。
+
+## `intraday_partition.v2`
+
+一檔標的的一個日曆月，只用於[整月大量回補](../operations/full_market.md#整月大量回補)（#731）。四條盤中
+dataset 接受 v1 與 v2，current 仍是 v1：daily 與單日回補照樣送 v1。每一天仍是一個獨立的資料列物件，規則與
+v1 相同；不把整月放進一個物件，因為熱門標的的逐筆一個月會超過 16 MiB。
+
+| 欄位 | 規則 |
+| --- | --- |
+| `batch.delivery_mode` | 固定 `backfill` |
+| `batch.coverage_start_date`、`coverage_end_date` | 必填，恰為一個日曆月的第一天與最後一天；`data_date` 等於最後一天 |
+| `batch.source_raw_ref`、`source_raw_sha256` | 必填，該月 provider 對每個交易日的回答（FinLab manifest），只作為證據 |
+| `data` | 固定一筆：`symbol`、`source_symbol`、`record_kind`、`rows_format`、`price_adjustment`、`volume_unit` 與 v1 相同 |
+| `data[0].days[]` | 1–31 筆，依 `trade_date` 排序、不重複、都在該月內；每筆有 `trade_date`、`row_count`（`bar_1m` 不超過 1,440）、`rows_ref`、`rows_sha256`、`rows_bytes`（上限 16 MiB），以及該日 provider 原始檔的 `source_raw_ref`、`source_raw_sha256` |
+
+公開的語意規則是 `month.*` 系列；資料列物件的欄位同樣是 `x-findb-row-layouts[record_kind]`。daily 的收件流程
+一律拒絕 v2（409），只有整月回補的 work 能送。
 
 ## `exchange_daily_quote.v1`
 

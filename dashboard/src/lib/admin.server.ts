@@ -482,6 +482,7 @@ export function createHistoricalBackfillData(
     requestKey: string
     symbols?: string[] | undefined
     memberScope?: "all" | undefined
+    granularity?: "month" | undefined
   },
   sessionToken: string,
   baseUrlValue: string | undefined,
@@ -498,6 +499,7 @@ export function createHistoricalBackfillData(
       // Without a list or scope the request keeps its pre-symbol body.
       ...(data.symbols ? { symbols: data.symbols } : {}),
       ...(data.memberScope ? { member_scope: data.memberScope } : {}),
+      ...(data.granularity ? { granularity: data.granularity } : {}),
     },
     historicalBackfillSchema,
     sessionToken,
@@ -530,6 +532,7 @@ export function previewHistoricalBackfillData(
     endDate: string
     symbols?: string[] | undefined
     memberScope?: "all" | undefined
+    granularity?: "month" | undefined
   },
   sessionToken: string,
   baseUrlValue: string | undefined,
@@ -544,6 +547,7 @@ export function previewHistoricalBackfillData(
       end_date: data.endDate,
       ...(data.symbols ? { symbols: data.symbols } : {}),
       ...(data.memberScope ? { member_scope: data.memberScope } : {}),
+      ...(data.granularity ? { granularity: data.granularity } : {}),
     },
     historicalBackfillPreviewResponseSchema,
     sessionToken,

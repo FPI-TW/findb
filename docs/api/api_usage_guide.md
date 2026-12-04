@@ -613,6 +613,13 @@ Admin 計畫查詢支援 `dataset_key` 與 `trade_date`；指定任一 `page/pag
 - **預覽的 `members`**：每個日期凍結的成員數；可選成員的 feed 是實際要抓的成員數。
 - **`skipped_no_members`**：沒有成員可抓的日期，建立時就以這個 item 狀態結束，與休市日的 `skipped_calendar`
   相同，不會被執行。
+- **`granularity`**（選填：`date`、`month`）：`month` 是盤中 feed 的[整月大量回補](../operations/full_market.md#整月大量回補)。
+  - `start_date` 必須是月初、`end_date` 必須是已結束月份的月底，一筆最多 60 個月；不受回補窗口限制。
+  - 只接受 `symbols` 或不帶範圍（`member_scope: all` 回 422）。
+  - 預覽不回 `days`，改回 `months`：每個月份的第一天、要抓的交易日數（`days`）與成員數（`members`）。
+  - 範圍不符時預覽的 `scope_reason`：`month_unsupported`、`month_range_invalid`、`month_not_finished`、
+    `month_span_exceeds_60`、`universe_unpublished`、`symbols_not_listed`。
+  - 請求的 `granularity` 也出現在列表與建立的回應中。
 
 `GET /admin/historical-backfills/{request_id}/items` 依交易日分頁列出單一請求的 items（`page`、`page_size`，
 每頁上限 500）。加上 `include_evidence=true` 才會帶 `calendar_snapshot` 與 `result_evidence`；

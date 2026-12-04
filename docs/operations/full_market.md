@@ -852,8 +852,8 @@ FinLab 的回覆分不出來，所以由 Source 對照同一個 provider 同一�
 
 #### 盤中回補
 
-四條盤中 feed 的 historical 為 `executable`、`dated_release`、每成員一次請求（#731）。回補窗口沿用預設
-（production 366 天、staging 31 天）；把 2023-01-03 以來的歷史大量補進來（直接寫月檔）的設計見 [FinLab 盤中大量回補](../dev/finlab-intraday-bulk-backfill.md)。
+四條盤中 feed 的 historical 為 `executable`、`dated_release`、每成員一次請求（#731）。逐日回補的窗口沿用預設
+（production 366 天、staging 31 天）；2023-01-03 以來的歷史用[整月大量回補](#整月大量回補)。
 
 - **執行線**：回補 work 排在 `intraday`，由 `findb-historical-intraday-finlab` 執行（見
   [部署](deployment.md#盤中執行線的回補-consumer)）。它與盤中 daily 共用 host lock 與 FIFO，一次只跑一個；
@@ -894,6 +894,36 @@ FinLab 對回補成員的回答與結果：
     一筆 request 以不超過 3 個全名單日期為原則；缺口模式通常只有幾檔。
   - staging 與 production 共用 FinLab 帳號：回補期間 staging 不啟動 FinLab。
   - 全名單一個日期約 70 MB，daily 每天約 150–250 MB，帳號每日上限 5,000 MB。
+
+##### 整月大量回補
+
+Request 帶 `granularity: month`（Dashboard 的「回補方式：整月大量回補」），每個 item 是一個日曆月，每檔一次交付
+整個月（[`intraday_partition.v2`](../architecture/ingress_contracts.md#intraday_partitionv2)），正規化時直接寫入
+月檔（[整月交付直接寫月檔](../architecture/intraday_storage.md#整月交付直接寫月檔)）。Owner 2026-12-04 的決定：
+
+- **範圍**：只限四條盤中 feed；必須是完整且已結束的日曆月，一筆最多 60 個月。兩個環境都不受回補窗口限制，最早到
+  FinLab 的 2023-01-03。
+- **名單**：建立當下發布的盤中名單（current release，不是各日期的 release），可另外指定代號清單。已下市的標的
+  FinLab 大多沒有分區（2026-12-04 抽查 6 檔有 5 檔沒有）。
+- **交易日**：每個月份凍結它的開市日，減去已有 daily plan 的日子（那些屬於 daily 與逐日回補）。item 的日期是該月
+  第一個要抓的交易日；沒有可抓日子的月份建立時記為 `skipped_calendar`。claim 時另外告訴 Fetcher 每檔在該月已經
+  存有哪些交易日（`month.stored`），那些日子不再抓。
+- **成員結果**：
+
+  | 情況 | 結果 |
+  | --- | --- |
+  | 有分區的交易日已交付 | `data` |
+  | 該月要抓的交易日都已存在 | `data`（不問 FinLab；Source 以索引確認） |
+  | FinLab 該月沒有任何分區（`no_trades` 或沒有列出） | `no_data`，附該月 FinLab 回答的 JSON；以 FinLab manifest 為準，不用日 K 佐證 |
+  | 單日的 SDK 錯誤 | 只重問那一天，其他天保留；5 次用完記為 `missing` |
+  | FinLab 尚未驗證交易日、帳號或網路問題 | 整個月份稍後重試，已交付的成員不重抓 |
+
+- **抓取**：每一天一個請求（FinLab 的耗時隨查詢範圍的天數成正比，月範圍沒有比較快），同一檔一次 4 天並行。
+- **配額保留 1,000 MB**：第一個成員前與之後每 25 檔讀一次帳號用量，超過 4,000 MB 就停下，延後到 00:00 UTC
+  （台北 08:00）配額重置後再繼續。
+- **daily 優先**：每抓 200 檔讓出 `intraday` 執行線 5 秒，期間排進來的盤中 daily 先跑，月份之後從 journal 接續。
+- **參考數字**（2026-12）：四條合計每個交易日約 95 MB 配額，月檔約 36.6 MB；2023-01 起約 940 個交易日，全部約
+  89 GB 配額、34 GB 儲存。
 
 ## 設定與啟動
 

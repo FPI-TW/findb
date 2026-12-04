@@ -72,6 +72,7 @@ vi.mock("@tanstack/react-start", () => ({
 vi.mock("../../lib/admin.functions", () => mocks)
 
 import { DeliveriesPage } from "./operations.deliveries"
+import { monthEndDate, monthStartDate } from "./HistoricalBackfillsPanel"
 import {
   IngestionOverviewPanel,
   OperationsOverviewPage,
@@ -143,8 +144,12 @@ function overviewResponse(schedulers: Scheduler[] = []): DashboardResponse {
   }
 }
 
-type BackfillFixture = Omit<HistoricalBackfill, "item_counts"> & {
+type BackfillFixture = Omit<
+  HistoricalBackfill,
+  "item_counts" | "granularity"
+> & {
   item_counts?: HistoricalBackfill["item_counts"]
+  granularity?: HistoricalBackfill["granularity"]
 }
 type Page<T> = {
   data: T[]
@@ -1956,6 +1961,86 @@ describe("Operations presentation", () => {
         }),
       })
     )
+  })
+
+  it("backfills whole months of an intraday dataset and shows each month's days", async () => {
+    const response = deliveriesResponse()
+    response.backfillScopes.data.data.push({
+      provider: "finlab",
+      dataset_key: "tw_equity_bar_1m",
+      market: "TW",
+      executable: true,
+    })
+    mocks.loadDashboard.mockResolvedValue(response)
+    mocks.previewHistoricalBackfill.mockResolvedValue({
+      provider: "finlab",
+      dataset_key: "tw_equity_bar_1m",
+      market: "TW",
+      scope_valid: true,
+      scope_reason: null,
+      days: [],
+      months: [
+        { month: "2023-01-01", days: 13, members: 1956 },
+        { month: "2023-02-01", days: 0, members: 1956 },
+      ],
+    })
+    mocks.createHistoricalBackfill.mockResolvedValue({})
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DeliveriesPage
+          role="operator"
+          search={deliveriesSearchSchema.parse({ tab: "backfills" })}
+        />
+      </QueryClientProvider>
+    )
+    await waitForBackfillScopes()
+    // Only an intraday dataset offers whole months.
+    chooseBackfillScope("taifex", "tw_futures_eod")
+    expect(
+      screen.queryByRole("combobox", { name: "回補方式" })
+    ).not.toBeInTheDocument()
+    chooseBackfillScope("finlab", "tw_equity_bar_1m")
+    chooseBackfillOption("回補方式", "整月大量回補")
+    fireEvent.change(screen.getByLabelText("回補起始月份"), {
+      target: { value: "2023-01" },
+    })
+    fireEvent.change(screen.getByLabelText("回補結束月份"), {
+      target: { value: "2023-02" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "驗證交易日" }))
+    await screen.findByText(
+      /可建立 1 個月份工作項目，共 13 個要抓的交易日，每月 1956 檔。/
+    )
+    expect(
+      screen.getByText(/沒有要抓的交易日的 1 個月份會在建立時直接結束。/)
+    ).toBeInTheDocument()
+    // The months become their first and last days.
+    expect(mocks.previewHistoricalBackfill).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({
+        startDate: "2023-01-01",
+        endDate: "2023-02-28",
+        granularity: "month",
+      }),
+    })
+    fireEvent.click(screen.getByRole("checkbox"))
+    fireEvent.click(screen.getByRole("button", { name: "建立回補" }))
+    await waitFor(() =>
+      expect(mocks.createHistoricalBackfill).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          datasetKey: "tw_equity_bar_1m",
+          startDate: "2023-01-01",
+          endDate: "2023-02-28",
+          granularity: "month",
+        }),
+      })
+    )
+  })
+
+  it("names a month's first and last days, leap years included", () => {
+    expect(monthStartDate("2024-02")).toBe("2024-02-01")
+    expect(monthEndDate("2024-02")).toBe("2024-02-29")
+    expect(monthEndDate("2023-02")).toBe("2023-02-28")
+    expect(monthEndDate("2026-12")).toBe("2026-12-31")
   })
 
   it("backfills a daily dataset's gaps by default or every member on request", async () => {

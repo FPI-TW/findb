@@ -453,6 +453,8 @@ export const historicalBackfillSchema = z.object({
     "cancelled",
   ]),
   created_by: z.string(),
+  // `month`: each item is one calendar month of an intraday feed (#731).
+  granularity: z.enum(["date", "month"]).default("date"),
   cancelled_by: z.string().nullable(),
   cancelled_at: nullableDateTime,
   started_at: nullableDateTime,
@@ -505,6 +507,8 @@ const historicalBackfillSymbolsSchema = z
 // A daily feed's request may fetch every member instead of its gaps (#827);
 // a symbol list implies the symbols scope, so only `all` is ever sent.
 const historicalBackfillMemberScopeSchema = z.enum(["all"]).optional()
+// A month backfill of an intraday feed (#731); without it each date is backfilled.
+const historicalBackfillGranularitySchema = z.enum(["month"]).optional()
 export const historicalBackfillCreateSchema = z.object({
   provider: z.string().regex(/^[a-z0-9_]+$/),
   datasetKey: z.string().min(1).max(50),
@@ -513,6 +517,7 @@ export const historicalBackfillCreateSchema = z.object({
   requestKey: z.string().min(8).max(100),
   symbols: historicalBackfillSymbolsSchema,
   memberScope: historicalBackfillMemberScopeSchema,
+  granularity: historicalBackfillGranularitySchema,
 })
 export const historicalBackfillCancelSchema = z.object({ requestId: z.uuid() })
 export const historicalBackfillPreviewSchema = z.object({
@@ -522,6 +527,7 @@ export const historicalBackfillPreviewSchema = z.object({
   endDate: z.iso.date(),
   symbols: historicalBackfillSymbolsSchema,
   memberScope: historicalBackfillMemberScopeSchema,
+  granularity: historicalBackfillGranularitySchema,
 })
 export const historicalBackfillPreviewResponseSchema = z.object({
   provider: z.string(),
@@ -539,6 +545,16 @@ export const historicalBackfillPreviewResponseSchema = z.object({
       members: z.number().int().nonnegative().nullable().optional(),
     })
   ),
+  // A month backfill's preview: each month's days to fetch and its members.
+  months: z
+    .array(
+      z.object({
+        month: z.iso.date(),
+        days: z.number().int().nonnegative(),
+        members: z.number().int().nonnegative().nullable(),
+      })
+    )
+    .default([]),
 })
 
 export const dqIssuesSchema = z.object({

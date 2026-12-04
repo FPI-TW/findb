@@ -160,6 +160,22 @@ def test_a_newer_backends_feed_is_skipped_without_stopping_the_installed_ones():
             resolve(signed(bad))
 
 
+def test_a_version_source_also_accepts_never_stops_an_installed_feed():
+    # Source starts accepting the intraday month version (#731) before or after this
+    # image: the Fetcher delivers the current version either way.
+    value = publication("finlab")
+    for feed in value["feeds"]:
+        if feed["contract"]["schema_id"] == "intraday_partition":
+            feed["contract"]["accepted_versions"] = [1, 2]
+    snapshot = resolve(signed(value), lane="intraday")
+    assert {feed["dataset_key"] for feed in snapshot.feeds} == LANE_FEEDS["intraday"]
+    # A different current version is still another contract.
+    changed = publication("finlab")
+    _lane_feed(changed, "intraday")["contract"]["current_version"] = 2
+    with pytest.raises(ValueError, match="contract"):
+        resolve(signed(changed), lane="intraday")
+
+
 def test_snapshot_is_detached_and_has_complete_authorized_scopes():
     value = publication("finlab", profile="full_market", environment="local")
     snapshots = {lane: resolve(value, lane) for lane in LANE_FEEDS}

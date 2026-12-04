@@ -1170,6 +1170,25 @@ FMP 的 Source credential 只在範圍恰為三條指數 dataset 時放寬；部
 - **Downgrade**：dataset 已有 run、provider work 或回補 request 時拒絕。
 - **Rollback**：回退到舊 Backend image 前必須先 downgrade 到 `7f2aee5ed129`；已使用後只能往前修。
 
+## 盤中整月大量回補
+
+整月大量回補（#731）分四個 PR 上線：v2 契約與直接寫月檔的 normalizer（#855）、月份 item 與收件（#861）、Fetcher
+月份 runner（#863），最後是開放：migration `ff42ba86adc0` 讓四條盤中 dataset 的 registry 宣告接受
+`intraday_partition` v1 與 v2（current 仍是 v1），加上預覽與 Dashboard。
+
+- **部署順序**：Fetcher 先、FinDB 後，兩邊都要包含 #863。舊版 Fetcher 不會跑月份 item：它把月份 item 當成單日
+  處理，交付會被 Source 拒絕。開放後才可以建立月份回補。
+- **Catalog 晚一步**：Fetcher 驗證 execution-config 時，已安裝 feed 的契約不符就拒絕。開放這版起只比對 schema 與
+  current 版本，不比對 `accepted_versions`。Catalog 的 `accepted_versions` 要等兩個環境都跑這版 Fetcher 之後，
+  再另一個 PR 改成 `[1, 2]`；在那之前改，CD 先上 FinDB 的空窗裡舊版 Fetcher 會拒絕 FinLab 的 execution-config。
+  Catalog 改好之前，本機 seed 的盤中 dataset 仍只接受 v1，要測月份回補得先手動改 registry 宣告。
+- **Downgrade**：只把四條 dataset 的 `accepted_schema_versions` 改回 `[1]`，之後 Source 拒絕月份交付，所以要先
+  取消進行中的月份回補。Operator 自己改過宣告的 dataset 不動。
+- **Rollback**：#861 以前的 Backend image 會把宣告 v2 的盤中 dataset 視為無效（Serve 的盤中範圍失敗），回退到
+  那些 image 之前必須先 downgrade 到 `17f1a045f163`。
+- **共用帳號**：月份回補依帳號用量保留 1,000 MB，兩個環境讀的是同一個用量；兩邊同時跑月份回補時，合計仍受同一個
+  上限。
+
 ## 歷史回補項目的 `skipped_no_members`
 
 Migration `e8a4c2f6b1d9` 只放寬 `historical_backfill_item.status` 的檢查，加入 `skipped_no_members`（#731）。
