@@ -63,6 +63,9 @@ Historical runner／planner 不讀 daily 排程 API，也不再依賴本機排�
   重試用完）記為 `missing` gap，該日期以 `partial` 結算，不會卡住同一 provider 之後的 historical 工作；
   daily plan 的成員不適用（Owner 於 2026-11-24 決定）。Mapping gap，以及 `current_release` 裡交易日當天
   名單尚未列入的成員是 unavailable，不讓日期 partial（#593）。
+  兩種 release cohort 的 request 都可以只抓缺口或指定代號（`member_scope`，#827）：每個日期把選中的成員
+  記在 snapshot 的 `dates.<日期>.selected`，`selection` 記模式；claim 時只交出選中的成員，成員證據也只核對
+  它們。`daily_report` 的成員要抓到報表才知道，一律整份回補。
 - `historical_requests_per_date` 是 planner 估算每個日期的 provider 請求數：固定次數（共用報表或表格，例如 TAIFEX
   五個商品；TMF 上市前的日期實際只有四個以下，估算偏高）、FinLab 五張表、FactSet 一次查詢），或 `per_member`（每個成員一次；Twelve Data），historical feed 必填。
   `per_member` 只能用在 `dated_release`，因為要有成員清單才能計數。
