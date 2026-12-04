@@ -11,7 +11,9 @@
 2. **名單**：各 dataset 目前發布的盤中名單。
 3. **本輪只完成功能**：不規劃補的順序與所需時間。
 4. **配額保留 1,000 MB**：帳號用量超過 4,000 MB 就停止，等配額重置。
-5. **契約**：新增 `intraday_month.v1`，`intraday_partition.v1` 不變。
+5. **契約**：`intraday_partition` 新增第 2 版（一檔一月）。四條盤中 dataset 接受 v1 與 v2，current 仍是 v1，daily
+   與第一階段照樣送 v1；只有大量回補送 v2。原本決定新增 schema `intraday_month.v1`，但每個 dataset 只綁一個
+   schema，改用同一 schema 的新版本（Owner 同日確認）。
 6. **回補窗口**：兩個環境的大量回補都不受 `historical_lookback_days` 限制，最早到 2023-01-03。
 
 ## 目標
@@ -78,7 +80,7 @@
 
 ### 3. 交付契約：一檔一月一筆
 
-新增 `intraday_month.v1`：
+`intraday_partition.v2`：一筆 delivery 是一檔一個月。
 
 | 欄位 | 內容 |
 | --- | --- |
@@ -124,7 +126,7 @@
 
 | PR | 範圍 | 依賴 |
 | --- | --- | --- |
-| 1 | Backend：`intraday_month.v1` 契約、`IntradayMonthContractNormalizer`、與月底合併共用的月檔寫入 | — |
+| 1 | Backend：`intraday_partition.v2` 契約、`IntradayMonthContractNormalizer`、與月底合併共用的月檔寫入 | — |
 | 2 | Backend：月份 item（request 模式、月份名單、缺口交易日）、Source 收件、完成證據與 settle | 1 |
 | 3 | Fetcher：月份 runner（逐日並行抓取、一檔一月交付、配額保留、daily 優先） | 2 |
 | 4 | Catalog 開放月份模式、Dashboard、現行文件；刪除本文件 | 3 |
