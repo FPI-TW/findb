@@ -638,11 +638,15 @@ async def _dataset_written_coverage(
     whole history (1.1 seconds for the dollar index among 72 US indexes in
     production; filtering every row of the scope by run took 7-15 seconds).
     """
+    from app.services.complement_feeds import release_dataset
+
     written = select(IngestionRun.run_id).where(IngestionRun.dataset_key == dataset_key)
+    # A complement dataset (#852) has no release of its own: it fills members of its
+    # primary dataset's releases.
     listed = (
         select(UniverseMember.symbol)
         .join(UniverseRelease, UniverseRelease.release_id == UniverseMember.release_id)
-        .where(UniverseRelease.dataset_key == dataset_key)
+        .where(UniverseRelease.dataset_key == release_dataset(dataset_key))
     )
 
     def probe(order: Any) -> Any:

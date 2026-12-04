@@ -49,6 +49,18 @@ def complemented_feed(provider: str, dataset_key: str) -> tuple[str, str] | None
     )
 
 
+def release_dataset(dataset_key: str) -> str:
+    """The dataset whose releases list this dataset's members: a complement borrows its primary's."""
+    return next(
+        (
+            primary[1]
+            for primary, complement in COMPLEMENT_FEEDS.items()
+            if complement[1] == dataset_key
+        ),
+        dataset_key,
+    )
+
+
 def complement_symbol(symbol: str) -> str:
     """The complement provider's symbol of a canonical one: FMP writes class shares with a hyphen."""
     return symbol.replace(".", "-")

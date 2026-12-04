@@ -33,6 +33,7 @@ import {
   useOperationsDashboardQuery,
   useOperationsDashboardState,
 } from "./operations.queries"
+import { datasetLabel } from "../../lib/vocabulary"
 
 const POLICY_VIOLATION_FIELDS = [
   "code",
@@ -136,7 +137,7 @@ function DQProvenanceDetail({ issue }: { issue: DQIssue }) {
           {issue.source ? ` · Source：${issue.source}` : ""}
         </span>
         <span className="font-mono wrap-anywhere">
-          Dataset：{issue.dataset_key ?? "—"}
+          Dataset：{issue.dataset_key ? datasetLabel(issue.dataset_key) : "—"}
         </span>
         <span className="font-mono wrap-anywhere">
           Run：{issue.run_id ?? "—"}
@@ -198,7 +199,7 @@ const columns: ColumnDef<DQIssue, unknown>[] = [
     header: "來源 / Dataset / 日期",
     meta: { minWidth: 250, wrap: true },
     accessorFn: issue =>
-      `${issue.provider ?? "—"} · ${issue.dataset_key ?? "—"} · ${issue.trade_date ?? "—"}`,
+      `${issue.provider ?? "—"} · ${issue.dataset_key ? datasetLabel(issue.dataset_key) : "—"} · ${issue.trade_date ?? "—"}`,
     cell: context => (
       <span className="whitespace-normal wrap-anywhere">
         {context.getValue<string>()}
