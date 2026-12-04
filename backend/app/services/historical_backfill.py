@@ -2200,7 +2200,76 @@ async def complete_item(
                 trade_date=item.trade_date,
                 member_keys=proven,
             )
+        await recheck_citing_dates(
+            db, provider=provider, dataset_key=item.request.dataset_key, trade_date=item.trade_date
+        )
     return item
+
+
+async def recheck_citing_dates(
+    db: AsyncSession, *, provider: str, dataset_key: str, trade_date: date
+) -> list[HistoricalBackfillItem]:
+    """Complete a citing feed's partial dates the exchange's newer record now explains.
+
+    A FactSet date reads HKEX's halt and no-trade records once, at its completion. When
+    HKEX records the date afterwards (its own backfill or daily ran later), the date's
+    remaining gaps may all be members HKEX now proves not trading. Daily plans already
+    reclassify on that record; this settles the historical date the same way, so the
+    order the two feeds run in no longer decides the outcome. Only ``partial`` becomes
+    ``completed``: the stored member evidence and its provider settlement stay as made.
+    """
+    from app.services.eod_completion import halted_members, unavailable_members
+    from app.services.official_halts import citing_feeds
+
+    settled: list[HistoricalBackfillItem] = []
+    for cited_provider, cited_dataset in citing_feeds(provider, dataset_key):
+        items = await db.scalars(
+            select(HistoricalBackfillItem)
+            .join(HistoricalBackfillRequest)
+            .options(
+                selectinload(HistoricalBackfillItem.request).selectinload(
+                    HistoricalBackfillRequest.items
+                )
+            )
+            .where(
+                HistoricalBackfillRequest.provider == cited_provider,
+                HistoricalBackfillRequest.dataset_key == cited_dataset,
+                HistoricalBackfillItem.trade_date == trade_date,
+                HistoricalBackfillItem.status == "partial",
+                HistoricalBackfillItem.result_evidence.is_not(None),
+            )
+        )
+        for item in items:
+            try:
+                evidence = EODCompletionEvidence.model_validate(item.result_evidence)
+            except ValueError:
+                continue
+            unavailable = await unavailable_members(
+                db,
+                provider=cited_provider,
+                dataset_key=cited_dataset,
+                evidence=evidence,
+                current_release=current_release_cohort(item.request),
+            )
+            halted = await halted_members(
+                db,
+                provider=cited_provider,
+                dataset_key=cited_dataset,
+                evidence=evidence,
+                exclude=set(unavailable),
+            )
+            if _eod_partial(evidence, unavailable.keys() | halted.keys()):
+                continue
+            item.status = "completed"
+            request = item.request
+            if request.status == "partial" and not any(
+                sibling.status == "partial" for sibling in request.items
+            ):
+                request.status = "completed"
+            settled.append(item)
+    if settled:
+        await db.flush()
+    return settled
 
 
 async def validate_eod_historical_delivery(
