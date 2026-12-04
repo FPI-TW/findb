@@ -1534,6 +1534,56 @@ FMP 提供 76 檔市場指數的日線（港股 3、美股 72、美元指數 1�
 - staging 驗收：只啟動 `fmp`，兩個 dataset 的首日都先設成單一日期，確認 Source → raw → queue → canonical →
   Serve 與 `expected = data + no_data + missing + blocked + unavailable`，完成後停止 control。
 
+## FMP 補 Twelve Data 美股缺口
+
+FMP 的全市場日線補 Twelve Data 美股日 K（`us_equity_eod`）的缺漏（#852，Owner 於 2026-12-04 決定）。做法比照
+FactSet 引用 HKEX 的停牌紀錄：Twelve Data 的 feed、排程、重試與證據都不變，另設一個只走回補的 dataset
+`us_equity_fmp_eod`（provider `fmp`）。對照表在 `app/services/complement_feeds.py`（`COMPLEMENT_FEEDS`）。
+
+- **只做回補**：catalog 為 `acquisition=false`、`historical=executable`、`dated_release`，每個日期 1 次請求。
+  - FMP 的 Source credential 涵蓋它。
+  - 每日排程、admission、readiness、名單更新與 Source `execution-config` 只看每日抓取的 feed
+    （`acquisition_scopes()`／`PROVIDER_ACQUISITION_SCOPE`），所以 `full_market_fmp_v1` 的範圍與啟動條件不變。
+  - 它不綁 scheduler；只要 FMP 的 control 存在就可以建立回補。
+- **名單**：每個日期借用 Twelve Data 同日 plan 的 release，包含 Twelve Data 的 mapping gap（FMP 有代號）。
+  - Backend 把 canonical 代號轉成 FMP 代號放在 `provider_symbol`（`.` → `-`，例如 `BIO.B` → `BIO-B`）。
+  - 不納入之後的 release 多出來的成員（supplement）。
+- **預設只補缺口**，以下成員不抓：
+  - 當天已有列的成員，不論來源；
+  - Twelve Data 有 no_data 證據的成員（Nasdaq 停牌、回補證明）。
+  - Twelve Data 的 `unavailable`（對不到代號、新掛牌未發）仍算缺口，正是 FMP 要補的對象。
+  - 也可以指定代號或全部重抓。
+- **抓取**：每個日期呼叫一次 `eod-bulk`（約 4 MB 的 CSV、7 萬列）。
+  - gzip 後以 `csv_gzip` 存一份 raw（`.csv.gz`），所有成員都引用這一份；回補完成證據也接受這種 raw（#858）。
+  - 檔案裡還沒有該日期的列時，整個日期稍後重試（`fmp_bulk_not_published`）。
+  - 名單成員不在已發布的檔案裡時記為 `missing/no_source_row`。FMP 沒有這列不代表當天無交易，所以不記 no_data。
+- **數值**：
+  - 成交量有小數時無條件捨去（FMP 偶爾給 `35.07947` 這類值）。
+  - 當天沒有成交的標的，FMP 與 Twelve Data 一樣給一根開高低收都等於前日收盤的 K 棒，照一般資料寫入。
+- **優先序**：寫入同一張 `market_data_eod`，`source_precedence=["twelve_data","fmp"]`。
+  - FMP 不會覆蓋 Twelve Data 的列；
+  - Twelve Data 之後取得同日資料時（例如自己的回補），覆蓋 FMP 的列。
+  - Serve 依市場與資產類別讀取，FMP 補的列直接出現在美股查詢裡。
+- **在 Twelve Data 這一側算有資料**：同日 `market_data_eod` 的列由 `us_equity_fmp_eod` 已完成的 run 寫入時，
+  - `classify_plan` 記為 `data`，理由 `fmp_complement`；成員原本記錄的 outcome 不變。
+  - #827 的缺口判斷不再選它。
+  - Twelve Data 回補日期的完成判斷把它算入，proof 另記 `complemented`。
+  - FMP 的 run 寫入後，Twelve Data 同日 plan 中被補到的成員重算摘要。
+  - Twelve Data 同日回補日期若只剩 FMP 已補的成員，由 `partial` 改為 `completed`（`recheck_citing_dates`）。
+- **每日自動**（`app/services/complement_backfill.py`）：
+  - Twelve Data 每建立一個 full_market plan，就替最近 7 個已過完成期限（紐約次日 05:00）的日期排入 FMP 回補。
+  - request key 為 `complement:us_equity_fmp_eod:<日期>`，建立者 `system:complement-backfill`，每個日期只排一次。
+  - 已排過的日期不會重新分類；Twelve Data 已補齊的日期以 `skipped_no_members` 結束。
+  - 停機後一次補建多個 plan 時，7 天的範圍涵蓋中間的日期。
+  - 建立失敗只記 `complement_backfill=failed`，不影響當天的 plan。
+- **實測**：
+  - production 12-02，Twelve Data 當天沒有列的 58 檔中，57 檔 mapping gap 全部在 FMP 的檔案裡；另 1 檔是 Nasdaq 停牌。
+  - 每天第六次重試仍沒有新 K 棒的成員（`no_data_exhausted`）約 1～8 檔，FMP 對它們都有平盤列。
+  - staging 驗收（11-27）：57/57 補到，Twelve Data plan 由 unavailable 56、blocked 1 變為完整。
+  - production 驗收（12-01～12-03，fetcher-v0.1.65、findb-v0.1.72）：
+    - 12-01 補到 56/56、12-02 補到 57/57，兩天的 Twelve Data plan 都由 unavailable 56～57 變為完整。
+    - 12-03 補到 61/62；FMP 檔案沒有 LEGO，日期記為 `partial`。
+
 ## HSIL 恒指參考資料
 
 `hkex` runtime 另外讀取恒生指數公司（Hang Seng Indexes Company，下稱 HSIL）在 hsi.com.hk 公開的文件，提供港股的
