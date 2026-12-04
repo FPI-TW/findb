@@ -338,3 +338,103 @@ async def test_a_factset_backfill_date_completes_on_a_code_hkex_did_not_quote(
     assert status == state == "completed"
     assert proof["no_trade"] == [LISTED] and "halted" not in proof
     assert proof["unavailable"] == {NEW: "not_yet_trading"}
+
+
+def _raw(scope: str, char: str) -> dict:
+    sha = char * 64
+    return {"ref": "r2://" + "b" * 32 + f"/raw/{scope}/x/{sha}.json", "sha256": sha}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hkex_proves_both", [True, False])
+async def test_a_partial_factset_date_completes_once_hkex_records_it_later(
+    test_session, hkex_proves_both
+):
+    from datetime import date as date_type
+
+    from app.models.registry import HistoricalBackfillItem, HistoricalBackfillRequest
+    from app.services import historical_backfill
+    from app.utils import uuid7
+    from scripts.seed_data import seed_datasets
+
+    await seed_datasets(test_session)
+    day = date_type(2026, 10, 15)
+
+    def request(provider: str, dataset_key: str, status: str, evidence: list[dict], snapshot=None):
+        row = HistoricalBackfillRequest(
+            request_id=uuid7(),
+            request_key=f"{provider}-{status}-{hkex_proves_both}",
+            provider=provider,
+            dataset_key=dataset_key,
+            market="HK",
+            start_date=day,
+            end_date=day,
+            created_by="owner",
+            status=status,
+            universe_snapshot=snapshot,
+        )
+        row.items = [
+            HistoricalBackfillItem(
+                item_id=uuid7(),
+                trade_date=day,
+                status=status,
+                result_evidence={
+                    "version": 2,
+                    "schema_id": "market_eod" if provider == "factset" else "exchange_daily_quote",
+                    "schema_version": 2 if provider == "factset" else 1,
+                    "trade_date": day.isoformat(),
+                    "members": evidence,
+                },
+            )
+        ]
+        return row
+
+    # FactSet settled first: neither code had a row and HKEX had recorded nothing yet.
+    factset = request(
+        "factset",
+        "hk_equity_eod",
+        "partial",
+        [
+            {
+                "member_key": key,
+                "outcome": "missing",
+                "reason": "no_source_row",
+                "raw": _raw("factset/hk_equity_eod", "c"),
+            }
+            for key in ("00001", "00002")
+        ],
+        {"cohort": "current_hkex", "members": []},
+    )
+    test_session.add(factset)
+    # HKEX's later backfill records the codes absent from both boards' reports.
+    proved = ("00001", "00002") if hkex_proves_both else ("00001",)
+    test_session.add(
+        request(
+            "hkex",
+            "hk_equity_official_eod",
+            "completed",
+            [
+                {
+                    "member_key": key,
+                    "outcome": "no_data",
+                    "raw": _raw("hkex/hk_equity_official_eod", "d"),
+                }
+                for key in proved
+            ],
+        )
+    )
+    await test_session.flush()
+
+    settled = await historical_backfill.recheck_citing_dates(
+        test_session, provider="hkex", dataset_key="hk_equity_official_eod", trade_date=day
+    )
+
+    item = factset.items[0]
+    if hkex_proves_both:
+        # Every gap is now an exchange-recorded halt: the date and its request complete.
+        assert settled == [item]
+        assert (item.status, factset.status) == ("completed", "completed")
+    else:
+        # 00002 is still a member FactSet could supply: the date stays partial.
+        assert settled == []
+        assert (item.status, factset.status) == ("partial", "partial")

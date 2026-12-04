@@ -1900,6 +1900,12 @@ async def record_outcome(
                 trade_date=plan.trade_date,
                 member_keys={member.member_key},
             )
+        from app.services.historical_backfill import recheck_citing_dates
+
+        # A citing feed's backfilled date of the same day may now complete as well.
+        await recheck_citing_dates(
+            db, provider=plan.provider, dataset_key=plan.dataset_key, trade_date=plan.trade_date
+        )
     await db.commit()
     return await stored_summary_response(db, plan)
 

@@ -978,8 +978,11 @@ FactSet `hk_equity_eod`、HKEX `hk_equity_official_eod`、FMP 三條指數與 TW
 固定全部重抓以更新成交量。TAIFEX 期貨（`daily_report`）的成員來自當日報表，一律整份回補。
 FactSet 的缺口另外排除 HKEX 已證明當天停牌或無成交的成員：也就是 FactSet 結算時會引用的同一份 HKEX 證據
 （daily plan 的 `no_data/halted`、`no_data/no_trade`，或 HKEX 回補日期引用日報的 `no_data`，#849）。
-FactSet 只在 item 結算的當下讀一次這份證據，之後才補上的 HKEX 證據不會改判已結算的日期。所以同一段日期
-要同時回補兩者時，先跑 HKEX、完成後再補 FactSet 的缺口；已被 HKEX 證明的成員就不會再被選中。
+兩者誰先跑都可以：FactSet 日期結算時引用當下已有的 HKEX 證據；HKEX 之後才寫入同日的停牌或無成交紀錄時
+（HKEX 回補完成或 daily 回報），會重新判定 FactSet 同日以 `partial` 結束的回補日期，剩下的缺口若都已被
+HKEX 證明，日期改為 `completed`（全部日期都完成時 request 也改為 `completed`）。成員證據與 provider 結算
+保持原樣，只改日期狀態；daily plan 一向在 HKEX 寫入時重算摘要，historical 日期現在也一樣。先跑 HKEX 只是
+讓 FactSet 少選這些成員、少查一次。
 
 日期早於該 feed 第一份 published release 時（#754 PR C），沿用最早的那份 release，成員同樣只取該日已上市
 （`listed_date` 不晚於該日；沒有上市日也算）的 mapped 成員。該日期的 binding 記 `release_basis:
