@@ -883,6 +883,43 @@
       "calendar_required": true
     },
     {
+      "provider": "fmp",
+      "dataset_key": "us_equity_fmp_eod",
+      "lane": "default",
+      "market": "US",
+      "calendar_market": "US",
+      "asset_class": "equity",
+      "frequency": "daily",
+      "contract": {
+        "schema_id": "market_eod",
+        "current_version": 2,
+        "accepted_versions": [
+          2
+        ]
+      },
+      "lifecycle": "active",
+      "capabilities": {
+        "source": true,
+        "acquisition": false,
+        "historical": "executable"
+      },
+      "schedule": null,
+      "completion_deadline": null,
+      "bounded_monitor": {
+        "enabled": false,
+        "deadline": null
+      },
+      "delivery": {
+        "slot_id": "western_markets_window"
+      },
+      "historical_cohort": "dated_release",
+      "historical_requests_per_date": 1,
+      "historical_lookback_days": null,
+      "universe_mode": "refreshed",
+      "unlisted_symbols": "none",
+      "calendar_required": false
+    },
+    {
       "provider": "twse",
       "dataset_key": "tw_twse_index_eod",
       "lane": "default",

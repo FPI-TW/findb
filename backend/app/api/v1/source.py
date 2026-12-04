@@ -139,7 +139,7 @@ def _full_market_http_error(exc: FullMarketError) -> HTTPException:
     return HTTPException(status_code=exc.status_code, detail=str(exc))
 
 
-def _acquisition_source_scope(db: AsyncSession) -> tuple[str, list[str]]:
+def _source_dataset_scope(db: AsyncSession) -> tuple[str, list[str]]:
     """Current acquisition requires an explicit supported provider/dataset scope."""
     from app.services.source_clients import PROVIDER_DATASET_SCOPE
 
@@ -152,6 +152,22 @@ def _acquisition_source_scope(db: AsyncSession) -> tuple[str, list[str]]:
         or any(not isinstance(key, str) or key not in expected for key in datasets)
         or len(datasets) != len(set(datasets))
     ):
+        raise HTTPException(status_code=403, detail="Source acquisition dataset scope denied")
+    return provider, datasets
+
+
+def _acquisition_source_scope(db: AsyncSession) -> tuple[str, list[str]]:
+    """The credential's datasets its provider acquires daily.
+
+    A credential may also cover feeds that only accept historical deliveries (#852);
+    daily acquisition, its schedule and its control never see them.
+    """
+    from app.services.source_clients import PROVIDER_ACQUISITION_SCOPE
+
+    provider, datasets = _source_dataset_scope(db)
+    acquired = set(PROVIDER_ACQUISITION_SCOPE.get(provider, ()))
+    datasets = [key for key in datasets if key in acquired]
+    if not datasets:
         raise HTTPException(status_code=403, detail="Source acquisition dataset scope denied")
     return provider, datasets
 
@@ -271,7 +287,7 @@ async def historical_acquisition_authorization(
     _api_key: str = Depends(verify_source_api_key),
     db: AsyncSession = Depends(get_db),
 ) -> AcquisitionAuthorizationResponse:
-    provider, datasets = _acquisition_source_scope(db)
+    provider, datasets = _source_dataset_scope(db)
     try:
         allowed, checked_at, expires_at, request_id, dataset_key = await authorize_item(
             db, item_id, provider=provider, allowed_datasets=datasets, lease_token=body.lease_token

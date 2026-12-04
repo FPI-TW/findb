@@ -540,25 +540,32 @@ async def refresh_summaries_for_run(db: AsyncSession, run: IngestionRun) -> None
     ):
         return
     await db.flush()
-    parts = (
-        await db.execute(
-            select(DailyDeliveryMember.plan_id, DailyDeliveryMember.part_id)
-            .join(DailyDeliveryPlan, DailyDeliveryPlan.plan_id == DailyDeliveryMember.plan_id)
-            .where(
-                DailyDeliveryPlan.provider == run.source,
-                DailyDeliveryPlan.dataset_key == run.dataset_key,
-                DailyDeliveryPlan.trade_date == run.batch_data_date,
-                DailyDeliveryMember.member_key.in_(
-                    select(DeliveryMemberEvidence.member_key).where(
-                        DeliveryMemberEvidence.run_id == run.run_id
-                    )
-                ),
+    from app.services.complement_feeds import complemented_feed
+
+    # A complement feed's write also counts in its primary feed's plans (#852).
+    feeds = [(run.source, run.dataset_key)]
+    if (primary := complemented_feed(run.source or "", run.dataset_key)) is not None:
+        feeds.append(primary)
+    for provider, dataset_key in feeds:
+        parts = (
+            await db.execute(
+                select(DailyDeliveryMember.plan_id, DailyDeliveryMember.part_id)
+                .join(DailyDeliveryPlan, DailyDeliveryPlan.plan_id == DailyDeliveryMember.plan_id)
+                .where(
+                    DailyDeliveryPlan.provider == provider,
+                    DailyDeliveryPlan.dataset_key == dataset_key,
+                    DailyDeliveryPlan.trade_date == run.batch_data_date,
+                    DailyDeliveryMember.member_key.in_(
+                        select(DeliveryMemberEvidence.member_key).where(
+                            DeliveryMemberEvidence.run_id == run.run_id
+                        )
+                    ),
+                )
+                .distinct()
             )
-            .distinct()
-        )
-    ).all()
-    for plan_id, part_id in sorted(parts):
-        await refresh_part_summary(db, plan_id, part_id)
+        ).all()
+        for plan_id, part_id in sorted(parts):
+            await refresh_part_summary(db, plan_id, part_id)
 
 
 async def refresh_summaries_for_historical_members(

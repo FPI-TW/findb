@@ -67,6 +67,8 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         ("fmp", "hk_index_eod"),
         ("fmp", "us_index_eod"),
         ("fmp", "us_dollar_index_eod"),
+        # FMP fills Twelve Data's US equity gaps, by backfill only (#852).
+        ("fmp", "us_equity_fmp_eod"),
         ("twse", "tw_twse_index_eod"),
         ("tpex", "tw_tpex_index_eod"),
         ("twse", "tw_twse_institutional_summary"),
@@ -104,6 +106,7 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
             f.completion_deadline.trade_date_day_offset,
         )
         for f in catalog.feeds
+        if f.capabilities.acquisition
     } == {
         "us_equity_eod": ("America/New_York", "17:00", "America/New_York", "05:00", 1),
         "hk_equity_eod": ("Asia/Hong_Kong", "20:00", "Asia/Hong_Kong", "08:00", 1),
@@ -543,11 +546,13 @@ def test_fetcher_adapter_scopes_match_catalog_without_clocks(declaration):
     from findb_fetcher.full_market_cli import _SCOPES
 
     catalog = ProviderCatalog.model_validate(declaration)
+    # A historical-only feed (#852) has no daily consumer scope.
+    acquiring = [f for f in catalog.feeds if f.capabilities.acquisition]
     assert _SCOPES == {
-        p.provider: {f.dataset_key for f in catalog.feeds if f.provider == p.provider}
+        p.provider: {f.dataset_key for f in acquiring if f.provider == p.provider}
         for p in catalog.providers
     }
-    assert len(acquisition_feeds()) == len(catalog.feeds)
+    assert len(acquisition_feeds()) == len(acquiring)
     assert all(
         "scheduled_time" not in f and "source_timezone" not in f for f in acquisition_feeds()
     )
@@ -558,9 +563,9 @@ def test_backend_publication_is_consumable_by_independent_fetcher():
 
     from app.config import get_settings
     from app.services.feed_schedule import execution_config
-    from app.services.provider_metadata import provider_lanes, source_scopes
+    from app.services.provider_metadata import acquisition_scopes, provider_lanes
 
-    for provider, scopes in source_scopes().items():
+    for provider, scopes in acquisition_scopes().items():
         published = execution_config(provider, scopes, "full_market").model_dump(mode="json")
         # Each lane's consumer resolves only its own lane's feeds; together, all of them.
         resolved = set()
@@ -609,6 +614,8 @@ def test_historical_cohorts_are_catalog_fields():
         ("finlab", "tw_etf_tick"): "dated_release",
         ("taifex", "tw_futures_eod"): "daily_report",
         ("twelve_data", "us_equity_eod"): "dated_release",
+        # Each date borrows Twelve Data's release for that date (#852).
+        ("fmp", "us_equity_fmp_eod"): "dated_release",
     }
 
 
@@ -749,6 +756,8 @@ def test_historical_requests_per_date_rules(declaration):
         ("finlab", "tw_etf_tick"): "per_member",
         ("taifex", "tw_futures_eod"): 5,
         ("twelve_data", "us_equity_eod"): "per_member",
+        # One whole-market end-of-day file serves every member of a date.
+        ("fmp", "us_equity_fmp_eod"): 1,
     }
     taifex = next(f for f in declaration["feeds"] if f["provider"] == "taifex")
     taifex["historical_requests_per_date"] = None

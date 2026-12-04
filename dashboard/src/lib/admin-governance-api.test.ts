@@ -70,7 +70,12 @@ describe("admin governance wire contracts", () => {
         "hk_index_changes",
         "hk_index_constituents",
       ],
-      fmp: ["hk_index_eod", "us_dollar_index_eod", "us_index_eod"],
+      fmp: [
+        "hk_index_eod",
+        "us_dollar_index_eod",
+        "us_equity_fmp_eod",
+        "us_index_eod",
+      ],
       twse: [
         "tw_twse_index_eod",
         "tw_twse_institutional_stock",

@@ -35,6 +35,20 @@ def source_scopes(catalog: ProviderCatalog | None = None) -> dict[str, list[str]
     }
 
 
+def acquisition_scopes(catalog: ProviderCatalog | None = None) -> dict[str, list[str]]:
+    """Each provider's daily-acquired datasets: what its control starts and refreshes.
+
+    A Source feed may only accept historical deliveries (#852); its credential scope
+    covers it, while controls, admission and universe maintenance never see it.
+    """
+    catalog = catalog if catalog is not None else provider_catalog()
+    scopes: dict[str, list[str]] = {}
+    for feed in catalog.feeds:
+        if feed.capabilities.source and feed.capabilities.acquisition:
+            scopes.setdefault(feed.provider, []).append(feed.dataset_key)
+    return {provider: sorted(keys) for provider, keys in scopes.items()}
+
+
 def acquisition_feeds() -> tuple[FeedDefinition, ...]:
     return tuple(f for f in provider_catalog().feeds if f.capabilities.acquisition)
 

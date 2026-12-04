@@ -13,6 +13,7 @@ the date is no-data, not a gap either. A historical intraday date freezes
 when the same provider's daily bar shows it traded no board lot (#731).
 """
 
+from collections.abc import Collection
 from uuid import UUID
 
 from sqlalchemy import select
@@ -159,6 +160,25 @@ async def halted_members(
         keys=missing,
     )
     return {key: record["source_status"] for key, record in found.items()}
+
+
+async def complemented_members(
+    db: AsyncSession,
+    *,
+    provider: str,
+    dataset_key: str,
+    evidence: EODCompletionEvidence,
+    exclude: Collection[str],
+) -> set[str]:
+    """Members without data of their own that the complement feed wrote for the date (#852)."""
+    from app.services.complement_feeds import complement_written
+
+    keys = {
+        row.member_key for row in evidence.members if row.outcome not in {"data", "no_data"}
+    } - set(exclude)
+    return await complement_written(
+        db, provider=provider, dataset_key=dataset_key, trade_date=evidence.trade_date, keys=keys
+    )
 
 
 async def _corroborated_no_record(

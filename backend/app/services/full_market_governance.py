@@ -10,7 +10,7 @@ from app.services.ingress_contracts import (
     validate_dataset_contract_scope,
 )
 from app.services.provider_metadata import acquisition_feed, acquisition_feeds
-from app.services.source_clients import PROVIDER_DATASET_SCOPE
+from app.services.source_clients import PROVIDER_ACQUISITION_SCOPE
 
 
 @dataclass(frozen=True)
@@ -46,7 +46,7 @@ def full_market_configuration(
     errors: list[str] = []
     blockers: list[str] = []
     expected = FULL_MARKET_FEEDS.get(dataset.dataset_key)
-    if expected is None or dataset.dataset_key not in PROVIDER_DATASET_SCOPE.get(provider, ()):
+    if expected is None or dataset.dataset_key not in PROVIDER_ACQUISITION_SCOPE.get(provider, ()):
         errors.append("runtime_feed_scope_mismatch")
     try:
         declaration = parse_dataset_contract_declaration(config)

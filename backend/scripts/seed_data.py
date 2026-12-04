@@ -41,6 +41,7 @@ SUPPORTED_DATASETS = (
     "hk_index_eod",
     "us_index_eod",
     "us_dollar_index_eod",
+    "us_equity_fmp_eod",
     "tw_twse_index_eod",
     "tw_tpex_index_eod",
     "tw_twse_institutional_summary",
@@ -411,6 +412,39 @@ def _staged_eod_dataset(dataset_key: str, name: str, *, currency: str | None) ->
     )
 
 
+def _complement_eod_dataset(
+    dataset_key: str, name: str, *, currency: str, primary: str
+) -> dict[str, Any]:
+    """A historical-only feed filling a primary provider's gaps in the same rows (#852).
+
+    It has no daily schedule and no Full declaration; the primary provider keeps
+    source precedence, so the complement never replaces one of its rows.
+    """
+    feed = _catalog_feed(dataset_key)
+    provider, calendar_market = feed.provider, feed.calendar_market
+    expectation = _eod_delivery_expectation(
+        mode="full_snapshot",
+        market=calendar_market,
+        source=provider,
+        minimum_count=0,
+        slot_id=feed.delivery.slot_id,
+        local_time="17:00:00",
+        monitor_deadline="23:00:00",
+    )
+    expectation["schedule"]["enabled"] = False
+    expectation["missing_delivery"] = {"action": "disabled", "expected_sources": []}
+    config = _catalog_contract_config(
+        dataset_key, currency=currency, delivery_expectation=expectation
+    )
+    config["source_precedence"] = [primary, provider]
+    return _catalog_dataset(
+        dataset_key,
+        name=name,
+        description=f"{provider} {_contract_label(feed)} historical complement of {primary}",
+        config=config,
+    )
+
+
 def _staged_quote_dataset(dataset_key: str, name: str) -> dict[str, Any]:
     """An exchange's own daily quotation: delivered member by member, only inside a plan.
 
@@ -591,6 +625,10 @@ DATASETS.extend(
         _staged_eod_dataset("hk_index_eod", "港股指數日K", currency="HKD"),
         _staged_eod_dataset("us_index_eod", "美股指數日K", currency="USD"),
         _staged_eod_dataset("us_dollar_index_eod", "美元指數日K", currency="USD"),
+        # FMP fills Twelve Data's US equity gaps through backfills only (#852).
+        _complement_eod_dataset(
+            "us_equity_fmp_eod", "美股日K（FMP 互補）", currency="USD", primary="twelve_data"
+        ),
         # Taiwan market indices: one dataset per exchange (TWSE, TPEx official).
         _staged_eod_dataset("tw_twse_index_eod", "加權指數日K", currency="TWD"),
         _staged_eod_dataset("tw_tpex_index_eod", "櫃買指數日K", currency="TWD"),
@@ -777,6 +815,7 @@ async def seed_datasets(session: AsyncSession) -> None:
             "hk_index_eod",
             "us_index_eod",
             "us_dollar_index_eod",
+            "us_equity_fmp_eod",
             "tw_twse_index_eod",
             "tw_tpex_index_eod",
             "tw_twse_institutional_summary",
