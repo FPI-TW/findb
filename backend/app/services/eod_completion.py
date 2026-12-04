@@ -14,6 +14,7 @@ when the same provider's daily bar shows it traded no board lot (#731).
 """
 
 from collections.abc import Collection
+from datetime import date
 from uuid import UUID
 
 from sqlalchemy import select
@@ -57,6 +58,21 @@ ROW_DQ_ERRORS = frozenset(
 )
 
 
+def month_work(work: ProviderWork) -> bool:
+    """A month backfill's work: one calendar month of an intraday feed (#731)."""
+    return work.kind == "historical" and (work.scope or {}).get("granularity") == "month"
+
+
+def _work_dates(work: ProviderWork) -> tuple[date | None, date | None]:
+    """The dates a work's runs and rows may hold: its date, or its whole month."""
+    if month_work(work) and work.trade_date is not None:
+        from app.schemas.ingress import month_end
+
+        first = work.trade_date.replace(day=1)
+        return first, month_end(first)
+    return work.trade_date, work.trade_date
+
+
 def eod_contract(work: ProviderWork) -> dict | None:
     """The feed's current per-member contract as frozen; None for other feeds."""
     from app.services.provider_metadata import catalog_feed
@@ -64,6 +80,9 @@ def eod_contract(work: ProviderWork) -> dict | None:
     feed = catalog_feed(work.provider, work.dataset_key)
     if feed is None or feed.contract.schema_id not in MEMBER_COMPLETION_SCHEMAS:
         return None
+    if month_work(work):
+        # A month backfill delivers whole months of an intraday feed (#731).
+        return {"schema_id": feed.contract.schema_id, "schema_version": 2}
     return {"schema_id": feed.contract.schema_id, "schema_version": feed.contract.current_version}
 
 
@@ -276,7 +295,11 @@ async def validate_eod_completion(
         or any(
             run.source != work.provider
             or run.dataset_key != work.dataset_key
-            or run.batch_data_date != work.trade_date
+            or (
+                (run.coverage_start_date, run.coverage_end_date) != _work_dates(work)
+                if month_work(work)
+                else run.batch_data_date != work.trade_date
+            )
             or run.schema_id != contract["schema_id"]
             or run.schema_version != contract["schema_version"]
             for run in runs
@@ -326,10 +349,14 @@ async def validate_eod_completion(
     )
     if any(issue.issue_type not in ROW_DQ_ERRORS for issue in issues):
         raise ValueError("non-data normalization failures cannot settle partial")
+    first, last = _work_dates(work)
     invalid = {
         str((issue.raw_data or {}).get("symbol", "")).strip().upper()
         for issue in issues
-        if issue.trade_date and issue.trade_date.date() == work.trade_date
+        if issue.trade_date
+        and first is not None
+        and last is not None
+        and first <= issue.trade_date.date() <= last
     }
     no_data: set[str] = set()
     if work.kind == "daily" and manifest.get("plan_id"):
@@ -379,12 +406,18 @@ async def validate_eod_completion(
         else:
             raise ValueError("EOD gap claim lacks matching raw or normalization evidence")
     gaps -= set(unavailable)
-    halted = await halted_members(
-        db,
-        provider=work.provider,
-        dataset_key=work.dataset_key,
-        evidence=evidence,
-        exclude=set(unavailable),
+    # A month takes FinLab's manifest as the answer for a day without a partition
+    # (the Owner's choice for history, #731); no daily bar is asked.
+    halted = (
+        {}
+        if month_work(work)
+        else await halted_members(
+            db,
+            provider=work.provider,
+            dataset_key=work.dataset_key,
+            evidence=evidence,
+            exclude=set(unavailable),
+        )
     )
     gaps -= halted.keys()
     # A Fetcher cannot tell a not-yet-listed member or the exchange's halt record,

@@ -85,6 +85,8 @@ from app.services.historical_backfill import (
     complete_item,
     eod_cohort,
     frozen_cohort,
+    month_request,
+    stored_month_days,
 )
 from app.services.ingestion import (
     DatasetAccessDeniedError,
@@ -518,6 +520,15 @@ async def claim_historical_backfill_item(
             if item is not None
             else None
         )
+        if item is not None and snapshot is not None and month_request(item.request):
+            # A month also learns which of its days each member already has (#731).
+            snapshot = {
+                **snapshot,
+                "month": {
+                    **snapshot["month"],
+                    "stored": await stored_month_days(db, item, snapshot["members"]),
+                },
+            }
     except (HistoricalBackfillConflictError, ProviderWorkError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except HistoricalBackfillError as exc:

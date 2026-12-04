@@ -1974,13 +1974,14 @@ async def validate_ingest_part(
     db: AsyncSession, request: IngressRequest, dataset: DatasetRegistry
 ) -> UUID | None:
     """Bind a full-market request to one frozen part before raw persistence."""
-    if isinstance(request, IntradayMonthIngressRequest):
-        # A month of history belongs to no daily part; its own admission comes with
-        # the month backfill (#731).
-        raise FullMarketError("Intraday month history is not a daily delivery", 409)
     governance = (dataset.config or {}).get("full_market") or {}
     delivery = getattr(request, "delivery", None)
     work_item_id = getattr(delivery, "work_item_id", None)
+    if isinstance(request, IntradayMonthIngressRequest) and not (
+        isinstance(work_item_id, str) and work_item_id.startswith("historical:")
+    ):
+        # A month of history belongs to no daily part, only to a month backfill (#731).
+        raise FullMarketError("Intraday month history is not a daily delivery", 409)
     from app.services.historical_backfill import member_evidence_feed
 
     if (
@@ -1993,6 +1994,7 @@ async def validate_ingest_part(
                 MarketEODIngressRequestV2,
                 ExchangeDailyQuoteIngressRequest,
                 IntradayPartitionIngressRequest,
+                IntradayMonthIngressRequest,
                 *INSTITUTIONAL_FLOW_REQUESTS,
             ),
         )
@@ -2008,6 +2010,8 @@ async def validate_ingest_part(
         except HistoricalBackfillError as exc:
             raise FullMarketError(str(exc), 409) from exc
         return None
+    if isinstance(request, IntradayMonthIngressRequest):
+        raise FullMarketError("Intraday month history is not a daily delivery", 409)
     if (
         isinstance(request, FuturesEODIngressRequest)
         and isinstance(work_item_id, str)

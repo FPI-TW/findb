@@ -27,7 +27,7 @@ from app.models.registry import (
     NormalizationJob,
     NormalizationOutbox,
 )
-from app.schemas.ingress import IngressRequest, delivered_members
+from app.schemas.ingress import IngressRequest, IntradayMonthIngressRequest, delivered_members
 from app.services.delivery_policy import (
     DeliveryPolicyRejectedError,
     DeliveryPolicyResult,
@@ -317,6 +317,14 @@ async def lock_ingestion_idempotency_scope(
     )
 
 
+def _month_window(request: IngressRequest) -> tuple[date, date] | None:
+    """The month a month-of-history delivery covers; its work is dated inside it."""
+    if isinstance(request, IntradayMonthIngressRequest):
+        batch = request.payload.batch
+        return batch.coverage_start_date, batch.coverage_end_date
+    return None
+
+
 class IngestionService:
     """Service for handling data ingestion."""
 
@@ -381,6 +389,7 @@ class IngestionService:
             provider=request.source,
             dataset_key=request.dataset_key,
             trade_date=request.payload.batch.data_date,
+            within=_month_window(request),
         )
         await associate_receipt(
             self.db,
@@ -750,6 +759,7 @@ class IngestionService:
             provider=request.source,
             dataset_key=request.dataset_key,
             trade_date=request.payload.batch.data_date,
+            within=_month_window(request),
         )
         dataset = await self.get_dataset(request.dataset_key, include_inactive=True)
         if dataset is None:

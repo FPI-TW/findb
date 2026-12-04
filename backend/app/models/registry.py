@@ -1183,6 +1183,16 @@ class HistoricalBackfillRequest(Base):
         order_by="HistoricalBackfillItem.trade_date",
     )
 
+    @property
+    def granularity(self) -> str:
+        """``month`` when each item is one calendar month of an intraday feed (#731)."""
+        snapshot = self.universe_snapshot
+        return (
+            "month"
+            if isinstance(snapshot, dict) and snapshot.get("granularity") == "month"
+            else "date"
+        )
+
 
 class HistoricalBackfillItem(Base):
     """One immutable open-market date in a serial historical request."""
