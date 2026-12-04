@@ -84,11 +84,10 @@
 
 | 欄位 | 內容 |
 | --- | --- |
-| `symbol`、`source_symbol`、`record_kind` | 與 `intraday_partition.v1` 相同 |
-| `year`、`month` | 月份 |
-| `days[]` | 每個有資料的交易日：`trade_date`、`row_count`、`rows_ref`、`rows_sha256`、`rows_bytes`。每日的資料列物件與現行相同（上限 16 MiB） |
-| `no_trade_days[]` | FinLab manifest 標示 `no_trades` 的交易日 |
-| `manifest_ref` | 該月各交易日 manifest 回答的原始證據（Raw R2） |
+| `batch.coverage_start_date`、`coverage_end_date` | 該月第一天與最後一天；`data_date` 等於最後一天（backfill 規則），`delivery_mode` 固定 `backfill` |
+| `batch.source_raw_ref`、`source_raw_sha256` | 該月 FinLab manifest 回答的原始證據（Raw R2），含標示 `no_trades` 的交易日 |
+| `data[0].symbol`、`source_symbol`、`record_kind` | 與 `intraday_partition.v1` 相同 |
+| `data[0].days[]` | 每個有資料的交易日（依日期排序、不重複、都在該月內）：`trade_date`、`row_count`、`rows_ref`、`rows_sha256`、`rows_bytes`，以及該日 FinLab 原始檔的 `source_raw_ref`、`source_raw_sha256`。每日的資料列物件與 v1 相同（上限 16 MiB） |
 
 - 不把整月放進一個資料列物件：熱門標的的逐筆一個月可達 25 MB（00631L 在 11 月 10 天已 55 萬列），會超過現行
   16 MiB 的上限。
