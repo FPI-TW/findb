@@ -853,7 +853,7 @@ FinLab 的回覆分不出來，所以由 Source 對照同一個 provider 同一�
 #### 盤中回補
 
 四條盤中 feed 的 historical 為 `executable`、`dated_release`、每成員一次請求（#731）。回補窗口沿用預設
-（production 366 天、staging 31 天）；把 2023-01-03 以來的歷史大量補進來（直接寫月檔）在 #801 另行規劃。
+（production 366 天、staging 31 天）；把 2023-01-03 以來的歷史大量補進來（直接寫月檔）的設計見 [FinLab 盤中大量回補](../dev/finlab-intraday-bulk-backfill.md)。
 
 - **執行線**：回補 work 排在 `intraday`，由 `findb-historical-intraday-finlab` 執行（見
   [部署](deployment.md#盤中執行線的回補-consumer)）。它與盤中 daily 共用 host lock 與 FIFO，一次只跑一個；
