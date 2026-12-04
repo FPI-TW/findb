@@ -339,6 +339,24 @@ async def validate_eod_completion(
         ):
             raise ValueError("EOD write evidence exceeds the frozen scope")
     written -= unlisted
+    # A month backfill skips the days a member already has (#731): its month is data
+    # when the index holds its days, even if this work wrote none of them.
+    stored: set[str] = set()
+    if month_work(work):
+        from app.models.canonical import IntradayPartition
+
+        start, end = _work_dates(work)
+        stored = set(
+            await db.scalars(
+                select(IntradayPartition.symbol)
+                .where(
+                    IntradayPartition.dataset_key == work.dataset_key,
+                    IntradayPartition.trade_date.between(start, end),
+                    IntradayPartition.symbol.in_(sorted(set(expected) - written)),
+                )
+                .distinct()
+            )
+        )
     issues = list(
         await db.scalars(
             select(DQIssue).where(
@@ -383,7 +401,8 @@ async def validate_eod_completion(
             if member.outcome != "data":
                 raise ValueError("actual EOD writes must be reported as data")
         elif member.outcome == "data":
-            raise ValueError("EOD data claim lacks this work's actual-write evidence")
+            if key not in stored:
+                raise ValueError("EOD data claim lacks this work's actual-write evidence")
         elif member.outcome == "no_data":
             if key not in no_data and not (cohort and _scoped_raw(work, member)):
                 raise ValueError("EOD no-data claim lacks durable scoped evidence")

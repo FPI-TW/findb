@@ -11,7 +11,7 @@ import json
 import os
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -64,10 +64,12 @@ from findb_fetcher.providers.finlab_intraday import (
     FinLabIntradayNotReadyError,
     FinLabIntradaySymbolError,
     IntradayPartition,
+    fetch_days,
     fetch_partition,
     fetch_partitions,
     manifest_bytes,
 )
+from findb_fetcher.raw_storage import RawObject
 
 # Shared FinLab evidence URL; the bundle checksum identifies the exact observation.
 FINLAB_PRICE_EVIDENCE_URL = "https://www.finlab.tw/data/price-close?dataset={dataset}"
@@ -99,6 +101,25 @@ FINLAB_PAIRED_PARTITION_TTL_SECONDS = 300
 # At most this many no-trade members of the previous trade date are asked about
 # again per intraday feed and day; each question is one manifest request.
 FINLAB_NO_TRADE_RECHECK_LIMIT = 100
+# A symbol's month whose days were partly fetched keeps them for its retry, for at
+# most this many symbols at once (the others' retries follow within the same date).
+FINLAB_MONTH_RETAINED_SYMBOLS = 16
+# FinLab resets the account's daily quota at 00:00 UTC (08:00 Taipei).
+FINLAB_QUOTA_RESET_MARGIN_SECONDS = 5 * 60
+
+
+@dataclass(frozen=True)
+class MonthAcquisition:
+    """One symbol's month (#731): the request for its days with partitions, if any.
+
+    ``evidence`` is what FinLab answered about every asked day, kept in Raw R2:
+    the partitions it listed, ``no_trades``, or no partition at all.
+    """
+
+    request: dict[str, Any] | None
+    evidence: RawObject
+
+
 # Failure classes no retry can clear: the work ends at once. The value is the
 # maintenance work's failure code.
 _FINLAB_PERMANENT = {
@@ -237,10 +258,148 @@ class FinLabAdapter(ProviderAdapter):
         self.layouts: dict[tuple[Any, Any, str], list[dict[str, Any]]] = {}
         # (dataset, trade date) whose previous day was rechecked by this process.
         self.rechecked: set[tuple[str, date]] = set()
+        # (dataset, provider symbol, month) -> the days of a month backfill already
+        # answered, kept until the symbol's month is delivered (#731).
+        self.month_days: dict[tuple[str, str, date], dict[date, IntradayPartition]] = {}
 
     def reset(self) -> None:
         self.bundles.clear()
         self.paired.clear()
+        self.month_days.clear()
+
+    def account_usage(self, dataset_key: str) -> dict[str, float] | None:
+        """The account's daily usage, with the seconds until FinLab resets it.
+
+        ``None`` when the usage cannot be read; the read is logged like a round's.
+        """
+        if dataset_key not in INTRADAY_DATASETS:
+            return None
+        try:
+            usage = self.gateway(lambda size: None).record_usage(dataset_key)
+        except Exception:
+            return None
+        if usage is None:
+            return None
+        now = datetime.now(timezone.utc)
+        midnight = datetime.combine(now.date(), datetime.min.time(), timezone.utc)
+        resets = (midnight - now).total_seconds() + 86400 + FINLAB_QUOTA_RESET_MARGIN_SECONDS
+        return {**usage, "resets_in_seconds": resets}
+
+    def acquire_month(
+        self,
+        member: Mapping[str, Any],
+        context: AcquisitionContext,
+        days: Sequence[date],
+        month: tuple[date, date],
+    ) -> MonthAcquisition:
+        """Fetch one symbol's trading days of a month and describe them as one request.
+
+        Each day is asked by itself, a few in parallel (``fetch_days``). A day's own
+        failure is raised after the other days are kept, so the symbol's retry asks
+        only the days still unanswered. The request (``intraday_partition.v2``)
+        lists every day with a partition; ``None`` when FinLab holds none of them.
+        """
+        dataset = context.dataset_key
+        record_kind = INTRADAY_DATASETS[dataset][0]
+        provider_symbol, symbol = str(member["provider_symbol"]), str(member["symbol"])
+        key = (dataset, provider_symbol, month[0])
+        answered = self.month_days.setdefault(key, {})
+        pending = [day for day in days if day not in answered]
+        if pending:
+            outcomes = fetch_days(
+                self.gateway(context.observe_response),
+                record_kind=record_kind,
+                provider_symbol=provider_symbol,
+                symbol=symbol,
+                days=pending,
+                layout=self._row_layout(context, record_kind),
+            )
+            failure: BaseException | None = None
+            for day, outcome in zip(pending, outcomes, strict=True):
+                if isinstance(outcome, BaseException):
+                    failure = failure or outcome
+                else:
+                    answered[day] = outcome
+            while len(self.month_days) > FINLAB_MONTH_RETAINED_SYMBOLS:
+                del self.month_days[next(iter(self.month_days))]
+            if failure is not None:
+                raise failure
+        del self.month_days[key]
+        evidence = context.persist(
+            json.dumps(
+                {
+                    "dataset": dataset,
+                    "symbol": provider_symbol,
+                    "month": month[0].isoformat()[:7],
+                    "days": {day.isoformat(): dict(answered[day].manifest) for day in days},
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8"),
+            provider_symbol,
+        )
+        described = []
+        for day in days:
+            partition = answered[day]
+            if partition.status != "ready":
+                continue
+            original = context.persist(
+                partition.original, provider_symbol, payload_format="parquet"
+            )
+            rows = context.persist(partition.rows, provider_symbol, payload_format="parquet")
+            described.append(
+                {
+                    "trade_date": day.isoformat(),
+                    "row_count": partition.row_count,
+                    "rows_ref": rows.ref,
+                    "rows_sha256": rows.sha256,
+                    "rows_bytes": rows.size_bytes,
+                    "source_raw_ref": original.ref,
+                    "source_raw_sha256": original.sha256,
+                }
+            )
+        if not described:
+            return MonthAcquisition(None, evidence)
+        contract = context.contract or {}
+        first, last = month
+        identity = f"finlab:{dataset}:{provider_symbol}:{first.isoformat()[:7]}"
+        request: dict[str, Any] = {
+            "dataset_key": dataset,
+            "schema_id": contract["schema_id"],
+            "schema_version": 2,
+            "source": "finlab",
+            "request_key": identity,
+            "idempotency_key": identity,
+            "fetched_at": context.fetched_at.astimezone(timezone.utc)
+            .isoformat()
+            .replace("+00:00", "Z"),
+            "payload": {
+                "batch": {
+                    "data_date": last.isoformat(),
+                    "delivery_mode": "backfill",
+                    "coverage_start_date": first.isoformat(),
+                    "coverage_end_date": last.isoformat(),
+                    "declared_record_count": 1,
+                    "source_raw_ref": evidence.ref,
+                    "source_raw_sha256": evidence.sha256,
+                },
+                "data": [
+                    {
+                        "symbol": symbol,
+                        "source_symbol": provider_symbol,
+                        "record_kind": record_kind,
+                        "days": described,
+                        "rows_format": "parquet",
+                        "price_adjustment": "none",
+                        "volume_unit": "lot",
+                    }
+                ],
+            },
+        }
+        if context.delivery is not None:
+            request["delivery"] = dict(context.delivery)
+        return MonthAcquisition(request, evidence)
 
     def round_started(self, context: AcquisitionContext) -> None:
         """Ask again about the previous trade date's no-trade members of an intraday feed.

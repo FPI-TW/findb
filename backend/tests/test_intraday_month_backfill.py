@@ -262,7 +262,9 @@ async def test_a_month_request_may_choose_its_symbols(test_session, monkeypatch)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("last_member", ["no_data", "missing"])
+# 0003 already has 09-01: it may say FinLab holds nothing more (no_data), that its
+# month is the stored days (data, #731), or that it could not be fetched (missing).
+@pytest.mark.parametrize("last_member", ["no_data", "data", "missing"])
 async def test_a_month_item_completes_by_its_month_deliveries(
     client,
     test_session,
@@ -351,7 +353,7 @@ async def test_a_month_item_completes_by_its_month_deliveries(
             | ({"raw": no_partition} if last_member == "no_data" else {}),
         ],
     }
-    status = "completed" if last_member == "no_data" else "partial"
+    status = "partial" if last_member == "missing" else "completed"
     complete = await client.post(
         f"/api/v1/source/historical-backfills/{item['item_id']}/complete",
         headers=work_headers,
@@ -384,3 +386,50 @@ async def test_serve_reads_a_dataset_that_also_accepts_months(test_session, monk
 
     scopes = await active_intraday_datasets(test_session)
     assert DATASET in {scope.dataset_key for scope in scopes}
+
+
+@pytest.mark.asyncio
+async def test_a_month_member_without_stored_or_written_days_is_not_data(
+    client, test_session, monkeypatch, stores
+):
+    headers, _ = await _setup(test_session, monkeypatch)
+    await _accept_months(test_session)
+    request = await _month_request(test_session, "intraday-unproven", *SEPTEMBER)
+    owner, work_headers, item = await _claim(client, headers)
+    snapshot = item["universe_snapshot"]
+    manifest = {
+        "mode": "canonical",
+        "contract": {"schema_id": "intraday_partition", "schema_version": 2},
+        "universe_release_id": snapshot["release_id"],
+        "members": [
+            {
+                "key": m["member_key"],
+                "source_symbol": m["provider_symbol"],
+                "mapping_status": m["mapping_status"],
+            }
+            for m in snapshot["members"]
+        ],
+    }
+    frozen = await client.post(
+        f"/api/v1/source/provider-work/{owner['work_id']}/manifest",
+        headers=headers,
+        json={"generation": owner["generation"], "token": owner["token"], "manifest": manifest},
+    )
+    assert frozen.status_code == 200, frozen.text
+    evidence = {
+        "version": 2,
+        "schema_id": "intraday_partition",
+        "schema_version": 2,
+        "trade_date": item["trade_date"],
+        "item_id": item["item_id"],
+        "request_id": str(request.request_id),
+        "members": [{"member_key": key, "outcome": "data"} for key in ("0001", "0002", "0003")],
+    }
+    complete = await client.post(
+        f"/api/v1/source/historical-backfills/{item['item_id']}/complete",
+        headers=work_headers,
+        json={"status": "completed", "lease_token": owner["token"], "result_evidence": evidence},
+    )
+    # Nothing was stored or written for these months: their data claim is refused.
+    assert complete.status_code == 409, complete.text
+    assert complete.json()["detail"] == "EOD v2 completion evidence is invalid"

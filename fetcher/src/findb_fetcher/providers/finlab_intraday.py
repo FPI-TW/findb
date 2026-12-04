@@ -167,19 +167,87 @@ def fetch_partitions(
     failure (``FinLabIntradayNotReadyError`` or ``FinLabIntradaySymbolError``).
     A failure of the account or of the governed boundary raises for all of them.
     """
+    if (
+        not 1 <= len(members) <= FINLAB_INTRADAY_PARALLEL
+        or len({provider_symbol for provider_symbol, _ in members}) != len(members)
+        or not isinstance(trade_date, date)
+    ):
+        raise FinLabConfigError("FinLab intraday request is invalid")
+    return _fetch_requests(
+        gateway,
+        record_kind=record_kind,
+        requests=[(provider_symbol, symbol, trade_date) for provider_symbol, symbol in members],
+        layout=layout,
+        manifest_only=manifest_only,
+    )
+
+
+# Trading days of one symbol's month fetched at once in a month backfill (#731), each
+# in its own reused worker. FinLab answered 16 parallel requests of one account with
+# unchanged latency (staging, 2026-12-04); four keep the shared two-vCPU host's
+# workers few while history is bounded by the account's daily quota, not by speed.
+FINLAB_INTRADAY_MONTH_PARALLEL = 4
+
+
+def fetch_days(
+    gateway: FinLabSdkGateway,
+    *,
+    record_kind: str,
+    provider_symbol: str,
+    symbol: str,
+    days: Sequence[date],
+    layout: Sequence[Mapping[str, Any]],
+) -> list[IntradayPartition | FinLabSdkError]:
+    """Fetch one symbol's partitions of several trading days, a few at a time.
+
+    Each day is asked by itself: FinLab's latency grows with a request's date range,
+    so one request per day in parallel is faster than one request for the month.
+    Outcomes come back in the order of ``days``; an account or boundary failure
+    raises for the whole call, like ``fetch_partitions``.
+    """
+    if not days or len(set(days)) != len(days):
+        raise FinLabConfigError("FinLab intraday request is invalid")
+    outcomes: list[IntradayPartition | FinLabSdkError] = []
+    for start in range(0, len(days), FINLAB_INTRADAY_MONTH_PARALLEL):
+        outcomes.extend(
+            _fetch_requests(
+                gateway,
+                record_kind=record_kind,
+                requests=[
+                    (provider_symbol, symbol, day)
+                    for day in days[start : start + FINLAB_INTRADAY_MONTH_PARALLEL]
+                ],
+                layout=layout,
+            )
+        )
+    return outcomes
+
+
+def _fetch_requests(
+    gateway: FinLabSdkGateway,
+    *,
+    record_kind: str,
+    requests: Sequence[tuple[str, str, date]],
+    layout: Sequence[Mapping[str, Any]],
+    manifest_only: bool = False,
+) -> list[IntradayPartition | FinLabSdkError]:
+    """Fetch ``(provider symbol, canonical symbol, trade date)`` partitions at once.
+
+    One governed acquisition covers them all, each in its own reused worker.
+    """
     family = FAMILIES.get(record_kind)
     if (
         family is None
-        or not 1 <= len(members) <= FINLAB_INTRADAY_PARALLEL
-        or not isinstance(trade_date, date)
+        or not 1 <= len(requests) <= max(FINLAB_INTRADAY_PARALLEL, FINLAB_INTRADAY_MONTH_PARALLEL)
         or any(
             not isinstance(provider_symbol, str)
             or _SYMBOL.fullmatch(provider_symbol) is None
             or not isinstance(symbol, str)
             or not symbol
-            for provider_symbol, symbol in members
+            or not isinstance(trade_date, date)
+            for provider_symbol, symbol, trade_date in requests
         )
-        or len({provider_symbol for provider_symbol, _ in members}) != len(members)
+        or len({(provider_symbol, day) for provider_symbol, _, day in requests}) != len(requests)
     ):
         raise FinLabConfigError("FinLab intraday request is invalid")
     import contextvars
@@ -193,7 +261,7 @@ def fetch_partitions(
     columns = [dict(column) for column in layout]
 
     def one(
-        provider_symbol: str, symbol: str, checkpoint: Callable[[], float]
+        provider_symbol: str, symbol: str, trade_date: date, checkpoint: Callable[[], float]
     ) -> tuple[str, Any, int, bytes, bytes] | FinLabSdkError:
         try:
             return supervised_call(  # type: ignore[no-any-return]
@@ -229,7 +297,7 @@ def fetch_partitions(
                 "finlab",
                 credential=gateway._identity_credential,
                 lock_scope="finlab_intraday",
-                units=len(members),
+                units=len(requests),
             ) as operation,
         ):
             turn = threading.Lock()
@@ -238,17 +306,22 @@ def fetch_partitions(
                 with turn:
                     return operation.dispatch_checkpoint()
 
-            if len(members) == 1:
-                answers: list[Any] = [one(*members[0], checkpoint)]
+            if len(requests) == 1:
+                answers: list[Any] = [one(*requests[0], checkpoint)]
             else:
-                with ThreadPoolExecutor(max_workers=len(members)) as pool:
+                with ThreadPoolExecutor(max_workers=len(requests)) as pool:
                     # Each worker thread runs in a copy of this context: the owner,
                     # the authorization policy and the whole-work descriptor.
                     futures = [
                         pool.submit(
-                            contextvars.copy_context().run, one, provider_symbol, symbol, checkpoint
+                            contextvars.copy_context().run,
+                            one,
+                            provider_symbol,
+                            symbol,
+                            trade_date,
+                            checkpoint,
                         )
-                        for provider_symbol, symbol in members
+                        for provider_symbol, symbol, trade_date in requests
                     ]
                 errors = [future.exception() for future in futures]
                 # The account's refusal outranks any other failure of the boundary.
