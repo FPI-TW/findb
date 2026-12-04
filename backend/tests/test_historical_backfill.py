@@ -230,6 +230,8 @@ def test_catalog_reaches_the_owner_targets_with_a_rolling_margin() -> None:
 
     targets = {
         ("twelve_data", "us_equity_eod"): date(2000, 1, 1),
+        # FMP fills Twelve Data gaps on the same dates, so it needs the same window.
+        ("fmp", "us_equity_fmp_eod"): date(2000, 1, 1),
         ("factset", "hk_equity_eod"): date(2000, 1, 1),
         ("finlab", "tw_equity_eod"): date(2007, 4, 23),
         ("finlab", "tw_etf_eod"): date(2007, 4, 23),
