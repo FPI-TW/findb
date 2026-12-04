@@ -1157,6 +1157,19 @@ FinDB 不記錄期貨的到期日與最後結算日（Owner 2026-12-02 決定，
 **Production 必須先 promote 第 1 版，再 promote 第 2 版，不得跳過。** 舊版 ORM 讀 `futures_contract` 時會
 SELECT 這個欄位：如果直接升到刪欄版本，部署切換期間仍在執行的舊版，以及回退後的舊版，查期貨合約都會失敗。
 
+## FMP 美股互補 dataset
+
+Migration `17f1a045f163` 新增只走回補的 dataset `us_equity_fmp_eod`（#852）。它不綁 scheduler，也沒有每日排程。
+FMP 的 Source credential 只在範圍恰為三條指數 dataset 時放寬；部署的 credential 對帳也會依 catalog 補上。
+每日排程、admission 與名單更新只看每日抓取的 feed（`PROVIDER_ACQUISITION_SCOPE`），所以 `full_market_fmp_v1`
+的範圍與啟動條件不變。
+
+- **部署順序**：照常 Fetcher 先、FinDB 後。Fetcher `fetcher-v0.1.65` 含 `eod-bulk` adapter 與新的 descriptor。
+  FinDB 至少要 `findb-v0.1.72`（#858）：之前的版本拒絕引用 `.csv.gz` raw 的完成證據，FMP 檔案有缺漏的日期會失敗。
+  舊版 Fetcher 不認得這個 dataset 的抓取方式，不可在它之後才部署。
+- **Downgrade**：dataset 已有 run、provider work 或回補 request 時拒絕。
+- **Rollback**：回退到舊 Backend image 前必須先 downgrade 到 `7f2aee5ed129`；已使用後只能往前修。
+
 ## 歷史回補項目的 `skipped_no_members`
 
 Migration `e8a4c2f6b1d9` 只放寬 `historical_backfill_item.status` 的檢查，加入 `skipped_no_members`（#731）。
