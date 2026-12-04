@@ -109,7 +109,7 @@ async def legacy_source_client(db, **kwargs):
 def legacy_acquisition_catalog():
     """Build pre-retirement frozen plans; restore all live admission rules afterwards."""
     from app.services import full_market_governance as governance
-    from app.services.source_clients import PROVIDER_DATASET_SCOPE
+    from app.services.source_clients import PROVIDER_ACQUISITION_SCOPE, PROVIDER_DATASET_SCOPE
 
     historical = {
         key: governance.FullMarketFeedDescriptor("market_minute", 1, "TW", asset, "minute")
@@ -127,6 +127,7 @@ def legacy_acquisition_catalog():
     with (
         patch("app.services.feed_schedule.completion_deadline_at", historical_deadline),
         patch.dict(PROVIDER_DATASET_SCOPE, {"shioaji": tuple(historical)}),
+        patch.dict(PROVIDER_ACQUISITION_SCOPE, {"shioaji": tuple(historical)}),
         patch.object(
             governance, "FULL_MARKET_FEEDS", {**governance.FULL_MARKET_FEEDS, **historical}
         ),

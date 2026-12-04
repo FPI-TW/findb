@@ -44,6 +44,7 @@ export const DATASET_NAMES: Readonly<Record<string, string>> = {
   tw_twse_institutional_summary: "上市三大法人買賣金額",
   us_dollar_index_eod: "美元指數日K",
   us_equity_eod: "美股日K",
+  us_equity_fmp_eod: "美股日K（FMP 互補）",
   us_index_eod: "美股指數日K",
 }
 

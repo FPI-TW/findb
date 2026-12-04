@@ -263,6 +263,35 @@
       "unlisted_symbols": "none"
     },
     {
+      "asset_class": "equity",
+      "calendar_market": "US",
+      "capabilities": {
+        "acquisition": false,
+        "historical": "executable",
+        "source": true
+      },
+      "contract": {
+        "accepted_versions": [
+          2
+        ],
+        "current_version": 2,
+        "schema_id": "market_eod"
+      },
+      "dataset_key": "us_equity_fmp_eod",
+      "delivery": {
+        "slot_id": "western_markets_window"
+      },
+      "frequency": "daily",
+      "historical_cohort": "dated_release",
+      "historical_requests_per_date": 1,
+      "lane": "default",
+      "lifecycle": "active",
+      "market": "US",
+      "provider": "fmp",
+      "universe_mode": "refreshed",
+      "unlisted_symbols": "none"
+    },
+    {
       "asset_class": "index",
       "calendar_market": "US",
       "capabilities": {
@@ -611,7 +640,7 @@
       "unlisted_symbols": "none"
     }
   ],
-  "projection_sha256": "c33e9de0bac53bfb3559b5829550734027c6c817c1c08f0f42dc718b0990c833",
+  "projection_sha256": "984fe4718c408d1fa9168953c5eff19d6b21e23e826f6667a1bf33d8fc603611",
   "providers": [
     {
       "credential_env_names": [

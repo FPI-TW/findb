@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.registry import SourceClient
-from app.services.provider_metadata import source_scopes
+from app.services.provider_metadata import acquisition_scopes, source_scopes
 from app.utils import utc_now, uuid7
 
 # Source credentials are intentionally narrower than the historical
@@ -17,6 +17,11 @@ from app.utils import utc_now, uuid7
 # all apply the same fail-closed boundary as contract ingestion.
 PROVIDER_DATASET_SCOPE: dict[str, tuple[str, ...]] = {
     provider: tuple(keys) for provider, keys in source_scopes().items()
+}
+# The datasets a provider's control acquires daily: a subset of its Source scope that
+# leaves out feeds accepting only historical deliveries (#852).
+PROVIDER_ACQUISITION_SCOPE: dict[str, tuple[str, ...]] = {
+    provider: tuple(keys) for provider, keys in acquisition_scopes().items()
 }
 
 

@@ -52,6 +52,7 @@ from app.schemas.ingress import (
 from app.services.effective_calendar import effective_days, execution_policy, market_timezone
 from app.services.feed_schedule import data_ready_at
 from app.services.provider_metadata import (
+    acquisition_feed,
     calendar_required,
     catalog_feed,
     dataset_calendar_market,
@@ -105,6 +106,22 @@ def _max_backfill_days(provider: str | None = None, dataset_key: str | None = No
 
 def _supports_backfill(provider: str, dataset_key: str) -> bool:
     return (provider, dataset_key) in CAPABILITIES
+
+
+async def _provider_scope_active(db: AsyncSession, provider: str, dataset_key: str) -> bool:
+    """The provider's control covers the dataset.
+
+    A feed acquired daily is bound to its provider's control. One that only accepts
+    historical deliveries (#852) is bound to none, so its provider's control serves it.
+    """
+    statement = select(SchedulerControl.scheduler_key).where(SchedulerControl.provider == provider)
+    if acquisition_feed(provider, dataset_key) is not None:
+        statement = statement.join(
+            SchedulerDataset, SchedulerDataset.scheduler_key == SchedulerControl.scheduler_key
+        ).where(SchedulerDataset.dataset_key == dataset_key)
+    else:
+        statement = statement.where(SchedulerControl.retired_at.is_(None))
+    return (await db.execute(statement.limit(1))).scalar_one_or_none() is not None
 
 
 class HistoricalBackfillError(ValueError):
@@ -412,6 +429,61 @@ async def _resolved_eod_members(
                 db, provider=provider, dataset_key=dataset_key, trade_date=day, keys=unresolved
             )
         )
+    # A member the complement feed wrote counts as data, as the plan counts it (#852).
+    unresolved = {member["member_key"] for member in candidates} - resolved
+    if unresolved:
+        from app.services.complement_feeds import complement_written
+
+        resolved |= await complement_written(
+            db, provider=provider, dataset_key=dataset_key, trade_date=day, keys=unresolved
+        )
+    return resolved
+
+
+async def _complement_resolved(
+    db: AsyncSession,
+    *,
+    primary: tuple[str, str],
+    day: date,
+    plan: DailyDeliveryPlan | None,
+    candidates: list[dict],
+) -> set[str]:
+    """Primary members a complement date need not fetch (#852).
+
+    A member is resolved when the date already has its row, whichever feed wrote it,
+    or when the primary feed proved it had no trading. A member the primary cannot
+    supply (a mapping gap, a listing never served) is exactly what the complement is
+    for, so the primary's ``unavailable`` stays a gap here.
+    """
+    from app.services.full_market import classify_plan, historical_no_data
+
+    provider, dataset_key = primary
+    feed = catalog_feed(provider, dataset_key)
+    if feed is None:
+        raise HistoricalBackfillError("dataset is not active")
+    by_symbol = {member["symbol"]: member["member_key"] for member in candidates}
+    written = set(
+        await db.scalars(
+            select(Instrument.symbol)
+            .join(MarketDataEOD, MarketDataEOD.instrument_id == Instrument.instrument_id)
+            .where(
+                MarketDataEOD.trade_date == day,
+                Instrument.market == feed.market,
+                Instrument.asset_class == feed.asset_class,
+                Instrument.symbol.in_(sorted(by_symbol)),
+            )
+        )
+    )
+    resolved = {by_symbol[symbol] for symbol in written}
+    resolved |= await historical_no_data(
+        db, provider=provider, dataset_key=dataset_key, trade_date=day
+    )
+    if plan is not None:
+        resolved |= {
+            state.member.member_key
+            for state in await classify_plan(db, plan)
+            if state.state == "no_data"
+        }
     return resolved
 
 
@@ -431,6 +503,16 @@ async def _select_members(
         # A member key is its symbol in a feed that selects members.
         return sorted(
             member["member_key"] for member in candidates if member["member_key"] in chosen
+        )
+    from app.services.complement_feeds import complemented_feed
+
+    primary = complemented_feed(provider, dataset_key)
+    if primary is not None:
+        resolved = await _complement_resolved(
+            db, primary=primary, day=day, plan=plan, candidates=candidates
+        )
+        return sorted(
+            member["member_key"] for member in candidates if member["member_key"] not in resolved
         )
     if full_refetch_feed(provider, dataset_key):
         resolved = await _resolved_eod_members(
@@ -476,6 +558,36 @@ async def _release_cohort(db: AsyncSession, release_id: UUID, trade_date: date) 
     )
     return [
         {field: getattr(member, field) for field in _COHORT_FIELDS}
+        for member in members
+        if listed.get(member.member_id, trade_date) <= trade_date
+    ]
+
+
+async def _complement_cohort(db: AsyncSession, release_id: UUID, trade_date: date) -> list[dict]:
+    """A complement feed's members for the date: every listed primary release member.
+
+    The primary feed's mapping gaps are members too, since the complement provider
+    lists symbols the primary cannot map (#852); each carries the complement's symbol.
+    """
+    from app.services.complement_feeds import complement_symbol
+
+    rows = await db.execute(
+        select(UniverseMemberListing.member_id, UniverseMemberListing.listed_date)
+        .join(UniverseMember, UniverseMember.member_id == UniverseMemberListing.member_id)
+        .where(UniverseMember.release_id == release_id)
+    )
+    listed: dict[UUID, date] = {member_id: listed_date for member_id, listed_date in rows}
+    members = await db.scalars(
+        select(UniverseMember)
+        .where(UniverseMember.release_id == release_id)
+        .order_by(UniverseMember.member_key)
+    )
+    return [
+        {
+            **{field: getattr(member, field) for field in _COHORT_FIELDS},
+            "provider_symbol": complement_symbol(member.symbol),
+            "mapping_status": "mapped",
+        }
         for member in members
         if listed.get(member.member_id, trade_date) <= trade_date
     ]
@@ -641,7 +753,22 @@ class _DateCohort:
 async def _date_cohort(
     db: AsyncSession, *, provider: str, dataset_key: str, day: date
 ) -> _DateCohort | None:
-    """The date's release cohort and its later-release supplement, if a release applies."""
+    """The date's release cohort and its later-release supplement, if a release applies.
+
+    A complement feed (#852) borrows the primary feed's plan and release for the date
+    and requests no supplement: its cohort already holds every primary member.
+    """
+    from app.services.complement_feeds import complemented_feed
+
+    primary = complemented_feed(provider, dataset_key)
+    if primary is not None:
+        plan, release, basis = await _cohort_release(
+            db, provider=primary[0], dataset_key=primary[1], day=day
+        )
+        if release is None:
+            return None
+        members = await _complement_cohort(db, release.release_id, day)
+        return _DateCohort(plan, release, basis, members, [], None, [])
     plan, release, basis = await _cohort_release(
         db, provider=provider, dataset_key=dataset_key, day=day
     )
@@ -907,11 +1034,16 @@ async def frozen_cohort(db: AsyncSession, item: HistoricalBackfillItem) -> dict 
     if cached is not None:
         _COHORT_CACHE.move_to_end(cache_key)
         return _cohort_snapshot(item, binding, *cached)
+    from app.services.complement_feeds import complemented_feed
+
     release = await db.get(UniverseRelease, UUID(binding["release_id"]))
+    cohort_of = (
+        _complement_cohort
+        if complemented_feed(request.provider, request.dataset_key) is not None
+        else _release_cohort
+    )
     members = (
-        await _release_cohort(db, release.release_id, item.trade_date)
-        if release is not None
-        else []
+        await cohort_of(db, release.release_id, item.trade_date) if release is not None else []
     )
     # Version 2 requests froze no later releases, so they request no supplement.
     supplement = await _supplement(
@@ -1093,19 +1225,7 @@ async def create_request(
         raise HistoricalBackfillError("dataset is not active")
     if not _supports_backfill(provider, dataset_key):
         raise HistoricalBackfillError("provider does not support historical backfill for dataset")
-    scope = (
-        await db.execute(
-            select(SchedulerControl.scheduler_key)
-            .join(
-                SchedulerDataset, SchedulerDataset.scheduler_key == SchedulerControl.scheduler_key
-            )
-            .where(
-                SchedulerControl.provider == provider, SchedulerDataset.dataset_key == dataset_key
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if scope is None:
+    if not await _provider_scope_active(db, provider, dataset_key):
         raise HistoricalBackfillError("provider is not active for dataset")
     universe_snapshot: dict[str, Any] | None = None
     if cohort == "current_release":
@@ -1427,21 +1547,7 @@ async def list_enabled_scopes(db: AsyncSession) -> list[tuple[str, str, str, boo
         dataset = await db.get(DatasetRegistry, dataset_key)
         if dataset is None or not dataset.is_active:
             continue
-        active = (
-            await db.execute(
-                select(SchedulerControl.scheduler_key)
-                .join(
-                    SchedulerDataset,
-                    SchedulerDataset.scheduler_key == SchedulerControl.scheduler_key,
-                )
-                .where(
-                    SchedulerControl.provider == provider,
-                    SchedulerDataset.dataset_key == dataset_key,
-                )
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if active:
+        if await _provider_scope_active(db, provider, dataset_key):
             rows.append(
                 (
                     provider,
@@ -1486,18 +1592,7 @@ async def preview_request(
         # Creation refuses a scope the feed lacks, such as a symbol list for a feed
         # that fetches its whole cohort.
         scope_reason = scope_error
-    elif (
-        await db.execute(
-            select(SchedulerControl.scheduler_key)
-            .join(
-                SchedulerDataset, SchedulerDataset.scheduler_key == SchedulerControl.scheduler_key
-            )
-            .where(
-                SchedulerControl.provider == provider, SchedulerDataset.dataset_key == dataset_key
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none() is None:
+    elif not await _provider_scope_active(db, provider, dataset_key):
         scope_reason = "provider_scope_inactive"
     if end_date < start_date:
         return market, scope_reason, []
@@ -2004,6 +2099,7 @@ async def complete_item(
     eod_evidence = None
     unavailable: dict[str, str] = {}
     halted: dict[str, str] = {}
+    complemented: set[str] = set()
     if outcome in {"completed", "partial"} and eod:
         try:
             eod_evidence = EODCompletionEvidence.model_validate(result_evidence)
@@ -2034,7 +2130,11 @@ async def complete_item(
             )
         ):
             raise HistoricalBackfillValidationError("EOD evidence differs from the frozen request")
-        from app.services.eod_completion import halted_members, unavailable_members
+        from app.services.eod_completion import (
+            complemented_members,
+            halted_members,
+            unavailable_members,
+        )
 
         unavailable = await unavailable_members(
             db,
@@ -2063,6 +2163,20 @@ async def complete_item(
             # Only unavailable or exchange-halted members are absent: the Fetcher
             # cannot tell a member listed after the date or the exchange's halt
             # record, and an older one counts mapping gaps too.
+            outcome = "completed"
+        complemented = await complemented_members(
+            db,
+            provider=provider,
+            dataset_key=item.request.dataset_key,
+            evidence=eod_evidence,
+            exclude=unavailable.keys() | halted.keys(),
+        )
+        if (
+            outcome == "partial"
+            and complemented
+            and not _eod_partial(eod_evidence, unavailable.keys() | halted.keys() | complemented)
+        ):
+            # The complement feed already wrote every member still missing (#852).
             outcome = "completed"
         item.result_evidence = eod_evidence.model_dump(mode="json")
     elif outcome == "completed" and futures_report_feed(provider, item.request.dataset_key):
@@ -2113,6 +2227,8 @@ async def complete_item(
             # Missing members the exchange's own feed recorded halted, or listed by
             # neither of its reports (no_trade), for the date.
             **official_no_data_proof(halted),
+            # Missing members the complement feed wrote for the date (#852).
+            **({"complemented": sorted(complemented)} if complemented else {}),
             **(
                 {
                     "manual_pending_prepared": await prepared_keys(db, owned_work.work_id),
@@ -2203,6 +2319,17 @@ async def complete_item(
         await recheck_citing_dates(
             db, provider=provider, dataset_key=item.request.dataset_key, trade_date=item.trade_date
         )
+    if eod_evidence is not None and outcome in {"completed", "partial"}:
+        from app.services.complement_feeds import complemented_feed
+
+        if complemented_feed(provider, item.request.dataset_key) is not None:
+            # The primary feed's partial dates may now hold only members written here.
+            await recheck_citing_dates(
+                db,
+                provider=provider,
+                dataset_key=item.request.dataset_key,
+                trade_date=item.trade_date,
+            )
     return item
 
 
@@ -2218,11 +2345,19 @@ async def recheck_citing_dates(
     order the two feeds run in no longer decides the outcome. Only ``partial`` becomes
     ``completed``: the stored member evidence and its provider settlement stay as made.
     """
-    from app.services.eod_completion import halted_members, unavailable_members
+    from app.services.complement_feeds import complemented_feed
+    from app.services.eod_completion import (
+        complemented_members,
+        halted_members,
+        unavailable_members,
+    )
     from app.services.official_halts import citing_feeds
 
+    # A complement feed's writes settle its primary feed's dates the same way (#852).
+    primary = complemented_feed(provider, dataset_key)
+    citing = [*citing_feeds(provider, dataset_key), *([primary] if primary else [])]
     settled: list[HistoricalBackfillItem] = []
-    for cited_provider, cited_dataset in citing_feeds(provider, dataset_key):
+    for cited_provider, cited_dataset in citing:
         items = await db.scalars(
             select(HistoricalBackfillItem)
             .join(HistoricalBackfillRequest)
@@ -2258,7 +2393,14 @@ async def recheck_citing_dates(
                 evidence=evidence,
                 exclude=set(unavailable),
             )
-            if _eod_partial(evidence, unavailable.keys() | halted.keys()):
+            complemented = await complemented_members(
+                db,
+                provider=cited_provider,
+                dataset_key=cited_dataset,
+                evidence=evidence,
+                exclude=unavailable.keys() | halted.keys(),
+            )
+            if _eod_partial(evidence, unavailable.keys() | halted.keys() | complemented):
                 continue
             item.status = "completed"
             request = item.request

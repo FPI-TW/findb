@@ -906,6 +906,7 @@ async def create_plan(
                     mapping_status=member.mapping_status,
                 )
             )
+    from app.services.complement_backfill import schedule_complement_backfills
     from app.services.delivery_plan_summary import refresh_plan_summary
     from app.services.previous_day_refetch import schedule_previous_day_refetch
 
@@ -916,9 +917,15 @@ async def create_plan(
         db, plan.plan_id, provider=body.provider, allowed_datasets=allowed_datasets
     )
     response = await plan_response(db, created, states=states)
+    provider, dataset_key = plan.provider, plan.dataset_key
+    profile, trade_date = plan.execution_profile, plan.trade_date
     # After the plan is durable, in its own transaction: it never fails the plan. The
     # response is built first because a refused backfill rolls back and expires the rows.
     await schedule_previous_day_refetch(db, plan)
+    # The feed's closed dates are known now; the complement fills their gaps (#852).
+    await schedule_complement_backfills(
+        db, provider=provider, dataset_key=dataset_key, profile=profile, trade_date=trade_date
+    )
     return response
 
 
@@ -1136,6 +1143,24 @@ async def classify_plan(
             and member.member_key not in proven_no_data
         },
     )
+    from app.services.complement_feeds import COMPLEMENT_REASON, complement_written
+
+    # A member left without a result of its own that the complement feed wrote for the
+    # date counts as data (#852), mapping gaps included; its outcome stays recorded.
+    complemented = await complement_written(
+        db,
+        provider=plan.provider,
+        dataset_key=plan.dataset_key,
+        trade_date=plan.trade_date,
+        keys={
+            member.member_key
+            for member in members
+            if member.outcome != "no_data"
+            and member.member_key not in canonical_keys
+            and member.member_key not in proven_no_data
+            and member.member_key not in halted
+        },
+    )
     states: list[MemberState] = []
     for member in members:
         mapping_gap = member.mapping_status == "gap"
@@ -1149,6 +1174,8 @@ async def classify_plan(
             state = "no_data"
         elif member.member_key in halted:
             state, reason = "no_data", halted[member.member_key]["source_status"]
+        elif member.member_key in complemented:
+            state, reason = "data", COMPLEMENT_REASON
         elif mapping_gap or (member.outcome == "blocked" and reason == "mapping_gap"):
             # The provider cannot serve a member it has no symbol for: a known case,
             # counted apart from blocked members and not holding the plan open.

@@ -12,7 +12,7 @@ from app.models.provider_work import ProviderWork, ProviderWorkAttempt, Provider
 from app.models.registry import DatasetRegistry, UniverseRelease
 from app.services import provider_work
 from app.services.provider_metadata import universe_mode
-from app.services.source_clients import PROVIDER_DATASET_SCOPE
+from app.services.source_clients import PROVIDER_ACQUISITION_SCOPE
 from app.services.universe_queries import present_universe_release
 from app.utils import utc_now, uuid7
 
@@ -33,7 +33,7 @@ def refreshable_feeds() -> list[tuple[str, str]]:
     """
     return sorted(
         (provider, dataset_key)
-        for provider, dataset_keys in PROVIDER_DATASET_SCOPE.items()
+        for provider, dataset_keys in PROVIDER_ACQUISITION_SCOPE.items()
         for dataset_key in dataset_keys
         if universe_mode(provider, dataset_key) == "refreshed"
     )

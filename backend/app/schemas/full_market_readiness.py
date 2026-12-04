@@ -67,13 +67,13 @@ class ReadinessDeclaration(FullMarketModel):
 
     @model_validator(mode="after")
     def consistent(self) -> "ReadinessDeclaration":
-        from app.services.source_clients import PROVIDER_DATASET_SCOPE
+        from app.services.source_clients import PROVIDER_ACQUISITION_SCOPE
 
         if len(set(self.datasets)) != len(self.datasets) or not set(self.datasets) <= set(
             # Persisted readiness evidence must still hydrate after Source retirement.
             ("tw_equity_minute", "tw_etf_minute")
             if self.provider == "shioaji"
-            else PROVIDER_DATASET_SCOPE[self.provider]
+            else PROVIDER_ACQUISITION_SCOPE[self.provider]
         ):
             raise ValueError("Readiness scope is invalid")
         from app.services.provider_metadata import provider_catalog

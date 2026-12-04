@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.execution_profiles import scheduler_key as profile_scheduler_key
 from app.execution_profiles import unified_scheduler
 from app.models.registry import DatasetRegistry, SchedulerControl, SchedulerDataset
-from app.services.source_clients import PROVIDER_DATASET_SCOPE
+from app.services.source_clients import PROVIDER_ACQUISITION_SCOPE
 
 
 async def scheduler_start_datasets(
@@ -34,7 +34,7 @@ async def scheduler_start_blockers(
     """Return safe reason codes, allowing partial approved acceptance scopes."""
     if not unified_scheduler(row.scheduler_key):
         return []
-    expected = PROVIDER_DATASET_SCOPE.get(row.provider)
+    expected = PROVIDER_ACQUISITION_SCOPE.get(row.provider)
     if (
         expected is None
         or row.scheduler_key != profile_scheduler_key(row.provider)

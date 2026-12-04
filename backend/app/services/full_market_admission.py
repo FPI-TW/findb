@@ -40,7 +40,7 @@ from app.schemas.full_market_readiness import (
 from app.services.calendar_management import complete_published_revision_ids
 from app.services.effective_calendar import market_timezone
 from app.services.provider_metadata import dataset_calendar_market
-from app.services.source_clients import PROVIDER_DATASET_SCOPE
+from app.services.source_clients import PROVIDER_ACQUISITION_SCOPE, PROVIDER_DATASET_SCOPE
 from app.utils import ensure_utc, utc_now, uuid7
 
 
@@ -565,7 +565,7 @@ async def prefetch_admission(
     """
     cache = _cache(db)
     providers = sorted(set(providers))
-    scopes = {provider: PROVIDER_DATASET_SCOPE.get(provider, ()) for provider in providers}
+    scopes = {provider: PROVIDER_ACQUISITION_SCOPE.get(provider, ()) for provider in providers}
     await _load_admissions(db, cache, (scheduler_key(provider, profile) for provider in providers))
     await _load_datasets(db, cache, (key for keys in scopes.values() for key in keys))
     await _load_eligibility_inputs(
@@ -594,7 +594,7 @@ async def admission_projection(
     await _load_admissions(db, cache, [key])
     admission, scope = cache.admissions[key]
     scope = list(scope)
-    provider_scope = PROVIDER_DATASET_SCOPE.get(provider, ())
+    provider_scope = PROVIDER_ACQUISITION_SCOPE.get(provider, ())
     await _load_states(db, cache, provider_scope, profile)
     first_dates = {
         dataset_key: state.first_start_date.isoformat()

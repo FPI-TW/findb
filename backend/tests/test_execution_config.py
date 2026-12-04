@@ -30,7 +30,9 @@ async def credential(db, provider="finlab", datasets=None):
 
 
 @pytest.mark.parametrize(
-    "provider,count", [("finlab", 6), ("twelve_data", 1), ("factset", 1), ("taifex", 1)]
+    "provider,count",
+    # FMP's credential also covers its historical-only equity feed, never published (#852).
+    [("finlab", 6), ("twelve_data", 1), ("factset", 1), ("taifex", 1), ("fmp", 3)],
 )
 async def test_publication_is_credential_scoped_and_independent_of_running(
     client, test_session, monkeypatch, provider, count
@@ -70,6 +72,15 @@ async def test_publication_is_credential_scoped_and_independent_of_running(
         for r in (await test_session.scalars(select(SchedulerControl))).all()
     ]
     assert after == before
+
+
+async def test_a_credential_of_only_historical_feeds_has_no_schedule(client, test_session):
+    await seed_datasets(test_session)
+    _, key = await credential(test_session, "fmp", datasets=["us_equity_fmp_eod"])
+    response = await client.get(
+        URL, params={"execution_profile": "full_market"}, headers={"X-API-Key": key}
+    )
+    assert response.status_code == 403
 
 
 async def test_subset_does_not_publish_sibling_and_has_complete_snapshot(client, test_session):

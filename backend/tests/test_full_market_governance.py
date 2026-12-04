@@ -8,7 +8,7 @@ from app.models.registry import DatasetRegistry
 from app.services import ingress_contracts
 from app.services.full_market_governance import FULL_MARKET_FEEDS, full_market_configuration
 from app.services.ingress_contracts import parse_dataset_contract_declaration
-from app.services.source_clients import PROVIDER_DATASET_SCOPE
+from app.services.source_clients import PROVIDER_ACQUISITION_SCOPE
 from scripts.seed_data import DATASETS
 
 RUNTIME_FEEDS = [
@@ -54,8 +54,9 @@ def change_runtime_identity(dataset, invalid):
 
 
 def test_runtime_descriptors_cover_exact_supported_provider_scope():
+    # A historical-only Source feed (#852) has no daily runtime descriptor.
     assert set(FULL_MARKET_FEEDS) == {
-        key for datasets in PROVIDER_DATASET_SCOPE.values() for key in datasets
+        key for datasets in PROVIDER_ACQUISITION_SCOPE.values() for key in datasets
     }
 
 
