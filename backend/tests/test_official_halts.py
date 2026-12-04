@@ -286,6 +286,9 @@ async def test_a_factset_backfill_date_completes_on_the_exchange_halt_record(
         end_date=day,
         request_key="factset-halted",
         created_by="owner",
+        # Every member, so completion itself must cite the exchange record: a date's
+        # gaps would leave the proved members out (#849).
+        member_scope="all",
     )
     await test_session.commit()
 
@@ -324,6 +327,9 @@ async def test_a_factset_backfill_date_completes_on_a_code_hkex_did_not_quote(
         end_date=day,
         request_key="factset-no-trade",
         created_by="owner",
+        # Every member, so completion itself must cite the exchange record: a date's
+        # gaps would leave the proved members out (#849).
+        member_scope="all",
     )
     await test_session.commit()
 
