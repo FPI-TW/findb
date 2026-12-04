@@ -495,7 +495,7 @@ export type HistoricalBackfill = z.infer<typeof historicalBackfillSchema>
 // The symbols a member-selecting backfill fetches instead of each date's gaps;
 // the Backend's own symbol rule and limit.
 export const HISTORICAL_BACKFILL_SYMBOL_PATTERN =
-  /^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$/
+  /^\^?[A-Za-z0-9][A-Za-z0-9._-]{0,49}$/
 export const HISTORICAL_BACKFILL_MAX_SYMBOLS = 200
 const historicalBackfillSymbolsSchema = z
   .array(z.string().regex(HISTORICAL_BACKFILL_SYMBOL_PATTERN))

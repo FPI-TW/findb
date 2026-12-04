@@ -42,6 +42,7 @@ import { datasetLabel } from "../../lib/vocabulary"
 import {
   DAILY_SELECTION_DATASETS,
   INTRADAY_DATASETS,
+  SYMBOL_SELECTION_DATASETS,
 } from "../../lib/generated/provider-catalog"
 import { backfillSymbolsError, parseBackfillSymbols } from "./backfill-symbols"
 
@@ -56,9 +57,9 @@ const backfillScopeReasonLabels: Record<string, string> = {
   provider_dataset_unsupported: "供應商不支援此資料集的歷史回補",
   provider_scope_inactive: "供應商與資料集的回補範圍尚未啟用",
   calendar_unpublished: "範圍內有日期還沒有已發布的交易所日曆",
-  symbols_unsupported: "這個資料集一律抓全部成員，不能指定代號",
+  symbols_unsupported: "這個資料集不能指定代號",
   symbols_required: "指定代號時請至少填入一個代號",
-  gaps_unsupported: "這個資料集一律抓全部成員，不能只補缺口",
+  gaps_unsupported: "這個資料集的成員來自當日報表，一律整份回補",
   full_refetch_unsupported: "盤中資料集不能全部重抓",
 }
 
@@ -420,10 +421,16 @@ export function HistoricalBackfillsPanel({
     backfillDraft.dataset
   )
   const selecting = intraday || dailySelecting
-  // An intraday day never changes once published, so it is never refetched whole.
-  const modes: BackfillMemberMode[] = dailySelecting
-    ? ["gaps", "symbols", "all"]
-    : ["gaps", "symbols"]
+  // An intraday day never changes once published, so it is never refetched whole;
+  // a one-member feed (TWSE, TPEx) has nothing for a symbol list to choose.
+  const symbolSelecting = SYMBOL_SELECTION_DATASETS.includes(
+    backfillDraft.dataset
+  )
+  const modes: BackfillMemberMode[] = [
+    "gaps",
+    ...(symbolSelecting ? (["symbols"] as const) : []),
+    ...(dailySelecting ? (["all"] as const) : []),
+  ]
   const mode: BackfillMemberMode =
     selecting && modes.includes(memberMode) ? memberMode : "gaps"
   const parsedSymbols = parseBackfillSymbols(

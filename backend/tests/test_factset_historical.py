@@ -71,6 +71,8 @@ async def test_request_cohort_stays_frozen_and_partial_day_continues(
         end_date=date(2026, 10, 16),
         request_key="factset-current-cohort",
         created_by="owner",
+        # The whole frozen cohort: this test follows every member through each date.
+        member_scope="all",
     )
     request_id = request.request_id
     frozen = deepcopy(request.universe_snapshot)
@@ -349,3 +351,151 @@ async def test_preview_marks_the_closed_days_creation_skips(test_session, monkey
     )
     assert set(counts.values()) == {len(request.universe_snapshot["members"])}
     assert set(counts) == {day for day, valid, _ in days if valid}
+
+
+@pytest.mark.asyncio
+async def test_a_current_cohort_date_fetches_only_its_gaps_by_default(test_session, monkeypatch):
+    from decimal import Decimal
+
+    from sqlalchemy import select
+
+    from app.models.canonical import Instrument, MarketDataEOD
+    from app.models.registry import HistoricalBackfillItem
+    from app.utils import uuid7
+
+    await setup(test_session, monkeypatch)
+    dataset = await test_session.get(DatasetRegistry, "hk_equity_eod")
+    first, second = date(2026, 10, 15), date(2026, 10, 16)
+    # FactSet wrote 00001 on the first date; only another provider wrote 00002.
+    for symbol, day, source in (("00001", first, "factset"), ("00002", first, "hkex")):
+        instrument = await test_session.scalar(
+            select(Instrument).where(
+                Instrument.market == dataset.market,
+                Instrument.asset_class == dataset.asset_class,
+                Instrument.symbol == symbol,
+            )
+        )
+        if instrument is None:
+            instrument = Instrument(
+                instrument_id=uuid7(),
+                asset_class=dataset.asset_class,
+                market=dataset.market,
+                symbol=symbol,
+                status="active",
+            )
+            test_session.add(instrument)
+            await test_session.flush()
+        test_session.add(
+            MarketDataEOD(
+                instrument_id=instrument.instrument_id,
+                trade_date=day,
+                open=Decimal("1"),
+                high=Decimal("1"),
+                low=Decimal("1"),
+                close=Decimal("1"),
+                volume=1,
+                asof_ts=NOW,
+                source=source,
+            )
+        )
+    await test_session.commit()
+
+    assert await historical_backfill.preview_member_counts(
+        test_session,
+        provider="factset",
+        dataset_key="hk_equity_eod",
+        days=[first, second],
+        today=date(2026, 10, 20),
+    ) == {first: 1, second: 2}
+    request, _ = await historical_backfill.create_request(
+        test_session,
+        provider="factset",
+        dataset_key="hk_equity_eod",
+        start_date=first,
+        end_date=second,
+        request_key="factset-gaps",
+        created_by="owner",
+    )
+    snapshot = request.universe_snapshot
+    assert snapshot["selection"] == {"mode": "gaps"}
+    assert snapshot["dates"][first.isoformat()] == {"selected": ["00002"]}
+    assert snapshot["dates"][second.isoformat()] == {"selected": ["00001", "00002"]}
+    item = await test_session.scalar(
+        select(HistoricalBackfillItem).where(
+            HistoricalBackfillItem.request_id == request.request_id,
+            HistoricalBackfillItem.trade_date == first,
+        )
+    )
+    await test_session.refresh(item, ["request"])
+    cohort = await historical_backfill.frozen_cohort(test_session, item)
+    # The Fetcher receives the date's gap only, and knows the list is narrowed.
+    assert [member["member_key"] for member in cohort["members"]] == ["00002"]
+    assert cohort["selection"] == "gaps" and "dates" not in cohort
+
+    # A chosen code fetches whatever is stored; an unknown one is refused.
+    chosen, _ = await historical_backfill.create_request(
+        test_session,
+        provider="factset",
+        dataset_key="hk_equity_eod",
+        start_date=first,
+        end_date=first,
+        request_key="factset-chosen",
+        created_by="owner",
+        symbols=["00001"],
+    )
+    assert chosen.universe_snapshot["dates"][first.isoformat()] == {"selected": ["00001"]}
+    with pytest.raises(historical_backfill.HistoricalBackfillError, match="09999"):
+        await historical_backfill.create_request(
+            test_session,
+            provider="factset",
+            dataset_key="hk_equity_eod",
+            start_date=first,
+            end_date=first,
+            request_key="factset-unknown",
+            created_by="owner",
+            symbols=["09999"],
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["summary", "stock"])
+async def test_an_exchange_table_date_is_a_gap_until_its_publication(test_session, kind):
+    from app.models.institutional_flow import InstitutionalFlowPublication
+    from app.utils import uuid7
+
+    await seed_datasets(test_session)
+    day = date(2026, 10, 15)
+    dataset_key = f"tw_twse_institutional_{kind}"
+    members = [{"member_key": "TWSE", "symbol": "TWSE", "mapping_status": "mapped"}]
+
+    async def selected() -> list[str]:
+        return await historical_backfill._select_members(
+            test_session,
+            provider="twse",
+            dataset_key=dataset_key,
+            day=day,
+            candidates=members,
+            symbols=None,
+        )
+
+    assert await selected() == ["TWSE"]
+    test_session.add(
+        InstitutionalFlowPublication(
+            publication_id=uuid7(),
+            kind=kind,
+            board="TWSE",
+            trade_date=day,
+            dataset_key=dataset_key,
+            source="twse",
+            source_symbol=None,
+            source_fetched_at=NOW,
+            source_raw_sha256="c" * 64,
+            rows_sha256="d" * 64 if kind == "stock" else None,
+            row_count=1,
+            created_at=NOW,
+            updated_at=NOW,
+        )
+    )
+    await test_session.flush()
+    # The day's table is stored: the date has nothing left to fetch.
+    assert await selected() == []

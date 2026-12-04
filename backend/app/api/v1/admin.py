@@ -601,14 +601,14 @@ async def create_historical_backfill_endpoint(
 ):
     """Queue immutable, calendar-gated work; Fetcher performs acquisition.
 
-    On a feed that selects members (intraday, and the member-by-member daily feeds)
-    a date fetches only its gaps by default, the chosen ``symbols``, or with
-    ``member_scope=all`` every member; a date left with none ends
-    ``skipped_no_members`` without provider work.
+    On a feed that selects members (every feed but TAIFEX futures) a date fetches
+    only its gaps by default, the chosen ``symbols``, or with ``member_scope=all``
+    every member; a date left with none ends ``skipped_no_members`` without
+    provider work.
 
     排入不可變且受交易日曆把關的工作；由 Fetcher 執行抓取。
 
-    可選成員的 feed（盤中與逐成員的日線）每個日期預設只抓缺口，也可只抓指定的 ``symbols``，
+    可選成員的 feed（TAIFEX 期貨以外）每個日期預設只抓缺口，也可只抓指定的 ``symbols``，
     或以 ``member_scope=all`` 抓全部成員；沒有成員可抓的日期記為 ``skipped_no_members``，不排入抓取。
     """
     try:

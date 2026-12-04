@@ -83,8 +83,8 @@ from app.services.historical_backfill import (
     authorize_item,
     claim_next_item,
     complete_item,
+    eod_cohort,
     frozen_cohort,
-    member_cohort,
 )
 from app.services.ingestion import (
     DatasetAccessDeniedError,
@@ -493,10 +493,11 @@ async def claim_historical_backfill_item(
         raise HTTPException(status_code=403, detail="Source dataset scope unavailable")
     try:
         item = await claim_next_item(db, provider=provider, allowed_datasets=datasets)
-        # A Full release cohort is re-read from its immutable release and verified.
+        # A Full release cohort is re-read from its immutable release and verified;
+        # a selecting current-release request hands the date only its members.
         snapshot = (
             await frozen_cohort(db, item)
-            if item is not None and member_cohort(item.request)
+            if item is not None and eod_cohort(item.request)
             else item.request.universe_snapshot
             if item is not None
             else None

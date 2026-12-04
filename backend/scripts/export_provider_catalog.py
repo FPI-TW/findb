@@ -141,21 +141,38 @@ def build_artifacts(catalog: ProviderCatalog) -> dict[Path, str]:
     intraday_datasets = sorted(
         {feed["dataset_key"] for feed in data["feeds"] if feed["frequency"] != "daily"}
     )
-    # Member-by-member daily feeds binding each date's release: their backfills fetch
-    # gaps, chosen symbols or every member (#827).
+    # Daily feeds whose dates freeze a member list: their backfills fetch gaps or
+    # every member (#827); TAIFEX futures learn their members from the report.
+    selection_schemas = {
+        "market_eod",
+        "exchange_daily_quote",
+        "institutional_flow_summary",
+        "institutional_flow_stock",
+    }
     daily_selection_datasets = sorted(
         {
             feed["dataset_key"]
             for feed in data["feeds"]
-            if feed["contract"]["schema_id"] == "market_eod"
-            and feed.get("historical_cohort") == "dated_release"
+            if feed["contract"]["schema_id"] in selection_schemas
+            and feed.get("historical_cohort") in {"dated_release", "current_release"}
         }
+    )
+    # TWSE and TPEx feeds have one member per date: nothing for a symbol list to choose.
+    symbol_selection_datasets = sorted(
+        {
+            feed["dataset_key"]
+            for feed in data["feeds"]
+            if feed["dataset_key"] in daily_selection_datasets
+            and feed["provider"] not in {"twse", "tpex"}
+        }
+        | set(intraday_datasets)
     )
     dashboard_metadata = {
         "source_scopes": source_scopes,
         "dataset_markets": dataset_markets,
         "intraday_datasets": intraday_datasets,
         "daily_selection_datasets": daily_selection_datasets,
+        "symbol_selection_datasets": symbol_selection_datasets,
     }
     # Render small TypeScript literals in the repository's Prettier style, without
     # requiring Node in the Python-only contract-export job.
@@ -186,6 +203,9 @@ def build_artifacts(catalog: ProviderCatalog) -> dict[Path, str]:
         "]",
         "export const DAILY_SELECTION_DATASETS: readonly string[] = [",
         *(f'  "{dataset}",' for dataset in daily_selection_datasets),
+        "]",
+        "export const SYMBOL_SELECTION_DATASETS: readonly string[] = [",
+        *(f'  "{dataset}",' for dataset in symbol_selection_datasets),
         "]",
         "",
     ]

@@ -85,6 +85,9 @@ async def schedule_previous_day_refetch(
             end_date=previous_date,
             request_key=request_key(dataset_key, previous_date),
             created_by=CREATED_BY,
+            # The refetch replaces stored values, a volume first of all, so it
+            # fetches every member rather than the date's gaps (#680, #827).
+            member_scope="all",
         )
         request_id = request.request_id
         await db.commit()

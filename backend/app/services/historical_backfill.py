@@ -22,7 +22,8 @@ from sqlalchemy import String, cast, func, literal, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.canonical import Instrument, IntradayPartition, MarketDataEOD
+from app.models.canonical import ExchangeDailyQuote, Instrument, IntradayPartition, MarketDataEOD
+from app.models.institutional_flow import InstitutionalFlowPublication
 from app.models.provider_work import DEFAULT_LANE
 from app.models.registry import (
     DailyDeliveryMember,
@@ -178,21 +179,35 @@ MAX_SELECTED_SYMBOLS = 200
 MemberScope = Literal["gaps", "symbols", "all"]
 
 
+# Member-keyed contracts whose historical dates can fetch only their gaps (#827).
+_DAILY_SELECTION_SCHEMAS = frozenset(
+    {"market_eod", "exchange_daily_quote", "institutional_flow_summary", "institutional_flow_stock"}
+)
+# One fixed member per date (an index or an exchange's table): a date is a gap or
+# not as a whole, so a symbol list has nothing to choose.
+_SINGLE_MEMBER_PROVIDERS = frozenset({"twse", "tpex"})
+
+
 def member_selection_feed(provider: str, dataset_key: str) -> bool:
     """Feeds whose dates can fetch only their gaps or a chosen symbol list.
 
-    Intraday feeds (#731) and the member-by-member daily feeds whose dates bind
-    their own release (#827). Other feeds fetch their whole cohort.
+    Intraday feeds (#731) and every daily feed whose dates freeze a member list,
+    its own date's release or the current one (#827). TAIFEX futures learn their
+    members from the date's report, so their dates always fetch it whole.
     """
     feed = catalog_feed(provider, dataset_key)
     if feed is None:
         return False
     if feed.contract.schema_id == "intraday_partition":
         return True
-    return (
-        feed.contract.schema_id == "market_eod"
-        and historical_cohort(provider, dataset_key) == "dated_release"
-    )
+    return feed.contract.schema_id in _DAILY_SELECTION_SCHEMAS and historical_cohort(
+        provider, dataset_key
+    ) in {"dated_release", "current_release"}
+
+
+def symbol_selection_feed(provider: str, dataset_key: str) -> bool:
+    """Selection feeds that also take a chosen symbol list."""
+    return member_selection_feed(provider, dataset_key) and provider not in _SINGLE_MEMBER_PROVIDERS
 
 
 def full_refetch_feed(provider: str, dataset_key: str) -> bool:
@@ -223,7 +238,7 @@ def resolve_member_scope(
         )
     selecting = member_selection_feed(provider, dataset_key)
     if symbols:
-        if not selecting:
+        if not symbol_selection_feed(provider, dataset_key):
             raise HistoricalBackfillScopeError(
                 "symbols_unsupported", "a symbol list applies only to feeds that select members"
             )
@@ -339,22 +354,41 @@ async def _resolved_eod_members(
     from app.services.full_market import classify_plan, historical_no_data
 
     dataset = await db.get(DatasetRegistry, dataset_key)
-    if dataset is None:
+    feed = catalog_feed(provider, dataset_key)
+    if dataset is None or feed is None:
         raise HistoricalBackfillError("dataset is not active")
     by_symbol = {member["symbol"]: member["member_key"] for member in candidates}
-    written = set(
-        await db.scalars(
-            select(Instrument.symbol)
-            .join(MarketDataEOD, MarketDataEOD.instrument_id == Instrument.instrument_id)
-            .where(
-                MarketDataEOD.trade_date == day,
-                MarketDataEOD.source == provider,
-                Instrument.market == dataset.market,
-                Instrument.asset_class == dataset.asset_class,
-                Instrument.symbol.in_(sorted(by_symbol)),
+    schema_id = feed.contract.schema_id
+    written: set[str]
+    if schema_id in {"institutional_flow_summary", "institutional_flow_stock"}:
+        # An exchange's table for the day is one publication per board.
+        written = set(
+            await db.scalars(
+                select(InstitutionalFlowPublication.board).where(
+                    InstitutionalFlowPublication.kind == schema_id.rsplit("_", 1)[1],
+                    InstitutionalFlowPublication.trade_date == day,
+                    InstitutionalFlowPublication.source == provider,
+                    InstitutionalFlowPublication.board.in_(sorted(by_symbol)),
+                )
             )
         )
-    )
+    else:
+        table: type[MarketDataEOD] | type[ExchangeDailyQuote] = (
+            ExchangeDailyQuote if schema_id == "exchange_daily_quote" else MarketDataEOD
+        )
+        written = set(
+            await db.scalars(
+                select(Instrument.symbol)
+                .join(table, table.instrument_id == Instrument.instrument_id)
+                .where(
+                    table.trade_date == day,
+                    table.source == provider,
+                    Instrument.market == dataset.market,
+                    Instrument.asset_class == dataset.asset_class,
+                    Instrument.symbol.in_(sorted(by_symbol)),
+                )
+            )
+        )
     resolved = {by_symbol[symbol] for symbol in written}
     resolved |= await historical_no_data(
         db, provider=provider, dataset_key=dataset_key, trade_date=day
@@ -636,6 +670,10 @@ async def preview_member_counts(
     cohort = historical_cohort(provider, dataset_key)
     if not days or cohort not in {"current_release", "dated_release"}:
         return {}
+    try:
+        scope = resolve_member_scope(provider, dataset_key, symbols, member_scope)
+    except HistoricalBackfillError:
+        return {}
     if cohort == "current_release":
         _, release = await _date_release(
             db,
@@ -645,6 +683,26 @@ async def preview_member_counts(
         )
         if release is None:
             return {}
+        if scope in {"gaps", "symbols"}:
+            members = [
+                {
+                    "member_key": member.member_key,
+                    "symbol": member.symbol,
+                    "mapping_status": member.mapping_status,
+                }
+                for member in await db.scalars(
+                    select(UniverseMember).where(UniverseMember.release_id == release.release_id)
+                )
+            ]
+            dates = await _select_current_dates(
+                db,
+                provider=provider,
+                dataset_key=dataset_key,
+                days=days,
+                members=members,
+                symbols=symbols if scope == "symbols" else None,
+            )
+            return {day: len(dates[day.isoformat()]["selected"]) for day in days}
         count = await db.scalar(
             select(func.count())
             .select_from(UniverseMember)
@@ -652,10 +710,6 @@ async def preview_member_counts(
         )
         return dict.fromkeys(days, int(count or 0))
     counts: dict[date, int] = {}
-    try:
-        scope = resolve_member_scope(provider, dataset_key, symbols, member_scope)
-    except HistoricalBackfillError:
-        return {}
     if scope in {"gaps", "symbols"}:
         for day in days:
             found = await _date_cohort(db, provider=provider, dataset_key=dataset_key, day=day)
@@ -763,12 +817,63 @@ async def _bind_full_releases(
     }
 
 
+async def _select_current_dates(
+    db: AsyncSession,
+    *,
+    provider: str,
+    dataset_key: str,
+    days: list[date],
+    members: list[dict],
+    symbols: list[str] | None,
+) -> dict[str, dict]:
+    """Each date's selected members of a current-release cohort.
+
+    A member without a provider mapping can never be fetched, so only mapped
+    members are gaps; a chosen symbol is fetched whatever its mapping says.
+    """
+    candidates = (
+        members
+        if symbols is not None
+        else [member for member in members if member.get("mapping_status") == "mapped"]
+    )
+    dates: dict[str, dict] = {}
+    for day in days:
+        plan, _ = await _date_release(db, provider=provider, dataset_key=dataset_key, day=day)
+        dates[day.isoformat()] = {
+            "selected": await _select_members(
+                db,
+                provider=provider,
+                dataset_key=dataset_key,
+                day=day,
+                candidates=candidates,
+                symbols=symbols,
+                plan=plan,
+            )
+        }
+    return dates
+
+
 async def frozen_cohort(db: AsyncSession, item: HistoricalBackfillItem) -> dict | None:
     """The item's immutable EOD cohort: the request's current release or its date's release."""
     request = item.request
     snapshot = request.universe_snapshot
     if current_release_cohort(request):
-        return snapshot
+        assert isinstance(snapshot, dict)
+        selection = snapshot.get("selection")
+        if not isinstance(selection, dict):
+            return snapshot
+        # A selecting request hands each date only its own members, as a dated one does.
+        binding = snapshot.get("dates", {}).get(item.trade_date.isoformat())
+        if not isinstance(binding, dict):
+            raise HistoricalBackfillError("historical date has no frozen selection")
+        chosen = set(binding["selected"])
+        return {
+            **{key: value for key, value in snapshot.items() if key != "dates"},
+            "members": [
+                dict(member) for member in snapshot["members"] if member["member_key"] in chosen
+            ],
+            "selection": selection["mode"],
+        }
     if not member_cohort(request):
         return None
     assert isinstance(snapshot, dict)
@@ -1068,17 +1173,37 @@ async def create_request(
             # asked for every member (#731, #827).
             selection=selection,
         )
-        if symbols is not None:
-            listed = {
-                key
-                for binding in universe_snapshot["dates"].values()
-                for key in binding["selected"]
-            }
-            unknown = sorted(set(symbols) - listed)
-            if unknown:
-                raise HistoricalBackfillError(
-                    "symbols are in no date's universe: " + ", ".join(unknown[:20])
-                )
+    elif cohort == "current_release" and selection is not None:
+        assert universe_snapshot is not None
+        # The current cohort serves every date; each date freezes its own gaps or the
+        # chosen symbols from it (#827).
+        universe_snapshot = {
+            **universe_snapshot,
+            "selection": selection,
+            "dates": await _select_current_dates(
+                db,
+                provider=provider,
+                dataset_key=dataset_key,
+                days=[
+                    date.fromisoformat(day["trade_date"])
+                    for day in calendar
+                    if not (policy["skip_non_trading_days"] and not day["is_open"])
+                ],
+                members=universe_snapshot["members"],
+                symbols=selection.get("symbols"),
+            ),
+        }
+    if symbols is not None and universe_snapshot is not None:
+        listed = {
+            key
+            for binding in universe_snapshot.get("dates", {}).values()
+            for key in binding["selected"]
+        }
+        unknown = sorted(set(symbols) - listed)
+        if unknown:
+            raise HistoricalBackfillError(
+                "symbols are in no date's universe: " + ", ".join(unknown[:20])
+            )
     now = utc_now()
     row = HistoricalBackfillRequest(
         request_id=uuid7(),

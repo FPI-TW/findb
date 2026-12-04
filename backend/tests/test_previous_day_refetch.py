@@ -69,6 +69,8 @@ async def test_the_next_plan_queues_the_previous_trading_day(test_session, monke
     assert request.created_by == previous_day_refetch.CREATED_BY
     await test_session.refresh(request, ["items"])
     assert [(item.trade_date, item.status) for item in request.items] == [(DAY, "pending")]
+    # The refetch replaces stored values, so it never narrows to the date's gaps.
+    assert "selection" not in request.universe_snapshot
 
     # The key is fixed per date: queuing again returns the same request.
     plan = await test_session.get(DailyDeliveryPlan, (await _next_plan_id(test_session)))

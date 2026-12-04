@@ -511,25 +511,25 @@ async def test_an_intraday_request_may_choose_its_symbols(test_session, monkeypa
     with pytest.raises(historical_backfill.HistoricalBackfillError, match="9999"):
         await _request(test_session, "intraday-unknown", DAY, symbols=["0001", "9999"])
     await test_session.rollback()
-    # A feed that fetches its whole cohort takes no symbol list.
+    # A one-member feed has nothing for a symbol list to choose.
     with pytest.raises(historical_backfill.HistoricalBackfillError, match="select members"):
         await historical_backfill.create_request(
             test_session,
-            provider="fmp",
-            dataset_key="us_index_eod",
+            provider="twse",
+            dataset_key="tw_twse_index_eod",
             start_date=DAY,
             end_date=DAY,
             request_key="index-chosen",
             created_by="owner",
-            symbols=["^GSPC"],
+            symbols=["^TWII"],
         )
     _, reason, _ = await historical_backfill.preview_request(
         test_session,
-        provider="fmp",
-        dataset_key="us_index_eod",
+        provider="twse",
+        dataset_key="tw_twse_index_eod",
         start_date=DAY,
         end_date=DAY,
-        symbols=["^GSPC"],
+        symbols=["^TWII"],
     )
     assert reason == "symbols_unsupported"
     # An intraday day never changes once published, so it is never refetched whole.
