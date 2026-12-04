@@ -39,7 +39,10 @@ import {
 } from "../../components/OperationsRefresh"
 import { QueryStatus } from "../../components/AsyncState"
 import { datasetLabel } from "../../lib/vocabulary"
-import { INTRADAY_DATASETS } from "../../lib/generated/provider-catalog"
+import {
+  DAILY_SELECTION_DATASETS,
+  INTRADAY_DATASETS,
+} from "../../lib/generated/provider-catalog"
 import { backfillSymbolsError, parseBackfillSymbols } from "./backfill-symbols"
 
 export type DeliveriesSearchUpdate =
@@ -53,7 +56,18 @@ const backfillScopeReasonLabels: Record<string, string> = {
   provider_dataset_unsupported: "供應商不支援此資料集的歷史回補",
   provider_scope_inactive: "供應商與資料集的回補範圍尚未啟用",
   calendar_unpublished: "範圍內有日期還沒有已發布的交易所日曆",
-  symbols_unsupported: "只有盤中資料集可以指定代號",
+  symbols_unsupported: "這個資料集一律抓全部成員，不能指定代號",
+  symbols_required: "指定代號時請至少填入一個代號",
+  gaps_unsupported: "這個資料集一律抓全部成員，不能只補缺口",
+  full_refetch_unsupported: "盤中資料集不能全部重抓",
+}
+
+// Which members each date of a member-selecting feed fetches (#731, #827).
+type BackfillMemberMode = "gaps" | "symbols" | "all"
+const memberModeLabels: Record<BackfillMemberMode, string> = {
+  gaps: "只補缺口",
+  symbols: "指定代號",
+  all: "全部重抓",
 }
 
 function formatBackfillScopeReason(reason: string | null) {
@@ -352,7 +366,8 @@ export function HistoricalBackfillsPanel({
     start: "",
     end: "",
   })
-  // Optional and only for intraday datasets, so it never gates draft completion.
+  // Only for member-selecting datasets, so it never gates draft completion.
+  const [memberMode, setMemberMode] = useState<BackfillMemberMode>("gaps")
   const [symbolText, setSymbolText] = useState("")
   const refresh = () =>
     queryClient.invalidateQueries({
@@ -401,20 +416,38 @@ export function HistoricalBackfillsPanel({
   )
   const draftComplete = Object.values(backfillDraft).every(Boolean)
   const intraday = INTRADAY_DATASETS.includes(backfillDraft.dataset)
-  const parsedSymbols = parseBackfillSymbols(intraday ? symbolText : "")
-  const symbolError = backfillSymbolsError(parsedSymbols)
-  // Without a list an intraday date fetches its gaps.
+  const dailySelecting = DAILY_SELECTION_DATASETS.includes(
+    backfillDraft.dataset
+  )
+  const selecting = intraday || dailySelecting
+  // An intraday day never changes once published, so it is never refetched whole.
+  const modes: BackfillMemberMode[] = dailySelecting
+    ? ["gaps", "symbols", "all"]
+    : ["gaps", "symbols"]
+  const mode: BackfillMemberMode =
+    selecting && modes.includes(memberMode) ? memberMode : "gaps"
+  const parsedSymbols = parseBackfillSymbols(
+    selecting && mode === "symbols" ? symbolText : ""
+  )
+  const symbolError =
+    selecting && mode === "symbols" && parsedSymbols.symbols.length === 0
+      ? "請至少填入一個代號。"
+      : backfillSymbolsError(parsedSymbols)
+  // Without a list a selecting date fetches its gaps.
   const requestSymbols =
     parsedSymbols.symbols.length > 0 ? parsedSymbols.symbols : undefined
+  const requestScope =
+    dailySelecting && mode === "all" ? ("all" as const) : undefined
   const draftKey = [
     backfillDraft.provider,
     backfillDraft.dataset,
     backfillDraft.start,
     backfillDraft.end,
+    selecting ? mode : "",
     requestSymbols?.join(",") ?? "",
   ].join(":")
   // The members each open date would fetch, as the preview counted them.
-  const memberDays = intraday
+  const memberDays = selecting
     ? openDays.filter(day => typeof day.members === "number")
     : []
   const memberTotal = memberDays.reduce(
@@ -469,6 +502,7 @@ export function HistoricalBackfillsPanel({
       start: seed.expected_data_date,
       end: seed.expected_data_date,
     })
+    setMemberMode("gaps")
     setSymbolText("")
     invalidatePreview()
     setActionError("")
@@ -548,6 +582,7 @@ export function HistoricalBackfillsPanel({
                   endDate: backfillDraft.end,
                   requestKey: crypto.randomUUID(),
                   symbols: requestSymbols,
+                  memberScope: requestScope,
                 },
               })
                 .then(() => {
@@ -659,34 +694,67 @@ export function HistoricalBackfillsPanel({
                   />
                 </div>
               </div>
-              {intraday && (
-                <div className="grid gap-1.5">
-                  <Label htmlFor="backfill-symbols">代號清單（選填）</Label>
-                  <textarea
-                    id="backfill-symbols"
-                    name="symbols"
-                    className="min-h-20 rounded-lg border border-line-strong bg-surface p-3 font-mono text-sm text-ink"
-                    placeholder="例如 2330 7869"
-                    aria-describedby="backfill-symbols-help"
-                    aria-invalid={symbolError ? true : undefined}
-                    value={symbolText}
-                    onChange={event => {
-                      setSymbolText(event.target.value)
-                      invalidatePreview()
-                      setActionError("")
-                    }}
-                  />
-                  <p
-                    id="backfill-symbols-help"
-                    className="m-0 text-xs leading-relaxed text-muted"
-                  >
-                    留空時每個日期只抓缺口：還沒有盤中資料、也還不知道當天無成交的成員。填入代號時只抓這些代號，不論是否已有資料；以空白、逗號或換行分隔，最多
-                    200 個。
-                  </p>
-                  {symbolError && (
-                    <p className="m-0 text-xs text-danger" role="alert">
-                      {symbolError}
+              {selecting && (
+                <div className="grid gap-3">
+                  <div className="grid gap-1.5 sm:max-w-xs">
+                    <Label htmlFor="backfill-member-mode">成員範圍</Label>
+                    <Select
+                      name="member_mode"
+                      value={mode}
+                      onValueChange={value => {
+                        setMemberMode(value as BackfillMemberMode)
+                        invalidatePreview()
+                        setActionError("")
+                      }}
+                    >
+                      <SelectTrigger id="backfill-member-mode">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {modes.map(value => (
+                          <SelectItem key={value} value={value}>
+                            {memberModeLabels[value]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="m-0 text-xs leading-relaxed text-muted">
+                      {mode === "gaps"
+                        ? "每個日期只抓還沒有結果的成員：沒有這個供應商寫入的資料、沒有無資料證據、也不是已知取不到。"
+                        : mode === "symbols"
+                          ? "只抓清單上的代號，不論是否已有資料。"
+                          : "每個日期抓全部成員並取代已存的值，例如更新供應商的每日初值。"}
                     </p>
+                  </div>
+                  {mode === "symbols" && (
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="backfill-symbols">代號清單</Label>
+                      <textarea
+                        id="backfill-symbols"
+                        name="symbols"
+                        className="min-h-20 rounded-lg border border-line-strong bg-surface p-3 font-mono text-sm text-ink"
+                        placeholder="例如 2330 7869"
+                        aria-describedby="backfill-symbols-help"
+                        aria-invalid={symbolError ? true : undefined}
+                        value={symbolText}
+                        onChange={event => {
+                          setSymbolText(event.target.value)
+                          invalidatePreview()
+                          setActionError("")
+                        }}
+                      />
+                      <p
+                        id="backfill-symbols-help"
+                        className="m-0 text-xs leading-relaxed text-muted"
+                      >
+                        以空白、逗號或換行分隔，最多 200 個。
+                      </p>
+                      {symbolError && (
+                        <p className="m-0 text-xs text-danger" role="alert">
+                          {symbolError}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
@@ -720,6 +788,7 @@ export function HistoricalBackfillsPanel({
                       startDate: backfillDraft.start,
                       endDate: backfillDraft.end,
                       symbols: requestSymbols,
+                      memberScope: requestScope,
                     }
                     const key = draftKey
                     const revision = ++previewRevision.current
@@ -781,8 +850,12 @@ export function HistoricalBackfillsPanel({
                     {previewCanCreate && memberDays.length > 0 && (
                       <>
                         {" "}
-                        {requestSymbols ? "指定代號" : "缺口"}共 {memberTotal}{" "}
-                        檔次：
+                        {mode === "all"
+                          ? "全部成員"
+                          : requestSymbols
+                            ? "指定代號"
+                            : "缺口"}
+                        共 {memberTotal} 檔次：
                         {memberDays
                           .map(day => `${day.trade_date} ${day.members} 檔`)
                           .join("、")}

@@ -137,7 +137,11 @@ async def test_each_date_freezes_its_plan_release_or_latest_published(
     newer = await _publish(test_session, changed, first=False)
     # The operator preview counts the members each date would freeze, before creation.
     assert await historical_backfill.preview_member_counts(
-        test_session, provider=provider, dataset_key=SCOPES[provider], days=[FIRST, SECOND]
+        test_session,
+        provider=provider,
+        dataset_key=SCOPES[provider],
+        days=[FIRST, SECOND],
+        member_scope="all",
     ) == {FIRST: 2, SECOND: 3}
     request, _ = await historical_backfill.create_request(
         test_session,
@@ -147,6 +151,8 @@ async def test_each_date_freezes_its_plan_release_or_latest_published(
         end_date=SECOND,
         request_key=f"{provider}-cohort",
         created_by="owner",
+        # The whole cohort, supplement apart: the request asks for every member.
+        member_scope="all",
     )
     snapshot = request.universe_snapshot
     assert snapshot["version"] == 3 and snapshot["cohort"] == "full_release"
@@ -678,6 +684,8 @@ async def test_later_release_member_is_requested_and_recorded_but_never_expected
         end_date=FIRST,
         request_key="twelve-data-supplement",
         created_by="owner",
+        # The whole cohort, supplement apart: the request asks for every member.
+        member_scope="all",
     )
     request_id = request.request_id
     await test_session.commit()
@@ -774,6 +782,8 @@ async def test_a_dates_catalogue_supplement_is_requested_beside_its_cohort(
         end_date=FIRST,
         request_key="catalogue-supplement",
         created_by="owner",
+        # The whole cohort, supplement apart: the request asks for every member.
+        member_scope="all",
     )
     binding = request.universe_snapshot["dates"][FIRST.isoformat()]
     assert binding["catalogue_supplement_id"] and binding["supplement_count"] == 1
@@ -787,3 +797,161 @@ async def test_a_dates_catalogue_supplement_is_requested_beside_its_cohort(
     assert [row["member_key"] for row in cohort["supplementary"]] == ["CAT1"]
     assert cohort["supplementary"][0]["mapping_status"] == "mapped"
     assert "CAT1" not in {row["member_key"] for row in cohort["members"]}
+
+
+async def _eod_row(db, provider: str, symbol: str, day: date, source: str) -> None:
+    from decimal import Decimal
+
+    from app.models.canonical import Instrument, MarketDataEOD
+    from app.models.registry import DatasetRegistry
+
+    dataset = await db.get(DatasetRegistry, SCOPES[provider])
+    instrument = await db.scalar(
+        select(Instrument).where(
+            Instrument.asset_class == dataset.asset_class,
+            Instrument.market == dataset.market,
+            Instrument.symbol == symbol,
+        )
+    )
+    if instrument is None:
+        instrument = Instrument(
+            instrument_id=uuid7(),
+            asset_class=dataset.asset_class,
+            market=dataset.market,
+            symbol=symbol,
+            status="active",
+        )
+        db.add(instrument)
+        await db.flush()
+    price = Decimal("10")
+    db.add(
+        MarketDataEOD(
+            instrument_id=instrument.instrument_id,
+            trade_date=day,
+            open=price,
+            high=price,
+            low=price,
+            close=price,
+            volume=1,
+            asof_ts=NOW,
+            source=source,
+        )
+    )
+    await db.flush()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["finlab", "twelve_data"])
+async def test_a_daily_date_fetches_only_its_gaps_by_default(test_session, monkeypatch, provider):
+    _, body, release = await setup(test_session, monkeypatch, provider)
+    keys = [member.symbol for member in body.members]
+    # Members 0 and 1 are listed on both dates; 2 is a mapping gap; 3 lists on SECOND.
+    plan = await _plan(test_session, provider, release.release_id, FIRST, body.members[:3])
+    # FIRST: this provider wrote member 0; only another provider wrote member 1.
+    await _eod_row(test_session, provider, keys[0], FIRST, provider)
+    await _eod_row(test_session, provider, keys[1], FIRST, "fmp")
+    # SECOND has no plan: only the stored row decides, and member 3 has one.
+    await _eod_row(test_session, provider, keys[3], SECOND, provider)
+    await test_session.commit()
+    dataset = SCOPES[provider]
+
+    assert await historical_backfill.preview_member_counts(
+        test_session, provider=provider, dataset_key=dataset, days=[FIRST, SECOND]
+    ) == {FIRST: 1, SECOND: 2}
+    request, _ = await historical_backfill.create_request(
+        test_session,
+        provider=provider,
+        dataset_key=dataset,
+        start_date=FIRST,
+        end_date=SECOND,
+        request_key=f"{provider}-gaps",
+        created_by="owner",
+    )
+    snapshot = request.universe_snapshot
+    assert snapshot["selection"] == {"mode": "gaps"}
+    assert snapshot["dates"][FIRST.isoformat()]["selected"] == [keys[1]]
+    assert snapshot["dates"][SECOND.isoformat()]["selected"] == sorted(keys[:2])
+    item = await test_session.scalar(
+        select(HistoricalBackfillItem).where(
+            HistoricalBackfillItem.request_id == request.request_id,
+            HistoricalBackfillItem.trade_date == FIRST,
+        )
+    )
+    await test_session.refresh(item, ["request"])
+    cohort = await historical_backfill.frozen_cohort(test_session, item)
+    # The Fetcher gets only the gap and learns the list is narrowed.
+    assert [member["member_key"] for member in cohort["members"]] == [keys[1]]
+    assert cohort["selection"] == "gaps"
+
+    # The same request key cannot change its scope.
+    with pytest.raises(historical_backfill.HistoricalBackfillConflictError):
+        await historical_backfill.create_request(
+            test_session,
+            provider=provider,
+            dataset_key=dataset,
+            start_date=FIRST,
+            end_date=SECOND,
+            request_key=f"{provider}-gaps",
+            created_by="owner",
+            member_scope="all",
+        )
+    await test_session.rollback()
+    # A full refetch binds every member, as before #827.
+    full, _ = await historical_backfill.create_request(
+        test_session,
+        provider=provider,
+        dataset_key=dataset,
+        start_date=FIRST,
+        end_date=SECOND,
+        request_key=f"{provider}-all",
+        created_by="owner",
+        member_scope="all",
+    )
+    assert "selection" not in full.universe_snapshot
+    assert "selected" not in full.universe_snapshot["dates"][FIRST.isoformat()]
+
+    # A plan's no-data outcome resolves the member too: FIRST has nothing left to fetch.
+    member = await test_session.scalar(
+        select(DailyDeliveryMember).where(
+            DailyDeliveryMember.plan_id == plan.plan_id, DailyDeliveryMember.member_key == keys[1]
+        )
+    )
+    member.outcome, member.outcome_reason = "no_data", "no_trade"
+    await test_session.commit()
+    assert await historical_backfill.preview_member_counts(
+        test_session, provider=provider, dataset_key=dataset, days=[FIRST]
+    ) == {FIRST: 0}
+
+
+@pytest.mark.asyncio
+async def test_a_daily_symbol_list_fetches_those_symbols_whatever_is_stored(
+    test_session, monkeypatch
+):
+    _, body, _ = await setup(test_session, monkeypatch, "twelve_data")
+    keys = [member.symbol for member in body.members]
+    await _eod_row(test_session, "twelve_data", keys[0], FIRST, "twelve_data")
+    await test_session.commit()
+    request, _ = await historical_backfill.create_request(
+        test_session,
+        provider="twelve_data",
+        dataset_key="us_equity_eod",
+        start_date=FIRST,
+        end_date=FIRST,
+        request_key="twelve-data-chosen",
+        created_by="owner",
+        symbols=[keys[0]],
+    )
+    assert request.universe_snapshot["selection"] == {"mode": "symbols", "symbols": [keys[0]]}
+    assert request.universe_snapshot["dates"][FIRST.isoformat()]["selected"] == [keys[0]]
+    await test_session.commit()
+    for scope, reason in (("symbols", "symbols_required"), ("gaps", None), ("all", None)):
+        _, found, _ = await historical_backfill.preview_request(
+            test_session,
+            provider="twelve_data",
+            dataset_key="us_equity_eod",
+            start_date=FIRST,
+            end_date=FIRST,
+            today=FIRST,
+            member_scope=scope,
+        )
+        assert found == reason

@@ -1902,10 +1902,12 @@ describe("Operations presentation", () => {
       </QueryClientProvider>
     )
     await waitForBackfillScopes()
-    // A daily dataset takes no symbol list.
-    chooseBackfillScope("finlab", "tw_equity_eod")
-    expect(screen.queryByLabelText("代號清單（選填）")).not.toBeInTheDocument()
-    chooseBackfillOption("資料集", datasetLabel("tw_equity_bar_1m"))
+    // A futures report always fetches its whole cohort: no member scope.
+    chooseBackfillScope("taifex", "tw_futures_eod")
+    expect(
+      screen.queryByRole("combobox", { name: "成員範圍" })
+    ).not.toBeInTheDocument()
+    chooseBackfillScope("finlab", "tw_equity_bar_1m")
     fireEvent.change(screen.getByLabelText("回補起始日期"), {
       target: { value: "2026-11-26" },
     })
@@ -1922,8 +1924,17 @@ describe("Operations presentation", () => {
       data: expect.objectContaining({ symbols: undefined }),
     })
 
+    // An intraday day is never refetched whole.
+    fireEvent.click(screen.getByRole("combobox", { name: "成員範圍" }))
+    expect(
+      screen.queryByRole("option", { name: "全部重抓" })
+    ).not.toBeInTheDocument()
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    })
     // Pasting a list asks again, and the request carries it once per symbol.
-    fireEvent.change(screen.getByLabelText("代號清單（選填）"), {
+    chooseBackfillOption("成員範圍", "指定代號")
+    fireEvent.change(screen.getByLabelText("代號清單"), {
       target: { value: "7869, 2330\n7869" },
     })
     expect(
@@ -1942,6 +1953,58 @@ describe("Operations presentation", () => {
           provider: "finlab",
           datasetKey: "tw_equity_bar_1m",
           symbols: ["7869", "2330"],
+        }),
+      })
+    )
+  })
+
+  it("backfills a daily dataset's gaps by default or every member on request", async () => {
+    const response = deliveriesResponse()
+    mocks.loadDashboard.mockResolvedValue(response)
+    mocks.previewHistoricalBackfill.mockResolvedValue({
+      provider: "finlab",
+      dataset_key: "tw_equity_eod",
+      market: "TW",
+      scope_valid: true,
+      scope_reason: null,
+      days: [
+        { trade_date: "2026-11-26", valid: true, reason: null, members: 1957 },
+      ],
+    })
+    mocks.createHistoricalBackfill.mockResolvedValue({})
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DeliveriesPage
+          role="operator"
+          search={deliveriesSearchSchema.parse({ tab: "backfills" })}
+        />
+      </QueryClientProvider>
+    )
+    await waitForBackfillScopes()
+    chooseBackfillScope("finlab", "tw_equity_eod")
+    expect(
+      screen.getByRole("combobox", { name: "成員範圍" })
+    ).toHaveTextContent("只補缺口")
+    fireEvent.change(screen.getByLabelText("回補起始日期"), {
+      target: { value: "2026-11-26" },
+    })
+    fireEvent.change(screen.getByLabelText("回補結束日期"), {
+      target: { value: "2026-11-26" },
+    })
+    // A preliminary or wrong value is replaced by fetching every member again.
+    chooseBackfillOption("成員範圍", "全部重抓")
+    fireEvent.click(screen.getByRole("button", { name: "驗證交易日" }))
+    await screen.findByText(/全部成員\s*共 1957 檔次/)
+    expect(mocks.previewHistoricalBackfill).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ memberScope: "all", symbols: undefined }),
+    })
+    fireEvent.click(screen.getByRole("checkbox"))
+    fireEvent.click(screen.getByRole("button", { name: "建立回補" }))
+    await waitFor(() =>
+      expect(mocks.createHistoricalBackfill).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          datasetKey: "tw_equity_eod",
+          memberScope: "all",
         }),
       })
     )
@@ -1972,7 +2035,8 @@ describe("Operations presentation", () => {
     fireEvent.change(screen.getByLabelText("回補結束日期"), {
       target: { value: "2026-11-26" },
     })
-    fireEvent.change(screen.getByLabelText("代號清單（選填）"), {
+    chooseBackfillOption("成員範圍", "指定代號")
+    fireEvent.change(screen.getByLabelText("代號清單"), {
       target: { value: "0050 台積電" },
     })
     expect(screen.getByRole("alert")).toHaveTextContent(

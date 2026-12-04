@@ -22,7 +22,7 @@ from sqlalchemy import String, cast, func, literal, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.canonical import IntradayPartition
+from app.models.canonical import Instrument, IntradayPartition, MarketDataEOD
 from app.models.provider_work import DEFAULT_LANE
 from app.models.registry import (
     DailyDeliveryMember,
@@ -110,6 +110,14 @@ class HistoricalBackfillError(ValueError):
     pass
 
 
+class HistoricalBackfillScopeError(HistoricalBackfillError):
+    """A member scope the feed lacks; ``reason`` is the preview's stable code."""
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
 MAX_COHORT_MEMBERS = 10000
 _COHORT_FIELDS = (
     "member_key",
@@ -165,14 +173,103 @@ SKIPPED_ITEM_STATUSES = frozenset({"skipped_calendar", "skipped_no_members"})
 MAX_SELECTED_SYMBOLS = 200
 
 
-def member_selection_feed(provider: str, dataset_key: str) -> bool:
-    """Feeds whose dates fetch only their gaps or a chosen symbol list (#731).
+# A request's member scope (#827): a date's gaps (the default), a chosen symbol
+# list, or every member of the date's cohort.
+MemberScope = Literal["gaps", "symbols", "all"]
 
-    An intraday day FinLab published never changes, so fetching a stored one again
-    only spends quota and hours; every other feed fetches its whole cohort (#827).
+
+def member_selection_feed(provider: str, dataset_key: str) -> bool:
+    """Feeds whose dates can fetch only their gaps or a chosen symbol list.
+
+    Intraday feeds (#731) and the member-by-member daily feeds whose dates bind
+    their own release (#827). Other feeds fetch their whole cohort.
     """
     feed = catalog_feed(provider, dataset_key)
-    return feed is not None and feed.contract.schema_id == "intraday_partition"
+    if feed is None:
+        return False
+    if feed.contract.schema_id == "intraday_partition":
+        return True
+    return (
+        feed.contract.schema_id == "market_eod"
+        and historical_cohort(provider, dataset_key) == "dated_release"
+    )
+
+
+def full_refetch_feed(provider: str, dataset_key: str) -> bool:
+    """Selection feeds that may still fetch every member, to replace stored values.
+
+    A daily value can be a provider's preliminary one or need a correction, so a
+    daily feed keeps the whole-cohort scope. An intraday day FinLab published never
+    changes, so fetching a stored one again would only spend quota and hours.
+    """
+    feed = catalog_feed(provider, dataset_key)
+    return (
+        member_selection_feed(provider, dataset_key)
+        and feed is not None
+        and feed.contract.schema_id != "intraday_partition"
+    )
+
+
+def resolve_member_scope(
+    provider: str, dataset_key: str, symbols: list[str] | None, member_scope: str | None
+) -> MemberScope | None:
+    """The request's scope, or ``None`` for a feed that always fetches its whole cohort.
+
+    Raises ``HistoricalBackfillError`` with a stable reason for a scope the feed lacks.
+    """
+    if member_scope not in (None, "gaps", "symbols", "all"):
+        raise HistoricalBackfillScopeError(
+            "member_scope_invalid", "member_scope must be gaps, symbols or all"
+        )
+    selecting = member_selection_feed(provider, dataset_key)
+    if symbols:
+        if not selecting:
+            raise HistoricalBackfillScopeError(
+                "symbols_unsupported", "a symbol list applies only to feeds that select members"
+            )
+        if member_scope not in (None, "symbols"):
+            raise HistoricalBackfillScopeError(
+                "symbols_scope_conflict", "a symbol list needs the symbols scope"
+            )
+        return "symbols"
+    if member_scope == "symbols":
+        raise HistoricalBackfillScopeError("symbols_required", "the symbols scope needs symbols")
+    if not selecting:
+        if member_scope == "gaps":
+            raise HistoricalBackfillScopeError(
+                "gaps_unsupported", "this feed fetches its whole cohort on every date"
+            )
+        return None
+    if member_scope == "all" and not full_refetch_feed(provider, dataset_key):
+        raise HistoricalBackfillScopeError(
+            "full_refetch_unsupported", "an intraday feed fetches only gaps or chosen symbols"
+        )
+    return "all" if member_scope == "all" else "gaps"
+
+
+def _scope_error(
+    provider: str, dataset_key: str, symbols: list[str] | None, member_scope: str | None
+) -> str | None:
+    try:
+        resolve_member_scope(provider, dataset_key, symbols, member_scope)
+    except HistoricalBackfillScopeError as exc:
+        return exc.reason
+    return None
+
+
+def _selection(scope: MemberScope | None, symbols: list[str] | None) -> dict | None:
+    if scope == "symbols":
+        return {"mode": "symbols", "symbols": symbols}
+    if scope == "gaps":
+        return {"mode": "gaps"}
+    return None
+
+
+def request_selection(request: HistoricalBackfillRequest) -> dict | None:
+    """The member selection a request froze, or ``None`` when it fetches every member."""
+    snapshot = request.universe_snapshot
+    selection = snapshot.get("selection") if isinstance(snapshot, dict) else None
+    return selection if isinstance(selection, dict) else None
 
 
 def request_symbols(request: HistoricalBackfillRequest) -> list[str] | None:
@@ -221,6 +318,56 @@ async def _known_days(
     return stored, no_data
 
 
+async def _resolved_eod_members(
+    db: AsyncSession,
+    *,
+    provider: str,
+    dataset_key: str,
+    day: date,
+    plan: DailyDeliveryPlan | None,
+    candidates: list[dict],
+) -> set[str]:
+    """Member keys a daily date already has a result for (#827).
+
+    A member is resolved when the date has its canonical row written by this
+    provider, when a no-data proof exists (the plan's own, an exchange halt, the
+    daily bar's corroboration, or an earlier historical date's), or when it is
+    known the provider cannot supply it. The date's daily plan classifies its
+    members exactly as Full delivery does; a member outside the plan, and every
+    member of a date without one, counts by its stored row and historical proof.
+    """
+    from app.services.full_market import classify_plan, historical_no_data
+
+    dataset = await db.get(DatasetRegistry, dataset_key)
+    if dataset is None:
+        raise HistoricalBackfillError("dataset is not active")
+    by_symbol = {member["symbol"]: member["member_key"] for member in candidates}
+    written = set(
+        await db.scalars(
+            select(Instrument.symbol)
+            .join(MarketDataEOD, MarketDataEOD.instrument_id == Instrument.instrument_id)
+            .where(
+                MarketDataEOD.trade_date == day,
+                MarketDataEOD.source == provider,
+                Instrument.market == dataset.market,
+                Instrument.asset_class == dataset.asset_class,
+                Instrument.symbol.in_(sorted(by_symbol)),
+            )
+        )
+    )
+    resolved = {by_symbol[symbol] for symbol in written}
+    resolved |= await historical_no_data(
+        db, provider=provider, dataset_key=dataset_key, trade_date=day
+    )
+    if plan is not None:
+        resolved |= {
+            state.member.member_key
+            for state in await classify_plan(db, plan)
+            if state.state in {"data", "no_data", "unavailable"}
+        }
+    return resolved
+
+
 async def _select_members(
     db: AsyncSession,
     *,
@@ -229,6 +376,7 @@ async def _select_members(
     day: date,
     candidates: list[dict],
     symbols: list[str] | None,
+    plan: DailyDeliveryPlan | None = None,
 ) -> list[str]:
     """The member keys a date fetches: the chosen symbols, else the date's gaps."""
     if symbols is not None:
@@ -236,6 +384,18 @@ async def _select_members(
         # A member key is its symbol in a feed that selects members.
         return sorted(
             member["member_key"] for member in candidates if member["member_key"] in chosen
+        )
+    if full_refetch_feed(provider, dataset_key):
+        resolved = await _resolved_eod_members(
+            db,
+            provider=provider,
+            dataset_key=dataset_key,
+            day=day,
+            plan=plan,
+            candidates=candidates,
+        )
+        return sorted(
+            member["member_key"] for member in candidates if member["member_key"] not in resolved
         )
     stored, no_data = await _known_days(db, provider=provider, dataset_key=dataset_key, day=day)
     return sorted(
@@ -463,6 +623,7 @@ async def preview_member_counts(
     days: list[date],
     today: date | None = None,
     symbols: list[str] | None = None,
+    member_scope: str | None = None,
 ) -> dict[date, int]:
     """Members a request created now would freeze for each date, for operator estimates.
 
@@ -470,7 +631,7 @@ async def preview_member_counts(
     ``dated_release`` date freezes its own release's mapped members listed by then.
     Later-release supplements are requested too but never counted here. Feeds whose
     members come from the date's own report have no count before acquisition. A
-    feed that fetches only gaps or chosen symbols counts exactly those (#731).
+    date that fetches only gaps or chosen symbols counts exactly those (#731, #827).
     """
     cohort = historical_cohort(provider, dataset_key)
     if not days or cohort not in {"current_release", "dated_release"}:
@@ -491,7 +652,11 @@ async def preview_member_counts(
         )
         return dict.fromkeys(days, int(count or 0))
     counts: dict[date, int] = {}
-    if member_selection_feed(provider, dataset_key):
+    try:
+        scope = resolve_member_scope(provider, dataset_key, symbols, member_scope)
+    except HistoricalBackfillError:
+        return {}
+    if scope in {"gaps", "symbols"}:
         for day in days:
             found = await _date_cohort(db, provider=provider, dataset_key=dataset_key, day=day)
             if found is not None:
@@ -501,7 +666,8 @@ async def preview_member_counts(
                     dataset_key=dataset_key,
                     day=day,
                     candidates=[*found.members, *found.supplement],
-                    symbols=symbols,
+                    symbols=symbols if scope == "symbols" else None,
+                    plan=found.plan,
                 )
                 counts[day] = len(selected)
         return counts
@@ -567,6 +733,7 @@ async def _bind_full_releases(
                 day=day,
                 candidates=[*members, *supplement],
                 symbols=selection.get("symbols"),
+                plan=found.plan,
             )
             if selection is not None
             else None
@@ -654,6 +821,7 @@ def _cohort_snapshot(
     item: HistoricalBackfillItem, binding: dict, members: list[dict], supplement: list[dict]
 ) -> dict:
     selected = binding.get("selected")
+    selection = request_selection(item.request)
     if selected is not None:
         # A selection fetches and counts its members alike, a supplement's included:
         # an operator chose them, or they are the date's gaps (#731).
@@ -675,6 +843,13 @@ def _cohort_snapshot(
         "members": [dict(member) for member in members],
         # Requested, never counted toward expected: data is recorded as unlisted.
         "supplementary": [dict(member) for member in supplement],
+        # A narrowed list: the Fetcher delivers no unlisted rows for it (#827), since
+        # every other served symbol is a member the date already has.
+        **(
+            {"selection": selection["mode"]}
+            if selected is not None and selection is not None
+            else {}
+        ),
     }
 
 
@@ -755,13 +930,14 @@ async def create_request(
     created_by: str,
     today: date | None = None,
     symbols: list[str] | None = None,
+    member_scope: str | None = None,
 ) -> tuple[HistoricalBackfillRequest, bool]:
     provider = provider.lower()
     cohort = historical_cohort(provider, dataset_key)
     symbols = sorted(set(symbols)) if symbols else None
-    selecting = member_selection_feed(provider, dataset_key) and cohort == "dated_release"
-    if symbols is not None and not selecting:
-        raise HistoricalBackfillError("a symbol list applies only to intraday feeds")
+    selection = _selection(
+        resolve_member_scope(provider, dataset_key, symbols, member_scope), symbols
+    )
     if symbols is not None and len(symbols) > MAX_SELECTED_SYMBOLS:
         raise HistoricalBackfillError(f"a symbol list holds at most {MAX_SELECTED_SYMBOLS} symbols")
     if cohort == "current_release":
@@ -790,7 +966,7 @@ async def create_request(
             or existing.dataset_key != dataset_key
             or existing.start_date != start_date
             or existing.end_date != end_date
-            or request_symbols(existing) != symbols
+            or request_selection(existing) != selection
         ):
             raise HistoricalBackfillConflictError("request_key is already bound to another scope")
         return existing, True
@@ -888,12 +1064,9 @@ async def create_request(
                 for day in calendar
                 if not (policy["skip_non_trading_days"] and not day["is_open"])
             ],
-            # Intraday dates fetch only their gaps unless symbols are chosen (#731).
-            selection=(
-                ({"mode": "symbols", "symbols": symbols} if symbols else {"mode": "gaps"})
-                if selecting
-                else None
-            ),
+            # A date fetches only its gaps or the chosen symbols unless the request
+            # asked for every member (#731, #827).
+            selection=selection,
         )
         if symbols is not None:
             listed = {
@@ -1151,6 +1324,7 @@ async def preview_request(
     end_date: date,
     today: date | None = None,
     symbols: list[str] | None = None,
+    member_scope: str | None = None,
 ) -> tuple[str | None, str | None, list[tuple[date, bool, str | None]]]:
     """Return a no-write operator preview; every selected day is explained."""
     provider = provider.lower()
@@ -1170,12 +1344,10 @@ async def preview_request(
         scope_reason = "dataset_inactive"
     elif not _supports_backfill(provider, dataset_key):
         scope_reason = "provider_dataset_unsupported"
-    elif symbols and not (
-        member_selection_feed(provider, dataset_key)
-        and historical_cohort(provider, dataset_key) == "dated_release"
-    ):
-        # Creation refuses a symbol list for a feed that fetches its whole cohort.
-        scope_reason = "symbols_unsupported"
+    elif (scope_error := _scope_error(provider, dataset_key, symbols, member_scope)) is not None:
+        # Creation refuses a scope the feed lacks, such as a symbol list for a feed
+        # that fetches its whole cohort.
+        scope_reason = scope_error
     elif (
         await db.execute(
             select(SchedulerControl.scheduler_key)

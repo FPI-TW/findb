@@ -864,8 +864,10 @@ FinLab 的回覆分不出來，所以由 Source 對照同一個 provider 同一�
     `no_data` 的，以及之前回補證明的（FinLab `no_trades`，或日 K 佐證的無分區）。早於盤中 daily 的日期沒有 plan
     也沒有索引，缺口就是整份名單。
   - **代號清單**（`symbols`）：只抓這些代號，不論現在有沒有資料，用於隔天回查列出的
-    `finlab_no_trade_partition_found` 代號（它們在 plan 上已是 `no_data`，缺口模式不會選到）。最多 200 個，只用於
-    盤中 feed；任何日期名單都沒有的代號，建立時拒絕；同一個 `request_key` 帶不同清單回 409。
+    `finlab_no_trade_partition_found` 代號（它們在 plan 上已是 `no_data`，缺口模式不會選到）。最多 200 個；
+    任何日期名單都沒有的代號，建立時拒絕；同一個 `request_key` 帶不同清單回 409。
+  - 盤中日期不能全部重抓（`member_scope: all` 建立回 422、預覽回 `full_refetch_unsupported`）：FinLab 發布後的
+    盤中資料不會變，重抓只會花配額與時間。
   - 之後名單才補上的成員（例如 7869 在 2026-11-26）被選中時算一般成員，照樣回報逐成員結果。
   - 沒有成員可抓的日期，建立時就記為 `skipped_no_members`，不排入 provider work。
   - 預覽（`members`）是實際要抓的成員數。缺口以建立當下的 plan 為準：當天的盤中 daily 還沒結束時，會選到
@@ -948,9 +950,26 @@ Production：
 
 Twelve Data `us_equity_eod`、FinLab `tw_equity_eod` 與 `tw_etf_eod` 的 historical request 建立時，每個要抓的
 日期凍結一個 Full universe release：該日期已有 Full plan 時用 plan 的 release，沒有 plan 時用該日期以前
-最新的 published release；成員為該 release 中已上市（`listed_date` 不晚於該日）的 mapped 成員全部，
-不只 plan 的缺漏成員。Request 只保存每個日期的 release ID、release digest 與 cohort digest，claim 時
-從不可變 release 重讀並核對；任何日期沒有 mapped 成員時拒絕建立。
+最新的 published release；名單為該 release 中已上市（`listed_date` 不晚於該日）的 mapped 成員。Request 只保存
+每個日期的 release ID、release digest 與 cohort digest，claim 時從不可變 release 重讀並核對；任何日期沒有
+mapped 成員時拒絕建立。
+
+每個日期要抓名單中的哪些成員，由 request 的成員範圍（`member_scope`，#827）決定，與[盤中回補](#盤中回補)同一套
+機制：選中的成員記在 binding 的 `selected`，request 的 `universe_snapshot.selection` 記模式；claim 時只交出
+選中的成員，`expected` 與成員證據也只算它們。
+- **缺口**（`gaps`，預設）：該日期還沒有結果的成員。有下列任一項就不算缺口：
+  - 該日 `market_data_eod` 有同一 provider 寫入的列（其他 provider 寫的不算）；
+  - 同日 Full plan 的分類為 `data`、`no_data` 或 `unavailable`（含 historical 修補、停牌與無成交佐證、
+    對應缺口、新掛牌）；
+  - 之前回補留下的 no_data 證據。
+  早於 Full daily 的日期沒有 plan，只看已存的列與回補證據。
+- **代號清單**（`symbols`）：只抓這些代號，不論是否已有資料；規則與盤中相同（最多 200 個、任何日期名單都沒有
+  的代號建立時拒絕）。
+- **全部重抓**（`all`）：抓名單全部成員並取代已存的值，例如 Twelve Data 的每日初值或 FinLab 成交量更正；
+  這是 #827 之前唯一的行為，`selection` 不存在。
+- 沒有成員可抓的日期，建立時就記為 `skipped_no_members`，不排入 provider work。FinLab 一個日期是五張整表，
+  有缺口的日期仍下載整表、只送選中的成員；選取範圍的日期不送名單外代號（見下方補查段落）。
+- 缺口以建立當下為準；建立後才補上的成員仍會再抓一次。同一個 `request_key` 帶不同範圍回 409。
 
 日期早於該 feed 第一份 published release 時（#754 PR C），沿用最早的那份 release，成員同樣只取該日已上市
 （`listed_date` 不晚於該日；沒有上市日也算）的 mapped 成員。該日期的 binding 記 `release_basis:
