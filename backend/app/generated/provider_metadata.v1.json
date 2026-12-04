@@ -437,7 +437,7 @@
       },
       "frequency": "daily",
       "historical_cohort": "dated_release",
-      "historical_lookback_days": null,
+      "historical_lookback_days": 10200,
       "historical_requests_per_date": 1,
       "lane": "default",
       "lifecycle": "active",
@@ -1230,5 +1230,5 @@
       "tw_twse_institutional_summary"
     ]
   },
-  "source_sha256": "12a95d078f62d04adb9d7cf8a63202d6842345cb0393644e96a0bfc2e04ec9e0"
+  "source_sha256": "a109818c23497056308203cafbea6b52a7e0aa4cd834a01075b429caca36c329"
 }
