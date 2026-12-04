@@ -1,5 +1,8 @@
 """Financial Modeling Prep: market index daily rows and their ``market_eod.v2`` mapping.
 
+US equities come from FMP's whole-market end-of-day file instead (``eod-bulk``, one
+CSV per date), only to fill the Twelve Data dates' gaps (#852).
+
 One ``historical-price-eod/full`` request per index and date (``from`` = ``to`` =
 the target date). Indices have no splits, so these values are the index levels
 themselves. FMP serves the current date before the close and never marks a row
@@ -10,13 +13,15 @@ enters URLs, errors or durable state.
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_FLOOR, Decimal, InvalidOperation
 from math import isfinite
 from typing import Any
 
@@ -29,9 +34,13 @@ FMP_SOURCE = "fmp"
 FMP_DEFAULT_BASE_URL = "https://financialmodelingprep.com"
 FMP_DAILY_PATH = "/stable/historical-price-eod/full"
 FMP_INDEX_LIST_PATH = "/stable/index-list"
+FMP_EOD_BULK_PATH = "/stable/eod-bulk"
 # Journal identity of one index's daily response; never rename.
 FMP_DAILY_RESPONSE = "fmp_index_daily"
 FMP_INDEX_LIST_RESPONSE = "fmp_index_list"
+FMP_EOD_BULK_RESPONSE = "fmp_eod_bulk"
+# The columns a whole-market end-of-day file must carry.
+_BULK_COLUMNS = frozenset({"symbol", "date", "open", "high", "low", "close", "volume"})
 _MAX_RESPONSE_BYTES_HARD = 16 * 1024 * 1024
 # FMP's index codes: caret indices (``^GSPC``, ``^SP500-45``) and the few it spells
 # with a venue suffix (``512.HK``, ``DX-Y.NYB``). A bare ticker is a listing.
@@ -91,6 +100,14 @@ class FMPPayloadError(FMPError):
 
 class FMPRowNotPublishedError(FMPError):
     """The response has no row dated the target date yet."""
+
+
+class FMPBulkNotPublishedError(FMPError):
+    """The whole-market file holds no row of the date yet."""
+
+
+class FMPBulkRowMissingError(FMPError):
+    """A published whole-market file has no row of this symbol for the date."""
 
 
 class FMPRowError(FMPError):
@@ -286,6 +303,72 @@ def contract_row(native: dict[str, Any], *, symbol: str, currency: str) -> dict[
     }
 
 
+def bulk_rows(raw: bytes, *, day: date) -> dict[str, dict[str, str]]:
+    """One ``eod-bulk`` CSV's rows dated ``day``, keyed by FMP symbol.
+
+    A file without a row of the date is not published yet; a file repeating a
+    symbol, or missing a column, is malformed.
+    """
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise FMPPayloadError("malformed FMP end-of-day file") from exc
+    reader = csv.DictReader(io.StringIO(text))
+    if reader.fieldnames is None or not _BULK_COLUMNS <= set(reader.fieldnames):
+        raise FMPPayloadError("FMP end-of-day file lacks its columns")
+    rows: dict[str, dict[str, str]] = {}
+    target = day.isoformat()
+    for row in reader:
+        if row.get("date") != target:
+            continue
+        symbol = row.get("symbol") or ""
+        if symbol in rows:
+            raise FMPPayloadError("FMP end-of-day file repeats a symbol")
+        rows[symbol] = row
+    if not rows:
+        raise FMPBulkNotPublishedError("fmp_bulk_not_published")
+    return rows
+
+
+def equity_contract_row(native: dict[str, str], *, symbol: str, currency: str) -> dict[str, Any]:
+    """One ``market_eod.v2`` row of a listing from the end-of-day file.
+
+    FMP prints a few volumes with a fraction (``35.07947``); shares are whole, so
+    the fraction is dropped (floor), as the Owner decided (#852). An untraded day
+    is a bar at the previous close, as Twelve Data serves one.
+    """
+    levels = {name: _level(native.get(name)) for name in ("open", "high", "low", "close")}
+    raw_volume = (native.get("volume") or "").strip()
+    volume: int | None = None
+    if raw_volume:
+        try:
+            number = Decimal(raw_volume)
+        except InvalidOperation:
+            raise FMPRowError("FMP_VOLUME_INVALID") from None
+        if not number.is_finite() or number < 0:
+            raise FMPRowError("FMP_VOLUME_INVALID")
+        volume = int(number.to_integral_value(rounding=ROUND_FLOOR))
+        if volume > 2**63 - 1:
+            raise FMPRowError("FMP_VOLUME_INVALID")
+    return {
+        "symbol": symbol,
+        "source_symbol": native["symbol"],
+        "trade_date": native["date"],
+        "currency": currency,
+        **{name: str(number) for name, number in levels.items()},
+        "volume": volume,
+    }
+
+
+def _bulk_present(value: Any, arguments: dict[str, Any]) -> bool:
+    """Replay a journaled end-of-day file only when it already held the date."""
+    try:
+        bulk_rows(value, day=arguments["day"])
+    except (FMPError, TypeError, KeyError):
+        return False
+    return True
+
+
 def _target_present(value: Any, arguments: dict[str, Any]) -> bool:
     """Replay a journaled response only when it already carried the target row."""
     try:
@@ -417,6 +500,24 @@ class FMPClient:
         return self._get(
             FMP_INDEX_LIST_PATH,
             {},
+            max_response_bytes=max_response_bytes,
+            on_http_rate_limited=on_http_rate_limited,
+            on_observed_bytes=on_observed_bytes,
+        )
+
+    @durable_response(FMP_EOD_BULK_RESPONSE, ("day",), target_valid=_bulk_present)
+    def eod_bulk(
+        self,
+        day: date,
+        *,
+        max_response_bytes: int | None = None,
+        on_http_rate_limited: Callable[[], None] | None = None,
+        on_observed_bytes: Callable[[int], None] | None = None,
+    ) -> bytes:
+        """The exact bytes of FMP's whole-market end-of-day CSV for one date."""
+        return self._get(
+            FMP_EOD_BULK_PATH,
+            {"date": day.isoformat()},
             max_response_bytes=max_response_bytes,
             on_http_rate_limited=on_http_rate_limited,
             on_observed_bytes=on_observed_bytes,
