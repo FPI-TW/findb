@@ -343,3 +343,18 @@ async def test_a_failed_unlisted_run_never_decides_the_members(test_session):
         await validate_eod_completion(
             test_session, work, [member, failed], evidence, outcome="completed"
         )
+
+
+@pytest.mark.parametrize(
+    ("extension", "accepted"),
+    # JSON responses, HKEX's gzip report, FMP's gzip end-of-day CSV (#852); never plain CSV.
+    [("json", True), ("htm.gz", True), ("csv.gz", True), ("csv", False), ("gz", False)],
+)
+def test_raw_evidence_names_only_known_content(extension, accepted):
+    sha = "c" * 64
+    raw = {"ref": f"r2://{'a' * 32}/raw/fmp/us_equity_fmp_eod/x/{sha}.{extension}", "sha256": sha}
+    if accepted:
+        assert EODRawEvidence.model_validate(raw).ref == raw["ref"]
+    else:
+        with pytest.raises(ValueError, match="immutable raw content"):
+            EODRawEvidence.model_validate(raw)
