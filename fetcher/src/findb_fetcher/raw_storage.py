@@ -30,7 +30,14 @@ _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _MAX_OBJECT_BYTES_HARD = 16 * 1024 * 1024
 _MAX_REF_LENGTH = 2048
 RawPayloadFormat = Literal[
-    "json", "csv_cp950", "parquet", "html_gzip", "pdf_gzip", "xlsx_gzip", "jsonl_gzip"
+    "json",
+    "csv_cp950",
+    "csv_gzip",
+    "parquet",
+    "html_gzip",
+    "pdf_gzip",
+    "xlsx_gzip",
+    "jsonl_gzip",
 ]
 
 
@@ -187,6 +194,10 @@ class R2RawPayloadStore:
             extension, content_type = "json", "application/json"
         elif payload_format == "csv_cp950":
             extension, content_type = "csv", "text/csv; charset=big5"
+        elif payload_format == "csv_gzip":
+            # A provider's UTF-8 CSV file, gzip compressed by the producer (FMP's
+            # whole-market end-of-day file).
+            extension, content_type = "csv.gz", "application/gzip"
         elif payload_format == "parquet":
             extension, content_type = "parquet", "application/vnd.apache.parquet"
         elif payload_format == "html_gzip":

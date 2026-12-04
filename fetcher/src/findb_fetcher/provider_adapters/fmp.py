@@ -7,8 +7,9 @@ them against FMP's own index list and publishes that list as the evidence.
 
 from __future__ import annotations
 
+import gzip
 from collections.abc import Mapping, Sequence
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from findb_fetcher.full_market_errors import (
@@ -30,16 +31,21 @@ from findb_fetcher.provider_adapters.base import (
 from findb_fetcher.providers.fmp import (
     FMP_INDEX_LIST_PATH,
     RETRYABLE_CATEGORIES,
+    FMPBulkNotPublishedError,
+    FMPBulkRowMissingError,
     FMPClient,
     FMPConfig,
     FMPPayloadError,
     FMPResponseError,
     FMPRowError,
     FMPRowNotPublishedError,
+    bulk_rows,
     contract_row,
+    equity_contract_row,
     index_list,
     target_row,
 )
+from findb_fetcher.raw_storage import RawObject
 
 # Dataset -> FMP symbol -> currency. Each group is one schedule; see the catalog.
 INDEX_UNIVERSES: dict[str, dict[str, str]] = {
@@ -128,6 +134,10 @@ INDEX_UNIVERSES: dict[str, dict[str, str]] = {
 }
 
 
+# US listings Twelve Data has no result for, from FMP's whole-market file (#852).
+EQUITY_COMPLEMENT_DATASET = "us_equity_fmp_eod"
+
+
 class FMPAdapter(ProviderAdapter):
     provider = "fmp"
     # The index list is read inside ``build_universe`` with the account key.
@@ -137,6 +147,16 @@ class FMPAdapter(ProviderAdapter):
 
     def __init__(self) -> None:
         self._client: FMPClient | None = None
+        # One date's end-of-day file, read once and cited by every member of the date.
+        self._bulk: tuple[str, dict[str, dict[str, str]], RawObject] | None = None
+
+    def reset(self) -> None:
+        self._bulk = None
+
+    def pending_shared_fetch(self, dataset_key: str, trade_date: date) -> bool:
+        return dataset_key == EQUITY_COMPLEMENT_DATASET and (
+            self._bulk is None or self._bulk[0] != trade_date.isoformat()
+        )
 
     def close(self) -> None:
         if self._client is not None:
@@ -204,7 +224,66 @@ class FMPAdapter(ProviderAdapter):
             groups[dataset] = UniverseSnapshot(effective, members, {evidence_url: raw})
         return groups
 
+    def _bulk_rows(
+        self, context: AcquisitionContext
+    ) -> tuple[dict[str, dict[str, str]], RawObject]:
+        """The date's end-of-day file: persisted once, gzip compressed, then read."""
+        day = context.trade_date
+        if self._bulk is None or self._bulk[0] != day.isoformat():
+            client = self.client(context.http)
+            raw = self._native(
+                context.observe_response,
+                lambda: client.eod_bulk(
+                    day,
+                    max_response_bytes=context.max_response_bytes,
+                    on_http_rate_limited=context.rate_limited,
+                    on_observed_bytes=context.observe_response,
+                ),
+            )
+            stored = context.persist(
+                gzip.compress(raw, mtime=0), "eod_bulk", payload_format="csv_gzip"
+            )
+            self._bulk = (day.isoformat(), bulk_rows(raw, day=day), stored)
+        _, rows, stored = self._bulk
+        return rows, stored
+
+    def _request(self, context: AcquisitionContext, row: dict[str, Any]) -> dict[str, Any]:
+        if context.contract is None:
+            raise ReadinessBlockedError("FMP contract metadata is unavailable")
+        return {
+            "dataset_key": context.dataset_key,
+            "schema_id": context.contract["schema_id"],
+            "schema_version": context.contract["current_version"],
+            "source": self.provider,
+            "fetched_at": context.fetched_at.isoformat(),
+            "payload": {
+                "batch": {
+                    "data_date": context.trade_date.isoformat(),
+                    "delivery_mode": "incremental",
+                    "declared_record_count": 1,
+                },
+                "data": [row],
+            },
+            "delivery": dict(context.delivery),
+        }
+
+    def _acquire_equity(
+        self, member: Mapping[str, Any], context: AcquisitionContext
+    ) -> AcquisitionResult:
+        """A listing's row from the date's end-of-day file; its symbol is FMP's own."""
+        rows, stored = self._bulk_rows(context)
+        native = rows.get(member["provider_symbol"])
+        if native is None:
+            raise FMPBulkRowMissingError("fmp_no_source_row")
+        try:
+            row = equity_contract_row(native, symbol=member["symbol"], currency=member["currency"])
+        except FMPRowError as exc:
+            raise MemberUnavailableError(exc.code.lower()) from None
+        return AcquisitionResult.data(self._request(context, row), stored)
+
     def acquire(self, member: Mapping[str, Any], context: AcquisitionContext) -> AcquisitionResult:
+        if context.dataset_key == EQUITY_COMPLEMENT_DATASET:
+            return self._acquire_equity(member, context)
         day, symbol = context.trade_date, member["provider_symbol"]
         client = self.client(context.http)
         raw = self._native(
@@ -224,27 +303,17 @@ class FMPAdapter(ProviderAdapter):
             row = contract_row(native, symbol=member["symbol"], currency=member["currency"])
         except FMPRowError as exc:
             raise MemberUnavailableError(exc.code.lower()) from None
-        if context.contract is None:
-            raise ReadinessBlockedError("FMP contract metadata is unavailable")
-        request = {
-            "dataset_key": context.dataset_key,
-            "schema_id": context.contract["schema_id"],
-            "schema_version": context.contract["current_version"],
-            "source": self.provider,
-            "fetched_at": context.fetched_at.isoformat(),
-            "payload": {
-                "batch": {
-                    "data_date": day.isoformat(),
-                    "delivery_mode": "incremental",
-                    "declared_record_count": 1,
-                },
-                "data": [row],
-            },
-            "delivery": dict(context.delivery),
-        }
-        return AcquisitionResult.data(request, stored)
+        return AcquisitionResult.data(self._request(context, row), stored)
 
     def classify(self, exc: BaseException, phase: Phase) -> ProviderFailure:
+        if isinstance(exc, FMPBulkNotPublishedError):
+            # The whole file waits as one: its date retries, never a member.
+            return ProviderFailure(
+                FailureKind.ROUND_RETRY, wait="publication", code="fmp_bulk_not_published"
+            )
+        if isinstance(exc, FMPBulkRowMissingError) and phase == "member":
+            # A published whole-market file without the listing will not gain it.
+            return ProviderFailure(FailureKind.MEMBER, code="fmp_no_source_row")
         if isinstance(exc, FMPRowNotPublishedError) and phase == "member":
             # FMP serves a date only once it has a row for it; nothing marks it final.
             return ProviderFailure(
@@ -283,7 +352,7 @@ class FMPAdapter(ProviderAdapter):
 
     def member_outcome(self, exc: BaseException) -> tuple[str, str | None] | None:
         # A past date FMP has no row for will not gain one by retrying.
-        if isinstance(exc, FMPRowNotPublishedError):
+        if isinstance(exc, (FMPRowNotPublishedError, FMPBulkRowMissingError)):
             return ("missing", "no_source_row")
         return super().member_outcome(exc)
 
