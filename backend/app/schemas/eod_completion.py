@@ -15,9 +15,11 @@ class EODRawEvidence(BaseModel):
 
     @model_validator(mode="after")
     def content_addressed(self) -> "EODRawEvidence":
-        # JSON provider responses, or an exchange report kept gzip compressed.
+        # JSON provider responses, an exchange report kept gzip compressed, or FMP's
+        # whole-market end-of-day CSV kept gzip compressed (#852).
         if any(value in self.ref for value in ("?", "#", "@", "%", "\\", "/../")) or not any(
-            self.ref.endswith(f"/{self.sha256}.{extension}") for extension in ("json", "htm.gz")
+            self.ref.endswith(f"/{self.sha256}.{extension}")
+            for extension in ("json", "htm.gz", "csv.gz")
         ):
             raise ValueError("EOD evidence must identify immutable raw content")
         return self
