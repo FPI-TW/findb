@@ -221,12 +221,12 @@ describe("governance pages", () => {
     render(<CredentialsPage role="owner" />)
 
     await screen.findByText("lookup")
-    expect(screen.getByText("us_equity_eod")).toBeInTheDocument()
+    expect(screen.getByText("美股日K(us_equity_eod)")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "簽發" })).toBeEnabled()
 
     chooseSelectOption(screen.getByLabelText("Source name"), "finlab")
-    expect(screen.queryByText("us_equity_eod")).not.toBeInTheDocument()
-    expect(screen.getByText("tw_equity_eod")).toBeInTheDocument()
+    expect(screen.queryByText("美股日K(us_equity_eod)")).not.toBeInTheDocument()
+    expect(screen.getByText("台股日K(tw_equity_eod)")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "簽發" })).toBeEnabled()
 
     // Retired provider: Shioaji must not be offered for new credentials.
@@ -234,10 +234,12 @@ describe("governance pages", () => {
     expect(sourceOptions).toContain("taifex")
     expect(sourceOptions).not.toContain("shioaji")
     closeSelect()
-    expect(screen.getByText("tw_etf_eod")).toBeInTheDocument()
+    expect(screen.getByText("台股 ETF 日K(tw_etf_eod)")).toBeInTheDocument()
     chooseSelectOption(screen.getByLabelText("Source name"), "taifex")
-    expect(screen.getByText("tw_futures_eod")).toBeInTheDocument()
-    expect(screen.queryByText("tw_equity_minute")).not.toBeInTheDocument()
+    expect(screen.getByText("台灣期貨日K(tw_futures_eod)")).toBeInTheDocument()
+    expect(
+      screen.queryByText("台股分鐘 K（已退役）(tw_equity_minute)")
+    ).not.toBeInTheDocument()
   })
 
   it("issues a source credential with the provider's exact governed datasets", async () => {

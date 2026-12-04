@@ -326,3 +326,21 @@ async def test_a_complement_run_refreshes_the_primary_plan_summary(test_session,
     # (stamp, expected, data, then no_data, missing, blocked and unavailable).
     assert after[2] == before[2] + 1
     assert sum(after[3:]) == sum(before[3:]) - 1
+
+
+@pytest.mark.asyncio
+async def test_serve_coverage_counts_what_the_complement_wrote(test_session, monkeypatch):
+    from app.services.serve import list_datasets
+
+    _, body, release = await setup(test_session, monkeypatch, "twelve_data")
+    keys = [member.symbol for member in body.members]
+    # FMP filled Twelve Data's mapping gap on two dates; it has no release of its own.
+    await _fmp_row(test_session, keys[2], FIRST)
+    await _fmp_row(test_session, keys[2], SECOND)
+    await test_session.commit()
+
+    datasets = {item.dataset_key: item for item in (await list_datasets(test_session)).data}
+    coverage = datasets[COMPLEMENT[1]].coverage
+    assert datasets[COMPLEMENT[1]].availability == "available"
+    assert (coverage.coverage_start_date, coverage.coverage_end_date) == (FIRST, SECOND)
+    assert coverage.instrument_count == 1

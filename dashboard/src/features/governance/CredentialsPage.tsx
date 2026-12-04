@@ -60,6 +60,7 @@ import {
   canManageCredential,
 } from "../../lib/admin-permissions"
 import { SecretDialog } from "./SecretDialog"
+import { datasetLabel } from "../../lib/vocabulary"
 
 const EMPTY_FILTERS: CredentialFilters = { kind: "", status: "", owner: "" }
 
@@ -556,7 +557,7 @@ export function CredentialsPage({
                           key={dataset}
                         >
                           <input
-                            aria-label={dataset}
+                            aria-label={datasetLabel(dataset)}
                             checked={allowedDatasets.includes(dataset)}
                             className="mr-2"
                             onChange={event =>
@@ -568,7 +569,9 @@ export function CredentialsPage({
                             }
                             type="checkbox"
                           />
-                          <span className="font-mono text-xs">{dataset}</span>
+                          <span className="text-xs">
+                            {datasetLabel(dataset)}
+                          </span>
                         </label>
                       ))}
                     </div>
