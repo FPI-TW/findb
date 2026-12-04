@@ -349,7 +349,8 @@ async def _resolved_eod_members(
     daily bar's corroboration, or an earlier historical date's), or when it is
     known the provider cannot supply it. The date's daily plan classifies its
     members exactly as Full delivery does; a member outside the plan, and every
-    member of a date without one, counts by its stored row and historical proof.
+    member of a date without one, counts by its stored row, historical proof and
+    the exchange feed's own halt record that completion would cite (#849).
     """
     from app.services.full_market import classify_plan, historical_no_data
 
@@ -399,6 +400,18 @@ async def _resolved_eod_members(
             for state in await classify_plan(db, plan)
             if state.state in {"data", "no_data", "unavailable"}
         }
+    # A member the exchange's own feed recorded halted or not trading is cited at
+    # completion (#735, #825); without a daily plan nothing above sees that proof,
+    # so the date would ask the provider again for a row it never has (#849).
+    unresolved = {member["member_key"] for member in candidates} - resolved
+    if unresolved:
+        from app.services.official_halts import official_halts
+
+        resolved |= set(
+            await official_halts(
+                db, provider=provider, dataset_key=dataset_key, trade_date=day, keys=unresolved
+            )
+        )
     return resolved
 
 

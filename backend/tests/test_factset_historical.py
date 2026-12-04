@@ -499,3 +499,71 @@ async def test_an_exchange_table_date_is_a_gap_until_its_publication(test_sessio
     await test_session.flush()
     # The day's table is stored: the date has nothing left to fetch.
     assert await selected() == []
+
+
+@pytest.mark.asyncio
+async def test_a_member_hkex_proved_not_trading_is_no_gap(test_session, monkeypatch):
+    from app.models.registry import HistoricalBackfillItem
+    from app.utils import uuid7
+
+    await setup(test_session, monkeypatch)
+    day = date(2026, 10, 15)
+    sha = "a" * 64
+    # An HKEX historical date recorded 00002 absent from both boards' reports; a
+    # FactSet completion cites that report, so the date need not ask FactSet again.
+    hkex = HistoricalBackfillRequest(
+        request_id=uuid7(),
+        request_key="hkex-official-history",
+        provider="hkex",
+        dataset_key="hk_equity_official_eod",
+        market="HK",
+        start_date=day,
+        end_date=day,
+        created_by="owner",
+        status="completed",
+    )
+    hkex.items = [
+        HistoricalBackfillItem(
+            item_id=uuid7(),
+            trade_date=day,
+            status="completed",
+            result_evidence={
+                "version": 2,
+                "schema_id": "exchange_daily_quote",
+                "schema_version": 1,
+                "trade_date": day.isoformat(),
+                "members": [
+                    {
+                        "member_key": "00002",
+                        "outcome": "no_data",
+                        "raw": {
+                            "ref": "r2://"
+                            + "b" * 32
+                            + f"/raw/hkex/hk_equity_official_eod/x/{sha}.htm.gz",
+                            "sha256": sha,
+                        },
+                    }
+                ],
+            },
+        )
+    ]
+    test_session.add(hkex)
+    await test_session.commit()
+
+    assert await historical_backfill.preview_member_counts(
+        test_session,
+        provider="factset",
+        dataset_key="hk_equity_eod",
+        days=[day],
+        today=date(2026, 10, 20),
+    ) == {day: 1}
+    request, _ = await historical_backfill.create_request(
+        test_session,
+        provider="factset",
+        dataset_key="hk_equity_eod",
+        start_date=day,
+        end_date=day,
+        request_key="factset-cited",
+        created_by="owner",
+    )
+    assert request.universe_snapshot["dates"][day.isoformat()] == {"selected": ["00001"]}
