@@ -45,9 +45,12 @@ from app.schemas.ingress import (
     ExchangeDailyQuoteIngressRequest,
     InstitutionalFlowStockIngressRequest,
     InstitutionalFlowSummaryIngressRequest,
+    IntradayMonthIngressRequest,
     IntradayPartitionIngressRequest,
     MarketEODIngressRequest,
     MarketEODIngressRequestV2,
+    month_end,
+    row_trade_dates,
 )
 from app.services.effective_calendar import effective_days, execution_policy, market_timezone
 from app.services.feed_schedule import data_ready_at
@@ -154,6 +157,56 @@ _COHORT_FIELDS = (
 # ``current_release`` cohort that the Fetcher executor checks.
 DATED_RELEASE_SNAPSHOT = "full_release"
 CURRENT_RELEASE_SNAPSHOT = "current_hkex"
+
+
+# A month backfill (#731): each item is one calendar month of an intraday feed, and
+# every symbol's month is delivered at once (``intraday_partition.v2``) and written
+# straight into its month object. It is not bound by the lookback window.
+MONTH_GRANULARITY = "month"
+MONTH_CONTRACT_VERSION = 2
+MAX_MONTH_REQUEST_MONTHS = 60
+
+
+def month_request(request: HistoricalBackfillRequest) -> bool:
+    """A request whose items are calendar months of history, not single dates."""
+    snapshot = request.universe_snapshot
+    return isinstance(snapshot, dict) and snapshot.get("granularity") == MONTH_GRANULARITY
+
+
+def _not_month_request():
+    """SQL form of ``not month_request``: date requests keep their expiry window."""
+    return func.coalesce(
+        HistoricalBackfillRequest.universe_snapshot["granularity"].astext, ""
+    ) != literal(MONTH_GRANULARITY)
+
+
+async def stored_month_days(
+    db: AsyncSession, item: HistoricalBackfillItem, members: list[dict]
+) -> dict[str, list[str]]:
+    """Each member's frozen days of the month already stored, read at claim.
+
+    Only a hint for what to skip: a day stored again is an unchanged write, and
+    completion is decided by what the month's deliveries wrote.
+    """
+    month = (item.calendar_snapshot or {}).get("month") or {}
+    days = set(month.get("days", []))
+    symbols = {member["symbol"]: member["member_key"] for member in members}
+    if not days or not symbols:
+        return {}
+    rows = await db.execute(
+        select(IntradayPartition.symbol, IntradayPartition.trade_date).where(
+            IntradayPartition.dataset_key == item.request.dataset_key,
+            IntradayPartition.trade_date.between(
+                date.fromisoformat(month["start"]), date.fromisoformat(month["end"])
+            ),
+            IntradayPartition.symbol.in_(sorted(symbols)),
+        )
+    )
+    stored: dict[str, list[str]] = {}
+    for symbol, trade_date in rows:
+        if trade_date.isoformat() in days:
+            stored.setdefault(symbols[symbol], []).append(trade_date.isoformat())
+    return {key: sorted(values) for key, values in sorted(stored.items())}
 
 
 def member_cohort(request: HistoricalBackfillRequest) -> bool:
@@ -999,6 +1052,12 @@ async def frozen_cohort(db: AsyncSession, item: HistoricalBackfillItem) -> dict 
     snapshot = request.universe_snapshot
     if current_release_cohort(request):
         assert isinstance(snapshot, dict)
+        if month_request(request):
+            # A month item hands out its own days with the request's cohort.
+            month = (item.calendar_snapshot or {}).get("month")
+            if not isinstance(month, dict):
+                raise HistoricalBackfillError("historical month item has no frozen days")
+            return {**snapshot, "month": dict(month)}
         selection = snapshot.get("selection")
         if not isinstance(selection, dict):
             return snapshot
@@ -1169,6 +1228,237 @@ def _session_closed(item: HistoricalBackfillItem, now: datetime) -> bool:
     return now >= ready
 
 
+async def _current_release_snapshot(
+    db: AsyncSession, dataset: DatasetRegistry, *, provider: str, dataset_key: str, today: date
+) -> dict[str, Any]:
+    """Freeze the release current at creation as the request's one cohort."""
+    # Publication locks the same dataset; a request gets one immutable current
+    # cohort, not different universe dates for its historical items.
+    await db.refresh(dataset, with_for_update=True)
+    release = await db.scalar(
+        select(UniverseRelease)
+        .where(
+            UniverseRelease.dataset_key == dataset_key,
+            UniverseRelease.provider == provider,
+            UniverseRelease.status == "published",
+            UniverseRelease.effective_date <= today,
+        )
+        .order_by(UniverseRelease.effective_date.desc(), UniverseRelease.created_at.desc())
+        .limit(1)
+    )
+    if release is None:
+        raise HistoricalBackfillError(
+            f"{provider} requires a published current universe for {dataset_key}"
+        )
+    members = list(
+        await db.scalars(
+            select(UniverseMember)
+            .where(UniverseMember.release_id == release.release_id)
+            .order_by(UniverseMember.member_key)
+        )
+    )
+    if not 1 <= len(members) <= 10000:
+        raise HistoricalBackfillError("current cohort is empty or exceeds its bound")
+    return {
+        "version": 1,
+        "cohort": CURRENT_RELEASE_SNAPSHOT,
+        "release_id": str(release.release_id),
+        "effective_date": release.effective_date.isoformat(),
+        "member_sha256": release.member_sha256,
+        "members": [
+            {
+                field: getattr(member, field)
+                for field in (
+                    "member_key",
+                    "symbol",
+                    "provider_symbol",
+                    "exchange",
+                    "currency",
+                    "asset_class",
+                    "classification",
+                    "mapping_status",
+                    "raw_evidence_ref",
+                )
+            }
+            for member in members
+        ],
+    }
+
+
+async def _create_month_request(
+    db: AsyncSession,
+    *,
+    provider: str,
+    dataset_key: str,
+    start_date: date,
+    end_date: date,
+    request_key: str,
+    created_by: str,
+    today: date,
+    symbols: list[str] | None,
+) -> tuple[HistoricalBackfillRequest, bool]:
+    """Bind finished calendar months of an intraday feed, one item per month.
+
+    The cohort is the feed's list current at creation (the Owner's choice for
+    history, #731); an optional symbol list narrows it. A month fetches its open
+    trading days that have no daily plan: those dates belong to daily delivery
+    and to single-date backfills. Which of those days are already stored is read
+    again at each claim, so only the missing ones are fetched.
+    """
+    feed = catalog_feed(provider, dataset_key)
+    if feed is None or feed.contract.schema_id != "intraday_partition":
+        raise HistoricalBackfillError("a month backfill applies to intraday feeds only")
+    if start_date.day != 1 or end_date != month_end(end_date.replace(day=1)):
+        raise HistoricalBackfillError("a month backfill spans whole calendar months")
+    if end_date >= today.replace(day=1):
+        raise HistoricalBackfillError("a month backfill covers finished months only")
+    starts: list[date] = []
+    first = start_date
+    while first <= end_date:
+        starts.append(first)
+        first = month_end(first) + timedelta(days=1)
+    if len(starts) > MAX_MONTH_REQUEST_MONTHS:
+        raise HistoricalBackfillError(
+            f"a month backfill spans at most {MAX_MONTH_REQUEST_MONTHS} months"
+        )
+    if symbols is not None and len(symbols) > MAX_SELECTED_SYMBOLS:
+        raise HistoricalBackfillError(f"a symbol list holds at most {MAX_SELECTED_SYMBOLS} symbols")
+    from app.services.provider_work import enqueue, lock_lane
+
+    await lock_lane(db, provider, work_lane(provider, dataset_key))
+    existing = (
+        await db.execute(
+            select(HistoricalBackfillRequest)
+            .options(selectinload(HistoricalBackfillRequest.items))
+            .where(HistoricalBackfillRequest.request_key == request_key)
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        if (
+            existing.provider != provider
+            or existing.dataset_key != dataset_key
+            or existing.start_date != start_date
+            or existing.end_date != end_date
+            or not month_request(existing)
+            or (existing.universe_snapshot or {}).get("symbols") != symbols
+        ):
+            raise HistoricalBackfillConflictError("request_key is already bound to another scope")
+        return existing, True
+    dataset = await db.get(DatasetRegistry, dataset_key)
+    if dataset is None or not dataset.is_active:
+        raise HistoricalBackfillError("dataset is not active")
+    if not _supports_backfill(provider, dataset_key):
+        raise HistoricalBackfillError("provider does not support historical backfill for dataset")
+    if not await _provider_scope_active(db, provider, dataset_key):
+        raise HistoricalBackfillError("provider is not active for dataset")
+    universe_snapshot = await _current_release_snapshot(
+        db, dataset, provider=provider, dataset_key=dataset_key, today=today
+    )
+    if symbols is not None:
+        listed = {member["member_key"] for member in universe_snapshot["members"]}
+        unknown = sorted(set(symbols) - listed)
+        if unknown:
+            raise HistoricalBackfillError(
+                "symbols are not in the current universe: " + ", ".join(unknown[:20])
+            )
+        universe_snapshot["members"] = [
+            member for member in universe_snapshot["members"] if member["member_key"] in symbols
+        ]
+        universe_snapshot["symbols"] = symbols
+    universe_snapshot["granularity"] = MONTH_GRANULARITY
+    calendar = await effective_days(
+        db, dataset_calendar_market(dataset_key, dataset.market), start_date, end_date
+    )
+    unpublished = [day["trade_date"] for day in calendar if day["calendar_source"] != "published"]
+    if unpublished and calendar_required(provider, dataset_key):
+        raise HistoricalBackfillError(
+            "published exchange calendar required for "
+            f"{unpublished[0]}..{unpublished[-1]} ({len(unpublished)} days)"
+        )
+    planned = {
+        trade_date.isoformat()
+        for trade_date in await db.scalars(
+            select(DailyDeliveryPlan.trade_date).where(
+                DailyDeliveryPlan.dataset_key == dataset_key,
+                DailyDeliveryPlan.provider == provider,
+                DailyDeliveryPlan.trade_date.between(start_date, end_date),
+            )
+        )
+    }
+    policy = execution_policy(provider)
+    by_date = {day["trade_date"]: day for day in calendar}
+    now = utc_now()
+    row = HistoricalBackfillRequest(
+        request_id=uuid7(),
+        request_key=request_key,
+        provider=provider,
+        dataset_key=dataset_key,
+        market=dataset.market,
+        start_date=start_date,
+        end_date=end_date,
+        created_by=created_by,
+        status="queued",
+        universe_snapshot=universe_snapshot,
+    )
+    items: list[HistoricalBackfillItem] = []
+    for first in starts:
+        last = month_end(first)
+        days = [
+            day["trade_date"]
+            for day in calendar
+            if first.isoformat() <= day["trade_date"] <= last.isoformat()
+            and day["is_open"]
+            and day["trade_date"] not in planned
+        ]
+        # The item's date is its month's first day to fetch; an empty month keeps its 1st.
+        anchor = days[0] if days else first.isoformat()
+        items.append(
+            HistoricalBackfillItem(
+                item_id=uuid7(),
+                trade_date=date.fromisoformat(anchor),
+                status="pending" if days else "skipped_calendar",
+                completed_at=None if days else now,
+                calendar_snapshot={
+                    **by_date[anchor],
+                    "policy": policy,
+                    "snapshot_origin": "creation",
+                    "month": {
+                        "start": first.isoformat(),
+                        "end": last.isoformat(),
+                        "days": days,
+                    },
+                },
+            )
+        )
+    row.items = items
+    if all(item.status in SKIPPED_ITEM_STATUSES for item in items):
+        row.status, row.completed_at = "completed", now
+    db.add(row)
+    await db.flush()
+    for item in items:
+        if item.status != "pending":
+            continue
+        assert item.calendar_snapshot is not None
+        await enqueue(
+            db,
+            provider=provider,
+            stable_key=f"historical:{item.item_id}",
+            kind="historical",
+            dataset_key=dataset_key,
+            trade_date=item.trade_date,
+            # The work's contract is the month version; see ``eod_completion.eod_contract``.
+            scope={
+                "item_id": str(item.item_id),
+                "request_id": str(row.request_id),
+                "granularity": MONTH_GRANULARITY,
+            },
+            not_before=data_ready_at(
+                provider, dataset_key, item.trade_date, item.calendar_snapshot
+            ),
+        )
+    return row, False
+
+
 async def create_request(
     db: AsyncSession,
     *,
@@ -1181,8 +1471,25 @@ async def create_request(
     today: date | None = None,
     symbols: list[str] | None = None,
     member_scope: str | None = None,
+    granularity: Literal["date", "month"] = "date",
 ) -> tuple[HistoricalBackfillRequest, bool]:
     provider = provider.lower()
+    if granularity == MONTH_GRANULARITY:
+        if member_scope not in (None, "gaps", "symbols"):
+            raise HistoricalBackfillScopeError(
+                "full_refetch_unsupported", "a month backfill fetches only missing days"
+            )
+        return await _create_month_request(
+            db,
+            provider=provider,
+            dataset_key=dataset_key,
+            start_date=start_date,
+            end_date=end_date,
+            request_key=request_key,
+            created_by=created_by,
+            today=today or _request_today(provider, dataset_key),
+            symbols=sorted(set(symbols)) if symbols else None,
+        )
     cohort = historical_cohort(provider, dataset_key)
     symbols = sorted(set(symbols)) if symbols else None
     selection = _selection(
@@ -1229,57 +1536,9 @@ async def create_request(
         raise HistoricalBackfillError("provider is not active for dataset")
     universe_snapshot: dict[str, Any] | None = None
     if cohort == "current_release":
-        # Publication locks the same dataset; a request gets one immutable current
-        # cohort, not different universe dates for its historical items.
-        await db.refresh(dataset, with_for_update=True)
-        release = await db.scalar(
-            select(UniverseRelease)
-            .where(
-                UniverseRelease.dataset_key == dataset_key,
-                UniverseRelease.provider == provider,
-                UniverseRelease.status == "published",
-                UniverseRelease.effective_date <= today,
-            )
-            .order_by(UniverseRelease.effective_date.desc(), UniverseRelease.created_at.desc())
-            .limit(1)
+        universe_snapshot = await _current_release_snapshot(
+            db, dataset, provider=provider, dataset_key=dataset_key, today=today
         )
-        if release is None:
-            raise HistoricalBackfillError(
-                f"{provider} requires a published current universe for {dataset_key}"
-            )
-        members = list(
-            await db.scalars(
-                select(UniverseMember)
-                .where(UniverseMember.release_id == release.release_id)
-                .order_by(UniverseMember.member_key)
-            )
-        )
-        if not 1 <= len(members) <= 10000:
-            raise HistoricalBackfillError("current cohort is empty or exceeds its bound")
-        universe_snapshot = {
-            "version": 1,
-            "cohort": CURRENT_RELEASE_SNAPSHOT,
-            "release_id": str(release.release_id),
-            "effective_date": release.effective_date.isoformat(),
-            "member_sha256": release.member_sha256,
-            "members": [
-                {
-                    field: getattr(member, field)
-                    for field in (
-                        "member_key",
-                        "symbol",
-                        "provider_symbol",
-                        "exchange",
-                        "currency",
-                        "asset_class",
-                        "classification",
-                        "mapping_status",
-                        "raw_evidence_ref",
-                    )
-                }
-                for member in members
-            ],
-        }
     calendar = await effective_days(
         db, dataset_calendar_market(dataset_key, dataset.market), start_date, end_date
     )
@@ -1732,6 +1991,8 @@ async def expire_requests(
                     HistoricalBackfillRequest.status.in_(("queued", "running")),
                     HistoricalBackfillItem.status.in_(("pending", "running")),
                     HistoricalBackfillItem.trade_date < expiry_date,
+                    # A month backfill is not bound by the lookback window (#731).
+                    _not_month_request(),
                 )
                 .order_by(HistoricalBackfillRequest.created_at, HistoricalBackfillItem.trade_date)
                 .with_for_update(skip_locked=True)
@@ -1931,7 +2192,10 @@ async def authorize_item(
         and attempt.state == "open"
         and request.status in {"queued", "running"}
         and item.status == "running"
-        and item.trade_date >= expiry_cutoff(provider, request.dataset_key, checked_at)
+        and (
+            month_request(request)
+            or item.trade_date >= expiry_cutoff(provider, request.dataset_key, checked_at)
+        )
         and _session_closed(item, checked_at)
     )
     if allowed and owner:
@@ -2143,12 +2407,18 @@ async def complete_item(
             evidence=eod_evidence,
             current_release=current_release_cohort(item.request),
         )
-        halted = await halted_members(
-            db,
-            provider=provider,
-            dataset_key=item.request.dataset_key,
-            evidence=eod_evidence,
-            exclude=set(unavailable),
+        # A month takes FinLab's manifest as the answer for a day without a
+        # partition (the Owner's choice for history, #731); no daily bar is asked.
+        halted = (
+            {}
+            if month_request(item.request)
+            else await halted_members(
+                db,
+                provider=provider,
+                dataset_key=item.request.dataset_key,
+                evidence=eod_evidence,
+                exclude=set(unavailable),
+            )
         )
         partial = _eod_partial(eod_evidence, unavailable.keys() | halted.keys())
         if (
@@ -2421,9 +2691,14 @@ async def validate_eod_historical_delivery(
     | ExchangeDailyQuoteIngressRequest
     | InstitutionalFlowSummaryIngressRequest
     | InstitutionalFlowStockIngressRequest
-    | IntradayPartitionIngressRequest,
+    | IntradayPartitionIngressRequest
+    | IntradayMonthIngressRequest,
 ) -> None:
-    """One frozen-cohort member delivery (current or dated release cohort) of a leased date."""
+    """One frozen-cohort member delivery (current or dated release cohort) of a leased date.
+
+    A month item (#731) takes one symbol's month instead: every delivered day must be
+    one of the month's frozen days, and nothing outside the cohort is accepted.
+    """
     from app.services.provider_work import fence, prepared_descriptors
 
     provider = request.source
@@ -2463,6 +2738,8 @@ async def validate_eod_historical_delivery(
         for row in (*snapshot.get("members", []), *snapshot.get("supplementary", []))
     }
     unlisted = {row.symbol for row in request.payload.data} - set(members)
+    if unlisted and month_request(item.request):
+        raise HistoricalBackfillValidationError("historical delivery is outside its frozen cohort")
     if unlisted:
         from app.services.ingress_contracts import parse_dataset_contract_declaration
         from app.services.unlisted_symbols import unlisted_allowed
@@ -2504,25 +2781,48 @@ async def validate_eod_historical_delivery(
             )
         )
         or request.payload.batch.delivery_mode != "backfill"
-        or request.payload.batch.data_date != item.trade_date
-        or request.payload.batch.coverage_start_date != item.trade_date
-        or request.payload.batch.coverage_end_date != item.trade_date
+        or not _delivered_dates_frozen(item, request)
         or request.delivery.target_data_date != item.trade_date
         or request.fetched_at > now + timedelta(minutes=5)
         or not _session_closed(item, request.fetched_at)
-        or any(row.trade_date != item.trade_date for row in request.payload.data)
         or any(
             members[row.symbol]["mapping_status"] != "mapped"
             or (strict_symbol or _source_symbol(row) is not None)
             and _source_symbol(row) != members[row.symbol]["provider_symbol"]
-            # An intraday partition row states no currency.
-            or (strict_symbol or getattr(row, "currency", None) is not None)
-            and getattr(row, "currency", None) != members[row.symbol]["currency"]
+            # An intraday row states no currency, so there is none to compare.
+            or hasattr(row, "currency")
+            and (strict_symbol or row.currency is not None)
+            and row.currency != members[row.symbol]["currency"]
             for row in request.payload.data
             if row.symbol in members
         )
     ):
         raise HistoricalBackfillValidationError("historical delivery is outside its frozen cohort")
+
+
+def _delivered_dates_frozen(item: HistoricalBackfillItem, request) -> bool:
+    """A date's delivery covers exactly its date; a month's, its month and frozen days."""
+    batch = request.payload.batch
+    if not month_request(item.request):
+        return (
+            not isinstance(request, IntradayMonthIngressRequest)
+            and batch.data_date == item.trade_date
+            and batch.coverage_start_date == item.trade_date
+            and batch.coverage_end_date == item.trade_date
+            and all(row.trade_date == item.trade_date for row in request.payload.data)
+        )
+    month = (item.calendar_snapshot or {}).get("month") or {}
+    allowed = {day for day in month.get("days", [])}
+    return (
+        isinstance(request, IntradayMonthIngressRequest)
+        and batch.coverage_start_date.isoformat() == month.get("start")
+        and batch.coverage_end_date.isoformat() == month.get("end")
+        and all(
+            trade_date.isoformat() in allowed
+            for row in request.payload.data
+            for trade_date in row_trade_dates(row)
+        )
+    )
 
 
 def _source_symbol(row) -> str | None:
@@ -2538,7 +2838,12 @@ def _contract_schema(request: HistoricalBackfillRequest) -> str:
 
 
 def _contract_version(request: HistoricalBackfillRequest) -> int:
-    """Every historical delivery uses its feed's current contract version."""
+    """Every historical delivery uses its feed's current contract version.
+
+    A month backfill delivers whole months, the intraday contract's month version.
+    """
+    if month_request(request):
+        return MONTH_CONTRACT_VERSION
     feed = catalog_feed(request.provider, request.dataset_key)
     if feed is None:
         raise HistoricalBackfillValidationError("historical feed is not in the catalog")

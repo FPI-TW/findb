@@ -343,7 +343,8 @@ async def test_a_wrongly_declared_active_intraday_dataset_still_fails_closed(
     if fault == "frequency":
         value.frequency = "minute"  # a tick dataset registered as minute bars
     elif fault == "version":
-        value.config.update(accepted_schema_versions=[1, 2], current_schema_version=1)
+        # Versions 1 and 2 (#731) are the intraday contract's; another is not.
+        value.config.update(accepted_schema_versions=[1, 3], current_schema_version=1)
     elif fault == "scope":
         value.market = "US"
         value.config["defaults"]["market"] = "US"

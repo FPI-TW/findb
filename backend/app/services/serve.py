@@ -229,8 +229,9 @@ async def _active_registry_scopes(
                 # Intraday rows live in canonical objects, not in the tables these
                 # scopes describe. A correctly declared dataset is simply not part
                 # of them; a wrong one fails closed like any other active dataset.
+                # Version 2 delivers months of history into the same objects (#731).
                 if (
-                    set(declaration.accepted_schema_versions) != {1}
+                    not {1} <= set(declaration.accepted_schema_versions) <= {1, 2}
                     or declaration.defaults.market != market
                     or declaration.defaults.asset_class != asset_class
                     or (market, asset_class) not in INTRADAY_ACTIVE_SCOPES

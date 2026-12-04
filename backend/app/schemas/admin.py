@@ -82,6 +82,20 @@ MEMBER_SCOPE_DESCRIPTION = (
 )
 
 
+GRANULARITY_DESCRIPTION = (
+    "`date` (the default) backfills each trading date of the range. `month` backfills "
+    "whole calendar months of an intraday feed: `start_date` must be a month's first "
+    "day and `end_date` a finished month's last day; each month delivers every "
+    "symbol's month at once and writes it straight into the month object. A month "
+    "uses the feed's current list, fetches only days without a daily plan that are not "
+    "stored yet, and is not limited by the lookback window.\n\n"
+    "`date`（預設）逐一回補範圍內的交易日。`month` 以整個日曆月回補盤中 feed："
+    "`start_date` 須為月初、`end_date` 須為已結束月份的月底；每個月份一次交付每檔的整月資料，"
+    "直接寫入月檔。月份回補使用 feed 目前的名單，只抓沒有 daily plan 且尚未儲存的交易日，"
+    "不受回補窗口限制。"
+)
+
+
 class HistoricalBackfillCreateRequest(BaseModel):
     provider: str = Field(min_length=1, max_length=50, pattern=r"^[a-z0-9_]+$")
     dataset_key: str = Field(min_length=1, max_length=50)
@@ -93,6 +107,9 @@ class HistoricalBackfillCreateRequest(BaseModel):
     )
     member_scope: Literal["gaps", "symbols", "all"] | None = Field(
         default=None, description=MEMBER_SCOPE_DESCRIPTION
+    )
+    granularity: Literal["date", "month"] = Field(
+        default="date", description=GRANULARITY_DESCRIPTION
     )
 
     @field_validator("end_date")
@@ -133,6 +150,8 @@ class HistoricalBackfillRequestResponse(BaseModel):
     end_date: date
     status: HistoricalBackfillStatus
     created_by: str
+    # ``month``: each item is one calendar month of an intraday feed (#731).
+    granularity: Literal["date", "month"] = "date"
     cancelled_by: str | None = None
     cancelled_at: datetime | None = None
     started_at: datetime | None = None

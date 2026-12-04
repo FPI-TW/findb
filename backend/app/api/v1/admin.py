@@ -622,6 +622,7 @@ async def create_historical_backfill_endpoint(
             created_by=api_key.display_name,
             symbols=body.symbols,
             member_scope=body.member_scope,
+            granularity=body.granularity,
         )
     except HistoricalBackfillConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -640,6 +641,7 @@ async def create_historical_backfill_endpoint(
                 "request_key": row.request_key,
                 **({"symbols": body.symbols} if body.symbols else {}),
                 **({"member_scope": body.member_scope} if body.member_scope else {}),
+                **({"granularity": body.granularity} if body.granularity != "date" else {}),
             },
         )
     else:

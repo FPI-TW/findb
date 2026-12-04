@@ -921,9 +921,18 @@ async def freeze_manifest(db: AsyncSession, *, manifest: dict, **identity) -> No
 
 
 async def acceptance(
-    db: AsyncSession, *, provider: str, dataset_key: str, trade_date: date | None
+    db: AsyncSession,
+    *,
+    provider: str,
+    dataset_key: str,
+    trade_date: date | None,
+    within: tuple[date, date] | None = None,
 ) -> ProviderWork:
-    """Lock before any other ingest locks, even on duplicate fast paths."""
+    """Lock before any other ingest locks, even on duplicate fast paths.
+
+    A delivery names its work's date; a month of history (``within``) names the
+    month that holds it instead.
+    """
     identity = db.info.get("provider_work")
     if identity is None:
         raise ProviderWorkError("provider work protocol is required")
@@ -934,7 +943,11 @@ async def acceptance(
         or work.environment != environment()
         or work.provider != provider
         or work.dataset_key != dataset_key
-        or work.trade_date != trade_date
+        or (
+            work.trade_date is None or not within[0] <= work.trade_date <= within[1]
+            if within is not None
+            else work.trade_date != trade_date
+        )
     ):
         raise ProviderWorkError("provider work delivery scope differs")
     if work.state == "calendar_closed":
@@ -985,7 +998,13 @@ async def acquisition_open(
             return False
         live = (
             await db.execute(
-                select(HistoricalBackfillRequest.dataset_key, HistoricalBackfillItem.trade_date)
+                select(
+                    HistoricalBackfillRequest.dataset_key,
+                    HistoricalBackfillItem.trade_date,
+                    HistoricalBackfillRequest.universe_snapshot["granularity"].astext.label(
+                        "granularity"
+                    ),
+                )
                 .join(HistoricalBackfillRequest)
                 .where(
                     HistoricalBackfillItem.item_id == item_id,
@@ -994,8 +1013,10 @@ async def acquisition_open(
                 )
             )
         ).first()
-        return live is not None and live.trade_date >= expiry_cutoff(
-            work.provider, live.dataset_key, utc_now()
+        # A month backfill is not bound by the lookback window (#731).
+        return live is not None and (
+            live.granularity == "month"
+            or live.trade_date >= expiry_cutoff(work.provider, live.dataset_key, utc_now())
         )
     return True
 
@@ -1546,13 +1567,16 @@ async def _projection_acquisition_states(
                 pass
     historical_dates = (
         {
-            row.item_id: (row.dataset_key, row.trade_date)
+            row.item_id: (row.dataset_key, row.trade_date, row.granularity)
             for row in (
                 await db.execute(
                     select(
                         HistoricalBackfillItem.item_id,
                         HistoricalBackfillRequest.dataset_key,
                         HistoricalBackfillItem.trade_date,
+                        HistoricalBackfillRequest.universe_snapshot["granularity"].astext.label(
+                            "granularity"
+                        ),
                     )
                     .join(HistoricalBackfillRequest)
                     .where(
@@ -1580,7 +1604,7 @@ async def _projection_acquisition_states(
             allowed = (
                 allowed
                 and item is not None
-                and item[1] >= expiry_cutoff(row.provider, item[0], now)
+                and (item[2] == "month" or item[1] >= expiry_cutoff(row.provider, item[0], now))
             )
         result[row.work_id] = allowed
     return result

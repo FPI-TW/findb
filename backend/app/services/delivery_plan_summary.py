@@ -537,6 +537,8 @@ async def refresh_summaries_for_run(db: AsyncSession, run: IngestionRun) -> None
         run.batch_data_date is None
         or run.schema_id not in MEMBER_COMPLETION_SCHEMAS
         or run.status not in ("completed", "completed_with_errors")
+        # A month of history (#731) covers only days without a daily plan.
+        or (run.schema_id, run.schema_version) == ("intraday_partition", 2)
     ):
         return
     await db.flush()
