@@ -26,7 +26,7 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -83,6 +83,18 @@ MEMBER_RETRY_DELAY_SECONDS = 10
 # One timing line per interval during a long date, in the Full daily format.
 TIMING_INTERVAL_SECONDS = 60
 _JOURNAL = "member-historical:"
+# A month backfill (#731) delivers each member's month at once: ``intraday_partition.v2``.
+MONTH_GRANULARITY = "month"
+MONTH_CONTRACT_VERSION = 2
+# The account's daily usage a month backfill leaves for daily delivery and both
+# environments (the Owner's choice, #731); it stops above the rest until the reset.
+MONTH_QUOTA_RESERVE_MB = 1000
+# Members acquired between two reads of the account's usage.
+MONTH_QUOTA_CHECK_MEMBERS = 25
+# Members acquired before a month yields its lane, so daily work queued meanwhile
+# runs first; the month resumes from its journal right after.
+MONTH_YIELD_MEMBERS = 200
+MONTH_YIELD_DELAY_SECONDS = 5
 # Official feeds a historical date may read, only as a member's no-data evidence (#593).
 # Twelve Data's Nasdaq directory names the listing of a symbol it lists twice.
 EVIDENCE_SNAPSHOT_URLS = frozenset({NASDAQ_HALTS_URL, TWELVE_DATA_NASDAQ_LISTINGS_URL})
@@ -121,6 +133,16 @@ def full_release_cohort(item: HistoricalWorkItem) -> bool:
     """The item froze its date's Full release; otherwise the legacy executor runs."""
     snapshot = item.universe_snapshot
     return isinstance(snapshot, dict) and snapshot.get("cohort") == FULL_RELEASE_COHORT
+
+
+def month_item(item: HistoricalWorkItem) -> bool:
+    """One calendar month of an intraday feed, delivered a member's month at a time."""
+    snapshot = item.universe_snapshot
+    return (
+        isinstance(snapshot, dict)
+        and snapshot.get("granularity") == MONTH_GRANULARITY
+        and isinstance(snapshot.get("month"), dict)
+    )
 
 
 def current_release_cohort(item: HistoricalWorkItem) -> bool:
@@ -191,6 +213,10 @@ class MemberHistoricalRunner:
             raise ValueError("historical Full release cohort or owner is unavailable")
         feed = historical_feed(item.provider, item.dataset_key)
         contract = feed["contract"]
+        month = month_item(item)
+        if month:
+            feed = {**feed, "contract": {**contract, "current_version": MONTH_CONTRACT_VERSION}}
+            contract = feed["contract"]
         members = sorted(snapshot["members"], key=lambda member: member["member_key"])
         # Later lists' members the date's list lacks: requested, never expected.
         supplementary = sorted(
@@ -227,6 +253,8 @@ class MemberHistoricalRunner:
                 ),
             }
         )
+        if month:
+            return self._run_month(owner, item, feed, members)
         cohort = [*members, *supplementary]
         # The shared native observation (FinLab bundle) a member failure may cite.
         self._shared_raw = None
@@ -311,6 +339,244 @@ class MemberHistoricalRunner:
             "members": [outcomes[member["member_key"]] for member in members],
         }
         return HistoricalRunResult(None, evidence, completion_status(evidence))
+
+    def _run_month(
+        self, owner, item: HistoricalWorkItem, feed: dict, members: list[dict]
+    ) -> HistoricalRunResult:
+        """Deliver each member's month at once, then report every member's outcome.
+
+        A member's frozen days it already has are skipped; FinLab's answers about
+        the rest decide it (the Owner's choice for history, #731). The month reads
+        the account's usage as it goes and stops while it is above the reserve, and
+        yields its lane after a run of members so daily work queued meanwhile runs.
+        """
+        snapshot = item.universe_snapshot
+        assert isinstance(snapshot, dict)
+        month = snapshot["month"]
+        days = [date.fromisoformat(day) for day in month["days"]]
+        window = (date.fromisoformat(month["start"]), date.fromisoformat(month["end"]))
+        stored = month.get("stored") or {}
+        self._evidence = {}
+        self._timing = {"item_id": str(item.item_id), "since": time.monotonic(), "members": 0}
+        rpc_timing.drain()
+        outcomes: dict[str, dict[str, Any]] = {}
+        accepted: dict[str, _Accepted] = {}
+        acquired = 0
+        checked: int | None = None
+        dispatch_before = owner.dispatch_observations
+        try:
+            try:
+                pending = members
+                while pending:
+                    retry: list[dict] = []
+                    streak = 0
+                    for member in pending:
+                        key = member["member_key"]
+                        due = self._month_member_due(owner, key)
+                        if due and acquired >= MONTH_YIELD_MEMBERS:
+                            self._settle_accepted(owner, accepted, outcomes)
+                            raise HistoricalWorkDeferredError(
+                                "historical month yields its lane",
+                                reason="month_yield",
+                                retry_after=MONTH_YIELD_DELAY_SECONDS,
+                            )
+                        if due and (
+                            checked is None or acquired - checked >= MONTH_QUOTA_CHECK_MEMBERS
+                        ):
+                            self._month_quota(owner, item, accepted, outcomes)
+                            checked = acquired
+                        try:
+                            step, fetched = self._month_member(
+                                owner, item, feed, member, members, days, window, stored
+                            )
+                        except _MemberRetryError as exc:
+                            acquired += 1
+                            retry.append(member)
+                            streak += 1
+                            if streak >= FULL_WORK_FAILURE_BREAKER:
+                                raise HistoricalWorkDeferredError(
+                                    "historical provider retry",
+                                    reason="provider_retry",
+                                    diagnostic=exc.diagnostic,
+                                ) from None
+                            continue
+                        streak = 0
+                        acquired += fetched
+                        if isinstance(step, _Accepted):
+                            accepted[key] = step
+                        else:
+                            outcomes[key] = step
+                        while len(accepted) > UNCONFIRMED_WINDOW:
+                            oldest = next(iter(accepted))
+                            outcomes[oldest] = self._confirm(owner, oldest, accepted.pop(oldest))
+                        self._timing["members"] += 1
+                        self._log_timing()
+                    pending = retry
+                    if pending:
+                        time.sleep(MEMBER_RETRY_DELAY_SECONDS)
+            finally:
+                self.adapter.reset()
+            self._settle_accepted(owner, accepted, outcomes)
+        finally:
+            self._log_timing(final=True)
+            if owner.dispatch_observations != dispatch_before:
+                self.adapter.round_finished(item.dataset_key)
+        contract = feed["contract"]
+        evidence = {
+            "version": 2,
+            "schema_id": contract["schema_id"],
+            "schema_version": contract["current_version"],
+            "trade_date": item.trade_date.isoformat(),
+            "item_id": str(item.item_id),
+            "request_id": str(item.request_id),
+            "members": [outcomes[member["member_key"]] for member in members],
+        }
+        return HistoricalRunResult(None, evidence, completion_status(evidence))
+
+    def _settle_accepted(
+        self, owner, accepted: dict[str, _Accepted], outcomes: dict[str, dict[str, Any]]
+    ) -> None:
+        """Read back every delivered member's run, so each outcome is journaled."""
+        for key in list(accepted):
+            outcomes[key] = self._confirm(owner, key, accepted.pop(key))
+
+    @staticmethod
+    def _month_member_due(owner, key: str) -> bool:
+        """Whether the member still has provider work to do in this month."""
+        return (
+            owner.journal.response(_JOURNAL + "outcome:" + key) is None
+            and owner.journal.response(_JOURNAL + "receipt:" + key) is None
+        )
+
+    def _month_quota(
+        self,
+        owner,
+        item: HistoricalWorkItem,
+        accepted: dict[str, _Accepted],
+        outcomes: dict[str, dict[str, Any]],
+    ) -> None:
+        """Stop the month while the account's usage is above the reserve (#731)."""
+        read = getattr(self.adapter, "account_usage", None)
+        usage = read(item.dataset_key) if callable(read) else None
+        if usage is None or usage["used_mb"] < usage["limit_mb"] - MONTH_QUOTA_RESERVE_MB:
+            return
+        self._settle_accepted(owner, accepted, outcomes)
+        raise HistoricalWorkDeferredError(
+            "historical month waits for the account's quota reset",
+            reason="provider_quota_reserve",
+            retry_after=max(60, int(usage["resets_in_seconds"])),
+        )
+
+    def _month_member(
+        self,
+        owner,
+        item: HistoricalWorkItem,
+        feed: dict,
+        member: dict,
+        cohort: list[dict],
+        days: list[date],
+        window: tuple[date, date],
+        stored: dict[str, list[str]],
+    ) -> tuple[dict[str, Any] | _Accepted, bool]:
+        """One member's month: its journaled outcome, its delivery, or a new acquisition.
+
+        The flag says whether the provider was asked this time.
+        """
+        key = member["member_key"]
+        saved = owner.journal.response(_JOURNAL + "outcome:" + key)
+        if saved is not None:
+            return json.loads(saved), False
+        job_key = "historical-member:" + key
+        restored = owner.restore(job_key=job_key)
+        if len(restored) > 1:
+            raise ValueError("historical prepared member identity is ambiguous")
+        if restored:
+            return self._deliver(owner, key, job_key, json.loads(restored[0])), False
+        have = set(stored.get(key, []))
+        todo = [day for day in days if day.isoformat() not in have]
+        step: dict[str, Any] | _Accepted
+        if member.get("mapping_status", "mapped") != "mapped":
+            step = {"member_key": key, "outcome": "mapping_gap"}
+        elif not todo:
+            # Every day of the month to fetch is already stored.
+            step = {"member_key": key, "outcome": "data"}
+        else:
+            step = self._acquire_month(owner, item, feed, member, cohort, todo, window, bool(have))
+            if isinstance(step, _Accepted):
+                return step, True
+            owner.journal.response(_JOURNAL + "outcome:" + key, canonical_bytes(step))
+            return step, True
+        owner.journal.response(_JOURNAL + "outcome:" + key, canonical_bytes(step))
+        return step, False
+
+    def _acquire_month(
+        self,
+        owner,
+        item: HistoricalWorkItem,
+        feed: dict,
+        member: dict,
+        cohort: list[dict],
+        days: list[date],
+        window: tuple[date, date],
+        has_stored: bool,
+    ) -> dict[str, Any] | _Accepted:
+        _require_open_round(owner)
+        key = member["member_key"]
+        operation = _JOURNAL + "member:" + key
+        try:
+            owner.journal.reserve_attempt(operation, MEMBER_ATTEMPTS)
+        except ValueError:
+            # Its own failures are exhausted; the month continues without it.
+            return {"member_key": key, "outcome": "missing"}
+        dispatch_before = owner.dispatch_observations
+        acquire = getattr(self.adapter, "acquire_month", None)
+        if not callable(acquire):
+            raise ReadinessBlockedError("provider has no month backfill")
+        try:
+            with rpc_timing.timed("step provider_acquire"):
+                result = acquire(member, self._context(item, feed, cohort, []), days, window)
+        except (ProviderWorkAcquisitionStopped, ProviderWorkSourceUnavailableError):
+            if owner.dispatch_observations == dispatch_before:
+                owner.journal.release_wait_attempt(operation)
+            raise
+        except QuotaBlockedError as exc:
+            if exc.quota_wait and not exc.dispatched:
+                if owner.dispatch_observations == dispatch_before:
+                    owner.journal.release_wait_attempt(operation)
+            raise HistoricalWorkDeferredError(
+                "historical provider quota wait",
+                reason="provider_quota_wait",
+                diagnostic=failure_diagnostic(self.adapter, exc),
+            ) from None
+        except Exception as exc:
+            if self.adapter.member_retry(exc):
+                raise _MemberRetryError(failure_diagnostic(self.adapter, exc)) from None
+            raise HistoricalWorkDeferredError(
+                "historical provider retry",
+                reason="provider_retry",
+                diagnostic=failure_diagnostic(self.adapter, exc),
+            ) from None
+        if result.request is None:
+            # FinLab holds no partition for any day asked; days already stored still
+            # make the member's month data.
+            if has_stored:
+                return {"member_key": key, "outcome": "data"}
+            return {
+                "member_key": key,
+                "outcome": "no_data",
+                "raw": {"ref": result.evidence.ref, "sha256": result.evidence.sha256},
+            }
+        request = result.request
+        identity = checksum(
+            canonical_bytes(
+                {"item": str(item.item_id), "member": key, "rows": request["payload"]["data"]}
+            )
+        )
+        request["request_key"] = f"historical:{identity}"
+        request["idempotency_key"] = f"historical:{identity}"
+        if len(canonical_bytes(request)) >= 1024 * 1024:
+            raise ReadinessBlockedError("prepared Source body exceeds byte bound")
+        return self._deliver(owner, key, "historical-member:" + key, request)
 
     def _unlisted(
         self, owner, item: HistoricalWorkItem, feed: dict, cohort: list[dict]

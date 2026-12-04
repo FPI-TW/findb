@@ -221,3 +221,26 @@ def test_authorization_attempts_follow_the_runner(monkeypatch, retries):
     assert _run_once(control, runner)
     assert scopes == [1 if retries else 3] and grants == [retries]
     assert ("complete", RUN_ID) in events
+
+
+def test_a_deferral_may_name_when_its_work_is_claimed_again(monkeypatch):
+    _, control, runner, events = harness(monkeypatch)
+
+    def wait(item):
+        # A month backfill above the quota reserve waits for the account's reset (#731).
+        raise HistoricalWorkDeferredError(reason="provider_quota_reserve", retry_after=7200)
+
+    runner.run = wait
+    assert _run_once(control, runner)
+    assert events == [
+        "claim",
+        (
+            "settle",
+            "retry",
+            {
+                "failure_code": "DEFERRED",
+                "proof": {"deferral": {"reason": "provider_quota_reserve"}},
+                "delay": 7200,
+            },
+        ),
+    ]

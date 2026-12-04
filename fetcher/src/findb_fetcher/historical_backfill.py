@@ -65,10 +65,13 @@ class HistoricalWorkDeferredError(RuntimeError):
         *,
         reason: str = "deferred",
         diagnostic: dict[str, Any] | None = None,
+        retry_after: int | None = None,
     ) -> None:
         super().__init__(message)
         self.reason = reason
         self.diagnostic = diagnostic
+        # Seconds before the work may be claimed again; the default when ``None``.
+        self.retry_after = retry_after
 
     def proof(self) -> dict[str, Any]:
         from findb_fetcher.failure_diagnostic import DEFERRAL_REASON, bounded
@@ -440,7 +443,8 @@ def _run_once(control: HistoricalControlClient, runner: HistoricalProviderRunner
             owner.settle("retry", failure_code="ACQUISITION_SUSPENDED", delay=60)
         return True
     except HistoricalWorkDeferredError as exc:
-        owner.settle("retry", failure_code="DEFERRED", proof=exc.proof(), delay=60)
+        delay = 60 if exc.retry_after is None else exc.retry_after
+        owner.settle("retry", failure_code="DEFERRED", proof=exc.proof(), delay=delay)
         return True
     except (HistoricalPreparedManualError, ProviderWorkBasisMismatchError):
         # The Source waiver settles the work failed with every original byte retained.
@@ -487,8 +491,9 @@ def _member_evidence(item: HistoricalWorkItem) -> bool:
     """
     cohort = historical_feed(item.provider, item.dataset_key)["historical_cohort"]
     snapshot = getattr(item, "universe_snapshot", None)
+    # A month backfill (#731) freezes the current release whatever the feed's cohort.
     return cohort in {"daily_report", "current_release"} or (
-        isinstance(snapshot, dict) and snapshot.get("cohort") == "full_release"
+        isinstance(snapshot, dict) and snapshot.get("cohort") in {"full_release", "current_hkex"}
     )
 
 

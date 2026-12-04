@@ -515,11 +515,13 @@ class FinLabSdkGateway:
             # Never expose provider/credential context, including scope failures.
             raise FinLabOperationalError("FinLab acquisition failed", "acquisition") from None
 
-    def record_usage(self, dataset: str) -> None:
+    def record_usage(self, dataset: str) -> dict[str, float] | None:
         """Record the account's daily usage under ``dataset``, without downloading a table.
 
         Paths that fetch no table (intraday partitions) call this once per round.
-        It never raises: a failed read is one bounded log line, not a failed round.
+        Returns the usage read (``used_mb``, ``limit_mb``), or ``None`` when it could
+        not be read. It never raises: a failed read is one bounded log line, not a
+        failed round.
         A round that ends because its control stopped is denied the read; that denial
         crosses ``except Exception`` by design, so it is caught here by name.
         """
@@ -541,6 +543,10 @@ class FinLabSdkGateway:
                 if usage is None:
                     raise FinLabNativeError("bad_response")
                 _record_usage(operation, dataset, usage)
+                observed = {
+                    "used_mb": float(usage["used_mb"]),
+                    "limit_mb": float(usage["limit_mb"]),
+                }
         except ProviderWorkAcquisitionStopped:
             code = "acquisition_stopped"
         except Exception as exc:
@@ -552,7 +558,7 @@ class FinLabSdkGateway:
                 else failure_code(exc)
             )
         else:
-            return
+            return observed
         print(
             json.dumps(
                 {"finlab_quota_unavailable": {"dataset": dataset, "code": code}},
@@ -561,6 +567,7 @@ class FinLabSdkGateway:
             ),
             flush=True,
         )
+        return None
 
 
 def native_usage(payload: dict[str, Any], authorize: Callable[[], None]) -> dict[str, float] | None:
