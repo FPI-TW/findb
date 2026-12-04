@@ -632,6 +632,89 @@ class IntradayPartitionPayload(BaseModel):
         return self
 
 
+class IntradayMonthDay(_IngressRow):
+    """One trading day of a month delivery: its own rows object and provider file.
+
+    Each day is described exactly like a ``v1`` partition, so a day's rows are
+    proven by the same rules; only the delivery around them is a month.
+    """
+
+    trade_date: date
+    row_count: int = Field(ge=1, le=INTRADAY_MAX_ROWS)
+    rows_ref: str = Field(max_length=2048, pattern=RAW_OBJECT_REF_PATTERN)
+    rows_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    rows_bytes: int = Field(ge=1, le=INTRADAY_MAX_ROWS_BYTES)
+    # The provider's own file for this day, kept as evidence; never parsed by FinDB.
+    source_raw_ref: str = Field(max_length=2048, pattern=RAW_OBJECT_REF_PATTERN)
+    source_raw_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class IntradayMonthRow(_IngressRow):
+    """One symbol's trading days of one calendar month, each described but not carried."""
+
+    symbol: str = Field(pattern=INTRADAY_SYMBOL_PATTERN)
+    source_symbol: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    record_kind: Literal["bar_1m", "tick"]
+    days: list[IntradayMonthDay] = Field(min_length=1, max_length=31)
+    rows_format: Literal["parquet"]
+    price_adjustment: Literal["none"]
+    volume_unit: Literal["lot"]
+
+
+class IntradayMonthBatch(IngressBatch):
+    """A month of history: always a backfill covering exactly one calendar month."""
+
+    delivery_mode: Literal["backfill"]  # type: ignore[assignment]
+    declared_record_count: Literal[1]  # type: ignore[assignment]
+    coverage_start_date: date
+    coverage_end_date: date
+    # The provider's answers about the month (which days it holds), kept as evidence.
+    source_raw_ref: str = Field(max_length=2048, pattern=RAW_OBJECT_REF_PATTERN)
+    source_raw_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sequence: None = None
+    sequence_count: None = None
+
+
+class IntradayMonthPayload(BaseModel):
+    """Payload body for ``intraday_partition.v2``: one symbol's days of one month."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    batch: IntradayMonthBatch
+    data: list[IntradayMonthRow] = Field(min_length=1, max_length=1)
+
+    @model_validator(mode="after")
+    def validate_single_month(self) -> "IntradayMonthPayload":
+        start, end = self.batch.coverage_start_date, self.batch.coverage_end_date
+        if start.day != 1 or end != month_end(start):
+            raise ValueError("coverage must be exactly one calendar month")
+        month = self.data[0]
+        dates = [day.trade_date for day in month.days]
+        if dates != sorted(set(dates)):
+            raise ValueError("days must be in trade_date order without repeats")
+        if not (start <= dates[0] and dates[-1] <= end):
+            raise ValueError("every day must fall inside the covered month")
+        if month.record_kind == "bar_1m" and any(
+            day.row_count > MINUTES_PER_DAY for day in month.days
+        ):
+            raise ValueError("a one-minute bar day cannot exceed the minutes in a day")
+        ensure_payload_size_within_limit(self.model_dump(mode="json"))
+        return self
+
+
+def row_trade_dates(row: object) -> tuple[date, ...]:
+    """The trade dates one ingress row covers: its own, or each day of a month row."""
+    if isinstance(row, IntradayMonthRow):
+        return tuple(day.trade_date for day in row.days)
+    return (getattr(row, "trade_date"),)
+
+
+def month_end(first: date) -> date:
+    """The last calendar day of the month that starts on ``first``."""
+    following = date(first.year + first.month // 12, first.month % 12 + 1, 1)
+    return following - timedelta(days=1)
+
+
 # An exchange report the producer stored gzip-compressed; FinDB keeps it as evidence.
 EXCHANGE_REPORT_MAX_BYTES = 64 * 1024 * 1024
 EXCHANGE_REPORT_GZIP_MAX_BYTES = 16 * 1024 * 1024
@@ -1256,6 +1339,14 @@ class IntradayPartitionIngressRequest(_IngressRequest):
     payload: IntradayPartitionPayload
 
 
+class IntradayMonthIngressRequest(_IngressRequest):
+    """Complete ``intraday_partition.v2`` request: one symbol's month of history."""
+
+    schema_id: Literal["intraday_partition"]
+    schema_version: Literal[2]
+    payload: IntradayMonthPayload
+
+
 class ExchangeDailyQuoteIngressRequest(_IngressRequest):
     """Complete ``exchange_daily_quote.v1`` request."""
 
@@ -1386,4 +1477,4 @@ IngressRequestV1 = (
     | InstitutionalFlowSummaryIngressRequest
     | InstitutionalFlowStockIngressRequest
 )
-IngressRequest = IngressRequestV1 | MarketEODIngressRequestV2
+IngressRequest = IngressRequestV1 | MarketEODIngressRequestV2 | IntradayMonthIngressRequest

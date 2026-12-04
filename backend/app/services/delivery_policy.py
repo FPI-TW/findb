@@ -24,7 +24,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.canonical import CalendarRevisionDay
 from app.models.registry import IngestionRun
-from app.schemas.ingress import INDEX_REFERENCE_REQUESTS, DeliveryMode, IngressRequest
+from app.schemas.ingress import (
+    INDEX_REFERENCE_REQUESTS,
+    DeliveryMode,
+    IngressRequest,
+    row_trade_dates,
+)
 from app.services.calendar_management import published_year
 from app.services.feed_scope import lock_feed_scope
 from app.utils import utc_now
@@ -738,7 +743,9 @@ async def evaluate_delivery_policy(
                     )
                 )
         else:
-            row_dates = [row.trade_date for row in request.payload.data]
+            row_dates = [
+                trade_date for row in request.payload.data for trade_date in row_trade_dates(row)
+            ]
             maximum_row_date = max(row_dates) if row_dates else None
             if (
                 request.payload.batch.data_date != expected_date

@@ -43,6 +43,12 @@
       "sha256": "2c08ba92f22179209a2c5e6a0cfc23efacfb8c181737b80024d7aa450c604acf"
     },
     {
+      "path": "intraday_partition/v2.schema.json",
+      "schema_id": "intraday_partition",
+      "schema_version": 2,
+      "sha256": "e50bbe9d72fe795e7a1113880040c5985fce5e12d7f6fe523983438d082da824"
+    },
+    {
       "path": "market_eod/v1.schema.json",
       "schema_id": "market_eod",
       "schema_version": 1,

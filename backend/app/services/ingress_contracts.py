@@ -21,6 +21,7 @@ from app.schemas.ingress import (
     IngressRequest,
     InstitutionalFlowStockIngressRequest,
     InstitutionalFlowSummaryIngressRequest,
+    IntradayMonthIngressRequest,
     IntradayPartitionIngressRequest,
     MarketEODIngressRequest,
     MarketEODIngressRequestV2,
@@ -36,6 +37,7 @@ ContractModel = (
     | type[MarketMinuteIngressRequest]
     | type[FuturesEODIngressRequest]
     | type[IntradayPartitionIngressRequest]
+    | type[IntradayMonthIngressRequest]
     | type[ExchangeDailyQuoteIngressRequest]
     | type[IndexConstituentsIngressRequest]
     | type[IndexChangesIngressRequest]
@@ -51,6 +53,7 @@ _CONTRACT_MODELS: Mapping[ContractKey, ContractModel] = MappingProxyType(
         ("market_minute", 1): MarketMinuteIngressRequest,
         ("futures_eod", 1): FuturesEODIngressRequest,
         ("intraday_partition", 1): IntradayPartitionIngressRequest,
+        ("intraday_partition", 2): IntradayMonthIngressRequest,
         ("exchange_daily_quote", 1): ExchangeDailyQuoteIngressRequest,
         ("index_constituents", 1): IndexConstituentsIngressRequest,
         ("index_constituent_changes", 1): IndexChangesIngressRequest,
@@ -177,6 +180,73 @@ def get_contract_model(schema_id: str, schema_version: int) -> ContractModel:
         raise UnsupportedIngressContractError(
             f"Unsupported ingress contract: {schema_id}.v{schema_version}"
         ) from exc
+
+
+# ``intraday_partition.v2``: one symbol's trading days of one month, each day a
+# described rows object proven by the same rules as a ``v1`` partition.
+_INTRADAY_MONTH_RULES: tuple[dict[str, Any], ...] = (
+    {
+        "id": "month.single_calendar_month",
+        "scope": "payload.batch",
+        "description": "coverage is exactly one calendar month: coverage_start_date is its first day and coverage_end_date (= data_date) its last",
+        "parameters": {
+            "coverage": ["coverage_start_date", "coverage_end_date"],
+            "operator": "one_calendar_month",
+        },
+        "context_dependencies": [],
+        "error_code": "INGRESS_SCHEMA_INVALID",
+    },
+    {
+        "id": "month.days.order",
+        "scope": "payload.data[0].days",
+        "description": "days are in trade_date order without repeats, all inside the covered month",
+        "parameters": {
+            "field": "trade_date",
+            "operator": "strictly_increasing_within",
+            "range": ["batch.coverage_start_date", "batch.coverage_end_date"],
+        },
+        "context_dependencies": [],
+        "error_code": "INGRESS_SCHEMA_INVALID",
+    },
+    {
+        "id": "month.bar_1m.row_count_bound",
+        "scope": "payload.data[0].days[*]",
+        "description": "a one-minute bar day cannot hold more rows than a day has minutes",
+        "parameters": {
+            "when": {"record_kind": "bar_1m"},
+            "left": "row_count",
+            "operator": "less_than_or_equal",
+            "right": MINUTES_PER_DAY,
+        },
+        "context_dependencies": [],
+        "error_code": "INGRESS_SCHEMA_INVALID",
+    },
+    {
+        "id": "month.rows.layout",
+        "scope": "payload.data[0].days[*]",
+        "description": "the object at each rows_ref holds exactly the columns of x-findb-row-layouts[record_kind], in order, for this symbol and that day's trade_date only; one bad day rejects the whole month",
+        "parameters": {
+            "layout": "x-findb-row-layouts[record_kind]",
+            "instants": "utc",
+            "trade_date": "exchange_local",
+            "enforcement_stage": "normalization",
+        },
+        "context_dependencies": [],
+        "error_code": None,
+    },
+    {
+        "id": "partition.record_kind.dataset_declared",
+        "scope": "payload.data[0]",
+        "description": "record_kind must be the kind the dataset declares",
+        "parameters": {
+            "row_field": "record_kind",
+            "dataset_field": "defaults.record_kind",
+            "operator": "equal",
+        },
+        "context_dependencies": [{"kind": "dataset_context", "path": "defaults.record_kind"}],
+        "error_code": "INGRESS_SCHEMA_NOT_ALLOWED",
+    },
+)
 
 
 def get_contract_json_schema(schema_id: str, schema_version: int) -> dict[str, Any]:
@@ -376,7 +446,7 @@ def get_contract_json_schema(schema_id: str, schema_version: int) -> dict[str, A
     if (schema_id, schema_version) == ("market_eod", 2):
         semantic_rules = [rule for rule in semantic_rules if not rule["id"].startswith("row.ohlc.")]
     if schema_id == "intraday_partition":
-        # One described object per request: no rows to bound, order or deduplicate.
+        # Described objects, not rows: nothing to bound, order or deduplicate here.
         row_rules = (
             "row.ohlc.",
             "batch.sequence.",
@@ -387,7 +457,9 @@ def get_contract_json_schema(schema_id: str, schema_version: int) -> dict[str, A
         )
         semantic_rules = [rule for rule in semantic_rules if not rule["id"].startswith(row_rules)]
         semantic_rules.extend(
-            [
+            [dict(rule) for rule in _INTRADAY_MONTH_RULES]
+            if schema_version == 2
+            else [
                 {
                     "id": "partition.single_trading_day",
                     "scope": "payload",
@@ -837,6 +909,15 @@ def get_contract_json_schema(schema_id: str, schema_version: int) -> dict[str, A
             "payload.batch.anomalies[*].reason",
         ],
     }[schema_id]
+    if (schema_id, schema_version) == ("intraday_partition", 2):
+        row_string_paths = [
+            "payload.data[*].symbol",
+            "payload.data[*].source_symbol",
+            "payload.data[*].days[*].rows_ref",
+            "payload.data[*].days[*].rows_sha256",
+            "payload.data[*].days[*].source_raw_ref",
+            "payload.data[*].days[*].source_raw_sha256",
+        ]
     transformations = [
         {
             "id": "normalization.strings.strip_whitespace",
@@ -1095,6 +1176,6 @@ def request_record_kind_allowed(
     request: IngressRequest,
 ) -> bool:
     """Whether the dataset stores the kind of intraday record this request delivers."""
-    return not isinstance(request, IntradayPartitionIngressRequest) or all(
-        row.record_kind == declaration.defaults.record_kind for row in request.payload.data
-    )
+    return not isinstance(
+        request, (IntradayPartitionIngressRequest, IntradayMonthIngressRequest)
+    ) or all(row.record_kind == declaration.defaults.record_kind for row in request.payload.data)
