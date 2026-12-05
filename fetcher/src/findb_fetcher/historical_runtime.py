@@ -11,7 +11,12 @@ from typing import Self
 from uuid import UUID
 
 from findb_fetcher.historical_backfill import HistoricalRunResult, HistoricalWorkItem
-from findb_fetcher.member_historical import MemberHistoricalRunner, full_release_cohort
+from findb_fetcher.member_historical import (
+    MemberHistoricalRunner,
+    current_release_cohort,
+    full_release_cohort,
+    month_item,
+)
 from findb_fetcher.provider_work import require_owner
 
 
@@ -85,4 +90,12 @@ class TwelveDataHistoricalRunner(_DatedReleaseRunner):
 
 
 class FinLabHistoricalRunner(_DatedReleaseRunner):
+    """Dated releases, except a month backfill: it freezes the release current at its
+    creation for the whole month (#731)."""
+
     provider = "finlab"
+
+    def _check(self, item: HistoricalWorkItem) -> None:
+        if month_item(item) and current_release_cohort(item):
+            return
+        super()._check(item)

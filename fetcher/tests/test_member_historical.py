@@ -534,6 +534,32 @@ def test_an_item_without_a_frozen_cohort_is_refused(monkeypatch, provider):
     runner.close()
 
 
+def test_a_finlab_month_item_reaches_the_member_runner(monkeypatch):
+    from findb_fetcher import historical_runtime
+
+    monkeypatch.setattr(historical_runtime, "require_owner", lambda provider: None)
+    ran = []
+    monkeypatch.setattr(
+        historical_runtime.MemberHistoricalRunner,
+        "from_env",
+        classmethod(lambda cls, provider: SimpleNamespace(run=ran.append, close=lambda: None)),
+    )
+    runner = historical_runtime.FinLabHistoricalRunner()
+    item = _item("finlab", "tw_equity_bar_1m", [_member("2330", "TWD")])
+    current = {
+        **{k: v for k, v in item.universe_snapshot.items() if k != "trade_date"},
+        "cohort": "current_hkex",
+    }
+    month = {"start": "2026-10-01", "end": "2026-10-31", "days": ["2026-10-01"]}
+    # A month backfill freezes the release current at its creation (#731).
+    runner.run(replace(item, universe_snapshot={**current, "granularity": "month", "month": month}))
+    assert len(ran) == 1
+    # Any other current-release FinLab item still has no dated cohort.
+    with pytest.raises(historical_runtime.HistoricalRuntimeError, match="no frozen cohort"):
+        runner.run(replace(item, universe_snapshot=current))
+    runner.close()
+
+
 def test_cohort_items_complete_with_member_evidence(monkeypatch):
     from findb_fetcher.historical_backfill import _member_evidence
 
