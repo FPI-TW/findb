@@ -55,7 +55,8 @@
           "schema_id": "intraday_partition",
           "current_version": 1,
           "accepted_versions": [
-            1
+            1,
+            2
           ]
         },
         "scheduled_time": "18:30",
@@ -115,7 +116,8 @@
           "schema_id": "intraday_partition",
           "current_version": 1,
           "accepted_versions": [
-            1
+            1,
+            2
           ]
         },
         "scheduled_time": "18:30",
@@ -143,7 +145,8 @@
           "schema_id": "intraday_partition",
           "current_version": 1,
           "accepted_versions": [
-            1
+            1,
+            2
           ]
         },
         "scheduled_time": "18:30",
@@ -199,7 +202,8 @@
           "schema_id": "intraday_partition",
           "current_version": 1,
           "accepted_versions": [
-            1
+            1,
+            2
           ]
         },
         "scheduled_time": "18:30",

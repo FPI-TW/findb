@@ -399,7 +399,8 @@
         "schema_id": "intraday_partition",
         "current_version": 1,
         "accepted_versions": [
-          1
+          1,
+          2
         ]
       },
       "lifecycle": "active",
@@ -444,7 +445,8 @@
         "schema_id": "intraday_partition",
         "current_version": 1,
         "accepted_versions": [
-          1
+          1,
+          2
         ]
       },
       "lifecycle": "active",
@@ -489,7 +491,8 @@
         "schema_id": "intraday_partition",
         "current_version": 1,
         "accepted_versions": [
-          1
+          1,
+          2
         ]
       },
       "lifecycle": "active",
@@ -534,7 +537,8 @@
         "schema_id": "intraday_partition",
         "current_version": 1,
         "accepted_versions": [
-          1
+          1,
+          2
         ]
       },
       "lifecycle": "active",
