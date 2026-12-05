@@ -1,6 +1,7 @@
 """A month backfill of an intraday feed: one item per month, one delivery per symbol-month (#731)."""
 
 import hashlib
+import json
 from datetime import date
 from uuid import UUID
 
@@ -322,7 +323,32 @@ async def test_a_month_item_completes_by_its_month_deliveries(
     planned = _month_delivery(item, members[0], stores, [date(2026, 9, 2), SEPTEMBER[1]])
     assert (await ingest(planned)).status_code == 409
     delivered = _month_delivery(item, members[0], stores, [date(2026, 9, 2), date(2026, 9, 3)])
-    accepted = await ingest(delivered)
+    # The Fetcher binds the month's bytes before it delivers them: dated by the month's
+    # end, the delivery still belongs to the work dated by the month's first day.
+    assert delivered["payload"]["batch"]["data_date"] != item["trade_date"]
+    body = json.dumps(delivered, separators=(",", ":"))
+    for stage in ("intent", "confirm"):
+        prepared = await client.post(
+            f"/api/v1/source/provider-work/{owner['work_id']}/prepare",
+            headers=headers,
+            json={
+                "generation": owner["generation"],
+                "token": owner["token"],
+                "body": body,
+                "stage": stage,
+                "job_key": "historical-member:0001",
+            },
+        )
+        assert prepared.status_code == 200, prepared.text
+    accepted = await client.post(
+        "/api/v1/source/ingest",
+        headers={
+            **work_headers,
+            "X-FinDB-Work-Member": delivered["idempotency_key"],
+            "Content-Type": "application/json",
+        },
+        content=body,
+    )
     assert accepted.status_code == 202, accepted.text
     await _execute_run(test_session, test_engine, UUID(accepted.json()["run_id"]))
     rows = list(
