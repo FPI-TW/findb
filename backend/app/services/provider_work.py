@@ -1104,7 +1104,7 @@ async def register_prepared(
 ) -> None:
     """Bind immutable bytes before stop/cancel, under the cancellation lock."""
     from app.schemas.ingress import delivered_members
-    from app.services.ingestion import payload_sha256
+    from app.services.ingestion import _month_window, payload_sha256
     from app.services.ingress_contracts import validate_ingress_request
 
     work, attempt, _ = await fence(db, **identity)
@@ -1115,10 +1115,16 @@ async def register_prepared(
     payload = request.payload.model_dump(mode="json")
     members = delivered_members(request.schema_id, payload)
     expected = {row["key"] for row in (work.manifest or {}).get("members", [])}
+    # A month of history is dated by its month's end; its work, by a day inside it.
+    window = _month_window(request)
     if (
         request.source != work.provider
         or request.dataset_key != work.dataset_key
-        or request.payload.batch.data_date != work.trade_date
+        or (
+            work.trade_date is None or not window[0] <= work.trade_date <= window[1]
+            if window is not None
+            else request.payload.batch.data_date != work.trade_date
+        )
         or not members
         or not (members <= expected or await _unlisted_scope(db, work, members - expected))
     ):
