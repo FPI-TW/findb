@@ -53,7 +53,7 @@ def test_claim_and_complete_use_provider_neutral_control_contract() -> None:
     assert b"lease_token" in calls[1].content
 
 
-def test_failed_provider_reports_only_safe_failure_code() -> None:
+def test_failed_provider_reports_only_safe_failure_code(capsys) -> None:
     responses = iter(
         [
             {
@@ -87,6 +87,10 @@ def test_failed_provider_reports_only_safe_failure_code() -> None:
     assert b"credential" not in bodies[-1]
     assert b"PROVIDER_ACQUISITION_FAILED" in bodies[-1]
     assert b"lease_token" in bodies[-1]
+    # The container log names the exception's type, never its message.
+    logged = capsys.readouterr().err
+    assert "historical_acquisition_failed" in logged and "error=RuntimeError" in logged
+    assert "credential" not in logged
 
 
 def test_runner_without_source_run_fails_instead_of_completing() -> None:

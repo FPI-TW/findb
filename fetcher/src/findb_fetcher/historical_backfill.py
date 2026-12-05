@@ -7,6 +7,7 @@ then reports only safe outcome metadata.
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any, Protocol
@@ -462,7 +463,14 @@ def _run_once(control: HistoricalControlClient, runner: HistoricalProviderRunner
             )
             return True
         raise
-    except Exception:  # Provider diagnostics must not escape into FinDB.
+    except Exception as exc:  # Provider diagnostics must not escape into FinDB.
+        # The container log keeps the exception's type only; its message may hold secrets.
+        print(
+            f"historical_acquisition_failed item={getattr(item, 'item_id', None)} "
+            f"error={type(exc).__name__}",
+            file=sys.stderr,
+            flush=True,
+        )
         control.fail(item, "PROVIDER_ACQUISITION_FAILED")
         return True
     try:
