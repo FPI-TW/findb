@@ -1228,14 +1228,11 @@ def _session_closed(item: HistoricalBackfillItem, now: datetime) -> bool:
     return now >= ready
 
 
-async def _current_release_snapshot(
-    db: AsyncSession, dataset: DatasetRegistry, *, provider: str, dataset_key: str, today: date
-) -> dict[str, Any]:
-    """Freeze the release current at creation as the request's one cohort."""
-    # Publication locks the same dataset; a request gets one immutable current
-    # cohort, not different universe dates for its historical items.
-    await db.refresh(dataset, with_for_update=True)
-    release = await db.scalar(
+async def _current_release(
+    db: AsyncSession, *, provider: str, dataset_key: str, today: date
+) -> UniverseRelease | None:
+    """The provider's latest release of the dataset in effect on ``today``."""
+    return await db.scalar(
         select(UniverseRelease)
         .where(
             UniverseRelease.dataset_key == dataset_key,
@@ -1246,6 +1243,16 @@ async def _current_release_snapshot(
         .order_by(UniverseRelease.effective_date.desc(), UniverseRelease.created_at.desc())
         .limit(1)
     )
+
+
+async def _current_release_snapshot(
+    db: AsyncSession, dataset: DatasetRegistry, *, provider: str, dataset_key: str, today: date
+) -> dict[str, Any]:
+    """Freeze the release current at creation as the request's one cohort."""
+    # Publication locks the same dataset; a request gets one immutable current
+    # cohort, not different universe dates for its historical items.
+    await db.refresh(dataset, with_for_update=True)
+    release = await _current_release(db, provider=provider, dataset_key=dataset_key, today=today)
     if release is None:
         raise HistoricalBackfillError(
             f"{provider} requires a published current universe for {dataset_key}"
@@ -1285,6 +1292,145 @@ async def _current_release_snapshot(
     }
 
 
+# Stable reasons a month backfill's scope is refused, shared by preview and creation.
+_MONTH_SCOPE_MESSAGES = {
+    "month_unsupported": "a month backfill applies to intraday feeds only",
+    "month_range_invalid": "a month backfill spans whole calendar months",
+    "month_not_finished": "a month backfill covers finished months only",
+    f"month_span_exceeds_{MAX_MONTH_REQUEST_MONTHS}": (
+        f"a month backfill spans at most {MAX_MONTH_REQUEST_MONTHS} months"
+    ),
+}
+
+
+def _month_starts(start_date: date, end_date: date) -> list[date]:
+    starts: list[date] = []
+    first = start_date.replace(day=1)
+    while first <= end_date:
+        starts.append(first)
+        first = month_end(first) + timedelta(days=1)
+    return starts
+
+
+def _month_scope_error(
+    provider: str, dataset_key: str, start_date: date, end_date: date, today: date
+) -> str | None:
+    """The stable reason a month backfill's feed or range is refused, if any."""
+    feed = catalog_feed(provider, dataset_key)
+    if feed is None or feed.contract.schema_id != "intraday_partition":
+        return "month_unsupported"
+    if start_date.day != 1 or end_date != month_end(end_date.replace(day=1)):
+        return "month_range_invalid"
+    if end_date >= today.replace(day=1):
+        return "month_not_finished"
+    if len(_month_starts(start_date, end_date)) > MAX_MONTH_REQUEST_MONTHS:
+        return f"month_span_exceeds_{MAX_MONTH_REQUEST_MONTHS}"
+    return None
+
+
+async def _month_days(
+    db: AsyncSession, *, provider: str, dataset_key: str, market: str, starts: list[date]
+) -> tuple[list[dict], list[tuple[date, list[str]]]]:
+    """The calendar of the months, and each month's open days without a daily plan."""
+    start_date, end_date = starts[0], month_end(starts[-1])
+    calendar = await effective_days(
+        db, dataset_calendar_market(dataset_key, market), start_date, end_date
+    )
+    planned = {
+        trade_date.isoformat()
+        for trade_date in await db.scalars(
+            select(DailyDeliveryPlan.trade_date).where(
+                DailyDeliveryPlan.dataset_key == dataset_key,
+                DailyDeliveryPlan.provider == provider,
+                DailyDeliveryPlan.trade_date.between(start_date, end_date),
+            )
+        )
+    }
+    months = []
+    for first in starts:
+        last = month_end(first)
+        months.append(
+            (
+                first,
+                [
+                    day["trade_date"]
+                    for day in calendar
+                    if first.isoformat() <= day["trade_date"] <= last.isoformat()
+                    and day["is_open"]
+                    and day["trade_date"] not in planned
+                ],
+            )
+        )
+    return calendar, months
+
+
+async def preview_month_request(
+    db: AsyncSession,
+    *,
+    provider: str,
+    dataset_key: str,
+    start_date: date,
+    end_date: date,
+    today: date | None = None,
+    symbols: list[str] | None = None,
+) -> tuple[str | None, str | None, list[tuple[date, int, int | None]]]:
+    """A no-write preview of a month backfill: each month's days to fetch and members.
+
+    Returns the market, the scope's refusal reason (``None`` when it can be created)
+    and ``(month, days to fetch, members)`` per month.
+    """
+    provider = provider.lower()
+    today = today or _request_today(provider, dataset_key)
+    dataset = await db.get(DatasetRegistry, dataset_key)
+    market = dataset.market if dataset is not None else None
+    reason: str | None
+    if end_date < start_date:
+        reason = "date_order_invalid"
+    else:
+        reason = _month_scope_error(provider, dataset_key, start_date, end_date, today)
+    if reason is None:
+        if dataset is None or not dataset.is_active:
+            reason = "dataset_inactive"
+        elif not _supports_backfill(provider, dataset_key):
+            reason = "provider_dataset_unsupported"
+        elif symbols is not None and len(set(symbols)) > MAX_SELECTED_SYMBOLS:
+            reason = "symbols_exceed_limit"
+        elif not await _provider_scope_active(db, provider, dataset_key):
+            reason = "provider_scope_inactive"
+    members: int | None = None
+    if reason is None:
+        release = await _current_release(
+            db, provider=provider, dataset_key=dataset_key, today=today
+        )
+        if release is None:
+            reason = "universe_unpublished"
+        else:
+            keys = set(
+                await db.scalars(
+                    select(UniverseMember.member_key).where(
+                        UniverseMember.release_id == release.release_id
+                    )
+                )
+            )
+            if symbols is not None and set(symbols) - keys:
+                reason = "symbols_not_listed"
+            members = len(set(symbols)) if symbols is not None else len(keys)
+    if reason is not None or market is None:
+        return market, reason, []
+    calendar, months = await _month_days(
+        db,
+        provider=provider,
+        dataset_key=dataset_key,
+        market=market,
+        starts=_month_starts(start_date, end_date),
+    )
+    if calendar_required(provider, dataset_key) and any(
+        day["calendar_source"] != "published" for day in calendar
+    ):
+        return market, "calendar_unpublished", []
+    return market, None, [(first, len(days), members) for first, days in months]
+
+
 async def _create_month_request(
     db: AsyncSession,
     *,
@@ -1305,22 +1451,10 @@ async def _create_month_request(
     and to single-date backfills. Which of those days are already stored is read
     again at each claim, so only the missing ones are fetched.
     """
-    feed = catalog_feed(provider, dataset_key)
-    if feed is None or feed.contract.schema_id != "intraday_partition":
-        raise HistoricalBackfillError("a month backfill applies to intraday feeds only")
-    if start_date.day != 1 or end_date != month_end(end_date.replace(day=1)):
-        raise HistoricalBackfillError("a month backfill spans whole calendar months")
-    if end_date >= today.replace(day=1):
-        raise HistoricalBackfillError("a month backfill covers finished months only")
-    starts: list[date] = []
-    first = start_date
-    while first <= end_date:
-        starts.append(first)
-        first = month_end(first) + timedelta(days=1)
-    if len(starts) > MAX_MONTH_REQUEST_MONTHS:
-        raise HistoricalBackfillError(
-            f"a month backfill spans at most {MAX_MONTH_REQUEST_MONTHS} months"
-        )
+    reason = _month_scope_error(provider, dataset_key, start_date, end_date, today)
+    if reason is not None:
+        raise HistoricalBackfillError(_MONTH_SCOPE_MESSAGES[reason])
+    starts = _month_starts(start_date, end_date)
     if symbols is not None and len(symbols) > MAX_SELECTED_SYMBOLS:
         raise HistoricalBackfillError(f"a symbol list holds at most {MAX_SELECTED_SYMBOLS} symbols")
     from app.services.provider_work import enqueue, lock_lane
@@ -1366,8 +1500,8 @@ async def _create_month_request(
         ]
         universe_snapshot["symbols"] = symbols
     universe_snapshot["granularity"] = MONTH_GRANULARITY
-    calendar = await effective_days(
-        db, dataset_calendar_market(dataset_key, dataset.market), start_date, end_date
+    calendar, months = await _month_days(
+        db, provider=provider, dataset_key=dataset_key, market=dataset.market, starts=starts
     )
     unpublished = [day["trade_date"] for day in calendar if day["calendar_source"] != "published"]
     if unpublished and calendar_required(provider, dataset_key):
@@ -1375,16 +1509,6 @@ async def _create_month_request(
             "published exchange calendar required for "
             f"{unpublished[0]}..{unpublished[-1]} ({len(unpublished)} days)"
         )
-    planned = {
-        trade_date.isoformat()
-        for trade_date in await db.scalars(
-            select(DailyDeliveryPlan.trade_date).where(
-                DailyDeliveryPlan.dataset_key == dataset_key,
-                DailyDeliveryPlan.provider == provider,
-                DailyDeliveryPlan.trade_date.between(start_date, end_date),
-            )
-        )
-    }
     policy = execution_policy(provider)
     by_date = {day["trade_date"]: day for day in calendar}
     now = utc_now()
@@ -1401,15 +1525,8 @@ async def _create_month_request(
         universe_snapshot=universe_snapshot,
     )
     items: list[HistoricalBackfillItem] = []
-    for first in starts:
+    for first, days in months:
         last = month_end(first)
-        days = [
-            day["trade_date"]
-            for day in calendar
-            if first.isoformat() <= day["trade_date"] <= last.isoformat()
-            and day["is_open"]
-            and day["trade_date"] not in planned
-        ]
         # The item's date is its month's first day to fetch; an empty month keeps its 1st.
         anchor = days[0] if days else first.isoformat()
         items.append(

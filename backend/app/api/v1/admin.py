@@ -84,6 +84,7 @@ from app.schemas.admin import (
     HistoricalBackfillItemListResponse,
     HistoricalBackfillItemResponse,
     HistoricalBackfillPreviewDay,
+    HistoricalBackfillPreviewMonth,
     HistoricalBackfillPreviewRequest,
     HistoricalBackfillPreviewResponse,
     HistoricalBackfillRequestListResponse,
@@ -213,6 +214,9 @@ from app.services.historical_backfill import (
 )
 from app.services.historical_backfill import (
     preview_member_counts as preview_historical_members,
+)
+from app.services.historical_backfill import (
+    preview_month_request as preview_month_backfill,
 )
 from app.services.historical_backfill import (
     preview_request as preview_historical_backfill,
@@ -679,6 +683,27 @@ async def preview_historical_backfill_endpoint(
     _api_key: AdminPrincipal = Depends(require_operator),
     db: AsyncSession = Depends(get_db),
 ):
+    if body.granularity == "month":
+        market, scope_reason, months = await preview_month_backfill(
+            db,
+            provider=body.provider,
+            dataset_key=body.dataset_key,
+            start_date=body.start_date,
+            end_date=body.end_date,
+            symbols=body.symbols,
+        )
+        return HistoricalBackfillPreviewResponse(
+            provider=body.provider,
+            dataset_key=body.dataset_key,
+            market=market,
+            scope_valid=scope_reason is None,
+            scope_reason=scope_reason,
+            days=[],
+            months=[
+                HistoricalBackfillPreviewMonth(month=first, days=count, members=members)
+                for first, count, members in months
+            ],
+        )
     market, scope_reason, days = await preview_historical_backfill(
         db,
         provider=body.provider,

@@ -61,6 +61,33 @@ const backfillScopeReasonLabels: Record<string, string> = {
   symbols_required: "指定代號時請至少填入一個代號",
   gaps_unsupported: "這個資料集的成員來自當日報表，一律整份回補",
   full_refetch_unsupported: "盤中資料集不能全部重抓",
+  month_unsupported: "只有盤中資料集可以整月回補",
+  month_range_invalid: "整月回補必須從月初到月底",
+  month_not_finished: "整月回補只能選已結束的月份",
+  month_span_exceeds_60: "整月回補一次最多 60 個月",
+  universe_unpublished: "這個資料集還沒有發布的名單",
+  symbols_not_listed: "指定的代號不在目前的名單中",
+  symbols_exceed_limit: "代號最多 200 個",
+}
+
+// How a request backfills: each trading date, or whole months of an intraday
+// feed written straight into month objects (#731).
+type BackfillGranularity = "date" | "month"
+const granularityLabels: Record<BackfillGranularity, string> = {
+  date: "逐日回補",
+  month: "整月大量回補",
+}
+
+/** The first day of a `YYYY-MM` month. */
+export function monthStartDate(month: string) {
+  return `${month}-01`
+}
+
+/** The last day of a `YYYY-MM` month. */
+export function monthEndDate(month: string) {
+  const [year, value] = month.split("-").map(Number)
+  const last = new Date(Date.UTC(year ?? 0, value ?? 0, 0)).getUTCDate()
+  return `${month}-${String(last).padStart(2, "0")}`
 }
 
 // Which members each date of a member-selecting feed fetches (#731, #827).
@@ -203,7 +230,24 @@ const backfillItemColumns: ColumnDef<BackfillItem, unknown>[] = [
   },
 ]
 
-function BackfillItemsTable({ requestId }: { requestId: string }) {
+// A month backfill's item is one month, dated by its first day to fetch.
+const monthItemColumns: ColumnDef<BackfillItem, unknown>[] = [
+  {
+    id: "month",
+    header: "月份",
+    meta: { width: 120 },
+    cell: ({ row }) => row.original.trade_date.slice(0, 7),
+  },
+  ...backfillItemColumns.slice(1),
+]
+
+function BackfillItemsTable({
+  requestId,
+  month = false,
+}: {
+  requestId: string
+  month?: boolean
+}) {
   // The list carries counts only; a request's dates load when its row opens.
   const load = useServerFn(loadHistoricalBackfillItems)
   const scope = useProtectedQueryScope()
@@ -231,7 +275,7 @@ function BackfillItemsTable({ requestId }: { requestId: string }) {
       />
       <DataTable
         ariaLabel="回補日期項目"
-        columns={backfillItemColumns}
+        columns={month ? monthItemColumns : backfillItemColumns}
         data={items.data?.data ?? []}
         getRowId={(item: BackfillItem) => item.item_id}
         isLoading={items.isPending}
@@ -261,7 +305,10 @@ const baseBackfillColumns: ColumnDef<HistoricalBackfill, unknown>[] = [
     id: "range",
     header: "日期範圍",
     meta: { minWidth: 210 },
-    cell: ({ row }) => `${row.original.start_date} – ${row.original.end_date}`,
+    cell: ({ row }) =>
+      row.original.granularity === "month"
+        ? `${row.original.start_date.slice(0, 7)} – ${row.original.end_date.slice(0, 7)}（整月）`
+        : `${row.original.start_date} – ${row.original.end_date}`,
   },
   {
     accessorKey: "status",
@@ -369,6 +416,7 @@ export function HistoricalBackfillsPanel({
   })
   // Only for member-selecting datasets, so it never gates draft completion.
   const [memberMode, setMemberMode] = useState<BackfillMemberMode>("gaps")
+  const [granularity, setGranularity] = useState<BackfillGranularity>("date")
   const [symbolText, setSymbolText] = useState("")
   const refresh = () =>
     queryClient.invalidateQueries({
@@ -412,11 +460,24 @@ export function HistoricalBackfillsPanel({
   const openDays = previewResult?.days.filter(day => day.valid) ?? []
   const closedDays =
     previewResult?.days.filter(day => day.reason === "market_closed") ?? []
-  const previewCanCreate = Boolean(
-    previewResult?.scope_valid && previewResult.days.length > 0
-  )
   const draftComplete = Object.values(backfillDraft).every(Boolean)
   const intraday = INTRADAY_DATASETS.includes(backfillDraft.dataset)
+  // Only an intraday feed backfills whole months; others always go date by date.
+  const monthly = intraday && granularity === "month"
+  const requestStart = monthly
+    ? monthStartDate(backfillDraft.start)
+    : backfillDraft.start
+  const requestEnd = monthly
+    ? monthEndDate(backfillDraft.end)
+    : backfillDraft.end
+  const requestGranularity = monthly ? ("month" as const) : undefined
+  const previewMonths = previewResult?.months ?? []
+  const fetchMonths = previewMonths.filter(month => month.days > 0)
+  const fetchDays = fetchMonths.reduce((total, month) => total + month.days, 0)
+  const previewCanCreate = Boolean(
+    previewResult?.scope_valid &&
+    (monthly ? fetchMonths.length > 0 : previewResult.days.length > 0)
+  )
   const dailySelecting = DAILY_SELECTION_DATASETS.includes(
     backfillDraft.dataset
   )
@@ -446,6 +507,7 @@ export function HistoricalBackfillsPanel({
   const requestScope =
     dailySelecting && mode === "all" ? ("all" as const) : undefined
   const draftKey = [
+    monthly ? "month" : "date",
     backfillDraft.provider,
     backfillDraft.dataset,
     backfillDraft.start,
@@ -510,6 +572,7 @@ export function HistoricalBackfillsPanel({
       end: seed.expected_data_date,
     })
     setMemberMode("gaps")
+    setGranularity("date")
     setSymbolText("")
     invalidatePreview()
     setActionError("")
@@ -568,7 +631,11 @@ export function HistoricalBackfillsPanel({
               event.preventDefault()
               if (creating) return
               if (!confirmed) {
-                setActionError("請先確認同一 provider 會依日期順序執行。")
+                setActionError(
+                  monthly
+                    ? "請先確認整月回補的執行規則。"
+                    : "請先確認同一 provider 會依日期順序執行。"
+                )
                 return
               }
               if (
@@ -585,11 +652,12 @@ export function HistoricalBackfillsPanel({
                 data: {
                   provider: backfillDraft.provider,
                   datasetKey: backfillDraft.dataset,
-                  startDate: backfillDraft.start,
-                  endDate: backfillDraft.end,
+                  startDate: requestStart,
+                  endDate: requestEnd,
                   requestKey: crypto.randomUUID(),
                   symbols: requestSymbols,
                   memberScope: requestScope,
+                  granularity: requestGranularity,
                 },
               })
                 .then(() => {
@@ -673,13 +741,15 @@ export function HistoricalBackfillsPanel({
                   </Select>
                 </div>
                 <div className="grid gap-1.5">
-                  <Label htmlFor="backfill-start">起始日期</Label>
+                  <Label htmlFor="backfill-start">
+                    {monthly ? "起始月份" : "起始日期"}
+                  </Label>
                   <Input
                     required
                     id="backfill-start"
                     name="start"
-                    type="date"
-                    aria-label="回補起始日期"
+                    type={monthly ? "month" : "date"}
+                    aria-label={monthly ? "回補起始月份" : "回補起始日期"}
                     value={backfillDraft.start}
                     onChange={event =>
                       updateBackfillDraft("start", event.target.value)
@@ -687,13 +757,15 @@ export function HistoricalBackfillsPanel({
                   />
                 </div>
                 <div className="grid gap-1.5">
-                  <Label htmlFor="backfill-end">結束日期</Label>
+                  <Label htmlFor="backfill-end">
+                    {monthly ? "結束月份" : "結束日期"}
+                  </Label>
                   <Input
                     required
                     id="backfill-end"
                     name="end"
-                    type="date"
-                    aria-label="回補結束日期"
+                    type={monthly ? "month" : "date"}
+                    aria-label={monthly ? "回補結束月份" : "回補結束日期"}
                     value={backfillDraft.end}
                     onChange={event =>
                       updateBackfillDraft("end", event.target.value)
@@ -701,6 +773,42 @@ export function HistoricalBackfillsPanel({
                   />
                 </div>
               </div>
+              {intraday && (
+                <div className="grid gap-1.5 sm:max-w-xs">
+                  <Label htmlFor="backfill-granularity">回補方式</Label>
+                  <Select
+                    name="granularity"
+                    value={granularity}
+                    onValueChange={value => {
+                      setGranularity(value as BackfillGranularity)
+                      // A date and a month input hold different values.
+                      setBackfillDraft(current => ({
+                        ...current,
+                        start: "",
+                        end: "",
+                      }))
+                      invalidatePreview()
+                      setActionError("")
+                    }}
+                  >
+                    <SelectTrigger id="backfill-granularity">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(["date", "month"] as const).map(value => (
+                        <SelectItem key={value} value={value}>
+                          {granularityLabels[value]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="m-0 text-xs leading-relaxed text-muted">
+                    {monthly
+                      ? "每檔一次交付整個月並直接寫入月檔；只抓沒有 daily plan、尚未儲存的交易日，用目前的名單，不受回補窗口限制。帳號用量超過 4,000 MB 時暫停到隔天 08:00。"
+                      : "逐一回補範圍內的交易日。"}
+                  </p>
+                </div>
+              )}
               {selecting && (
                 <div className="grid gap-3">
                   <div className="grid gap-1.5 sm:max-w-xs">
@@ -726,11 +834,13 @@ export function HistoricalBackfillsPanel({
                       </SelectContent>
                     </Select>
                     <p className="m-0 text-xs leading-relaxed text-muted">
-                      {mode === "gaps"
-                        ? "每個日期只抓還沒有結果的成員：沒有這個供應商寫入的資料、沒有無資料證據、也不是已知取不到。"
-                        : mode === "symbols"
-                          ? "只抓清單上的代號，不論是否已有資料。"
-                          : "每個日期抓全部成員並取代已存的值，例如更新供應商的每日初值。"}
+                      {monthly && mode === "gaps"
+                        ? "名單上每一檔都抓，但只抓它在該月還沒有的交易日。"
+                        : mode === "gaps"
+                          ? "每個日期只抓還沒有結果的成員：沒有這個供應商寫入的資料、沒有無資料證據、也不是已知取不到。"
+                          : mode === "symbols"
+                            ? "只抓清單上的代號，不論是否已有資料。"
+                            : "每個日期抓全部成員並取代已存的值，例如更新供應商的每日初值。"}
                     </p>
                   </div>
                   {mode === "symbols" && (
@@ -792,10 +902,11 @@ export function HistoricalBackfillsPanel({
                     const input = {
                       provider: backfillDraft.provider,
                       datasetKey: backfillDraft.dataset,
-                      startDate: backfillDraft.start,
-                      endDate: backfillDraft.end,
+                      startDate: requestStart,
+                      endDate: requestEnd,
                       symbols: requestSymbols,
                       memberScope: requestScope,
+                      granularity: requestGranularity,
                     }
                     const key = draftKey
                     const revision = ++previewRevision.current
@@ -845,33 +956,57 @@ export function HistoricalBackfillsPanel({
                       ? "範圍有效；抓取與略過日期會在建立時凍結。"
                       : `範圍無效：${formatBackfillScopeReason(previewResult.scope_reason)}`}
                   </AlertTitle>
-                  <AlertDescription>
-                    可建立 {openDays.length} 個抓取日期工作項目；略過{" "}
-                    {closedDays.length} 個依設定略過日期。
-                    {closedDays.length > 0 && (
-                      <>
-                        略過日期：
-                        {closedDays.map(day => day.trade_date).join("、")}。
-                      </>
-                    )}
-                    {previewCanCreate && memberDays.length > 0 && (
-                      <>
-                        {" "}
-                        {mode === "all"
-                          ? "全部成員"
-                          : requestSymbols
-                            ? "指定代號"
-                            : "缺口"}
-                        共 {memberTotal} 檔次：
-                        {memberDays
-                          .map(day => `${day.trade_date} ${day.members} 檔`)
-                          .join("、")}
-                        。
-                        {emptyDays.length > 0 &&
-                          ` 沒有要抓的成員的 ${emptyDays.length} 個日期會在建立時直接結束。`}
-                      </>
-                    )}
-                  </AlertDescription>
+                  {monthly ? (
+                    <AlertDescription>
+                      可建立 {fetchMonths.length} 個月份工作項目，共 {fetchDays}{" "}
+                      個要抓的交易日
+                      {fetchMonths[0]?.members != null &&
+                        `，每月 ${fetchMonths[0].members} 檔`}
+                      。
+                      {previewMonths.length > fetchMonths.length &&
+                        ` 沒有要抓的交易日的 ${previewMonths.length - fetchMonths.length} 個月份會在建立時直接結束。`}
+                      {fetchMonths.length > 0 && (
+                        <>
+                          {" "}
+                          {fetchMonths
+                            .map(
+                              month =>
+                                `${month.month.slice(0, 7)} ${month.days} 天`
+                            )
+                            .join("、")}
+                          。
+                        </>
+                      )}
+                    </AlertDescription>
+                  ) : (
+                    <AlertDescription>
+                      可建立 {openDays.length} 個抓取日期工作項目；略過{" "}
+                      {closedDays.length} 個依設定略過日期。
+                      {closedDays.length > 0 && (
+                        <>
+                          略過日期：
+                          {closedDays.map(day => day.trade_date).join("、")}。
+                        </>
+                      )}
+                      {previewCanCreate && memberDays.length > 0 && (
+                        <>
+                          {" "}
+                          {mode === "all"
+                            ? "全部成員"
+                            : requestSymbols
+                              ? "指定代號"
+                              : "缺口"}
+                          共 {memberTotal} 檔次：
+                          {memberDays
+                            .map(day => `${day.trade_date} ${day.members} 檔`)
+                            .join("、")}
+                          。
+                          {emptyDays.length > 0 &&
+                            ` 沒有要抓的成員的 ${emptyDays.length} 個日期會在建立時直接結束。`}
+                        </>
+                      )}
+                    </AlertDescription>
+                  )}
                 </Alert>
               ) : (
                 <div
@@ -910,8 +1045,9 @@ export function HistoricalBackfillsPanel({
                   type="checkbox"
                 />
                 <span className="leading-relaxed">
-                  我確認同一 provider
-                  的日期會依序執行；任一日期終止失敗會停止後續日期。
+                  {monthly
+                    ? "我確認月份會依序執行、每抓 200 檔讓 daily 先跑，帳號用量超過 4,000 MB 時暫停到配額重置。"
+                    : "我確認同一 provider 的日期會依序執行；任一日期終止失敗會停止後續日期。"}
                 </span>
               </label>
               {actionError && (
@@ -923,7 +1059,9 @@ export function HistoricalBackfillsPanel({
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <p className="m-0 text-xs leading-relaxed text-muted">
                   {previewCanCreate
-                    ? `驗證已通過；將建立 ${openDays.length} 個抓取日期工作項目，勾選確認後即可送出原始範圍。`
+                    ? monthly
+                      ? `驗證已通過；將建立 ${fetchMonths.length} 個月份工作項目，勾選確認後即可送出。`
+                      : `驗證已通過；將建立 ${openDays.length} 個抓取日期工作項目，勾選確認後即可送出原始範圍。`
                     : "完成前兩個步驟後才能建立回補。"}
                 </p>
                 <Button
@@ -958,7 +1096,10 @@ export function HistoricalBackfillsPanel({
             errorState={null}
             emptyState="尚無歷史回補請求。"
             renderExpandedRow={({ original }) => (
-              <BackfillItemsTable requestId={original.request_id} />
+              <BackfillItemsTable
+                requestId={original.request_id}
+                month={original.granularity === "month"}
+              />
             )}
             fillAvailableWidth
             manualPagination

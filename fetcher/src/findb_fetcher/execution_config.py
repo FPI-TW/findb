@@ -68,6 +68,18 @@ def _deadline(value: dict) -> None:
     _integer(value["trade_date_day_offset"], 0, 366)
 
 
+def _delivered_contract(contract: Any) -> tuple[Any, Any]:
+    """The contract a feed is delivered in: its schema and current version.
+
+    The versions a dataset also accepts are Source's admission rule, not the
+    Fetcher's: a version Source starts accepting (the intraday month version,
+    #731) never stops a Fetcher that delivers the current one.
+    """
+    if not isinstance(contract, dict):
+        return (None, None)
+    return (contract.get("schema_id"), contract.get("current_version"))
+
+
 def resolve_execution_config(
     value: dict[str, Any],
     *,
@@ -166,9 +178,8 @@ def resolve_execution_config(
                 "calendar_market",
                 "asset_class",
                 "frequency",
-                "contract",
             )
-        ):
+        ) or _delivered_contract(feed["contract"]) != _delivered_contract(installed["contract"]):
             raise ValueError("Unknown adapter scope or contract")
         ZoneInfo(feed["source_timezone"])
         _clock(feed["scheduled_time"])
