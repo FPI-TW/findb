@@ -66,7 +66,8 @@
       },
       "contract": {
         "accepted_versions": [
-          1
+          1,
+          2
         ],
         "current_version": 1,
         "schema_id": "intraday_partition"
@@ -160,7 +161,8 @@
       },
       "contract": {
         "accepted_versions": [
-          1
+          1,
+          2
         ],
         "current_version": 1,
         "schema_id": "intraday_partition"
@@ -205,7 +207,8 @@
       },
       "contract": {
         "accepted_versions": [
-          1
+          1,
+          2
         ],
         "current_version": 1,
         "schema_id": "intraday_partition"
@@ -295,7 +298,8 @@
       },
       "contract": {
         "accepted_versions": [
-          1
+          1,
+          2
         ],
         "current_version": 1,
         "schema_id": "intraday_partition"
@@ -1230,5 +1234,5 @@
       "tw_twse_institutional_summary"
     ]
   },
-  "source_sha256": "a109818c23497056308203cafbea6b52a7e0aa4cd834a01075b429caca36c329"
+  "source_sha256": "e05dbfbc9123c2b87680e661e09931fb539f61868de3f173d3e5eec0726523c3"
 }

@@ -1172,20 +1172,20 @@ FMP 的 Source credential 只在範圍恰為三條指數 dataset 時放寬；部
 
 ## 盤中整月大量回補
 
-整月大量回補（#731）分四個 PR 上線：v2 契約與直接寫月檔的 normalizer（#855）、月份 item 與收件（#861）、Fetcher
-月份 runner（#863），最後是開放：migration `ff42ba86adc0` 讓四條盤中 dataset 的 registry 宣告接受
-`intraday_partition` v1 與 v2（current 仍是 v1），加上預覽與 Dashboard。
+整月大量回補（#731）分五個 PR 上線：v2 契約與直接寫月檔的 normalizer（#855）、月份 item 與收件（#861）、Fetcher
+月份 runner（#863）、預覽與 Dashboard（#864），最後由 catalog 開放：四條盤中 feed 的 `accepted_versions` 改成
+`[1, 2]`（current 仍是 v1）。
 
-- **部署順序**：Fetcher 先、FinDB 後，兩邊都要包含 #863。舊版 Fetcher 不會跑月份 item：它把月份 item 當成單日
-  處理，交付會被 Source 拒絕。開放後才可以建立月份回補。
-- **Catalog 晚一步**：Fetcher 驗證 execution-config 時，已安裝 feed 的契約不符就拒絕。開放這版起只比對 schema 與
-  current 版本，不比對 `accepted_versions`。Catalog 的 `accepted_versions` 要等兩個環境都跑這版 Fetcher 之後，
-  再另一個 PR 改成 `[1, 2]`；在那之前改，CD 先上 FinDB 的空窗裡舊版 Fetcher 會拒絕 FinLab 的 execution-config。
-  Catalog 改好之前，本機 seed 的盤中 dataset 仍只接受 v1，要測月份回補得先手動改 registry 宣告。
-- **Downgrade**：只把四條 dataset 的 `accepted_schema_versions` 改回 `[1]`，之後 Source 拒絕月份交付，所以要先
-  取消進行中的月份回補。Operator 自己改過宣告的 dataset 不動。
-- **Rollback**：#861 以前的 Backend image 會把宣告 v2 的盤中 dataset 視為無效（Serve 的盤中範圍失敗），回退到
-  那些 image 之前必須先 downgrade 到 `17f1a045f163`。
+- **以 catalog 為準**：部署在 migration 之後執行 `provision_registry.py`，依 seed（也就是 catalog）還原 registry 的
+  契約宣告，只保留 operator 的 delivery policy。所以 dataset 接受哪些版本由 catalog 決定。Migration
+  `ff42ba86adc0`（#864）做了同樣的改動，但會被這一步蓋回 catalog 的值：#864 部署到 staging 後，宣告仍是 `[1]`。
+- **部署順序**：Fetcher 先、FinDB 後，Fetcher 要包含 #864。#864 起，Fetcher 驗證 execution-config 時只比對 schema
+  與 current 版本，不比對 `accepted_versions`；更舊的 Fetcher 遇到不同的 `accepted_versions` 會拒絕整份
+  FinLab 設定（同 #715）。舊版 Fetcher 也不會跑月份 item：它把月份 item 當成單日處理，交付會被 Source 拒絕。
+- **Downgrade**：migration 只把四條 dataset 的宣告改回 `[1]`，同一個 image 下次部署又會依 catalog 改成 `[1, 2]`；
+  要停用月份回補，得部署 catalog 為 `[1]` 的版本，部署前先取消進行中的月份回補。
+- **Rollback**：#861 以前的 Backend image 會把宣告 v2 的盤中 dataset 視為無效（Serve 的盤中範圍失敗）。回退到那些
+  image 時，要先 downgrade 到 `17f1a045f163`；舊 image 部署時的 `provision_registry.py` 會把宣告還原成 `[1]`。
 - **共用帳號**：月份回補依帳號用量保留 1,000 MB，兩個環境讀的是同一個用量；兩邊同時跑月份回補時，合計仍受同一個
   上限。
 

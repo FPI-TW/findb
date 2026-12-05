@@ -40,7 +40,8 @@
       },
       "contract": {
         "accepted_versions": [
-          1
+          1,
+          2
         ],
         "current_version": 1,
         "schema_id": "intraday_partition"
@@ -98,7 +99,8 @@
       },
       "contract": {
         "accepted_versions": [
-          1
+          1,
+          2
         ],
         "current_version": 1,
         "schema_id": "intraday_partition"
@@ -127,7 +129,8 @@
       },
       "contract": {
         "accepted_versions": [
-          1
+          1,
+          2
         ],
         "current_version": 1,
         "schema_id": "intraday_partition"
@@ -185,7 +188,8 @@
       },
       "contract": {
         "accepted_versions": [
-          1
+          1,
+          2
         ],
         "current_version": 1,
         "schema_id": "intraday_partition"
@@ -640,7 +644,7 @@
       "unlisted_symbols": "none"
     }
   ],
-  "projection_sha256": "984fe4718c408d1fa9168953c5eff19d6b21e23e826f6667a1bf33d8fc603611",
+  "projection_sha256": "42dab7e7a97957b937868b39ac173fd2ca13cee31858393470ba453f4123c054",
   "providers": [
     {
       "credential_env_names": [
