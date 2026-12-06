@@ -184,9 +184,10 @@ def fetch_partitions(
 
 # Trading days of one symbol's month fetched at once in a month backfill (#731), each
 # in its own reused worker. FinLab answered 16 parallel requests of one account with
-# unchanged latency (staging, 2026-12-04); four keep the shared two-vCPU host's
-# workers few while history is bounded by the account's daily quota, not by speed.
-FINLAB_INTRADAY_MONTH_PARALLEL = 4
+# unchanged latency (staging, 2026-12-04). Four took 12.6 hours for a whole cohort's
+# month of 1-minute bars, mostly waiting on five rounds of FinLab's latency (staging,
+# 2026-12-05); twelve ask any month's 19 to 23 trading days in two rounds.
+FINLAB_INTRADAY_MONTH_PARALLEL = 12
 
 
 def fetch_days(

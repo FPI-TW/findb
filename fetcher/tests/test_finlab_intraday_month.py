@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -295,14 +295,14 @@ def test_a_symbols_days_are_asked_a_few_at_a_time_in_order(monkeypatch):
         return [day.isoformat() for _, _, day in requests]
 
     monkeypatch.setattr(finlab_intraday, "_fetch_requests", requests)
-    days = [date(2026, 9, day) for day in range(1, 11)]
+    parallel = finlab_intraday.FINLAB_INTRADAY_MONTH_PARALLEL
+    days = [date(2026, 9, 1) + timedelta(days=offset) for offset in range(2 * parallel + 2)]
 
     outcomes = finlab_intraday.fetch_days(
         object(), record_kind="tick", provider_symbol="2330", symbol="2330", days=days, layout=[]
     )
 
-    parallel = finlab_intraday.FINLAB_INTRADAY_MONTH_PARALLEL
-    assert [len(batch) for batch in batches] == [parallel, parallel, len(days) - 2 * parallel]
+    assert [len(batch) for batch in batches] == [parallel, parallel, 2]
     assert outcomes == [day.isoformat() for day in days]
     with pytest.raises(finlab_intraday.FinLabConfigError):
         finlab_intraday.fetch_days(

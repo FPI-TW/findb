@@ -84,9 +84,9 @@ def _wait(process: subprocess.Popen[bytes], timeout: float) -> None:
 # SDK's memory is returned and a long round never runs in one aged interpreter.
 REUSE_CALL_LIMIT = 200
 # Idle reused workers kept per consumer: FinLab intraday daily dispatches two at once,
-# a month backfill four (``FINLAB_INTRADAY_MONTH_PARALLEL``, #731). A consumer keeps
+# a month backfill twelve (``FINLAB_INTRADAY_MONTH_PARALLEL``, #731). A consumer keeps
 # only as many as it dispatched together.
-REUSE_POOL_SIZE = 4
+REUSE_POOL_SIZE = 12
 
 
 @dataclass
