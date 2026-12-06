@@ -157,7 +157,7 @@ resource "aws_instance" "unit" {
   root_block_device {
     encrypted             = true
     volume_type           = "gp3"
-    volume_size           = each.key == "findb" ? 50 : 30
+    volume_size           = 40
     delete_on_termination = true
     tags = merge(local.common_tags, {
       DeploymentUnit = each.key, FinDBBackupPolicy = "findb-production-root-daily"
