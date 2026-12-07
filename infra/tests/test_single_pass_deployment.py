@@ -3,12 +3,14 @@
 import copy
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
+from script_env import script_env
 
 ROOT = Path(__file__).resolve().parents[2]
 DEPLOY = ROOT / "infra/deploy"
@@ -470,6 +472,202 @@ def test_findb_recovery_uses_previous_exact_revision_without_downgrade(
     assert env["PREDEPLOY_EXPECTED_ALEMBIC_REVISION"] == previous["migration_revision"]
     assert "FINDB_TRANSACTION_COMPOSE_FILE" not in env
     assert env["FINDB_IMAGE_REF"] == previous["images"]["backend"]
+
+
+FINDB_HOST_SCRIPT = ROOT / "infra/deploy/runtime-secrets/deploy_findb_aws.sh"
+FINDB_SCRIPT_INPUTS = (
+    "AWS_REGION",
+    "AWS_ACCOUNT_ID",
+    "APP_ENVIRONMENT",
+    "ECR_REGISTRY",
+    "FINDB_PUBLIC_HOST",
+    "FINDB_IMAGE_REF",
+    "DASHBOARD_IMAGE_REF",
+    "PREDEPLOY_EXPECTED_ALEMBIC_REVISION",
+    "PREDEPLOY_EXPECTED_RDS_ENDPOINT",
+    "FINDB_RELEASE_ROOT",
+)
+
+
+def run_findb_host_script(tmp_path, inputs, deploy_mode):
+    """Run the real host script with logging Docker/AWS/sudo/install boundaries.
+
+    A non-live nginx directory makes an accepted mode stop at the first host
+    guard after the mode gate, before any Docker, AWS, sudo or file mutation.
+    """
+    fake_bin = tmp_path / "host-bin"
+    fake_bin.mkdir(exist_ok=True)
+    calls = tmp_path / "host-calls"
+    for name in ("docker", "aws", "sudo", "install", "curl"):
+        (fake_bin / name).write_text(f'#!/bin/sh\nprintf "{name} %s\\n" "$*" >> "{calls}"\n')
+        (fake_bin / name).chmod(0o755)
+    env = {
+        **script_env(),
+        **inputs,
+        "PATH": f"{fake_bin}:{script_env()['PATH']}",
+        "FINDB_NGINX_CONFIG_DIR": str(tmp_path / "not-the-live-nginx-dir"),
+    }
+    if deploy_mode is not None:
+        env["FINDB_DEPLOY_MODE"] = deploy_mode
+    completed = subprocess.run(
+        ["bash", str(FINDB_HOST_SCRIPT)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    return completed, calls.read_text().splitlines() if calls.exists() else []
+
+
+def findb_restore_environment(host, monkeypatch):
+    """The environment the real FinDB abort hands to the previous release."""
+    tx, journal, _ = host
+    tx.unit = "findb"
+    journal["unit"] = "findb"
+    journal["environment"] = {
+        "AWS_REGION": "ap-southeast-1",
+        "AWS_ACCOUNT_ID": "439622209937",
+        "APP_ENVIRONMENT": "staging",
+        "ECR_REGISTRY": "439622209937.dkr.ecr.ap-southeast-1.amazonaws.com",
+        "FINDB_PUBLIC_HOST": "findb.example.test",
+        "PREDEPLOY_EXPECTED_RDS_ENDPOINT": "db.example.test",
+    }
+    previous_root = Path(journal["previous_root"])
+    (previous_root / "release-manifest.json").write_text(json.dumps(manifest("findb")))
+    (previous_root / "docker-compose.prod.yml").write_text("services: {}\n")
+    restore_environments = []
+    monkeypatch.setattr(
+        tx, "execute_host", lambda command, env, journal: restore_environments.append(env)
+    )
+    tx.abort_locked(journal)
+    assert len(restore_environments) == 1
+    return restore_environments[0]
+
+
+def test_findb_host_script_accepts_the_transaction_apply_and_restore_activate_modes(
+    host, monkeypatch, tmp_path
+):
+    # A FinDB abort runs the previous release's own copy of this script, so
+    # every release must keep accepting the exact mode the restore path sends.
+    restore = findb_restore_environment(host, monkeypatch)
+    inputs = {name: restore[name] for name in FINDB_SCRIPT_INPUTS}
+    source = (DEPLOY / "deployment_transaction.py").read_text()
+    assert '"FINDB_DEPLOY_MODE": "activate",' in source
+    assert 'f"{self.unit.upper()}_DEPLOY_MODE": "apply",' in source
+    for mode in (restore["FINDB_DEPLOY_MODE"], "apply"):
+        completed, calls = run_findb_host_script(tmp_path, inputs, mode)
+        assert completed.returncode == 1
+        assert "reason=deploy_mode_invalid" not in completed.stderr
+        assert "reason=staging_nginx_config_path_invalid" in completed.stderr, completed.stderr
+        assert calls == []
+    assert restore["FINDB_DEPLOY_MODE"] == "activate"
+
+
+@pytest.mark.parametrize("deploy_mode", ["candidate", "", None, "APPLY", "replay", "activate "])
+def test_findb_host_script_rejects_retired_or_unknown_modes_before_any_host_action(
+    host, monkeypatch, tmp_path, deploy_mode
+):
+    restore = findb_restore_environment(host, monkeypatch)
+    inputs = {name: restore[name] for name in FINDB_SCRIPT_INPUTS}
+    completed, calls = run_findb_host_script(tmp_path, inputs, deploy_mode)
+    assert completed.returncode == 1
+    assert "findb_aws_deploy=failed reason=deploy_mode_invalid" in completed.stderr
+    assert "staging_nginx_config_path_invalid" not in completed.stderr
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "replay"), [("activate", ""), ("apply", "true"), ("apply", "false")]
+)
+def test_findb_restore_activation_never_upgrades_the_schema(tmp_path, mode, replay):
+    # Run both database blocks of the real script with Docker forwarding the
+    # container command to logging python/alembic fakes.
+    helper = FINDB_HOST_SCRIPT.read_text()
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    calls = tmp_path / "calls"
+    (fake_bin / "docker").write_text(
+        '#!/usr/bin/env bash\nset -euo pipefail\nwhile [ "$1" != ingest ]; do shift; done\n'
+        'shift\nexec "$@"\n'
+    )
+    for name in ("python", "alembic"):
+        (fake_bin / name).write_text(f'#!/bin/sh\nprintf "{name} %s\\n" "$*" >> "{calls}"\n')
+    for command in fake_bin.iterdir():
+        command.chmod(0o755)
+    env = {
+        **script_env(),
+        "PATH": f"{fake_bin}:{script_env()['PATH']}",
+        "APP_ENVIRONMENT": "staging",
+        "FINDB_DEPLOY_MODE": mode,
+        "PREDEPLOY_EXPECTED_ALEMBIC_REVISION": "previous-revision",
+        "PREDEPLOY_EXPECTED_RDS_ENDPOINT": "db.example.test",
+    }
+    if replay:
+        env["DEPLOYMENT_REPLAY"] = replay
+    for block in ("MIGRATION_CHECK_SCRIPT", "MIGRATION_SCRIPT"):
+        script = helper.split(f"<<'{block}'\n", 1)[1].split(f"\n{block}", 1)[0]
+        completed = subprocess.run(
+            ["bash", "-s", "--", "/compose.yml"],
+            input=script,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        assert completed.returncode == 0, completed.stderr
+    logged = calls.read_text().splitlines()
+    if mode == "apply" and replay == "false":
+        # Control: the same harness observes the schema upgrade of a new release.
+        assert "alembic upgrade head" in logged
+        return
+    assert not any(line.startswith("alembic") for line in logged)
+    assert len(logged) == 3
+    for check in (logged[0], logged[2]):
+        assert "predeploy_db_check.py" in check
+        assert "--expected-alembic-revision previous-revision" in check
+        assert "--require-exact-alembic-revision" in check
+        assert "--allow-empty-database-bootstrap" not in check
+    assert (
+        "reconcile_deployment_credentials.py --deployment-target staging --check-only"
+        in (logged[1])
+    )
+    assert not any(
+        script in line
+        for line in logged
+        for script in (
+            "preflight_catalog_schedule.py",
+            "reconcile_database_privileges.py",
+            "provision_registry.py",
+        )
+    )
+
+
+def test_findb_host_script_requires_a_mode_inside_the_database_blocks(tmp_path):
+    helper = FINDB_HOST_SCRIPT.read_text()
+    # No default mode anywhere: the gate and both database blocks need a value.
+    assert re.search(r"FINDB_DEPLOY_MODE:-[^}]", helper) is None
+    (tmp_path / "docker").write_text("#!/bin/sh\nexit 99\n")
+    (tmp_path / "docker").chmod(0o755)
+    for block in ("MIGRATION_CHECK_SCRIPT", "MIGRATION_SCRIPT"):
+        script = helper.split(f"<<'{block}'\n", 1)[1].split(f"\n{block}", 1)[0]
+        completed = subprocess.run(
+            ["bash", "-s", "--", "/compose.yml"],
+            input=script,
+            env={
+                **script_env(),
+                "PATH": f"{tmp_path}:{script_env()['PATH']}",
+                "PREDEPLOY_EXPECTED_ALEMBIC_REVISION": "revision",
+                "PREDEPLOY_EXPECTED_RDS_ENDPOINT": "db.example.test",
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        assert completed.returncode != 0
+        assert "deployment mode is required" in completed.stderr
 
 
 @pytest.mark.parametrize(

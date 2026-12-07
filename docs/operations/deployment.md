@@ -91,7 +91,11 @@ docker exec findb-worker python scripts/check_r2_access.py worker --delete <同�
 仍需本次 transaction decision。Schema-v3 的兩段式 candidate／activation 協定已退役（#744），
 workflow 只執行 schema-v4 單次交易；Fetcher 主機腳本 `deploy_fetcher_aws.sh` 與
 `release_fetcher_provider.sh` 也只接受 `FETCHER_DEPLOY_MODE=apply`，candidate、activate 或其他值在
-任何 Docker 操作前以 `deploy_mode_invalid` 拒絕。RDS 備份與 DB compatibility、Secrets Manager consumer isolation、controls stopped、
+任何 Docker 操作前以 `deploy_mode_invalid` 拒絕。FinDB 主機腳本 `deploy_findb_aws.sh` 只有兩種模式：
+`apply` 由 `deployment_transaction.py` 部署新版本時使用；`activate` 是回復入口，FinDB transaction abort 時
+由 `deployment_transaction.py` 執行前一版 release 自己的腳本、以 check-only activation 回到前一版
+（只核對 exact DB revision，不執行 schema upgrade）。任何 release 都可能成為前一版，所以每一版都必須
+保留 `activate` 的這個契約。candidate、空值或其他值在任何 Docker 操作前以 `deploy_mode_invalid` 拒絕。RDS 備份與 DB compatibility、Secrets Manager consumer isolation、controls stopped、
 checkpoint 完整性及 activation health 並未因 staging 而放寬。兩環境的 Full market checkpoint
 路徑差異見下方持久化狀態表；統一 runtime 的 rollback 下限也同時適用。
 
@@ -580,7 +584,7 @@ target instance 和 region 唯讀查詢 `ssm get-command-invocation` 的 stdout�
 必要時查對應 CloudWatch output。Exit code 本身不足以判定是 migration、configuration 或 health check。
 重試前須確認 command 已終止與主機恢復狀態；未取得遠端輸出時，不宣稱已回滾或服務健康。
 
-若 candidate 回報 `writer_shutdown_not_graceful`，cleanup 會維持 application containers 停止，
+若 FinDB apply 回報 `writer_shutdown_not_graceful`，cleanup 會維持 application containers 停止，
 不會自動恢復服務。先核對遠端輸出確實停在 migration 前、`current` 仍指向原 accepted release，
 且各容器的 image digest 與原 manifest 一致；符合時可重新啟動這些既有容器恢復原版，驗證健康、
 具認證的 Serve 查詢、停止的 controls 與資料指紋後，再重跑失敗的 deploy job。
@@ -594,7 +598,7 @@ Backend image 以 `uv sync --frozen --no-dev --no-install-project` 安裝 runtim
 開發依賴的 `uv run alembic ...`，避免在執行 Alembic 前因
 `Distribution not found at: file:///fetcher` 退出。驗證必須涵蓋實際 image 內的部署命令，
 repo checkout 的 migration tests 與 image build 成功不足以覆蓋這個邊界。
-此錯誤若發生在 `writers_stopped` 之後，candidate cleanup 會維持服務停止，不能視為已恢復舊版。
+此錯誤若發生在 `writers_stopped` 之後，失敗 cleanup 會維持服務停止，不能視為已恢復舊版。
 
 Schema reconciliation migration `1e68a0c9b3d2`（前版 `0d57f9b8a2c1`）將 16 個重複前綴的
 CHECK 改名，保留其定義與 OID，並新增 `calendar_market.market` 的格式約束
@@ -628,7 +632,7 @@ Staging replay 不執行 image publish；FinDB／Fetcher CD 的 deploy job 使�
    production 相同的深夜時段。調整任一環境的時段時同步更新此表。
 2. 以實際 image 執行 configuration、DB migration compatibility、credential reconciliation 的唯讀 preflight。
    SQLite checkpoint 必須存在且完整；已安裝 runtime 的 checkpoint 遺失不得被當成新主機初始化。
-3. Backend candidate 停止公開 nginx、舊讀寫服務，優雅停止 writers；以 migration role 升級、核對 exact revision、
+3. Backend apply 停止公開 nginx、舊讀寫服務，優雅停止 writers；以 migration role 升級、核對 exact revision、
    校準 DB grants、deployment credentials 與 registry。兩環境執行相同步驟；不執行 calendar seed 或 completeness gate。
    Migration `91a4c7e2d630` 凍結既有工作使用的日曆與政策快照，完整保留既有 plans、first dates、prepared deliveries。
 4. Schema-v4 Backend apply 只更新一次服務，驗證 API、Dashboard、RabbitMQ durable topology、worker
