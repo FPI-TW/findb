@@ -151,6 +151,78 @@ def test_twelve_data_ohlc_violation_blocks_only_that_member(tmp_path, monkeypatc
     assert not runtime.state.pending_source_error_keys(plan["plan_id"])
 
 
+@pytest.mark.parametrize("batched", [False, True])
+def test_twelve_data_foreign_listing_blocks_only_that_member(tmp_path, monkeypatch, batched):
+    """TSGB (Nasdaq, listed 2026-12-07) was served as an LSE ETF; five rounds then failed the plan."""
+    from findb_fetcher.provider_adapters.twelve_data import TwelveDataAdapter
+    from findb_fetcher.providers.twelve_data import (
+        TwelveDataClient,
+        TwelveDataConfig,
+        TwelveDataResponse,
+    )
+
+    _clock(monkeypatch)
+    monkeypatch.setattr(TwelveDataConfig, "from_env", classmethod(lambda cls: cls(api_key="k")))
+    calls: list[tuple[str, ...]] = []
+
+    def payload(symbol):
+        served = _twelve_payload(symbol, "11")
+        if symbol == "TSGB":
+            served["meta"].update(
+                {
+                    "type": "ETF",
+                    "currency": "GBP",
+                    "exchange": "LSE",
+                    "mic_code": "XLON",
+                    "exchange_timezone": "Europe/London",
+                }
+            )
+        return served
+
+    def fetch_daily(self, symbol, **kwargs):
+        calls.append((symbol,))
+        served = payload(symbol)
+        return TwelveDataResponse(served, raw_bytes=canonical_bytes(served))
+
+    def fetch_daily_batch(self, symbols, **kwargs):
+        calls.append(symbols)
+        served = {symbol: payload(symbol) for symbol in symbols}
+        return TwelveDataResponse(served, raw_bytes=canonical_bytes(served))
+
+    monkeypatch.setattr(TwelveDataClient, "fetch_daily", fetch_daily)
+    monkeypatch.setattr(TwelveDataClient, "fetch_daily_batch", fetch_daily_batch)
+    if not batched:
+        monkeypatch.setattr(TwelveDataAdapter, "member_batch_limit", 0)
+    runtime, source, delivery, _ = _runtime(tmp_path, "twelve_data")
+    keys = ["AAPL", "TSGB", "IBM"]
+    plan = _plan("us_equity_eod", keys)
+    runtime.state.record_plan(plan, "twelve_data")
+    try:
+        assert runtime._deliver_plan(
+            plan,
+            {"release_id": "r", "members": [_us(key) for key in keys]},
+            _feed("twelve_data", "us_equity_eod"),
+        )
+        rows, diagnostics = _rows(runtime, plan["plan_id"])
+    finally:
+        runtime.close()
+    # Acquired once, never retried, and the others are delivered in the same round.
+    assert calls == ([tuple(keys)] if batched else [(key,) for key in keys])
+    assert [json.loads(body)["payload"]["data"][0]["symbol"] for body in delivery.prepared] == [
+        "AAPL",
+        "IBM",
+    ]
+    assert [(o["member_key"], o["reason"]) for o in source.outcomes] == [("TSGB", "source_error")]
+    assert rows == {
+        "AAPL": ("complete", None),
+        "TSGB": ("manual", "member_unavailable"),
+        "IBM": ("complete", None),
+    }
+    assert diagnostics == ["member:identity_mismatch"]
+    assert not runtime.state.has_blocking_manual(plan["plan_id"])
+    assert not runtime.state.pending_source_error_keys(plan["plan_id"])
+
+
 def _sqlite_busy(tmp_path) -> sqlite3.OperationalError:
     """The error another consumer's write lock raises once the busy wait runs out."""
     path = tmp_path / "busy.sqlite3"

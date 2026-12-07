@@ -123,6 +123,14 @@ class TwelveDataValueError(TwelveDataPayloadError):
         self.code = code
 
 
+class TwelveDataListingMismatchError(TwelveDataPayloadError):
+    """The served series is well formed but belongs to another listing of the symbol.
+
+    Twelve Data resolves a bare symbol to one of its listings; a new US listing may
+    resolve to a same-named instrument abroad (TSGB served as an LSE ETF, 2026-12-07).
+    """
+
+
 class TwelveDataNoNewDataError(TwelveDataError):
     """A valid provider response contains no rows after the durable checkpoint."""
 
@@ -637,7 +645,9 @@ def build_market_eod_request(
         raise TwelveDataPayloadError("Twelve Data symbol does not match the requested symbol")
     instrument_type = _required_string(meta, "type", "meta")
     if instrument_type not in set(allowed_instrument_types):
-        raise TwelveDataPayloadError(f"unsupported Twelve Data instrument type: {instrument_type}")
+        raise TwelveDataListingMismatchError(
+            f"unsupported Twelve Data instrument type: {instrument_type}"
+        )
     currency = _required_string(meta, "currency", "meta").upper()
     if _CURRENCY_PATTERN.fullmatch(currency) is None:
         raise TwelveDataPayloadError("Twelve Data currency is invalid")
@@ -653,11 +663,13 @@ def build_market_eod_request(
             _EXCHANGE_PATTERN.fullmatch(normalized_requested_exchange) is None
             or exchange.casefold() != normalized_requested_exchange.casefold()
         ):
-            raise TwelveDataPayloadError(
+            raise TwelveDataListingMismatchError(
                 "Twelve Data exchange does not match the requested exchange"
             )
     if requested_mic_code is not None and mic_code != requested_mic_code:
-        raise TwelveDataPayloadError("Twelve Data MIC code does not match the requested listing")
+        raise TwelveDataListingMismatchError(
+            "Twelve Data MIC code does not match the requested listing"
+        )
 
     target_symbol = (canonical_symbol or source_symbol).strip()
     if not target_symbol or len(target_symbol) > 50:
