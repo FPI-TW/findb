@@ -315,7 +315,8 @@ def run_entry(
         "APP_ENVIRONMENT": "production",
         "ECR_REGISTRY": REGISTRY,
         "FETCHER_PROVIDER_RELEASE_MODE": "transactional",
-        "FETCHER_DEPLOY_MODE": "activate",
+        "FETCHER_DEPLOY_MODE": "apply",
+        "DEPLOYMENT_TRANSACTION_ID": "a" * 64 + "-123-1",
         "FETCHER_RUNTIME_PROFILE": "unified",
         "FETCHER_CONSUMER_PROFILE": "full_market" if kind == "full" else "historical",
         "FETCHER_SOURCE_API_URL": "https://example.invalid/source",
@@ -353,7 +354,7 @@ def run_entry(
         )[0]
         # Execute actual registration/rollback together with the whole child.
         script = (
-            "set -Eeuo pipefail\nFETCHER_DEPLOY_MODE=candidate\nprocessed=()\n"
+            "set -Eeuo pipefail\nFETCHER_DEPLOY_MODE=apply\nprocessed=()\n"
             + _inventory_policy(source)
             + transaction
         )
@@ -614,7 +615,7 @@ def test_conditional_generic_recovery_does_not_guess_running_state(tmp_path, fai
     """
     operation = "if rollback_provider original previous 0 -; then exit 91; fi\n"
     script = (
-        "set -Eeuo pipefail\nFETCHER_DEPLOY_MODE=candidate\nprocessed=()\n"
+        "set -Eeuo pipefail\nFETCHER_DEPLOY_MODE=apply\nprocessed=()\n"
         + _inventory_policy(source)
         + transaction
         + retirement

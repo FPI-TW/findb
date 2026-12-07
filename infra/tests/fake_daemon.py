@@ -31,10 +31,18 @@ if [ "$status" = local ]; then
   "$FAKE_DAEMON_PYTHON" "$@" >/dev/null 2>&1
   exit
 fi
+if [[ "$status" == exec:* ]]; then
+  # Run the arguments after the first N for real in place of this client,
+  # keeping stdin (a wrapper such as sudo around `bash -s` and its heredoc).
+  shift "${status#exec:}"
+  exec 3>&-
+  exec "$@"
+fi
 exit "${status:-98}"
 """
 
-# (command, args, parent pid, forwarded environment) -> (exit status or "local", stdout)
+# (command, args, parent pid, forwarded environment) -> (exit status, "local" or
+# "exec:N", stdout); "exec:N" runs the arguments after the first N for real.
 Handler = Callable[[str, list[str], int, dict[str, str]], tuple[int | str, str]]
 
 
