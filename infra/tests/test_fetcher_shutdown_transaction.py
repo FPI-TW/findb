@@ -1,7 +1,8 @@
 """Execute the deployment coordinator against a stateful fake Docker daemon.
 
 Only /opt/fetcher paths are relocated into a temporary directory. The actual
-validation, ERR trap, retirement, candidate and rollback shell paths execute.
+validation, ERR trap, retirement, per-provider install and rollback shell paths
+execute; apply mode (the one deployment_transaction.py runs) is the default.
 """
 
 import hashlib
@@ -43,6 +44,82 @@ NEW_RUNTIME_ENDINGS = {
 }
 
 
+def release_provider(state, helper_args, environ):
+    """One release_fetcher_provider.sh call for one consumer; return its exit status."""
+    rows = state["rows"]
+    provider, image, state_dir, state_path, stable, candidate, previous = helper_args[:7]
+    state.setdefault("provider_images", []).append([stable, image])
+    state.setdefault("provider_layouts", {})[stable] = [image, state_dir, helper_args[8]]
+    runtime_command = helper_args[9:]
+    if state.get("fault") == "provider_before":
+        return 7
+    status = 0
+    row = rows.get(stable)
+    if row and row.get("accepted") == "false":
+        rows.pop(stable)
+        row = None
+    if row is None and previous in rows:
+        rows[stable] = rows.pop(previous)
+        row = rows[stable]
+        row["running"] = True
+    if row:
+        row["running"] = False
+        row["exit"] = row.get("stop_exit", 0)
+        if row["exit"] != 0 or row["oom"] or row["error"]:
+            # release_fetcher_provider=failed reason=graceful_stop
+            status = 8
+        elif state.get("fault") == "rename_once":
+            state["fault"] = "used"
+            status = 5
+        else:
+            rows[previous] = rows.pop(stable)
+    # Candidate mode only validates; activate and apply start the new consumer.
+    starts = environ["FETCHER_DEPLOY_MODE"] in ("activate", "apply")
+    if not status and starts:
+        rows[stable] = dict(
+            id="new-" + stable,
+            image=image,
+            running=True,
+            exit=0,
+            oom=False,
+            error="",
+            accepted="true",
+            cmd=runtime_command,
+        )
+        if (
+            environ["APP_ENVIRONMENT"] == "production"
+            and environ.get("FETCHER_RUNTIME_PROFILE", "bounded") == "bounded"
+        ):
+            rows[stable + "-historical"] = dict(
+                id="new-" + stable + "-historical",
+                running=True,
+                exit=0,
+                oom=False,
+                error="",
+                accepted="true",
+                marker="date-boundary-v1",
+                cmd=[
+                    "findb-fetch-historical-backfill",
+                    "--provider",
+                    provider.replace("-", "_"),
+                    "--run-forever",
+                ],
+            )
+    fault = state.get("fault", "")
+    if not status and fault.startswith("new-") and starts:
+        # The new consumer ends, or will not stop cleanly, after it was started.
+        if stable == PROVIDERS[0][0]:
+            rows[stable].update(running=False, **NEW_RUNTIME_ENDINGS[fault.split("+")[0]])
+        elif stable == PROVIDERS[1][0] and fault.endswith("+unclean-stop"):
+            rows[stable]["stop_exit"] = 137
+    if not status and fault == "provider_after":
+        status = 9
+    if not status and fault == "provider_signal":
+        # Delivered while the coordinator still waits on this command.
+        os.kill(state["coordinator"], signal.SIGTERM)
+    return status
+
+
 def fake_call(state, command, args, parent, environ):
     """Apply one fake command to the shared state; return (status, stdout)."""
     rows = state["rows"]
@@ -74,80 +151,32 @@ def fake_call(state, command, args, parent, environ):
             state["images_prepared"] = True
             state["prepared_images"] = sorted(a for a in args if "@sha256:" in a)
             return 0, ""
+        # The coordinator waits on this wrapper; a signal for it goes here.
+        state["coordinator"] = parent
+        separator = args.index("--")
+        if args[separator + 1 : separator + 3] == ["bash", "-s"]:
+            # Apply mode: run the real per-provider heredoc. It calls the helper
+            # (a fake client) once per consumer of the provider.
+            return f"exec:{separator + 1}", ""
         index = next(i for i, a in enumerate(args) if a.endswith("/release_fetcher_provider.sh"))
-        provider, image, state_dir, state_path, stable, candidate, previous = args[
-            index + 1 : index + 8
-        ]
-        state.setdefault("provider_images", []).append([stable, image])
-        state.setdefault("provider_layouts", {})[stable] = [image, state_dir, args[index + 9]]
-        runtime_command = args[index + 10 :]
-        if state.get("fault") == "provider_before":
-            status = 7
-        else:
-            row = rows.get(stable)
-            if row and row.get("accepted") == "false":
-                rows.pop(stable)
-                row = None
-            if row is None and previous in rows:
-                rows[stable] = rows.pop(previous)
-                row = rows[stable]
-                row["running"] = True
-            if row:
-                row["running"] = False
-                row["exit"] = row.get("stop_exit", 0)
-                if row["exit"] != 0:
-                    status = 8
-                elif state.get("fault") == "rename_once":
-                    state["fault"] = "used"
-                    status = 5
-                else:
-                    rows[previous] = rows.pop(stable)
-            if not status and environ["FETCHER_DEPLOY_MODE"] == "activate":
-                rows[stable] = dict(
-                    id="new-" + stable,
-                    image=image,
-                    running=True,
-                    exit=0,
-                    oom=False,
-                    error="",
-                    accepted="true",
-                    cmd=runtime_command,
-                )
-                if (
-                    environ["APP_ENVIRONMENT"] == "production"
-                    and environ.get("FETCHER_RUNTIME_PROFILE", "bounded") == "bounded"
-                ):
-                    rows[stable + "-historical"] = dict(
-                        id="new-" + stable + "-historical",
-                        running=True,
-                        exit=0,
-                        oom=False,
-                        error="",
-                        accepted="true",
-                        marker="date-boundary-v1",
-                        cmd=[
-                            "findb-fetch-historical-backfill",
-                            "--provider",
-                            provider.replace("-", "_"),
-                            "--run-forever",
-                        ],
-                    )
-            fault = state.get("fault", "")
-            if (
-                not status
-                and fault.startswith("new-")
-                and environ["FETCHER_DEPLOY_MODE"] == "activate"
-            ):
-                # The new consumer ends, or will not stop cleanly, after it was started.
-                if stable == PROVIDERS[0][0]:
-                    rows[stable].update(running=False, **NEW_RUNTIME_ENDINGS[fault.split("+")[0]])
-                elif stable == PROVIDERS[1][0] and fault.endswith("+unclean-stop"):
-                    rows[stable]["stop_exit"] = 137
-            if not status and state.get("fault") == "provider_after":
-                status = 9
-            if not status and state.get("fault") == "provider_signal":
-                # Delivered while the caller still waits on this command.
-                os.kill(parent, signal.SIGTERM)
+        status = release_provider(state, args[index + 1 :], environ)
+    elif command == "release_fetcher_provider.sh":
+        status = release_provider(state, args, environ)
+    elif command == "transaction-health":
+        # deployment_transaction.py health: every transaction consumer is the new,
+        # running, unrestarted one throughout the observation.
+        state["health_calls"] = state.get("health_calls", 0) + 1
+        healthy = state.get("fault") != "activation-restarts" and all(
+            name in rows
+            and rows[name]["id"] == "new-" + name
+            and rows[name]["running"]
+            and not rows[name]["oom"]
+            and not rows[name]["error"]
+            for name, *_ in PROVIDERS
+        )
+        if not healthy:
+            status = 1
+            output.append("deployment_transaction=failed reason=transaction_incomplete")
     elif command == "docker":
         if args[:2] == ["image", "prune"]:
             pass
@@ -164,6 +193,32 @@ def fake_call(state, command, args, parent, environ):
                 status = int(state["fault"].split(":")[2])
             else:
                 status = 0 if args[-1] in rows else 1
+        elif args[0] == "inspect" and args[2].startswith('{"name":'):
+            # Apply mode: one immutable snapshot of every listed container.
+            fault = state.get("fault", "").split(":")
+            for name in args[3:]:
+                row = rows[name]
+                if fault[0] == "inventory-inspect" and name == fault[1]:
+                    status = int(fault[2])
+                if fault[0] == "snapshot-missing" and name == fault[1]:
+                    continue
+                cmd = row["cmd"] if isinstance(row["cmd"], list) else row["cmd"].split()
+                line = json.dumps(
+                    {
+                        "name": "/" + name,
+                        "id": row["id"],
+                        "image": row.get("image", "new"),
+                        "running": row["running"],
+                        "exit_code": row["exit"],
+                        "oom": row["oom"],
+                        "error": row["error"],
+                        "accepted": row["accepted"],
+                        "command": cmd,
+                    }
+                )
+                output.append(line)
+                if fault[0] == "snapshot-duplicate" and name == fault[1]:
+                    output.append(line)
         elif args[0] == "inspect":
             row = rows.get(args[-1])
             if row is None:
@@ -310,7 +365,7 @@ def original_rows():
 def execute(
     rows,
     *,
-    mode="candidate",
+    mode="apply",
     fault="",
     profile="unified",
     target="staging",
@@ -323,6 +378,9 @@ def execute(
     inventory_change=None,
     absent_checkpoints=(),
 ):
+    # The fake daemon mutates its own copy: callers keep the initial rows to
+    # compare against.
+    rows = json.loads(json.dumps(rows))
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         host = root / "fetcher"
@@ -344,12 +402,16 @@ def execute(
                 json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
             ).hexdigest()
             inventory.write_text(json.dumps(value))
-        for name in (
-            "fetcher.json",
-            "runtime_secret_command.sh",
-            "release_fetcher_provider.sh",
-        ):
+        for name in ("fetcher.json", "runtime_secret_command.sh"):
             (runtime / name).write_text("{}")
+        # The provider helper is a fake client: apply mode's heredoc executes it.
+        (runtime / "release_fetcher_provider.sh").write_text(fake_daemon.CLIENT)
+        (runtime / "release_fetcher_provider.sh").chmod(0o700)
+        # Apply mode's shared observation runs the release's transaction tool.
+        (release / "infra/deploy/deployment_transaction.py").write_text(
+            "import os, sys\n"
+            'os.execvp("transaction-health", ["transaction-health", *sys.argv[1:]])\n'
+        )
         (release / "release-manifest.json").write_text(json.dumps({"runtime_profile": profile}))
         (host / "current").symlink_to(old_release)
         script = root / "deploy.sh"
@@ -405,7 +467,10 @@ def execute(
             "command_query": command_query,
         }
         binaries = root / "bin"
-        fake_daemon.install(binaries, ("docker", "sudo", "stat", "mv", "commit-boundary", "sleep"))
+        fake_daemon.install(
+            binaries,
+            ("docker", "sudo", "stat", "mv", "commit-boundary", "sleep", "transaction-health"),
+        )
         account = "439622209937" if target == "staging" else "289112218471"
         registry = f"{account}.dkr.ecr.ap-southeast-1.amazonaws.com"
         environment = {
@@ -417,6 +482,7 @@ def execute(
             "ECR_REGISTRY": registry,
             "FETCHER_RELEASE_ROOT": str(release),
             "FETCHER_DEPLOY_MODE": mode,
+            "DEPLOYMENT_TRANSACTION_ID": "a" * 64 + "-123-1",
             "FETCHER_RUNTIME_PROFILE": profile,
             "FETCHER_ACCEPTED_REPLAY": str(accepted_replay).lower(),
             "TWELVE_IMAGE_REF": f"{registry}/findb/{target}/fetcher/twelve-data@sha256:{'c' * 64}",
@@ -457,33 +523,31 @@ def assert_restored(before, state):
     assert state["checkpoint_preserved"]
 
 
-@pytest.mark.parametrize("mode", ["candidate", "activate"])
 @pytest.mark.parametrize(
     "fault", ["provider_before", "provider_after", "provider_signal", "rename_once"]
 )
-def test_failed_provider_transaction_preserves_originals_and_pointer(mode, fault):
+def test_failed_provider_transaction_preserves_originals_and_pointer(fault):
     before = original_rows()
-    completed, state, pointer = execute(before, mode=mode, fault=fault)
+    completed, state, pointer = execute(before, fault=fault)
     assert completed.returncode != 0
     assert "transaction_aborted" in completed.stderr
     assert_restored(before, state)
     assert pointer == "b" * 64 + "-122-1"
+    # The failure precedes the shared observation, which never runs.
+    assert "health_calls" not in state
 
 
 @pytest.mark.parametrize(
-    "mode,boundary,signum,code",
+    "boundary,signum,code",
     # INT/TERM/HUP share one trap; the full matrix runs once, the others pin exit codes.
     [
-        *[
-            (mode, boundary, "TERM", 143)
-            for mode in ("candidate", "activate")
-            for boundary in ("before", "after")
-        ],
-        ("activate", "after", "INT", 130),
-        ("activate", "before", "HUP", 129),
+        ("before", "TERM", 143),
+        ("after", "TERM", 143),
+        ("after", "INT", 130),
+        ("before", "HUP", 129),
     ],
 )
-def test_signal_at_registration_preserves_originals(mode, boundary, signum, code):
+def test_signal_at_registration_preserves_originals(boundary, signum, code):
     source = DEPLOY.read_text()
     registration = '  processed+=("${stable}:${previous}:${old_available}:${original_id}")'
     second = PROVIDERS[1][0]
@@ -492,9 +556,7 @@ def test_signal_at_registration_preserves_originals(mode, boundary, signum, code
         injection + "\n" + registration if boundary == "before" else registration + "\n" + injection
     )
     before = original_rows()
-    completed, state, pointer = execute(
-        before, mode=mode, source=source.replace(registration, replacement)
-    )
+    completed, state, pointer = execute(before, source=source.replace(registration, replacement))
     assert completed.returncode == code, completed.stderr
     assert_restored(before, state)
     assert pointer == "b" * 64 + "-122-1"
@@ -522,7 +584,14 @@ def test_missing_installed_checkpoint_does_not_bootstrap():
 
 @pytest.mark.parametrize(
     "fault",
-    ["inventory-list-1", "inventory-list-81", "inventory-inspect:findb-full-market-finlab:1"],
+    [
+        "inventory-list-1",
+        "inventory-list-81",
+        # Apply mode reads one snapshot: a failed, missing or duplicate row is unknown.
+        "inventory-inspect:findb-full-market-finlab:1",
+        "snapshot-missing:findb-full-market-finlab",
+        "snapshot-duplicate:findb-historical-finlab",
+    ],
 )
 def test_unknown_inventory_is_not_absence(fault):
     completed, state, _ = execute(original_rows(), fault=fault)
@@ -536,6 +605,8 @@ def test_unknown_inventory_is_not_absence(fault):
     [(".Id", "wrong"), (".Id", "rc1"), (".Config.Image", "wrong"), (".Config.Image", "match-rc81")],
 )
 def test_postcommit_identity_failure_never_deletes_originals(field, value):
+    # Activate mode only: apply leaves commit and original cleanup to
+    # deployment_transaction.py finalize (test_single_pass_deployment.py).
     before = original_rows()
     completed, state, pointer = execute(before, mode="activate", postcommit_field=(field, value))
     assert completed.returncode != 0
@@ -545,19 +616,22 @@ def test_postcommit_identity_failure_never_deletes_originals(field, value):
     assert not any(call[:2] == ["docker", "rm"] for call in state["log"])
 
 
-@pytest.mark.parametrize("mode", ["candidate", "activate"])
-def test_both_profiles_have_same_deployment_path(mode):
+def test_apply_leaves_originals_and_pointer_for_the_runner_decision():
     before = original_rows()
-    completed, state, pointer = execute(before, mode=mode)
+    completed, state, pointer = execute(original_rows())
     assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.rstrip().endswith("fetcher_aws_deploy=healthy_pending_acceptance")
     assert {name for name, _ in state["provider_images"]} == set(before)
-    if mode == "candidate":
-        assert_restored(before, state)
-        assert pointer == "b" * 64 + "-122-1"
-    else:
-        assert pointer == "a" * 64 + "-123-1"
-        assert set(state["rows"]) == set(before)
-        assert all(row["id"].startswith("new-") for row in state["rows"].values())
+    # deployment_transaction.py finalize switches the pointer and retires originals.
+    assert pointer == "b" * 64 + "-122-1"
+    assert set(state["rows"]) == set(before) | {name + "-previous" for name in before}
+    for name, original in before.items():
+        assert state["rows"][name]["id"] == "new-" + name
+        assert state["rows"][name]["running"]
+        assert state["rows"][name + "-previous"]["id"] == original["id"]
+        assert not state["rows"][name + "-previous"]["running"]
+    assert not any(call[:2] == ["docker", "rm"] for call in state["log"])
+    assert state["checkpoint_preserved"]
 
 
 # Independent expectation: existing durable host directories never move with metadata.
@@ -631,43 +705,53 @@ def test_unclean_stop_fails_without_deleting_the_original(change):
     before = original_rows()
     name = PROVIDERS[0][0]
     before[name].update(change)
-    completed, state, pointer = execute(before, mode="activate")
+    completed, state, pointer = execute(before)
     assert completed.returncode != 0
-    assert any(row["id"] == before[name]["id"] for row in state["rows"].values())
+    assert "transaction_aborted" in completed.stderr
     assert "private-error" not in completed.stderr
+    assert {n: row["id"] for n, row in state["rows"].items()} == {
+        n: row["id"] for n, row in original_rows().items()
+    }
+    assert "health_calls" not in state
     assert pointer == "b" * 64 + "-122-1"
 
 
-def test_shared_activation_observation_keeps_all_originals_until_healthy():
-    result, state, _ = execute(original_rows(), mode="activate")
+def test_shared_observation_runs_once_after_every_provider_and_keeps_originals():
+    result, state, _ = execute(original_rows())
     assert result.returncode == 0, result.stderr
-    sleeps = [entry for entry in state["log"] if entry[0] == "sleep"]
-    assert sleeps == [["sleep", "5"]] * 5
-    checks = [
-        entry
-        for entry in state["log"]
-        if entry[0] == "docker" and ".RestartCount" in " ".join(entry)
-    ]
-    assert len(checks) == len(PROVIDERS) * 6
+    log = state["log"]
+    # One deployment_transaction.py health observation for all new consumers,
+    # after the last one is installed; no per-consumer polling by the script.
+    (observation,) = [i for i, entry in enumerate(log) if entry[0] == "transaction-health"]
+    assert log[observation][1:3] == ["health", "--root"]
+    assert log[observation][3].endswith("/releases/" + "a" * 64 + "-123-1")
+    assert log[observation][4:] == ["--observe-seconds", "25"]
+    helpers = [i for i, entry in enumerate(log) if entry[0] == "release_fetcher_provider.sh"]
+    assert len(helpers) == len(PROVIDERS)
+    assert max(helpers) < observation
+    assert not any(entry[0] == "sleep" for entry in log)
+    assert not any(entry[0] == "docker" and ".RestartCount" in " ".join(entry) for entry in log)
     assert state["images_prepared"] is True
-    wrappers = [entry for entry in state["log"] if entry[0] == "sudo" and "--consumer" in entry]
+    wrappers = [entry for entry in log if entry[0] == "sudo" and "--consumer" in entry]
     assert sum(entry[entry.index("--consumer") + 1] == "images" for entry in wrappers) == 1
     providers = [entry for entry in wrappers if entry[entry.index("--consumer") + 1] != "images"]
-    assert len(providers) == len(PROVIDERS)
-    assert all("--docker-login" not in entry for entry in providers)
-    last_observation = max(i for i, entry in enumerate(state["log"]) if entry[0] == "sleep")
-    first_retirement = next(
-        i for i, entry in enumerate(state["log"]) if entry[:2] == ["docker", "rm"]
+    # One secret-loading wrapper per provider installs all of its consumers.
+    assert sorted(entry[entry.index("--consumer") + 1] for entry in providers) == sorted(
+        provider.replace("_", "-") for provider in INVENTORY["providers"]
     )
-    assert last_observation < first_retirement
-    assert not any(entry[:3] == ["docker", "image", "prune"] for entry in state["log"])
+    assert all("--docker-login" not in entry for entry in providers)
+    # Originals are retired by the runner decision, never by the script.
+    assert not any(entry[:2] == ["docker", "rm"] for entry in log)
+    assert not any(entry[:3] == ["docker", "image", "prune"] for entry in log)
 
 
 def test_shared_health_failure_restores_original_identities_and_pointer():
     original = original_rows()
-    result, state, pointer = execute(original, mode="activate", fault="activation-restarts")
+    result, state, pointer = execute(original, fault="activation-restarts")
     assert result.returncode != 0
-    assert "reason=activation_unhealthy runtime=" in result.stderr
+    assert "deployment_transaction=failed reason=transaction_incomplete" in result.stdout
+    assert "transaction_aborted" in result.stderr
+    assert state["health_calls"] == 1
     assert pointer == "b" * 64 + "-122-1"
     assert {name: row["id"] for name, row in state["rows"].items()} == {
         name: row["id"] for name, row in original.items()
@@ -682,10 +766,12 @@ def test_a_new_consumer_that_ended_by_itself_is_discarded_and_originals_restored
     That exit is why the transaction aborts; it must not also block the rollback.
     """
     original = original_rows()
-    result, state, pointer = execute(original, mode="activate", fault=fault)
+    result, state, pointer = execute(original, fault=fault)
 
     assert result.returncode != 0
-    assert "reason=activation_unhealthy runtime=" + PROVIDERS[0][0] in result.stderr
+    # The shared observation finds the ended consumer and the script rolls back.
+    assert state["health_calls"] == 1
+    assert "transaction_aborted" in result.stderr
     assert "runtime_retirement_failed" not in result.stderr
     assert "transaction_rollback_failed" not in result.stderr
     assert_restored(original, state)
@@ -698,9 +784,10 @@ def test_a_new_consumer_that_ended_by_itself_is_discarded_and_originals_restored
 )
 def test_a_new_consumer_that_was_killed_or_did_not_drain_still_fails_closed(fault):
     original = original_rows()
-    result, state, _ = execute(original, mode="activate", fault=fault)
+    result, state, _ = execute(original, fault=fault)
 
     assert result.returncode != 0
+    assert state["health_calls"] == 1
     assert "reason=runtime_retirement_failed" in result.stderr
     assert "reason=transaction_rollback_failed" in result.stderr
     assert "private-error" not in result.stderr
@@ -717,7 +804,11 @@ def _intraday_consumer(value, role="full_market"):
 def _helper_calls(state):
     calls = {}
     for entry in state["log"]:
-        if entry[0] != "sudo" or "--consumer" not in entry:
+        if entry[0] == "release_fetcher_provider.sh":
+            # Apply mode: the per-provider heredoc's own helper call.
+            calls[entry[5]] = entry[1:]
+            continue
+        if entry[0] != "sudo" or "--consumer" not in entry or "bash" in entry:
             continue
         index = next(
             (i for i, a in enumerate(entry) if a.endswith("/release_fetcher_provider.sh")), None
@@ -727,12 +818,11 @@ def _helper_calls(state):
     return calls
 
 
-@pytest.mark.parametrize("mode", ["candidate", "activate"])
-def test_lane_consumer_is_released_on_its_own_lane_and_checkpoint(mode):
-    completed, state, _ = execute(original_rows(), mode=mode)
+def test_lane_consumer_is_released_on_its_own_lane_and_checkpoint():
+    completed, state, _ = execute(original_rows())
     assert completed.returncode == 0, completed.stderr
-    assert f"providers={len(INVENTORY['consumers'])} " in completed.stdout
     calls = _helper_calls(state)
+    assert set(calls) == {consumer["name"] for consumer in INVENTORY["consumers"]}
     lane = calls["findb-full-market-intraday-finlab"]
     default = calls["findb-full-market-finlab"]
     # Same provider image, Full directory and SDK cache; its own checkpoint and lane.
@@ -856,24 +946,22 @@ def test_apply_installs_every_full_lane_then_every_historical_lane(tmp_path):
         ]
 
 
-@pytest.mark.parametrize("mode", ["candidate", "activate"])
-def test_a_host_without_the_lane_consumer_installs_it_beside_the_others(mode):
+def test_a_host_without_the_lane_consumer_installs_it_beside_the_others():
     # A bundle v7 host has no intraday-lane consumer and no checkpoint for it yet:
     # the checkpoint gate checks installed runtimes only, and the helper bootstraps
     # the new lane's state like a first install.
     before = original_rows()
     before.pop("findb-full-market-intraday-finlab")
+    installed = set(before)
     completed, state, pointer = execute(
-        before, mode=mode, absent_checkpoints=("state-finlab-intraday.sqlite3",)
+        before, absent_checkpoints=("state-finlab-intraday.sqlite3",)
     )
     assert completed.returncode == 0, completed.stderr
     assert "checkpoint" not in completed.stderr
     calls = _helper_calls(state)
     assert calls["findb-full-market-intraday-finlab"][3].endswith("/state-finlab-intraday.sqlite3")
-    if mode == "candidate":
-        assert_restored(before, state)
-        assert pointer == "b" * 64 + "-122-1"
-    else:
-        assert pointer == "a" * 64 + "-123-1"
-        assert state["rows"]["findb-full-market-intraday-finlab"]["id"].startswith("new-")
-        assert set(state["rows"]) == set(original_rows())
+    assert pointer == "b" * 64 + "-122-1"
+    assert state["rows"]["findb-full-market-intraday-finlab"]["id"].startswith("new-")
+    # Every other consumer keeps its original for the runner decision; the new
+    # lane consumer has none.
+    assert set(state["rows"]) == set(original_rows()) | {name + "-previous" for name in installed}

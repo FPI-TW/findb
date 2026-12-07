@@ -577,6 +577,52 @@ def test_unclean_shutdown_blocks_automatic_restart_and_requires_recovery(host, o
     assert not any(call[:2] == ("docker", "start") for call in state["calls"])
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"Config": {"Image": "impostor"}},
+        {"State": {"Running": True, "Status": "running"}},
+        {"State": {"ExitCode": 137}},
+        {"State": {"OOMKilled": True}},
+    ],
+)
+def test_committed_cleanup_never_deletes_an_original_whose_identity_changed(host, change):
+    """The script leaves originals to finalize; a changed one is never removed."""
+    tx, journal, state = host
+    original = state["rows"][0]
+    for section, values in change.items():
+        original[section].update(values)
+
+    with pytest.raises(ValueError, match="original cleanup identity unsafe"):
+        tx.finalize_locked(journal)
+
+    # The commit stands: the new release is current and is not rolled back.
+    assert tx.load()["phase"] == "committed"
+    assert not tx.load().get("cleanup_completed")
+    assert (tx.base / "current").readlink() == tx.root
+    assert not any(call[:2] == ("docker", "rm") for call in state["calls"])
+    assert {r["id"] for r in journal["originals"]} <= {r["Id"] for r in state["rows"]}
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [{"ExitCode": 137}, {"ExitCode": 1}, {"OOMKilled": True}, {"Error": "private-error"}],
+)
+def test_abort_never_restarts_an_original_that_did_not_stop_gracefully(host, ending):
+    tx, journal, state = host
+    state["rows"][0]["State"].update(ending)
+
+    with pytest.raises(ValueError, match="^original runtime shutdown not graceful$"):
+        tx.abort_locked(journal)
+
+    assert tx.load()["phase"] == "recovery_required"
+    assert not any(
+        call[:2] in (("docker", "start"), ("docker", "rename")) for call in state["calls"]
+    )
+    assert {r["id"] for r in journal["originals"]} <= {r["Id"] for r in state["rows"]}
+    assert (tx.base / "current").readlink() == Path(journal["previous_root"])
+
+
 @pytest.mark.parametrize("exit_code", [2, 1])
 def test_a_provisional_consumer_that_returned_by_itself_does_not_block_the_restore(host, exit_code):
     """A start the Source rejected ends the new consumer with its own exit code."""

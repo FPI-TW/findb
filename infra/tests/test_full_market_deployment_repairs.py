@@ -470,7 +470,7 @@ def test_named_full_journal_restores_names_state_and_stale_backup(
                     operations += "rollback_processed\ntrap - ERR INT TERM HUP\n"
     shell = (
         "set -Eeuo pipefail\n"
-        "FETCHER_DEPLOY_MODE=candidate\n"
+        "FETCHER_DEPLOY_MODE=apply\n"
         "provider_stop_timeout_seconds=90\n"
         f"processed=(){transaction}\nstable={stable}\nprevious={previous}\n{operations}"
     )
@@ -614,7 +614,7 @@ def test_named_registration_preflight_and_each_journal_boundary_preserve_origina
     binaries.mkdir()
     (binaries / "docker").write_text(fake)
     (binaries / "docker").chmod(0o700)
-    shell = f"set -Eeuo pipefail\nFETCHER_DEPLOY_MODE=candidate\nprocessed=(){transaction}\nregister_provider {stable} {previous}\nfalse\n"
+    shell = f"set -Eeuo pipefail\nFETCHER_DEPLOY_MODE=apply\nprocessed=(){transaction}\nregister_provider {stable} {previous}\nfalse\n"
     result = subprocess.run(
         ["/bin/bash", "-c", shell],
         env={

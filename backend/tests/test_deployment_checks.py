@@ -1279,7 +1279,7 @@ def test_aws_host_helpers_reject_untrusted_ecr_images_before_docker_or_credentia
         AWS_REGION="ap-southeast-1",
         AWS_ACCOUNT_ID="439622209937",
         APP_ENVIRONMENT="staging",
-        FETCHER_DEPLOY_MODE="candidate",
+        FETCHER_DEPLOY_MODE="apply",
         FETCHER_CONSUMER_PROFILE="full_market",
         ECR_REGISTRY="439622209937.dkr.ecr.ap-southeast-1.amazonaws.com",
     )
@@ -2548,7 +2548,8 @@ def _run_twelve_fetcher_release_with_marker(
     residual_candidate: bool = False,
     residual_previous: bool = False,
     unaccepted_stable: bool = False,
-    transactional_candidate: bool = False,
+    accepted_stable: bool = False,
+    deploy_mode: str = "apply",
     preflight_fails: bool = False,
     consumer_profile: str = "full_market",
     fake_memory: str = "0",
@@ -2576,7 +2577,7 @@ def _run_twelve_fetcher_release_with_marker(
         (state_dir / "candidate").write_text("running\n", encoding="utf-8")
     if residual_previous:
         (state_dir / "previous").write_text("stopped\n", encoding="utf-8")
-    if unaccepted_stable:
+    if unaccepted_stable or accepted_stable:
         (state_dir / "stable").write_text("running\n", encoding="utf-8")
     marker = hashlib.sha256(
         f"ef6190725fbf3a4331203b901a2d2961\nfindb-staging-raw\n{marker_identity}".encode()
@@ -2627,7 +2628,8 @@ def _run_twelve_fetcher_release_with_marker(
         FAKE_UNACCEPTED_NAMES="stable" if unaccepted_stable else "",
         FAKE_SIGNAL_SENT=str(tmp_path / "signal-sent"),
         FETCHER_PROVIDER_RELEASE_MODE="transactional",
-        FETCHER_DEPLOY_MODE="candidate" if transactional_candidate else "activate",
+        FETCHER_DEPLOY_MODE=deploy_mode,
+        DEPLOYMENT_TRANSACTION_ID="a" * 64 + "-12-1",
         FETCHER_CONSUMER_PROFILE=consumer_profile,
         FAKE_MEMORY=fake_memory,
     )
@@ -2747,7 +2749,7 @@ def test_aws_fetcher_candidate_validates_created_container_without_starting_it(
     completed = _run_twelve_fetcher_release_with_marker(
         tmp_path,
         marker_identity="full-market",
-        transactional_candidate=True,
+        deploy_mode="candidate",
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -2769,6 +2771,43 @@ def test_aws_fetcher_candidate_validates_created_container_without_starting_it(
     assert f"type=bind,src={readiness_dir},dst={state_dir}/readiness,readonly" in arguments
     assert not any(argument.startswith("FULL_MARKET_ENABLED") for argument in arguments)
     assert "FULL_MARKET_ENABLED" not in arguments
+
+
+@pytest.mark.parametrize("had_original", (False, True))
+def test_aws_fetcher_apply_starts_a_transaction_owned_consumer_and_keeps_the_original(
+    tmp_path: Path, had_original: bool
+) -> None:
+    completed = _run_twelve_fetcher_release_with_marker(
+        tmp_path, marker_identity="full-market", accepted_stable=had_original
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert f"previous={int(had_original)}" in completed.stdout
+    state_dir = tmp_path / "state"
+    assert (state_dir / "stable").read_text(encoding="utf-8").strip() == "running"
+    assert not (state_dir / "candidate").exists()
+    if had_original:
+        # The stopped original stays for the runner decision, never removed here.
+        assert (state_dir / "previous").read_text(encoding="utf-8").strip() == "stopped"
+    else:
+        assert not (state_dir / "previous").exists()
+    operations = (tmp_path / "docker.log").read_text(encoding="utf-8").splitlines()
+    assert "create" not in operations
+    assert "rm" not in operations
+    arguments = (tmp_path / "docker-arguments.log").read_text(encoding="utf-8").splitlines()
+    # Owned by the deployment transaction and never restarted by Docker before
+    # deployment_transaction.py commits; no accepted label of the retired protocol.
+    assert "com.findb.deployment.transaction=" + "a" * 64 + "-12-1" in arguments
+    assert arguments[arguments.index("--restart") + 1] == "no"
+    assert not any(argument.startswith("com.findb.fetcher.accepted=") for argument in arguments)
+    account_dir = tmp_path / "host" / "account" / "staging"
+    readiness_dir = tmp_path / "host" / "readiness"
+    assert f"type=bind,src={account_dir},dst={account_dir}" in arguments
+    assert (
+        f"type=bind,src={readiness_dir},dst=/var/lib/findb-account/readiness,readonly" in arguments
+    )
+    assert f"type=bind,src={readiness_dir},dst={state_dir}/readiness,readonly" in arguments
+    assert "FULL_MARKET_ENABLED" not in "\n".join(arguments)
 
 
 @pytest.mark.parametrize("had_old", (False, True))
@@ -2794,7 +2833,7 @@ def test_fetcher_transaction_tracks_provider_before_interruption(
     fake_docker.write_text(_FAKE_DOCKER, encoding="utf-8")
     fake_docker.chmod(0o755)
     harness = f"""set -Eeuo pipefail
-FETCHER_DEPLOY_MODE=candidate
+FETCHER_DEPLOY_MODE=apply
 processed=(){transaction}
 register_provider stable previous
 if [ {1 if had_old else 0} -eq 1 ]; then mv {state_dir}/stable {state_dir}/previous; fi
@@ -2902,7 +2941,7 @@ def test_fetcher_candidate_cleanup_remains_recoverable_during_each_rollback_oper
             f'printf "%s\\n" {helper_state} > "{state_dir}/stable"\n'
         )
     harness = f"""set -Eeuo pipefail
-FETCHER_DEPLOY_MODE=candidate
+FETCHER_DEPLOY_MODE=apply
 processed=(){transaction}
 # The interrupted candidate is not accepted; the original is in previous.
 # Register through the real coordinator to initialize the complete journal entry.

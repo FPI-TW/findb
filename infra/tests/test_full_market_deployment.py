@@ -312,7 +312,7 @@ class FullMarketDeploymentTests(unittest.TestCase):
             "APP_ENVIRONMENT": "staging",
             "ECR_REGISTRY": release.REGISTRY,
             "FETCHER_RELEASE_ROOT": "/does-not-exist",
-            "FETCHER_DEPLOY_MODE": "candidate",
+            "FETCHER_DEPLOY_MODE": "apply",
             "TWELVE_IMAGE_REF": "unused",
             "FINLAB_IMAGE_REF": "unused",
             "FACTSET_IMAGE_REF": "unused",
