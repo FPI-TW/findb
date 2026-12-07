@@ -161,15 +161,13 @@ transaction 登記當天的執行，登記提交後才掃描整個 journal 的�
 manifest，下一次會再找到並刪完。失敗時已清掉的工作維持清除，下一次嘗試提前到一小時後
 （`CLOSED_WORK_PRUNE_RETRY_SECONDS`），不等到隔天。每個 provider 的 daily 與 historical 共用自己的
 journal（`provider-work-<provider>.sqlite3`）；所有 journal 連線與 Full checkpoint 一樣等待其他寫入最多 30 秒
-（`JOURNAL_BUSY_SECONDS`）。清理依檔案各自登記：先清自己 provider 的檔，再清仍在排空的主機共用檔
-（`provider-work.sqlite3`，見下方）。
+（`JOURNAL_BUSY_SECONDS`）。清理依檔案各自登記，每條執行線只清自己的檔。
 
 - 是否結案由 Source 判定：Fetcher 以 `POST /api/v1/source/provider-work/closed` 查詢（唯讀，
   依 Source credential 的 provider／dataset scope 回答，一次最多 500 筆）；仍在進行、未知或越權的
   工作不會出現在回應中，一律保留。Source 尚未提供此 API 時查詢失敗，等同不清理。
 - 只清 Source `completed_at` 已超過 7 天的工作。R2 保存 provider bytes 90 天，本機只保留恢復所需。
-- Provider-work journal（各 provider 的 `provider-work-<provider>.sqlite3`，以及仍在排空的主機共用
-  `provider-work.sqlite3`）：刪除 `work_delivery`、`work_job`、
+- Provider-work journal（各 provider 的 `provider-work-<provider>.sqlite3`）：刪除 `work_delivery`、`work_job`、
   `work_budget`、`work_cooldown`、`work_source_error`，以及 `work_response`、`work_response_observation`
   與 `work_manifest`。所有 provider 都一樣，回應的 R2 副本有兩種來源：
   - Twelve Data、HKEX、FMP、TWSE、TPEx 抓取時就把 journal 裡的回應原樣寫入 Raw R2，直接刪除。
@@ -186,10 +184,8 @@ journal（`provider-work-<provider>.sqlite3`）；所有 journal 連線與 Full 
     封存物件和其他 raw 一樣依 R2 lifecycle 保存 90 天。
   - 官方名單快照（`work_response` 的 `official_snapshot:*`）在下載的同一次呼叫內就寫入 R2，不重複封存。
   任一 delivery 缺 receipt 的工作整筆保留。只寫過回應、沒有 manifest 或 delivery 的工作同樣納入清理。
-- 主機共用的 `provider-work.sqlite3` 只保留 fetcher-v0.1.51 之前開始的工作：已在其中的工作繼續使用它到結束，
-  新工作一律寫入自己 provider 的檔，所以共用檔在這些工作結案並清理後就不再有寫入。檔案本身不會自動刪除；
-  確認所有 provider 都沒有列（`work_manifest`、`work_budget`、`work_delivery`、`work_job`、`work_cooldown`、
-  `work_response` 皆無資料）後，可在部署停止窗口內連同 sidecars 備份後移除。
+- fetcher-v0.1.51 之前所有 provider 共用的 `provider-work.sqlite3` 已退役：staging 於 2026-11-29 封存到 R2 後
+  刪除，production 於 2026-12-03 刪除。Fetcher 不再讀取或清理這個檔（#879）。
 - Full checkpoint：以 `daily:full_market:<dataset>:<trade_date>` 對應 plan，刪除該 plan 的
   `full_work` 及其 receipt、diagnostic、empty outcome、member repair，以及 plan、reconcile、outage、
   no-data trip／round 與 schedule 列。仍有 prepared body 但沒有 receipt 的 plan 整筆保留。
@@ -211,7 +207,7 @@ repair、raw 與 canonical 都在 Backend。以兩個工具清除，不另外封
 - `backend/scripts/retired_provider_works.py --provider <provider>`：在 `findb-ingest` 內以唯讀交易列出該
   provider 在本環境的所有 work ID 與排序後的 SHA-256。該 provider 仍在 catalog、有未退役的 control、
   有非 terminal 的 work 或未 settled 的 attempt，或 owner 仍握有 attempt 時拒絕。
-- `findb-fetch-retired-purge --provider <provider> --works <上一步的 JSON> --journal <provider-work.sqlite3> --state <checkpoint>`：
+- `findb-fetch-retired-purge --provider <provider> --works <上一步的 JSON> --journal <provider-work-<provider>.sqlite3> --state <checkpoint>`：
   預設 dry-run，逐表列出要刪的列數、位元組數與保留的列數，另列沒有 receipt 的本機 body 數（`unreceipted`，一併刪除）。
   加 `--apply` 才刪除，`--vacuum` 再原地縮小檔案（inode、擁有者與權限不變）。Provider 仍在 image 的 metadata 內、
   JSON 的 provider 或 SHA-256 不符、清單中的 work manifest 寫明其他 provider，或另一個連線正在寫入時拒絕。
@@ -238,12 +234,14 @@ repair、raw 與 canonical 都在 Backend。以兩個工具清除，不另外封
      -v <checkpoint 目錄>:<checkpoint 目錄> -v <works.json 所在目錄>:/purge:ro \
      --entrypoint /app/.venv/bin/findb-fetch-retired-purge <現役 FinLab image> \
      --provider <provider> --works /purge/works.json \
-     --journal /var/lib/findb-account/<env>/provider-work.sqlite3 --state <checkpoint 目錄>/state.sqlite3
+     --journal /var/lib/findb-account/<env>/provider-work-<provider>.sqlite3 \
+     --state <checkpoint 目錄>/state-<provider>.sqlite3
    ```
 
    Checkpoint 目錄：staging 是 `/var/lib/findb-full-market/staging`，production 是 `/var/lib/findb-full-market`。
-   `--state` 是該 provider 列所在的檔：主機共用的 `state.sqlite3`；該 provider 在
-   [Full checkpoint 分檔](deployment.md#full-checkpoint-分檔)後才退役時，改用它自己的 `state-<provider>.sqlite3`。
+   `--journal` 與 `--state` 是該 provider 自己的檔（[Full checkpoint 分檔](deployment.md#full-checkpoint-分檔)）；
+   provider 有其他執行線時，對 `provider-work-<provider>-<lane>.sqlite3` 與 `state-<provider>-<lane>.sqlite3`
+   再各執行一次。
    `SQLITE_TMPDIR` 必須用 `-e` 從 process 環境帶入：SQLite 在模組載入時就決定暫存目錄，工具啟動後才設定不會生效，
    VACUUM 會寫到 16 MiB 的 `/tmp` 而以 `database or disk is full` 失敗。沒有設定時 `--vacuum` 在刪除前就拒絕。
    VACUUM 需要與檔案大小相當的可用磁碟。工具可以重複執行：已刪除的列不會再出現，只會核對後縮小檔案。

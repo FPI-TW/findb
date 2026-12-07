@@ -212,7 +212,6 @@ def test_retiring_snapshots_does_not_rewrite_the_pages_it_frees(
 def test_missing_journal_is_never_created(tmp_path: Path) -> None:
     assert prune_closed_journal(_Source({}), "finlab", root=tmp_path, now=NOW) is None
     assert not journal_path(tmp_path, "finlab").exists()
-    assert not journal_path(tmp_path).exists()
 
 
 def _plan(state: FullMarketState, day: str, *, prepared: bool) -> str:

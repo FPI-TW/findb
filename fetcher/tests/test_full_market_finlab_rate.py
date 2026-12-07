@@ -276,7 +276,7 @@ def test_finlab_publication_retry_checks_calendar_before_provider_io(
             "repair_required": len(calendar_requests) > 1,
         }
 
-    journal = WorkJournal(tmp_path / "provider-work.sqlite3", "daily-work")
+    journal = WorkJournal(tmp_path / "provider-work-finlab.sqlite3", "daily-work")
     journal.observe_response("finlab_dataset:test", b"{}", origin="native")
     owner = SimpleNamespace(
         work={

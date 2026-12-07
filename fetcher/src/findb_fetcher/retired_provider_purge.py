@@ -1,4 +1,4 @@
-"""Purge a retired provider's rows from the host's provider-work journal and Full checkpoint.
+"""Purge a retired provider's rows from its provider-work journal and Full checkpoint.
 
 Closed-work retention removes only the caller's own work, as Source answers it for
 the caller's credential. A retired provider has no runtime or credential left, so
@@ -317,8 +317,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", required=True)
     parser.add_argument("--works", type=Path, required=True, help="retired_provider_works.py JSON")
-    parser.add_argument("--journal", type=Path, required=True, help="provider-work.sqlite3")
-    parser.add_argument("--state", type=Path, required=True, help="Full checkpoint state.sqlite3")
+    parser.add_argument(
+        "--journal", type=Path, required=True, help="provider-work-<provider>.sqlite3"
+    )
+    parser.add_argument(
+        "--state", type=Path, required=True, help="Full checkpoint state-<provider>.sqlite3"
+    )
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--vacuum", action="store_true", help="shrink both files after --apply")
     args = parser.parse_args(argv)

@@ -127,7 +127,7 @@ def test_factset_publication_retry_checks_calendar_before_provider_io(tmp_path) 
         work["manifest"] = manifest
         return manifest
 
-    journal = WorkJournal(tmp_path / "provider-work.sqlite3", work["work_id"])
+    journal = WorkJournal(tmp_path / "provider-work-factset.sqlite3", work["work_id"])
     journal.observe_response("factset-eod:snapshot", b"{}", origin="provider_not_ready")
     owner = SimpleNamespace(
         work=work,

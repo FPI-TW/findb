@@ -673,7 +673,7 @@ exporter 與部署腳本都拒絕任何一個 consumer 名稱是另一個名稱�
 | 共用帳號 governor | `/var/lib/findb-account/<environment>/governor.sqlite3` |
 | Provider-work journal（每個 provider 一個檔） | `/var/lib/findb-account/<environment>/provider-work-<provider>.sqlite3`；非 default lane：`provider-work-<provider>-<lane>.sqlite3` |
 | Provider-work host lock | `/var/lib/findb-account/<environment>/provider-work-<environment>-<provider>.lock`；非 default lane：`provider-work-<environment>-<provider>-<lane>.lock` |
-| 主機共用的舊 journal（只排空） | `/var/lib/findb-account/<environment>/provider-work.sqlite3`：只供 fetcher-v0.1.51 之前開始的工作使用到結案清理 |
+| 主機共用的舊 journal（已退役） | `/var/lib/findb-account/<environment>/provider-work.sqlite3`：staging 2026-11-29 封存到 R2 後刪除，production 2026-12-03 刪除；Fetcher 不再讀取或清理（#879） |
 | Historical request state | 原 provider `/var/lib/findb-*-fetcher/historical`，Twelve Data 為 `/var/lib/findb-fetcher/historical` |
 
 Historical Twelve Data／FinLab 以 Backend request／item lease 為持久狀態；Shioaji 另以 request UUID 命名 SQLite。

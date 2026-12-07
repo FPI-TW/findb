@@ -92,8 +92,7 @@ IMAGE_ANONYMOUS_VOLUMES = {
 }
 _ANONYMOUS_VOLUME_NAME = re.compile(r"[0-9a-f]{64}")
 # Local SQLite files of the Fetcher host (#691): the account governor, each
-# provider's work journal and Full checkpoint, the historical checkpoints and the
-# host-wide journal and checkpoint that only drain until they are removed.
+# provider's work journal and Full checkpoint, and the historical checkpoints.
 LOCAL_STATE_RESOURCE = "local-state"
 # Consumers record a member diagnostic for a SQLite file that stayed locked past
 # its 30-second wait, and for any other SQLite failure. The window overlaps the

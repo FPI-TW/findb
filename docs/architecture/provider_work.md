@@ -114,10 +114,9 @@ PostgreSQL `provider_work` 保存穩定工作，`provider_work_attempt` 以 sequ
   | work journal | `provider-work-<provider>.sqlite3` | `provider-work-<provider>-<lane>.sqlite3` |
   | Full checkpoint | `state-<provider>.sqlite3` | `state-<provider>-<lane>.sqlite3` |
 
-  非 default lane 找 journal 的順序：主機共用的舊檔、該 provider 的 default 檔、最後才是自己的檔，所以
-  lane 建立前已記在 default 檔的工作留在原處。結案清理時非 default lane 只清自己的檔；default 照舊清
-  自己的檔與主機共用的舊檔。帳號 governor（額度、cooldown、pacing、unknown liability）仍依帳號共用；帳號鎖
-  的範圍見下方「lane 之間仍共用的序列點」。FinLab SDK cache 的發布時間在帳號鎖內讀取。
+  非 default lane 先找該 provider 的 default 檔，沒有才用自己的檔，所以 lane 建立前已記在 default 檔的
+  工作留在原處。結案清理時每條 lane 只清自己的檔。帳號 governor（額度、cooldown、pacing、unknown
+  liability）仍依帳號共用；帳號鎖的範圍見下方「lane 之間仍共用的序列點」。FinLab SDK cache 的發布時間在帳號鎖內讀取。
 - **相容性**：default consumer 送出的 claim 與 scheduler control poll 和沒有 lane 之前逐 byte 相同（不帶
   `lane`）；只有非 default lane 才帶 `lane`，並檢查 claim 回應的 `lane` 是否相符。同一 provider 的所有
   lane 共用一個 scheduler control。
@@ -345,7 +344,7 @@ local save crash 時，復原先從受保護 `/prepared` 讀回 server 原 body�
 Source transport 使用 `X-FinDB-Work-Id`、`X-FinDB-Work-Generation`、`X-FinDB-Work-Token`、
 `X-FinDB-Work-Member`。它們與 immutable contract body／payload hash／idempotency 分開。
 新建 request 的 identity 可包含 immutable work ID；已保存的 prepared body 不會因 lease renewal 或
-queue retry 被重寫。Fetcher shared journal 以全域唯一 work UUID 隔離 environment／provider 工作。
+queue retry 被重寫。Fetcher 每個 provider 一個 journal，檔內以全域唯一 work UUID 區分工作。
 原 provider／profile SQLite checkpoint identity 仍保留；native response 在 raw upload／preparation 前先持久化，
 Twelve Data／FinLab historical 也保存 frozen universe、prepared job 與全成員 receipts。
 

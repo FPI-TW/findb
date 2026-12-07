@@ -104,7 +104,9 @@ def test_retired_maintenance_does_not_spend_attempt_or_refresh_current_sibling(
         runtime._queued_cycle(plan_new_dates=False)
         assert "drain-originals" in events
         assert settlements[-1]["failure_code"] == "RETIRED_FEED_MANUAL_REVIEW"
-        journal = queue.WorkJournal(tmp_path / "provider-work.sqlite3", "original-stable")
+        journal = queue.WorkJournal(
+            tmp_path / "provider-work-twelve_data.sqlite3", "original-stable"
+        )
         with journal.connection() as db:
             assert db.execute("SELECT count(*) FROM work_budget").fetchone()[0] == 0
     finally:
