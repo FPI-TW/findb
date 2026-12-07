@@ -108,7 +108,9 @@ def _works(tmp_path: Path, provider="shioaji", ids=RETIRED, digest=None) -> Path
 
 @pytest.fixture
 def files(tmp_path):
-    return _journal(tmp_path / "provider-work.sqlite3"), _checkpoint(tmp_path / "state.sqlite3")
+    return _journal(tmp_path / "provider-work-shioaji.sqlite3"), _checkpoint(
+        tmp_path / "state-shioaji.sqlite3"
+    )
 
 
 def _rows(path: Path) -> dict[str, list]:

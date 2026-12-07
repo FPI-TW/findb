@@ -94,7 +94,6 @@ from findb_fetcher.provider_wait import (
 )
 from findb_fetcher.provider_work import (
     ProviderWorkAcquisitionStopped,
-    ProviderWorkBasisMismatchError,
     closed_work_times,
     durable_response,
     prune_closed_journal,
@@ -2375,15 +2374,6 @@ class FullMarketRuntime:
                         owner.reserve(request)
                     prepared = canonical_bytes(requests)
                     self.state.prepare(key, prepared)
-                elif callable(getattr(owner, "prepared_predates_basis", None)) and any(
-                    owner.prepared_predates_basis(request) for request in json.loads(prepared)
-                ):
-                    # Bodies mapped from split-adjusted responses are retained, never replayed.
-                    owner.basis_blocked.update(
-                        request["idempotency_key"] for request in json.loads(prepared)
-                    )
-                    self._price_basis_manual(plan, part, member_key, key)
-                    continue
                 normalizing = False
                 prepared_requests = json.loads(prepared)
                 for request in prepared_requests:
@@ -2480,9 +2470,6 @@ class FullMarketRuntime:
                 reason = "rate_limited" if limited else "source_error"
                 self._report_member_failure(plan, part, member_key, key, exc, reason, reason)
                 return False
-            except ProviderWorkBasisMismatchError:
-                self._price_basis_manual(plan, part, member_key, key)
-                continue
             except MemberUnavailableError as exc:
                 # Deterministic for this table: block only the member, without retries
                 # that would download the shared table again.
@@ -2815,19 +2802,6 @@ class FullMarketRuntime:
             runs.append(run)
         return runs
 
-    def _price_basis_manual(
-        self, plan: dict[str, Any], part: dict[str, Any], member_key: str, key: str
-    ) -> None:
-        """Retain pre-basis bytes for manual review; never retry, refetch or replay them."""
-        self.source.outcome(
-            plan["plan_id"],
-            work_item_id=part["work_item_id"],
-            member_key=member_key,
-            reason="source_error",
-        )
-        self.state.finish(key, status="manual", reason="price_basis_manual_review")
-        self._record_diagnostic(key, ProviderWorkBasisMismatchError("price basis"))
-
     def _account_cooldown(self) -> None:
         self.state.rate_limited(
             account=self.provider,
@@ -2917,11 +2891,7 @@ class FullMarketRuntime:
             pass
 
     def _write_diagnostic(self, key: str, exc: BaseException) -> None:
-        if isinstance(exc, ProviderWorkBasisMismatchError):
-            self.state.record_diagnostic(
-                key, provider=self.provider, category="price_basis_mismatch"
-            )
-        elif _local_state_busy(exc):
+        if _local_state_busy(exc):
             self.state.record_diagnostic(key, provider=self.provider, category="local_state_busy")
         else:
             self.state.record_diagnostic(

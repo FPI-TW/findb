@@ -348,40 +348,39 @@ def test_observed_cooldown_survives_restart_fences_new_io_and_sets_tail_deadline
         owner.stop()
 
 
-@pytest.mark.parametrize("legacy_valid", [False, True])
-def test_target_validated_cache_preserves_legacy_bytes_prepared_and_budget_on_upgrade(
-    tmp_path, legacy_valid
-):
+@pytest.mark.parametrize("saved_valid", [False, True])
+def test_target_validated_replay_keeps_saved_bytes_prepared_and_budget(tmp_path, saved_valid):
     import base64
     import hashlib
     import json
 
     target = "2026-10-15"
-    legacy_raw = (
+    saved_raw = (
         b'{"values":[{"datetime":"2026-10-15"}]}'
-        if legacy_valid
+        if saved_valid
         else b'{"values":[{"datetime":"2026-10-14"}]}'
     )
-    legacy = json.dumps(
+    saved = json.dumps(
         {
             "type": "TwelveDataResponse",
             "data": {
-                "payload": json.loads(legacy_raw),
-                "raw_bytes": base64.b64encode(legacy_raw).decode(),
+                "payload": json.loads(saved_raw),
+                "raw_bytes": base64.b64encode(saved_raw).decode(),
             },
         },
         sort_keys=True,
         separators=(",", ":"),
     ).encode()
-    key = (
+    unvalidated = (
         "target:"
         + hashlib.sha256(
             json.dumps({"day": target}, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
     )
+    key = unvalidated + ":validated-target-v1"
     path = tmp_path / "journal.sqlite3"
     journal = queue.WorkJournal(path, "original")
-    journal.response(key, legacy)
+    journal.response(key, saved)
     journal.prepare("immutable-member", b"original prepared body")
     journal.reserve_attempt("original-operation", 3)
     journal.reserve_attempt("original-operation", 3)
@@ -403,16 +402,17 @@ def test_target_validated_cache_preserves_legacy_bytes_prepared_and_budget_on_up
         queue._current.set(SimpleNamespace(journal=queue.WorkJournal(path, "original")))
         replay = fetch(target)
         assert first.raw_bytes == replay.raw_bytes
-        assert calls == ([] if legacy_valid else [target])
-        assert journal.response(key) == legacy
+        # Saved bytes that no longer pass stay as evidence; each call fetches natively.
+        assert calls == ([] if saved_valid else [target, target])
+        assert journal.response(key) == saved
         with journal.connection() as db:
             negative = db.execute(
-                "SELECT body,sha256,origin FROM work_response_observation"
+                "SELECT response_key,body,sha256,origin FROM work_response_observation"
             ).fetchall()
             assert negative == (
                 []
-                if legacy_valid
-                else [(legacy, hashlib.sha256(legacy).hexdigest(), "legacy_cache")]
+                if saved_valid
+                else [(unvalidated, saved, hashlib.sha256(saved).hexdigest(), "legacy_cache")]
             )
             assert (
                 db.execute("SELECT body FROM work_delivery").fetchone()[0]

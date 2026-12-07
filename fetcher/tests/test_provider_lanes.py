@@ -122,7 +122,6 @@ def _journal_work(path: Path, key: str) -> None:
 def test_lane_journal_lookup_keeps_works_where_they_were_journaled(tmp_path):
     lane_file = queue.journal_path(tmp_path, "finlab", "intraday")
     default_file = queue.journal_path(tmp_path, "finlab")
-    shared = queue.journal_path(tmp_path)
     # A new work of the lane goes to the lane's own file.
     assert queue.work_journal_path("finlab", LANE_WORK, lane="intraday", root=tmp_path) == (
         lane_file
@@ -132,9 +131,6 @@ def test_lane_journal_lookup_keeps_works_where_they_were_journaled(tmp_path):
     assert queue.work_journal_path("finlab", DEFAULT_WORK, lane="intraday", root=tmp_path) == (
         default_file
     )
-    # The host-wide file comes first, as for the default lane.
-    _journal_work(shared, LANE_WORK)
-    assert queue.work_journal_path("finlab", LANE_WORK, lane="intraday", root=tmp_path) == shared
     # The default lane never reads a lane's file.
     _journal_work(lane_file, "019a0000-0000-7000-8000-000000000023")
     assert queue.work_journal_path(

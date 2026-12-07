@@ -587,36 +587,11 @@ Twelve Data 對查無資料、代號錯誤等情況回傳 HTTP 200 加 payload `
 
 #### 價格基準切換與舊回應快取
 
-Provider-work journal 的 Twelve Data 日資料快取（`work_response` 的 `twelve_daily:*`）以價格基準
-`adjust-none-v1` 作為識別的一部分。切換前保存的回應沒有此基準，可能是拆股調整價，Fetcher
-不重播也不靜默重抓，改以保留原 bytes 的 failed／manual 結算處理，不會把 owner 留在
-recovery blocked 而卡住同 provider 的後續工作：
-
-| 情境 | 判定 | 處理 |
-| --- | --- | --- |
-| 同一 request identity 只有舊回應 | `durable_response` 找到無基準 key | 拋出一般錯誤 `ProviderWorkBasisMismatchError`；Full 成員標為 `manual / price_basis_manual_review` 並回報 `source_error`，同計畫其他成員照常處理；historical item 以 `PREPARED_DELIVERY_MANUAL_REVIEW` 結束 |
-| Prepared body 由舊回應產生 | body 的 `payload.batch.source_raw_sha256` 等於某筆舊回應原始 bytes 的 SHA-256 | 該 body 不送出；Full 成員同上標為 manual；historical item 同上 |
-| 排空 prepared ledger 時遇到上述 body | 同上，逐筆判定；只擋 Source 尚未接受的 body | 跳過該 body、其餘照常交付（已接受的舊 body 重播只取回原 run）；本 session 已記錄被擋 body 時，任何非 retry 結算（含 `completed`、`cancelled`、`failed`，以及
-排空後重送的 `PREPARED_DRAINING` 結算）與 drain-only retry 都在送出前改為 `failed`，`failure_code=PRICE_BASIS_MANUAL_REVIEW`（已有 failure code 時保留），proof 帶 `manual_pending_prepared`、`price_basis_blocked` 與 `price_basis`；proof 仍有未回報的 `pending_source_errors` 時先維持 retry，回報後再轉換 |
-
-判定逐筆進行：work 只是含有舊回應、但待送 body 不是由它產生（或待送集合為空）時，不阻擋。
-Historical 的 scope stopped、drain-only 與 closed／draining 回合排空後若有被擋 body，一律以
-`PREPARED_DELIVERY_MANUAL_REVIEW` 完成 item，completion 遇到 `PREPARED_DRAINING` 也改送同一
-manual 結果，讓 item／request 與 work 一起進入終態。Full drain-only 回合不會清除
-（Source 只在所有 prepared 都被接受後才解除 drain-only），因此被擋 body 會使該回合的 retry
-轉為 manual failed，尚未抓取的成員改由 historical 回補。
-
-判定只依該 work 自己 journal 中的 `twelve_daily` 回應：沒有 journal 回應可對照的舊 checkpoint
-body（例如 provider-work 之前匯入、且已有 prepared 的工作）無法辨識基準。2026-10-30 核對時
-production 匯入的 13 筆 US daily 均未開始、沒有 prepared，目前無此類 body。
-原 `work_response` bytes、prepared bytes、receipts 與 R2 raw 全部保留；第一次偵測時於
-`work_response_observation` 複製一列 `origin=incompatible_basis:adjust-none-v1` 作為證據，並在
-Fetcher `full_work_diagnostic` 記為 `price_basis_mismatch`。
-
-Owner 的後續處理：historical request 因 failed date 結束後，為相同日期建立新 request（新 work／
-journal 以 `adjust=none` 抓取）；Full 計畫以 manual 成員結算 failed 後，以 historical request
-回補該日期。取消 historical request 也會在原 owner 排空時走同一 manual 結算，不需人工改 DB。
-不得刪除 journal 列、清除 prepared 或重設預算。
+Provider-work journal 的 Twelve Data 日資料快取（`work_response` 的 `twelve_daily:*`、
+`twelve_daily_batch:*`、`twelve_daily_listing:*`）以價格基準 `adjust-none-v1` 作為 key 的一部分，
+只重播同一基準保存的回應。基準在 2026-10-31（#381）加入；更早保存、沒有基準的回應只可能留在
+fetcher-v0.1.51 之前的主機共用 journal。該檔已退役（見
+[已結案工作的本機保留](data_maintenance.md#已結案工作的本機保留)），Fetcher 不再辨識或另行處理這類回應（#879）。
 
 2026-10-30 唯讀核對：production journal 沒有 `twelve_daily` 快取，13 筆 queued US daily
 尚未開始；staging 有 6 筆含舊快取的 Pilot daily 均為 completed 且 receipts 齊全，不會再被
@@ -626,8 +601,8 @@ claim。切換當下兩環境均無受影響工作。SSM：production `312dd583-
 
 Full daily 成員迴圈（`_deliver_plan`）中以下失敗會附加一列到 Fetcher SQLite
 `full_work_diagnostic`（work key、分類、HTTP status、provider code、是否已派送、時間）：
-Twelve Data provider 錯誤（上表分類）、已派送的 quota 失敗（`quota_blocked`）、價格基準不符
-（`price_basis_mismatch`），以及其他 provider 的未分類例外（`exception:<類別名稱>`）。
+Twelve Data provider 錯誤（上表分類）、已派送的 quota 失敗（`quota_blocked`），以及其他 provider 的
+未分類例外（`exception:<類別名稱>`）。
 Source 4xx 拒收、mapping gap、normalization 失敗、acquisition 停止／時間窗關閉、FinLab 尚未發布
 與 FactSet 專用交付路徑不寫診斷，仍以既有 `full_work.reason` 與 Source outcome 追溯。診斷在
 Source 回報之後以 best effort 寫入，寫入失敗不影響回報。

@@ -113,14 +113,6 @@ class ProviderWorkSourceUnavailableError(ProviderWorkRecoveryBlockedError):
     """A Source acquisition check failed; ownership still requires recovery."""
 
 
-class ProviderWorkBasisMismatchError(RuntimeError):
-    """A durable response predates the current request basis; neither replay nor refetch.
-
-    Callers settle the affected work or member as failed/manual while retaining every
-    original byte, so the provider owner is released instead of being quarantined.
-    """
-
-
 def enabled() -> bool:
     """Compatibility assertion for callers; there is no legacy execution mode."""
     from findb_fetcher.config import require_provider_work_protocol
@@ -401,37 +393,6 @@ class WorkJournal:
                 )
             ]
 
-    def pre_basis_raw_sha256(self, name: str) -> dict[str, tuple[str, bytes]]:
-        """Map raw SHA-256 to the pre-basis response that carried those native bytes.
-
-        Pre-basis keys are ``name:<digest>`` or ``name:<digest>:validated-target-v1``;
-        every basis-scoped key has another segment. Only matching bodies are read.
-        """
-        pattern = re.compile(re.escape(name) + r":[0-9a-f]{64}(:validated-target-v1)?")
-        with self.connection() as db:
-            keys = [
-                row[0]
-                for row in db.execute(
-                    "SELECT response_key FROM work_response WHERE work_key=? "
-                    "AND substr(response_key,1,?)=?",
-                    (self.key, len(name) + 1, name + ":"),
-                )
-                if pattern.fullmatch(row[0])
-            ]
-        shas: dict[str, tuple[str, bytes]] = {}
-        for key in sorted(keys):
-            body = self.response(key)
-            if body is None:
-                continue
-            try:
-                raw = base64.b64decode(json.loads(body)["data"]["raw_bytes"], validate=True)
-            except (KeyError, TypeError, ValueError) as exc:
-                raise ProviderWorkRecoveryBlockedError(
-                    "durable provider response shape is unsupported"
-                ) from exc
-            shas.setdefault(hashlib.sha256(raw).hexdigest(), (key, body))
-        return shas
-
     def observe_response(self, key: str, body: bytes, *, origin: str) -> None:
         """Keep rejected target observations without making them replay authority.
 
@@ -507,49 +468,13 @@ class WorkJournal:
 
 def _response_keys(
     name: str, identity: dict[str, Any], *, validated: bool, basis: str | None
-) -> tuple[str, str, tuple[str, ...]]:
-    """Return current, unvalidated and pre-basis journal keys for one request identity."""
+) -> tuple[str, str]:
+    """Return the replay key and the unvalidated key that names rejected observations."""
     encoded = json.dumps(identity, sort_keys=True, default=str, separators=(",", ":"))
-    base = name + ":" + hashlib.sha256(encoded.encode()).hexdigest()
-    pre_basis = (base + ":validated-target-v1", base) if validated else (base,)
-    legacy_key = base if basis is None else base + ":" + basis
-    key = legacy_key + ":validated-target-v1" if validated else legacy_key
-    return key, legacy_key, pre_basis if basis is not None else ()
-
-
-def _block_pre_basis(journal: "WorkJournal", name: str, basis: str, key: str, body: bytes) -> None:
-    record_incompatible_basis(journal, basis, key, body)
-    raise ProviderWorkBasisMismatchError(
-        f"durable {name} response predates request basis {basis}; manual review required"
-    )
-
-
-def record_incompatible_basis(journal: "WorkJournal", basis: str, key: str, body: bytes) -> None:
-    """Copy pre-basis bytes to one evidence observation; the original row stays intact."""
-    origin = "incompatible_basis:" + basis
-    if not journal.has_response_observation(key, origin=origin):
-        journal.observe_response(key, body, origin=origin)
-
-
-def require_current_basis(
-    name: str, identity: dict[str, Any], *, validated: bool, basis: str
-) -> None:
-    """Block replay of bytes acquired under an older request basis.
-
-    Pre-basis bytes stay in the journal as immutable evidence and are copied to an
-    ``incompatible_basis`` observation once. The work is settled for manual review
-    and a new request re-acquires under the current basis; nothing refetches silently.
-    """
-    owner = active()
-    if owner is None:
-        return
-    key, legacy_key, pre_basis = _response_keys(name, identity, validated=validated, basis=basis)
-    if owner.journal.response(key) is not None or owner.journal.response(legacy_key) is not None:
-        return
-    for previous in pre_basis:
-        saved = owner.journal.response(previous)
-        if saved is not None:
-            _block_pre_basis(owner.journal, name, basis, previous, saved)
+    unvalidated = name + ":" + hashlib.sha256(encoded.encode()).hexdigest()
+    if basis is not None:
+        unvalidated += ":" + basis
+    return (unvalidated + ":validated-target-v1" if validated else unvalidated), unvalidated
 
 
 def durable_response(
@@ -630,9 +555,9 @@ def durable_response(
                     tuple(data["dates"]),
                     tuple(data["symbols"]),
                     tuple(tuple(row) for row in data["values"]),
-                    # Rows saved before these fields existed carry neither.
-                    tuple(tuple(item) for item in data.get("previous", ())),
-                    tuple(data.get("observed", ())),
+                    tuple(tuple(item) for item in data["previous"]),
+                    tuple(data["observed"]),
+                    # The encoder leaves an empty ``unlisted`` out.
                     tuple(data.get("unlisted", ())),
                 )
             elif kind in {"dict", "list", "tuple"}:
@@ -651,25 +576,17 @@ def durable_response(
             bound = signature.bind(*args, **kwargs)
             bound.apply_defaults()
             identity = {key: bound.arguments[key] for key in fields}
-            if basis is not None:
-                require_current_basis(
-                    name, identity, validated=target_valid is not None, basis=basis
-                )
-            key, legacy_key, _ = _response_keys(
+            key, unvalidated = _response_keys(
                 name, identity, validated=target_valid is not None, basis=basis
             )
             saved = owner.journal.response(key)
-            if saved is None and target_valid:
-                # Pre-upgrade valid cache remains byte-for-byte authoritative.
-                # Invalid legacy bytes remain in place as immutable evidence.
-                saved = owner.journal.response(legacy_key)
             rejected = None
             if saved is not None:
                 result = decode(saved)
                 if target_valid is None or target_valid(result, bound.arguments):
-                    owner.journal.response(key, saved)
                     return result
-                owner.journal.observe_response(legacy_key, saved, origin="legacy_cache")
+                # Bytes that no longer pass stay in place as evidence; a native fetch follows.
+                owner.journal.observe_response(unvalidated, saved, origin="legacy_cache")
                 rejected = result
             from contextlib import nullcontext
 
@@ -677,7 +594,7 @@ def durable_response(
                 value = method(*args, **kwargs)
             encoded = encode(value)
             if target_valid is not None and not target_valid(value, bound.arguments):
-                owner.journal.observe_response(legacy_key, encoded, origin="native")
+                owner.journal.observe_response(unvalidated, encoded, origin="native")
             else:
                 owner.journal.response(key, encoded)
             # The existing mapper classifies not-published vs permanent format;
@@ -700,9 +617,6 @@ class ProviderWorkSession:
         self._authorization_expires: float | None = None
         self._authorization_fd: tuple[int, int, int] | None = None
         self.settled = False
-        # Prepared ledger keys whose bodies were mapped from pre-basis native bytes.
-        self.basis_blocked: set[str] = set()
-        self._pre_basis: dict[str, tuple[str, bytes]] | None = None
         # Only current-reservation evidence; durable budgets/account debt remain
         # in their existing journals and survive a new session or process.
         self.dispatch_observations = 0
@@ -874,7 +788,6 @@ class ProviderWorkSession:
         from findb_fetcher.contracts import ContractRegistry
 
         receipts = []
-        pending: set[str] | None = None
         with SourceAPIClient(
             self.source.config,
             ContractRegistry(self.source.config.contracts_dir),
@@ -890,14 +803,6 @@ class ProviderWorkSession:
                     )
                 body = bodies[0]
                 request = json.loads(body)
-                if self.prepared_predates_basis(request):
-                    if pending is None:
-                        pending = set(self.prepared_keys(pending_only=True))
-                    # An accepted body replays only its existing receipt. An unaccepted
-                    # one stays retained; settle() turns it into a manual-review waiver.
-                    if key in pending:
-                        self.basis_blocked.add(key)
-                        continue
                 prepared = PreparedDelivery(
                     body.encode(),
                     request["idempotency_key"],
@@ -957,13 +862,6 @@ class ProviderWorkSession:
         while True:
             if self.failed.is_set():
                 raise ProviderWorkRecoveryBlockedError("provider work heartbeat is unavailable")
-            if (
-                self.basis_blocked
-                and (body["outcome"] != "retry" or self.work.get("drain_only"))
-                # Source accepts unreported member errors only on retry; report first.
-                and not body["proof"].get("pending_source_errors")
-            ):
-                outcome = self._basis_manual_settlement(body)
             if outcome == "retry":
                 body["retry_at"] = (
                     datetime.now(timezone.utc) + timedelta(seconds=delay)
@@ -984,45 +882,6 @@ class ProviderWorkSession:
                 # Retain the host descriptor and DB owner through every accepted
                 # normalization, including historical retries and raw reruns.
                 time.sleep(2)
-
-    def prepared_predates_basis(self, request: dict[str, Any]) -> bool:
-        """True when a Twelve Data body was mapped from pre-basis native bytes."""
-        if self.provider != "twelve_data" or request.get("source") != "twelve_data":
-            return False
-        from findb_fetcher.providers.twelve_data import (
-            TWELVE_DATA_DAILY_RESPONSE,
-            TWELVE_DATA_RESPONSE_BASIS,
-        )
-
-        if self._pre_basis is None:
-            # New acquisitions always use basis-scoped keys, so the set never grows.
-            self._pre_basis = self.journal.pre_basis_raw_sha256(TWELVE_DATA_DAILY_RESPONSE)
-        payload = request.get("payload")
-        batch = payload.get("batch") if isinstance(payload, dict) else None
-        sha = batch.get("source_raw_sha256") if isinstance(batch, dict) else None
-        match = self._pre_basis.get(sha) if isinstance(sha, str) else None
-        if match is None:
-            return False
-        record_incompatible_basis(self.journal, TWELVE_DATA_RESPONSE_BASIS, *match)
-        return True
-
-    def _basis_manual_settlement(self, body: dict[str, Any]) -> str:
-        """Settle failed with an explicit waiver; original prepared bytes stay retained."""
-        from findb_fetcher.providers.twelve_data import TWELVE_DATA_RESPONSE_BASIS
-
-        if body["outcome"] != "failed" or not body.get("failure_code"):
-            body["failure_code"] = "PRICE_BASIS_MANUAL_REVIEW"
-        body["outcome"] = "failed"
-        body.pop("retry_at", None)
-        proof = dict(body["proof"])
-        proof["manual_pending_prepared"] = sorted(
-            set(proof.get("manual_pending_prepared", [])) | set(self.prepared_keys())
-        )
-        proof.setdefault("manual_reason", "pre_basis_prepared_requires_manual_review")
-        proof["price_basis_blocked"] = sorted(self.basis_blocked)
-        proof["price_basis"] = TWELVE_DATA_RESPONSE_BASIS
-        body["proof"] = proof
-        return "failed"
 
     def stop(self) -> None:
         self._stop.set()
@@ -1046,15 +905,10 @@ def heartbeat_join_seconds(config: Any) -> float:
     return max(30.0, attempts * 2 * timeout + max(0, attempts - 1) * retry_after + 5)
 
 
-def journal_path(
-    root: Path | None = None, provider: str | None = None, lane: str = DEFAULT_LANE
-) -> Path:
+def journal_path(root: Path | None, provider: str, lane: str = DEFAULT_LANE) -> Path:
     """A provider lane's work journal, beside the shared account ledger.
 
-    Without ``provider`` this is the host-wide journal every provider shared before
-    each got its own; the works journaled there keep using it until retention
-    retires them (see ``work_journal_path``). The default lane keeps the provider's
-    pre-lane file name.
+    The default lane keeps the provider's pre-lane file name.
     """
     folder = (
         root
@@ -1062,8 +916,6 @@ def journal_path(
             os.getenv("FETCHER_ACCOUNT_STATE_PATH", "/var/lib/findb-account/governor.sqlite3")
         ).parent
     )
-    if provider is None:
-        return folder / "provider-work.sqlite3"
     if _PROVIDER_NAME.fullmatch(provider) is None:
         raise ValueError("provider name is invalid")
     return folder / f"provider-work-{provider}{_lane_suffix(lane)}.sqlite3"
@@ -1088,20 +940,15 @@ def _journal_has_work(path: Path, work_id: str) -> bool:
 def work_journal_path(
     provider: str, work_id: str, *, lane: str = DEFAULT_LANE, root: Path | None = None
 ) -> Path:
-    """The journal holding this work: an older file if it already has it, else the lane's own.
+    """The journal holding this work: the default-lane file if it has it, else the lane's.
 
     Each provider (and each of its lanes) writing its own file keeps one owner's
-    lock or retention from timing out another's writes. Works already journaled in
-    an older file stay there so nothing is moved: the host-wide file, and for a
-    non-default lane the provider's default-lane file, which held the lane's works
-    before the lane existed. Each stops being written once its works are retired.
+    lock or retention from timing out another's writes. For a non-default lane, a
+    work already journaled in the provider's default-lane file, which held the
+    lane's works before the lane existed, stays there so nothing is moved.
     """
-    older = [journal_path(root)]
-    if lane != DEFAULT_LANE:
-        older.append(journal_path(root, provider))
-    for path in older:
-        if _journal_has_work(path, work_id):
-            return path
+    if lane != DEFAULT_LANE and _journal_has_work(journal_path(root, provider), work_id):
+        return journal_path(root, provider)
     return journal_path(root, provider, lane)
 
 
@@ -1155,35 +1002,20 @@ def prune_closed_journal(
 ) -> dict[str, int] | None:
     """Retire journal replay state of this provider's works Source closed a week ago.
 
-    Runs at most once a day per provider and file: the provider's own journal, then
-    the host-wide one while it still holds works. Source answers only for the
-    caller's own scope, so in the shared file each provider retires only its own
-    works. A work with any delivery lacking a receipt keeps everything, since its
-    acceptance is not proven locally. A pass that fails partway keeps the works it
-    already retired and runs again within the hour.
+    Runs at most once a day per file. A work with any delivery lacking a receipt
+    keeps everything, since its acceptance is not proven locally. A pass that fails
+    partway keeps the works it already retired and runs again within the hour.
 
-    A non-default lane prunes only its own file: the default lane's consumer
-    already retires every provider work left in the older files, whichever lane
-    it ran in, since Source answers for the whole provider.
+    Each lane prunes only its own file: the default lane's consumer also retires
+    the works a non-default lane left in the default-lane file before the lane
+    existed, since Source answers for the whole provider.
 
     ``archive`` is the Raw R2 store. A provider whose responses are not already in
     R2 has each closed work archived there before its responses and manifest are
     deleted; without a store those rows stay in the journal.
     """
     now = time.time() if now is None else now
-    paths = (
-        (journal_path(root, provider), journal_path(root))
-        if lane == DEFAULT_LANE
-        else (journal_path(root, provider, lane),)
-    )
-    passes = [
-        removed
-        for path in paths
-        if (removed := _prune_journal_file(path, source, provider, now, archive)) is not None
-    ]
-    if not passes:
-        return None
-    return {key: sum(removed[key] for removed in passes) for key in passes[0]}
+    return _prune_journal_file(journal_path(root, provider, lane), source, provider, now, archive)
 
 
 def _prune_journal_file(
@@ -1215,7 +1047,7 @@ def _prune_journal_file(
                 (provider, now + CLOSED_WORK_PRUNE_INTERVAL_SECONDS),
             )
         claimed = True
-        # The scan reads every provider's rows; under WAL a reader never blocks a
+        # The scan reads the whole file; under WAL a reader never blocks a
         # writer, so it runs after the claim is committed, outside the write lock.
         keys = sorted(
             str(key)
