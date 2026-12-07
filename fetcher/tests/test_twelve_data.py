@@ -16,6 +16,7 @@ from findb_fetcher.providers.twelve_data import (
     TwelveDataClient,
     TwelveDataConfig,
     TwelveDataConfigError,
+    TwelveDataListingMismatchError,
     TwelveDataNoNewDataError,
     TwelveDataPayloadError,
     TwelveDataResponseError,
@@ -624,3 +625,44 @@ def test_mapping_contains_inclusive_window_without_changing_raw(
             from_trade_date=date(2024, 1, 6),
             through_trade_date=date(2024, 1, 6),
         )
+
+
+@pytest.mark.parametrize(
+    ("mutation", "kwargs"),
+    [
+        (lambda body: body["meta"].update({"type": "ETF"}), {}),
+        (lambda body: None, {"requested_exchange": "NYSE"}),
+        (lambda body: None, {"requested_mic_code": "XNYS"}),
+    ],
+)
+def test_mapping_marks_another_listing_apart_from_format_drift(
+    twelve_data_response: dict[str, Any],
+    mutation: Any,
+    kwargs: dict[str, str],
+) -> None:
+    """A well-formed series for another listing blocks one member, not the plan (TSGB, 12-07)."""
+    mutation(twelve_data_response)
+
+    with pytest.raises(TwelveDataListingMismatchError):
+        build_market_eod_request(
+            twelve_data_response,
+            dataset_key="us_equity_eod",
+            fetched_at=FETCHED_AT,
+            requested_symbol="AAPL",
+            **kwargs,
+        )
+
+
+def test_mapping_format_drift_is_not_a_listing_mismatch(
+    twelve_data_response: dict[str, Any],
+) -> None:
+    twelve_data_response["meta"]["interval"] = "1min"
+
+    with pytest.raises(TwelveDataPayloadError) as raised:
+        build_market_eod_request(
+            twelve_data_response,
+            dataset_key="us_equity_eod",
+            fetched_at=FETCHED_AT,
+            requested_symbol="AAPL",
+        )
+    assert not isinstance(raised.value, TwelveDataListingMismatchError)

@@ -49,6 +49,7 @@ from findb_fetcher.providers.twelve_data import (
     TWELVE_DATA_MAX_BATCH_SYMBOLS,
     TwelveDataClient,
     TwelveDataConfig,
+    TwelveDataListingMismatchError,
     TwelveDataNoNewDataError,
     TwelveDataPayloadError,
     TwelveDataResponse,
@@ -246,6 +247,10 @@ class TwelveDataAdapter(ProviderAdapter):
         except TwelveDataValueError as exc:
             # The series is well formed; only this member's values are unusable.
             raise MemberUnavailableError(exc.code) from None
+        except TwelveDataListingMismatchError:
+            # Another listing's series (type, exchange or MIC): this member only, like
+            # a currency mismatch, so one member never ends the plan for the others.
+            raise MemberUnavailableError("identity_mismatch") from None
         if request["payload"]["data"][0]["currency"] != member["currency"]:
             # The served series is sound but belongs to another listing: this member only.
             raise MemberUnavailableError("identity_mismatch")
