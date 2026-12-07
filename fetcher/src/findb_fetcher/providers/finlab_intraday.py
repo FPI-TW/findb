@@ -190,12 +190,16 @@ def fetch_partitions(
     )
 
 
-# Trading days of one symbol's month fetched at once in a month backfill (#731), each
+# Trading days of one symbol's month in flight at once in a month backfill (#731), each
 # in its own reused worker. FinLab answered 16 parallel requests of one account with
 # unchanged latency (staging, 2026-12-04). Four took 12.6 hours for a whole cohort's
 # month of 1-minute bars, mostly waiting on five rounds of FinLab's latency (staging,
-# 2026-12-05); twelve ask any month's 19 to 23 trading days in two rounds.
+# 2026-12-05). Twelve in two rounds of 12 and 7 days spent 10.3 of a symbol's 16.3
+# seconds waiting on each round's slowest day (production, 2026-12-07): a month is
+# one acquisition whose next day starts as soon as any day answers.
 FINLAB_INTRADAY_MONTH_PARALLEL = 12
+# The most trading days a month can have: every weekday of a 31-day month.
+FINLAB_INTRADAY_MONTH_DAYS = 23
 
 
 def fetch_days(
@@ -207,29 +211,24 @@ def fetch_days(
     days: Sequence[date],
     layout: Sequence[Mapping[str, Any]],
 ) -> list[IntradayPartition | FinLabSdkError]:
-    """Fetch one symbol's partitions of several trading days, a few at a time.
+    """Fetch one symbol's partitions of a month's trading days, a few at a time.
 
     Each day is asked by itself: FinLab's latency grows with a request's date range,
     so one request per day in parallel is faster than one request for the month.
-    Outcomes come back in the order of ``days``; an account or boundary failure
-    raises for the whole call, like ``fetch_partitions``.
+    One acquisition covers the month; ``FINLAB_INTRADAY_MONTH_PARALLEL`` days are in
+    flight at once and the next day starts as soon as one answers, never waiting
+    for a round's slowest day. Outcomes come back in the order of ``days``; an
+    account or boundary failure raises for the whole call, like ``fetch_partitions``.
     """
-    if not days or len(set(days)) != len(days):
+    if not 1 <= len(days) <= FINLAB_INTRADAY_MONTH_DAYS or len(set(days)) != len(days):
         raise FinLabConfigError("FinLab intraday request is invalid")
-    outcomes: list[IntradayPartition | FinLabSdkError] = []
-    for start in range(0, len(days), FINLAB_INTRADAY_MONTH_PARALLEL):
-        outcomes.extend(
-            _fetch_requests(
-                gateway,
-                record_kind=record_kind,
-                requests=[
-                    (provider_symbol, symbol, day)
-                    for day in days[start : start + FINLAB_INTRADAY_MONTH_PARALLEL]
-                ],
-                layout=layout,
-            )
-        )
-    return outcomes
+    return _fetch_requests(
+        gateway,
+        record_kind=record_kind,
+        requests=[(provider_symbol, symbol, day) for day in days],
+        layout=layout,
+        parallel=FINLAB_INTRADAY_MONTH_PARALLEL,
+    )
 
 
 def _fetch_requests(
@@ -239,15 +238,18 @@ def _fetch_requests(
     requests: Sequence[tuple[str, str, date]],
     layout: Sequence[Mapping[str, Any]],
     manifest_only: bool = False,
+    parallel: int = FINLAB_INTRADAY_PARALLEL,
 ) -> list[IntradayPartition | FinLabSdkError]:
-    """Fetch ``(provider symbol, canonical symbol, trade date)`` partitions at once.
+    """Fetch ``(provider symbol, canonical symbol, trade date)`` partitions.
 
-    One governed acquisition covers them all, each in its own reused worker.
+    One governed acquisition covers them all, at most ``parallel`` in flight at
+    once, each in its own reused worker.
     """
     family = FAMILIES.get(record_kind)
     if (
         family is None
-        or not 1 <= len(requests) <= max(FINLAB_INTRADAY_PARALLEL, FINLAB_INTRADAY_MONTH_PARALLEL)
+        or not 1 <= parallel <= FINLAB_INTRADAY_MONTH_PARALLEL
+        or not 1 <= len(requests) <= max(FINLAB_INTRADAY_PARALLEL, FINLAB_INTRADAY_MONTH_DAYS)
         or any(
             not isinstance(provider_symbol, str)
             or _SYMBOL.fullmatch(provider_symbol) is None
@@ -324,7 +326,7 @@ def _fetch_requests(
             if len(requests) == 1:
                 answers: list[Any] = [one(*requests[0], checkpoint)]
             else:
-                with ThreadPoolExecutor(max_workers=len(requests)) as pool:
+                with ThreadPoolExecutor(max_workers=min(parallel, len(requests))) as pool:
                     # Each worker thread runs in a copy of this context: the owner,
                     # the authorization policy and the whole-work descriptor.
                     futures = [

@@ -285,29 +285,120 @@ def test_a_long_month_yields_its_lane_and_resumes_from_its_journal(monkeypatch, 
     assert len(month.delivery.prepared) == 3
 
 
-def test_a_symbols_days_are_asked_a_few_at_a_time_in_order(monkeypatch):
+def test_a_symbols_month_is_one_request_of_its_days_a_few_in_flight(monkeypatch):
     from findb_fetcher.providers import finlab_intraday
 
-    batches: list[list[tuple[str, str, date]]] = []
+    batches: list[tuple[list[tuple[str, str, date]], int]] = []
 
-    def requests(gateway, *, record_kind, requests, layout, manifest_only=False):
-        batches.append(list(requests))
+    def requests(gateway, *, record_kind, requests, layout, manifest_only=False, parallel):
+        batches.append((list(requests), parallel))
         return [day.isoformat() for _, _, day in requests]
 
     monkeypatch.setattr(finlab_intraday, "_fetch_requests", requests)
-    parallel = finlab_intraday.FINLAB_INTRADAY_MONTH_PARALLEL
-    days = [date(2026, 9, 1) + timedelta(days=offset) for offset in range(2 * parallel + 2)]
+    longest = finlab_intraday.FINLAB_INTRADAY_MONTH_DAYS
+    days = [date(2026, 9, 1) + timedelta(days=offset) for offset in range(longest)]
 
     outcomes = finlab_intraday.fetch_days(
         object(), record_kind="tick", provider_symbol="2330", symbol="2330", days=days, layout=[]
     )
 
-    assert [len(batch) for batch in batches] == [parallel, parallel, 2]
+    # One acquisition for the whole month, never one per round of days.
+    assert batches == [
+        ([("2330", "2330", day) for day in days], finlab_intraday.FINLAB_INTRADAY_MONTH_PARALLEL)
+    ]
     assert outcomes == [day.isoformat() for day in days]
-    with pytest.raises(finlab_intraday.FinLabConfigError):
-        finlab_intraday.fetch_days(
-            object(), record_kind="tick", provider_symbol="2330", symbol="2330", days=[], layout=[]
-        )
+    for invalid in ([], days + [days[-1] + timedelta(days=1)], [days[0], days[0]]):
+        with pytest.raises(finlab_intraday.FinLabConfigError):
+            finlab_intraday.fetch_days(
+                object(),
+                record_kind="tick",
+                provider_symbol="2330",
+                symbol="2330",
+                days=invalid,
+                layout=[],
+            )
+
+
+def test_a_months_next_day_starts_as_soon_as_any_day_answers(monkeypatch):
+    # Rounds of twelve waited for each round's slowest day (production, 2026-12-07):
+    # here the first day answers only after every other day was asked.
+    import threading
+    import types
+    from contextlib import contextmanager, nullcontext
+
+    from findb_fetcher import acquisition, provider_process
+    from findb_fetcher.providers import finlab_intraday
+
+    parallel = finlab_intraday.FINLAB_INTRADAY_MONTH_PARALLEL
+    days = [date(2026, 10, 1) + timedelta(days=offset) for offset in range(19)]
+    others_asked = threading.Event()
+    lock = threading.Lock()
+    state = {"asked": 0, "in_flight": 0, "most": 0}
+    acquired: list[int] = []
+
+    @contextmanager
+    def acquiring(provider, credential=None, lock_scope=None, units=1):
+        acquired.append(units)
+        yield types.SimpleNamespace(dispatch_checkpoint=lambda: 0.0)
+
+    def call(operation, payload, **kwargs):
+        day = payload["trade_date"]
+        with lock:
+            state["asked"] += 1
+            state["in_flight"] += 1
+            state["most"] = max(state["most"], state["in_flight"])
+            if state["asked"] == len(days):
+                others_asked.set()
+        if day == days[0].isoformat():
+            assert others_asked.wait(timeout=5), "a later day waited for the slowest one"
+        with lock:
+            state["in_flight"] -= 1
+        return ("ready", {"date": day}, 1, b"file", b"rows")
+
+    monkeypatch.setattr(acquisition, "Acquisition", acquiring)
+    monkeypatch.setattr(finlab_intraday, "sdk_credential_scope", nullcontext)
+    monkeypatch.setattr(provider_process, "supervised_call", call)
+
+    outcomes = finlab_intraday.fetch_days(
+        finlab_intraday.FinLabSdkGateway("offline"),
+        record_kind="bar_1m",
+        provider_symbol="2330",
+        symbol="2330",
+        days=days,
+        layout=[],
+    )
+
+    assert [outcome.manifest["date"] for outcome in outcomes] == [d.isoformat() for d in days]
+    assert acquired == [len(days)]
+    assert state["most"] <= parallel
+
+
+def test_a_months_raw_objects_are_stored_at_once_in_their_order(monkeypatch):
+    import threading
+    import time
+    import types
+
+    from findb_fetcher.provider_adapters import finlab as adapter
+
+    lock = threading.Lock()
+    state = {"in_flight": 0, "most": 0}
+
+    def persist(raw, symbol, *, payload_format="json"):
+        with lock:
+            state["in_flight"] += 1
+            state["most"] = max(state["most"], state["in_flight"])
+        # Later objects finish first; the results still follow the objects' order.
+        time.sleep(0.02 if raw.endswith(b"0") else 0.0)
+        with lock:
+            state["in_flight"] -= 1
+        return types.SimpleNamespace(raw=raw, symbol=symbol, payload_format=payload_format)
+
+    objects = [(b"evidence-0", "json")] + [(f"day-{i}".encode(), "parquet") for i in range(1, 20)]
+    stored = adapter._persist_all(types.SimpleNamespace(persist=persist), "2330", objects)
+
+    assert [(item.raw, item.payload_format) for item in stored] == objects
+    assert {item.symbol for item in stored} == {"2330"}
+    assert 1 < state["most"] <= adapter.FINLAB_MONTH_PERSIST_PARALLEL
 
 
 def test_a_day_whose_grant_expired_is_asked_again_within_its_round(monkeypatch, capsys):

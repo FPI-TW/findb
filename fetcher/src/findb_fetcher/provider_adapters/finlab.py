@@ -17,6 +17,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from findb_fetcher import rpc_timing
 from findb_fetcher.full_market_errors import MemberUnavailableError, ReadinessBlockedError
 from findb_fetcher.full_market_universe import (
     TW_COMPANY_URLS,
@@ -104,6 +105,10 @@ FINLAB_NO_TRADE_RECHECK_LIMIT = 100
 # A symbol's month whose days were partly fetched keeps them for its retry, for at
 # most this many symbols at once (the others' retries follow within the same date).
 FINLAB_MONTH_RETAINED_SYMBOLS = 16
+# Raw objects of one symbol's month stored at once: its evidence, and each trading
+# day's FinLab file and mapped rows (39 for 19 days). One after another they took
+# 5.6 of a symbol's 16.3 seconds in production's month backfill (2026-12-07).
+FINLAB_MONTH_PERSIST_PARALLEL = 8
 # FinLab resets the account's daily quota at 00:00 UTC (08:00 Taipei).
 FINLAB_QUOTA_RESET_MARGIN_SECONDS = 5 * 60
 
@@ -325,29 +330,36 @@ class FinLabAdapter(ProviderAdapter):
             if failure is not None:
                 raise failure
         del self.month_days[key]
-        evidence = context.persist(
-            json.dumps(
-                {
-                    "dataset": dataset,
-                    "symbol": provider_symbol,
-                    "month": month[0].isoformat()[:7],
-                    "days": {day.isoformat(): dict(answered[day].manifest) for day in days},
-                },
-                ensure_ascii=False,
-                separators=(",", ":"),
-                sort_keys=True,
-            ).encode("utf-8"),
+        ready = [day for day in days if answered[day].status == "ready"]
+        evidence, *stored = _persist_all(
+            context,
             provider_symbol,
+            [
+                (
+                    json.dumps(
+                        {
+                            "dataset": dataset,
+                            "symbol": provider_symbol,
+                            "month": month[0].isoformat()[:7],
+                            "days": {day.isoformat(): dict(answered[day].manifest) for day in days},
+                        },
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                        sort_keys=True,
+                    ).encode("utf-8"),
+                    "json",
+                ),
+                *(
+                    (raw, "parquet")
+                    for day in ready
+                    for raw in (answered[day].original, answered[day].rows)
+                ),
+            ],
         )
         described = []
-        for day in days:
+        for index, day in enumerate(ready):
             partition = answered[day]
-            if partition.status != "ready":
-                continue
-            original = context.persist(
-                partition.original, provider_symbol, payload_format="parquet"
-            )
-            rows = context.persist(partition.rows, provider_symbol, payload_format="parquet")
+            original, rows = stored[2 * index], stored[2 * index + 1]
             described.append(
                 {
                     "trade_date": day.isoformat(),
@@ -1131,3 +1143,28 @@ class FinLabAdapter(ProviderAdapter):
         if isinstance(exc, FinLabOperationalError):
             return {"category": f"finlab_sdk:{exc.code}"}
         return None
+
+
+def _persist_all(
+    context: AcquisitionContext, provider_symbol: str, objects: Sequence[tuple[bytes, str]]
+) -> list[RawObject]:
+    """Store ``(bytes, payload format)`` raw objects at once; results keep their order.
+
+    Each object is its own content-addressed upload, so their order never matters to
+    R2; any failure is raised after the others have finished.
+    """
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+
+    def persist(raw: bytes, payload_format: str) -> RawObject:
+        if payload_format == "json":
+            return context.persist(raw, provider_symbol)
+        return context.persist(raw, provider_symbol, payload_format=payload_format)
+
+    with rpc_timing.timed("step month_persist"):
+        with ThreadPoolExecutor(max_workers=FINLAB_MONTH_PERSIST_PARALLEL) as pool:
+            futures = [
+                pool.submit(contextvars.copy_context().run, persist, raw, payload_format)
+                for raw, payload_format in objects
+            ]
+        return [future.result() for future in futures]
