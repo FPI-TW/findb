@@ -24,6 +24,10 @@ from typing import Any
 
 # The Fetcher bundle format this tree builds; each version binds a topology marker.
 FETCHER_BUNDLE_VERSION = 10
+# The oldest Fetcher bundle format still deployable: the rollback floor (fetcher-v0.1.51).
+MIN_FETCHER_BUNDLE_VERSION = 7
+# The only manifest schema still deployable: the single-pass transaction (#744).
+SCHEMA_VERSION = 4
 REGISTRY = "439622209937.dkr.ecr.ap-southeast-1.amazonaws.com"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 TRANSACTION_BUNDLE_FILES = (
@@ -95,17 +99,11 @@ FINDB_RUNTIME_SECRET_FILES = (
     "infra/deploy/runtime-secrets/render_nginx_runtime.sh",
     "infra/deploy/runtime-secrets/render_serve_key.py",
 )
-LEGACY_FETCHER_RUNTIME_SECRET_FILES = (
+FETCHER_RUNTIME_SECRET_FILES = (
     "infra/deploy/inspect_full_market_installation.py",
-    "fetcher/configs/full_market.local.v1.json",
-    "fetcher/configs/full_market.staging.v1.json",
-    "fetcher/configs/full_market.production.v1.json",
     "infra/deploy/runtime-secrets/deploy_fetcher_aws.sh",
     "infra/deploy/runtime-secrets/fetcher.json",
     "infra/deploy/runtime-secrets/release_fetcher_provider.sh",
-)
-FETCHER_RUNTIME_SECRET_FILES = (
-    *(p for p in LEGACY_FETCHER_RUNTIME_SECRET_FILES if not p.startswith("fetcher/configs/")),
     "fetcher/configs/bootstrap.local.v1.json",
     "fetcher/configs/bootstrap.staging.v1.json",
     "fetcher/configs/bootstrap.production.v1.json",
@@ -207,7 +205,7 @@ class SourceBundleReader:
     def deployment_source_bundle_sha256(
         self,
         unit: str,
-        schema_version: int = 3,
+        schema_version: int = SCHEMA_VERSION,
         fetcher_bundle_version: int = FETCHER_BUNDLE_VERSION,
     ) -> str:
         records = [
@@ -241,24 +239,23 @@ class SourceBundleReader:
 
 
 def bundle_paths(
-    unit: str, schema_version: int = 3, fetcher_bundle_version: int = FETCHER_BUNDLE_VERSION
+    unit: str,
+    schema_version: int = SCHEMA_VERSION,
+    fetcher_bundle_version: int = FETCHER_BUNDLE_VERSION,
 ) -> tuple[str, ...]:
+    if type(schema_version) is not int or schema_version != SCHEMA_VERSION:
+        raise ManifestError("schema_version invalid")
     if unit == "fetcher" and (
         type(fetcher_bundle_version) is not int
-        or fetcher_bundle_version not in set(range(1, FETCHER_BUNDLE_VERSION + 1))
+        or fetcher_bundle_version
+        not in set(range(MIN_FETCHER_BUNDLE_VERSION, FETCHER_BUNDLE_VERSION + 1))
     ):
         raise ManifestError("fetcher_bundle_version invalid")
     try:
         return {
             "findb": FINDB_BUNDLE_FILES,
-            "fetcher": FETCHER_BUNDLE_FILES
-            if fetcher_bundle_version >= 4
-            else (
-                *COMMON_BUNDLE_FILES,
-                *LEGACY_FETCHER_RUNTIME_SECRET_FILES,
-                "fetcher/pyproject.toml",
-            ),
-        }[unit] + (TRANSACTION_BUNDLE_FILES if schema_version == 4 else ())
+            "fetcher": FETCHER_BUNDLE_FILES,
+        }[unit] + TRANSACTION_BUNDLE_FILES
     except KeyError as exc:
         raise ManifestError("unit must be findb or fetcher") from exc
 
@@ -266,7 +263,7 @@ def bundle_paths(
 def bundle_source_paths(
     unit: str,
     contract_manifest: ContractManifest,
-    schema_version: int = 3,
+    schema_version: int = SCHEMA_VERSION,
     fetcher_bundle_version: int = FETCHER_BUNDLE_VERSION,
 ) -> tuple[str, ...]:
     """Return the complete allowlist captured in a deployable unit bundle.
@@ -522,14 +519,8 @@ def _validate_images_for_unit(
     *,
     target: str = "staging",
     registry: str = REGISTRY,
-    fetcher_bundle_version: int = 3,
 ) -> None:
     expected_images = image_repositories(target, unit, registry)
-    if unit == "fetcher" and fetcher_bundle_version == 1:
-        expected_images.pop("factset")
-    if unit == "fetcher" and fetcher_bundle_version < 3:
-        # Retained accepted bundles still name the retired provider's repository.
-        expected_images["shioaji"] = f"{registry}/findb/{target}/fetcher/shioaji"
     if not isinstance(images, dict) or set(images) != set(expected_images):
         raise ManifestError("images keys do not match the unit contract")
     for name, repository in expected_images.items():
@@ -556,8 +547,9 @@ def validate_manifest(
     source_bundle: SourceBundleReader | None = None,
 ) -> None:
     schema_version = manifest.get("schema_version")
-    if type(schema_version) is int and schema_version in (3, 4):
+    if type(schema_version) is int and schema_version == SCHEMA_VERSION:
         required = {
+            "deployment_protocol",
             "schema_version",
             "deployment_target",
             "unit",
@@ -584,13 +576,11 @@ def validate_manifest(
             manifest.get("unit") != "fetcher"
             or type(manifest.get("fetcher_bundle_version")) is not int
             or manifest.get("fetcher_bundle_version")
-            not in set(range(1, FETCHER_BUNDLE_VERSION + 1))
+            not in set(range(MIN_FETCHER_BUNDLE_VERSION, FETCHER_BUNDLE_VERSION + 1))
         ):
             raise ManifestError("fetcher_bundle_version invalid")
-    if schema_version == 4:
-        required.add("deployment_protocol")
-        if manifest.get("deployment_protocol") != "single-pass-v1":
-            raise ManifestError("deployment_protocol invalid")
+    if manifest.get("deployment_protocol") != "single-pass-v1":
+        raise ManifestError("deployment_protocol invalid")
     unknown = set(manifest) - required
     missing = required - set(manifest)
     if unknown or missing:
@@ -610,48 +600,45 @@ def validate_manifest(
     if unit == "fetcher" or "runtime_profile" in manifest:
         validate_runtime_profile(manifest.get("runtime_profile"), unit=unit, target=target)
     images = manifest["images"]
-    registry = REGISTRY
-    if type(schema_version) is int and schema_version in (3, 4):
-        registry = manifest["registry"]
-        account_id = manifest["account_id"]
-        release_tag = manifest["release_tag"]
-        expected_release_tag = "" if target == "staging" else rf"{unit}-v[0-9]+[.][0-9]+[.][0-9]+"
+    registry = manifest["registry"]
+    account_id = manifest["account_id"]
+    release_tag = manifest["release_tag"]
+    expected_release_tag = "" if target == "staging" else rf"{unit}-v[0-9]+[.][0-9]+[.][0-9]+"
+    if (
+        not isinstance(registry, str)
+        or not isinstance(account_id, str)
+        or not re.fullmatch(r"[0-9]{12}", account_id)
+        or registry != f"{account_id}.dkr.ecr.ap-southeast-1.amazonaws.com"
+        or not isinstance(release_tag, str)
+        or re.fullmatch(expected_release_tag, release_tag) is None
+    ):
+        raise ManifestError("registry or release_tag invalid")
+    if target == "production":
+        source = manifest["promotion_source"]
+        if not isinstance(source, dict) or set(source) != {
+            "accepted_bundle_key",
+            "staging_registry",
+        }:
+            raise ManifestError("production promotion_source invalid")
         if (
-            not isinstance(registry, str)
-            or not isinstance(account_id, str)
-            or not re.fullmatch(r"[0-9]{12}", account_id)
-            or registry != f"{account_id}.dkr.ecr.ap-southeast-1.amazonaws.com"
-            or not isinstance(release_tag, str)
-            or re.fullmatch(expected_release_tag, release_tag) is None
+            not isinstance(source["accepted_bundle_key"], str)
+            or not re.fullmatch(
+                rf"{unit}/accepted/[0-9a-f]{{40}}/[0-9a-f]{{64}}[.]tar",
+                source["accepted_bundle_key"],
+            )
+            or not isinstance(source["staging_registry"], str)
+            or re.fullmatch(
+                r"[0-9]{12}[.]dkr[.]ecr[.]ap-southeast-1[.]amazonaws[.]com",
+                source["staging_registry"],
+            )
+            is None
         ):
-            raise ManifestError("registry or release_tag invalid")
-        if target == "production":
-            source = manifest["promotion_source"]
-            if not isinstance(source, dict) or set(source) != {
-                "accepted_bundle_key",
-                "staging_registry",
-            }:
-                raise ManifestError("production promotion_source invalid")
-            if (
-                not isinstance(source["accepted_bundle_key"], str)
-                or not re.fullmatch(
-                    rf"{unit}/accepted/[0-9a-f]{{40}}/[0-9a-f]{{64}}[.]tar",
-                    source["accepted_bundle_key"],
-                )
-                or not isinstance(source["staging_registry"], str)
-                or re.fullmatch(
-                    r"[0-9]{12}[.]dkr[.]ecr[.]ap-southeast-1[.]amazonaws[.]com",
-                    source["staging_registry"],
-                )
-                is None
-            ):
-                raise ManifestError("production promotion_source invalid")
+            raise ManifestError("production promotion_source invalid")
     _validate_images_for_unit(
         unit,
         images,
         target=target,
         registry=registry,
-        fetcher_bundle_version=manifest.get("fetcher_bundle_version", 3),
     )
     migration = manifest["migration_revision"]
     if not isinstance(migration, str) or not migration:
@@ -687,14 +674,19 @@ def validate_manifest(
     if source_bundle is not None and unit == "fetcher":
         deployment = source_bundle.read("infra/deploy/runtime-secrets/deploy_fetcher_aws.sh")
         version = manifest["fetcher_bundle_version"]
-        if (
-            (b"# factset-consumers-v1:" in deployment) != (version >= 2)
-            or (b"# shioaji-retired-v1:" in deployment) != (version >= 3)
-            or (b"# backend-schedules-v1:" in deployment) != (version >= 4)
-            or (b"# pilot-retired-v1:" in deployment) != (version >= 5)
-            or (b"# hkex-consumers-v1:" in deployment) != (version >= 6)
-            or (b"# fmp-consumers-v1:" in deployment) != (version >= 7)
-            or (b"# finlab-intraday-lane-v1:" in deployment) != (version >= 8)
+        # Every deployable format (v7 and later) carries the v2–v7 topology markers.
+        if not all(
+            marker in deployment
+            for marker in (
+                b"# factset-consumers-v1:",
+                b"# shioaji-retired-v1:",
+                b"# backend-schedules-v1:",
+                b"# pilot-retired-v1:",
+                b"# hkex-consumers-v1:",
+                b"# fmp-consumers-v1:",
+            )
+        ) or (
+            (b"# finlab-intraday-lane-v1:" in deployment) != (version >= 8)
             or (b"# twse-tpex-consumers-v1:" in deployment) != (version >= 9)
             or (b"# historical-lanes-v1:" in deployment) != (version >= 10)
         ):
@@ -719,7 +711,6 @@ def validate_expected_release_inputs(
         images,
         target=target,
         registry=registry,
-        fetcher_bundle_version=manifest.get("fetcher_bundle_version", 3),
     )
     expected = {
         "unit": unit,

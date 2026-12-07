@@ -47,7 +47,7 @@ class FetcherHostPreflightTests(unittest.TestCase):
         self.root.mkdir(parents=True, mode=0o700)
         self.root.chmod(0o700)
         (self.base / "current").symlink_to(self.root)
-        for relative in release.FETCHER_BUNDLE_FILES:
+        for relative in release.bundle_paths("fetcher"):
             path = self.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, path)
@@ -61,7 +61,8 @@ class FetcherHostPreflightTests(unittest.TestCase):
             contracts = source.load_selected_contract_manifest(contract_path)
             source_sha = source.deployment_source_bundle_sha256("fetcher")
         self.manifest = {
-            "schema_version": 3,
+            "schema_version": 4,
+            "deployment_protocol": "single-pass-v1",
             "runtime_profile": "unified",
             "fetcher_bundle_version": release.FETCHER_BUNDLE_VERSION,
             "deployment_target": "production",
@@ -285,7 +286,7 @@ class FetcherHostPreflightTests(unittest.TestCase):
         self.manifest["fetcher_bundle_version"] = version
         with release.SourceBundleReader(self.root) as source:
             self.manifest["deployment_source_bundle_sha256"] = (
-                source.deployment_source_bundle_sha256("fetcher", 3, version)
+                source.deployment_source_bundle_sha256("fetcher", 4, version)
             )
         self.write_manifest()
 
@@ -391,7 +392,7 @@ class FetcherHostPreflightTests(unittest.TestCase):
         self.manifest["fetcher_bundle_version"] = 7
         with release.SourceBundleReader(self.root) as source:
             self.manifest["deployment_source_bundle_sha256"] = (
-                source.deployment_source_bundle_sha256("fetcher", 3, 7)
+                source.deployment_source_bundle_sha256("fetcher", 4, 7)
             )
         self.write_manifest()
         with self.assertRaisesRegex(Exception, "topology"):
@@ -582,7 +583,8 @@ class FetcherHostPreflightTests(unittest.TestCase):
                     self.check()
 
     def test_pre_unification_schema_is_rejected(self):
-        for version in (1, 2):
+        # Schema 3 (the retired two-phase protocol, #744) is rejected like 1 and 2.
+        for version in (1, 2, 3):
             self.manifest["schema_version"] = version
             self.write_manifest()
             with self.assertRaises(ValueError):
@@ -592,7 +594,7 @@ class FetcherHostPreflightTests(unittest.TestCase):
         original = json.dumps(self.manifest)
         for raw in (
             '{"deployment_target":"staging",' + original[1:],
-            original.replace('"schema_version": 3', '"schema_version": 2,"schema_version": 3'),
+            original.replace('"schema_version": 4', '"schema_version": 2,"schema_version": 4'),
             "[]",
             "{",
         ):
@@ -705,7 +707,7 @@ class FetcherHostPreflightTests(unittest.TestCase):
         candidate_root = workspace / "candidate"
         candidate_root.mkdir()
         candidate_validator = release
-        for relative in release.FETCHER_BUNDLE_FILES:
+        for relative in release.bundle_paths("fetcher"):
             path = candidate_root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, path)
@@ -929,7 +931,7 @@ class FetcherHostPreflightTests(unittest.TestCase):
         self.manifest["schema_version"] = 2
         self.write_manifest()
         # Restore the candidate schema while retaining old installed evidence.
-        self.manifest["schema_version"] = 3
+        self.manifest["schema_version"] = 4
         result = self.generated_preflight()
         self.assertNotEqual(result.returncode, 0)
 

@@ -38,7 +38,8 @@ def _images(unit: str) -> dict[str, str]:
 
 def _manifest(unit: str = "findb") -> dict[str, object]:
     return {
-        "schema_version": 3,
+        "schema_version": 4,
+        "deployment_protocol": "single-pass-v1",
         "registry": REGISTRY,
         "account_id": "439622209937",
         "release_tag": "",
@@ -86,8 +87,9 @@ def _write_selected_source_bundle(root: Path, unit: str) -> None:
 
 
 @pytest.mark.parametrize("unit", ["findb", "fetcher"])
-@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("version", [1, 2, 3])
 def test_pre_unification_manifest_is_below_rollback_floor(unit, version):
+    # Schema 3 is the retired two-phase protocol (#744).
     manifest = _manifest(unit)
     manifest["schema_version"] = version
     with pytest.raises(release_manifest.ManifestError, match="schema_version"):
@@ -648,7 +650,7 @@ def test_manifest_loader_rejects_duplicate_json_keys(tmp_path: Path) -> None:
 
 def test_bundle_digest_is_sorted_and_rejects_symlink_or_content_mutation(tmp_path: Path) -> None:
     root = tmp_path / "repo"
-    for relative in release_manifest.FINDB_BUNDLE_FILES:
+    for relative in release_manifest.bundle_paths("findb"):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -1256,7 +1258,7 @@ def test_manifest_cli_rejects_a_symlinked_repo_root_for_generate_and_validate(
 
 def test_bundle_checksum_rejects_external_hardlink(tmp_path: Path) -> None:
     root = tmp_path / "repo"
-    for relative in release_manifest.FETCHER_BUNDLE_FILES:
+    for relative in release_manifest.bundle_paths("fetcher"):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -1281,7 +1283,7 @@ def test_bundle_checksum_rejects_external_hardlink(tmp_path: Path) -> None:
 
 def test_bundle_checksum_rejects_directory_input(tmp_path: Path) -> None:
     root = tmp_path / "repo"
-    for relative in release_manifest.FETCHER_BUNDLE_FILES:
+    for relative in release_manifest.bundle_paths("fetcher"):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -1306,7 +1308,7 @@ def test_bundle_checksum_rejects_directory_input(tmp_path: Path) -> None:
 @pytest.mark.parametrize("parent_kind", ("symlink", "non_directory"))
 def test_source_bundle_rejects_unsafe_parent_paths(tmp_path: Path, parent_kind: str) -> None:
     root = tmp_path / "repo"
-    for relative in release_manifest.FETCHER_BUNDLE_FILES:
+    for relative in release_manifest.bundle_paths("fetcher"):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -1400,7 +1402,7 @@ def test_bundle_checksum_keeps_one_open_root_across_a_root_path_replacement(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "repo"
-    for relative in release_manifest.FETCHER_BUNDLE_FILES:
+    for relative in release_manifest.bundle_paths("fetcher"):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -1633,7 +1635,31 @@ def test_bundle_allowlist_rejects_untrusted_format_before_selecting_files(versio
         release_manifest.bundle_paths("fetcher", 4, version)
 
 
-@pytest.mark.parametrize("older", [9, 8, 7, 6, 5, 4])
+@pytest.mark.parametrize("version", [1, 3, 4, 5, 6])
+def test_fetcher_bundle_below_the_rollback_floor_is_rejected(version) -> None:
+    # v7 (fetcher-v0.1.51) is the rollback floor; older formats cannot be deployed.
+    manifest = _manifest("fetcher")
+    manifest["fetcher_bundle_version"] = version
+    with pytest.raises(release_manifest.ManifestError, match="fetcher_bundle_version"):
+        release_manifest.validate_manifest(manifest, CONTRACT_DATA)
+    with pytest.raises(release_manifest.ManifestError, match="fetcher_bundle_version"):
+        release_manifest.bundle_paths("fetcher", 4, version)
+
+
+def test_bundle_file_set_is_identical_for_every_deployable_fetcher_format() -> None:
+    # Installed v7–v10 releases keep validating: their source digest covers the same files.
+    expected = release_manifest.bundle_paths("fetcher")
+    for version in range(release_manifest.MIN_FETCHER_BUNDLE_VERSION, 11):
+        assert release_manifest.bundle_paths("fetcher", 4, version) == expected
+    assert set(release_manifest.FETCHER_RUNTIME_SECRET_FILES) >= {
+        "infra/deploy/inspect_full_market_installation.py",
+        "infra/deploy/runtime-secrets/deploy_fetcher_aws.sh",
+        "infra/deploy/runtime-secrets/fetcher.json",
+        "infra/deploy/runtime-secrets/release_fetcher_provider.sh",
+    }
+
+
+@pytest.mark.parametrize("older", [9, 8, 7])
 def test_fetcher_bundle_version_binds_its_deployment_topology(tmp_path, older) -> None:
     """A bundle states the topology it installs: v5 retired Pilot, v6 HKEX's, v7 FMP's,
     v8 FinLab's intraday lane, v9 TWSE's and TPEx's, v10 a historical consumer per lane."""
@@ -1642,7 +1668,7 @@ def test_fetcher_bundle_version_binds_its_deployment_topology(tmp_path, older) -
     manifest = _manifest("fetcher")
     with release_manifest.SourceBundleReader(root) as source:
         manifest["deployment_source_bundle_sha256"] = source.deployment_source_bundle_sha256(
-            "fetcher", 3, 10
+            "fetcher", 4, 10
         )
         release_manifest.validate_manifest(manifest, CONTRACT_DATA, source)
         manifest["fetcher_bundle_version"] = older

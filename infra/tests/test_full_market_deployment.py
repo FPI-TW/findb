@@ -44,7 +44,8 @@ class FullMarketDeploymentTests(unittest.TestCase):
         account = "289112218471" if target == "production" else "439622209937"
         registry = f"{account}.dkr.ecr.ap-southeast-1.amazonaws.com"
         manifest = {
-            "schema_version": 3,
+            "schema_version": 4,
+            "deployment_protocol": "single-pass-v1",
             "deployment_target": target,
             "unit": unit,
             "commit_sha": "a" * 40,
