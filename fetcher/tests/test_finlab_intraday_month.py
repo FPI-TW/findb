@@ -308,3 +308,50 @@ def test_a_symbols_days_are_asked_a_few_at_a_time_in_order(monkeypatch):
         finlab_intraday.fetch_days(
             object(), record_kind="tick", provider_symbol="2330", symbol="2330", days=[], layout=[]
         )
+
+
+def test_a_day_whose_grant_expired_is_asked_again_within_its_round(monkeypatch, capsys):
+    # Production's month backfill of ticks lost a whole round to each expired grant
+    # (2026-12-07): the day is asked again at once, and the round keeps its symbol.
+    import threading
+    import types
+    from contextlib import contextmanager, nullcontext
+
+    from findb_fetcher import acquisition, provider_process
+    from findb_fetcher.provider_process import ProviderProcessError
+    from findb_fetcher.providers import finlab_intraday
+
+    expired = {"2026-09-03"}
+    asked: list[str] = []
+    lock = threading.Lock()
+
+    @contextmanager
+    def acquiring(provider, credential=None, lock_scope=None, units=1):
+        yield types.SimpleNamespace(dispatch_checkpoint=lambda: 0.0)
+
+    def call(operation, payload, **kwargs):
+        day = payload["trade_date"]
+        with lock:
+            asked.append(day)
+            if day in expired:
+                expired.discard(day)
+                raise ProviderProcessError("expired", "dispatch_expired")
+        return ("ready", {"date": day}, 1, b"file", b"rows")
+
+    monkeypatch.setattr(acquisition, "Acquisition", acquiring)
+    monkeypatch.setattr(finlab_intraday, "sdk_credential_scope", nullcontext)
+    monkeypatch.setattr(provider_process, "supervised_call", call)
+    days = [date(2026, 9, 1) + timedelta(days=offset) for offset in range(5)]
+
+    outcomes = finlab_intraday.fetch_days(
+        finlab_intraday.FinLabSdkGateway("offline"),
+        record_kind="tick",
+        provider_symbol="2330",
+        symbol="2330",
+        days=days,
+        layout=[],
+    )
+
+    assert [outcome.manifest["date"] for outcome in outcomes] == [d.isoformat() for d in days]
+    assert sorted(asked) == sorted([d.isoformat() for d in days] + ["2026-09-03"])
+    assert "finlab_sdk_failure" not in capsys.readouterr().out

@@ -72,6 +72,14 @@ _COLUMN_SOURCES: Mapping[str, Mapping[str, str]] = {
     },
 }
 _NOT_READY = {"not_ready_calendar": "calendar", "not_ready_partition": "partition"}
+# Times one partition is asked when its worker finds the grant already expired. The
+# worker checks the grant before any FinLab request (``native_intraday`` authorizes
+# first), so an expired grant means FinLab was never asked: the partition is asked
+# again at once, with a fresh authorization, instead of deferring the whole round.
+# A grant never outlives the minute it was issued in, so one issued at the end of a
+# minute can expire on its way to the worker: six of production's seven expiries in
+# a month backfill of ticks were two seconds after a full minute (2026-12-07).
+FINLAB_INTRADAY_DISPATCH_ATTEMPTS = 3
 
 
 class FinLabIntradayNotReadyError(FinLabSdkError):
@@ -264,31 +272,37 @@ def _fetch_requests(
     def one(
         provider_symbol: str, symbol: str, trade_date: date, checkpoint: Callable[[], float]
     ) -> tuple[str, Any, int, bytes, bytes] | FinLabSdkError:
-        try:
-            return supervised_call(  # type: ignore[no-any-return]
-                "finlab.intraday",
-                {
-                    "token": gateway.api_token,
-                    "record_kind": record_kind,
-                    "provider_symbol": provider_symbol,
-                    "symbol": symbol,
-                    "trade_date": trade_date.isoformat(),
-                    "layout": columns,
-                    "manifest_only": manifest_only,
-                },
-                checkpoint=checkpoint,
-                timeout=FINLAB_INTRADAY_TIMEOUT_SECONDS,
-                # One worker serves a whole round of partitions (#753).
-                reuse=True,
-            )
-        except QuotaBlockedError:
-            raise
-        except Exception as exc:
-            code = exc.code if isinstance(exc, ProviderProcessError) else failure_code(exc)
-            if code in _NOT_READY:
-                return FinLabIntradayNotReadyError(_NOT_READY[code])  # type: ignore[arg-type]
-            _log_sdk_failure(f"{family}:{provider_symbol}", code)
-            return FinLabIntradaySymbolError("FinLab SDK intraday retrieval failed", code)
+        attempt = 1
+        while True:
+            try:
+                return supervised_call(  # type: ignore[no-any-return]
+                    "finlab.intraday",
+                    {
+                        "token": gateway.api_token,
+                        "record_kind": record_kind,
+                        "provider_symbol": provider_symbol,
+                        "symbol": symbol,
+                        "trade_date": trade_date.isoformat(),
+                        "layout": columns,
+                        "manifest_only": manifest_only,
+                    },
+                    checkpoint=checkpoint,
+                    timeout=FINLAB_INTRADAY_TIMEOUT_SECONDS,
+                    # One worker serves a whole round of partitions (#753).
+                    reuse=True,
+                )
+            except QuotaBlockedError:
+                raise
+            except Exception as exc:
+                code = exc.code if isinstance(exc, ProviderProcessError) else failure_code(exc)
+                if code == "dispatch_expired" and attempt < FINLAB_INTRADAY_DISPATCH_ATTEMPTS:
+                    _log_dispatch_retry(f"{family}:{provider_symbol}", attempt)
+                    attempt += 1
+                    continue
+                if code in _NOT_READY:
+                    return FinLabIntradayNotReadyError(_NOT_READY[code])  # type: ignore[arg-type]
+                _log_sdk_failure(f"{family}:{provider_symbol}", code)
+                return FinLabIntradaySymbolError("FinLab SDK intraday retrieval failed", code)
 
     try:
         with (
@@ -356,6 +370,18 @@ def _fetch_requests(
                 raise FinLabOperationalError("FinLab response accounting failed") from None
         outcomes.append(IntradayPartition(status, manifest, row_count, original, rows))
     return outcomes
+
+
+def _log_dispatch_retry(dataset: str, attempt: int) -> None:
+    """One line per partition asked again after its grant expired before any request."""
+    print(
+        json.dumps(
+            {"finlab_dispatch_retry": {"dataset": dataset, "attempt": attempt}},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ),
+        flush=True,
+    )
 
 
 def native_intraday(

@@ -601,6 +601,105 @@ def test_a_worker_failure_becomes_a_not_ready_scope_or_a_bounded_operational_cla
         }
 
 
+@pytest.fixture
+def answered_in_turn(monkeypatch):
+    """Each call takes the next answer; an exception is raised, anything else returned."""
+    from contextlib import contextmanager, nullcontext
+
+    from findb_fetcher import acquisition, provider_process
+    from findb_fetcher.providers import finlab_intraday
+
+    calls: list[dict[str, Any]] = []
+    answers: list[Any] = []
+
+    @contextmanager
+    def acquiring(provider, credential=None, lock_scope=None, units=1):
+        yield types_namespace(dispatch_checkpoint=lambda: 0.0)
+
+    def call(operation, payload, **kwargs):
+        calls.append({"payload": payload, **kwargs})
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(acquisition, "Acquisition", acquiring)
+    monkeypatch.setattr(finlab_intraday, "sdk_credential_scope", nullcontext)
+    monkeypatch.setattr(provider_process, "supervised_call", call)
+    return calls, answers
+
+
+def test_a_partition_whose_grant_expired_before_any_request_is_asked_again_at_once(
+    answered_in_turn, capsys
+) -> None:
+    calls, answers = answered_in_turn
+    ready = ("ready", {"generation": "7"}, 3, b"provider file", b"rows")
+    answers.extend([ProviderProcessError("expired", "dispatch_expired"), ready])
+
+    partition = fetch_partition(
+        FinLabSdkGateway("offline"),
+        record_kind="tick",
+        provider_symbol="2330",
+        symbol="2330",
+        trade_date=DAY,
+        layout=LAYOUTS["tick"]["columns"],
+    )
+
+    assert partition == IntradayPartition(*ready)
+    # The same partition again, and its dispatch waits for a fresh authorization.
+    assert len(calls) == 2
+    assert calls[0]["payload"] == calls[1]["payload"]
+    assert calls[1]["checkpoint"] is calls[0]["checkpoint"]
+    # A retry, not a failure: the round goes on without deferring.
+    assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
+        {"finlab_dispatch_retry": {"dataset": "tw_tick:2330", "attempt": 1}}
+    ]
+
+
+def test_a_partition_whose_grant_keeps_expiring_fails_after_three_attempts(
+    answered_in_turn, capsys
+) -> None:
+    calls, answers = answered_in_turn
+    answers.extend([ProviderProcessError("expired", "dispatch_expired") for _ in range(3)])
+
+    with pytest.raises(FinLabIntradaySymbolError) as failed:
+        fetch_partition(
+            FinLabSdkGateway("offline"),
+            record_kind="bar_1m",
+            provider_symbol="2330",
+            symbol="2330",
+            trade_date=DAY,
+            layout=LAYOUTS["bar_1m"]["columns"],
+        )
+
+    assert failed.value.code == "dispatch_expired"
+    assert len(calls) == 3
+    assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
+        {"finlab_dispatch_retry": {"dataset": "tw_minute:2330", "attempt": 1}},
+        {"finlab_dispatch_retry": {"dataset": "tw_minute:2330", "attempt": 2}},
+        {"finlab_sdk_failure": {"dataset": "tw_minute:2330", "code": "dispatch_expired"}},
+    ]
+
+
+@pytest.mark.parametrize("code", ["bad_response", "network", "process_timeout"])
+def test_only_an_expired_grant_is_asked_again_within_the_call(answered_in_turn, code) -> None:
+    # Any other failure may have reached FinLab: it keeps its own retry rules.
+    calls, answers = answered_in_turn
+    answers.append(ProviderProcessError("worker failed", code))
+
+    with pytest.raises(FinLabIntradaySymbolError):
+        fetch_partition(
+            FinLabSdkGateway("offline"),
+            record_kind="bar_1m",
+            provider_symbol="2330",
+            symbol="2330",
+            trade_date=DAY,
+            layout=LAYOUTS["bar_1m"]["columns"],
+        )
+
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize(
     "change",
     [

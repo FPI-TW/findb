@@ -376,7 +376,7 @@ FinLab 抓表失敗時，`full_work_diagnostic.category` 記為 `finlab_sdk:<cod
 | `killed` | 子程序被 signal 終止，例如 OOM kill | 父程序依結束狀態判斷 |
 | `crashed` | 子程序沒有回覆就結束 | 同上 |
 | `process_timeout` | 子程序在整體時限內沒有回覆 | 父程序 |
-| `dispatch_expired` | 授權在實際呼叫 SDK 前已過期，沒有呼叫 | 父程序 |
+| `dispatch_expired` | 授權在實際呼叫 SDK 前已過期，沒有呼叫。盤中分區在子程序開始任何 FinLab 請求前檢查授權，所以同一個分區立刻重新授權再抓，最多 3 次，每次重抓輸出一行 `{"finlab_dispatch_retry": {"dataset", "attempt"}}`；3 次都過期才算這一檔失敗。授權不會跨過核發當下的那一分鐘，整分前一刻拿到的授權可能在送到子程序時就過期（2026-12-07 production 逐筆月份回補 7 次中有 6 次在整分後約 2 秒） | 父程序 |
 | `account_quota`、`acquisition` | 本機帳號 governor 的額度等待，或取得授權時失敗 | 父程序 |
 
 FactSet 的子程序也會回報同一套類別（沒有 `auth`、`quota` 的 API 判斷），但目前只有 FinLab 把它寫進 diagnostic 與 log。
