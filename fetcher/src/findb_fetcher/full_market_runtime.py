@@ -1647,7 +1647,15 @@ class FullMarketRuntime:
 
         ``diagnostic`` adds fields to the settlement's proof.
         """
-        if owner.work["kind"] == "daily" and owner.work.get("dataset_key"):
+        # A round recovered after its acceptance closed (``drain_only``) may not
+        # acquire: Source refuses the usage read's authorization with a conflict, a
+        # recovery-blocked error that restarted the consumer on every recovery
+        # (production, 2026-12-07). Such a round only drains and settles.
+        if (
+            owner.work["kind"] == "daily"
+            and owner.work.get("dataset_key")
+            and not owner.work.get("drain_only")
+        ):
             self.adapter.round_finished(owner.work["dataset_key"])
         self.pause()
         owner.request("close")

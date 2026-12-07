@@ -167,6 +167,36 @@ def test_a_daily_round_reports_to_the_adapter_before_acceptance_closes(tmp_path)
         runtime.close()
 
 
+def test_a_round_recovered_after_acceptance_closed_settles_without_the_read(tmp_path):
+    # The round's control stopped after close; the restarted consumer recovered it
+    # as drain-only and its usage read asked Source to authorize a closed attempt.
+    from test_full_market import _runtime
+    from test_full_market_error_outcomes import _SettleOwner
+
+    runtime, _, _ = _runtime(tmp_path)
+    order: list[str] = []
+    runtime.adapter.round_finished = lambda dataset: order.append(f"round:{dataset}")
+
+    class Owner(_SettleOwner):
+        work = {
+            "kind": "daily",
+            "dataset_key": "tw_equity_tick",
+            "state": "closed",
+            "drain_only": True,
+        }
+
+        def request(self, action, *args):
+            order.append(action)
+            return {}
+
+    try:
+        runtime._settle_queued_round(Owner(), outcome="retry")
+        assert order[:1] == ["close"]
+        assert not any(step.startswith("round:") for step in order)
+    finally:
+        runtime.close()
+
+
 def test_other_work_kinds_do_not_report_a_round(tmp_path):
     from test_full_market import _runtime
     from test_full_market_error_outcomes import _SettleOwner
