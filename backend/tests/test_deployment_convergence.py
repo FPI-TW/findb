@@ -183,7 +183,8 @@ def _v2_manifest(target: str) -> dict[str, object]:
         for name, repo in manifest.image_repositories(target, unit, registry).items()
     }
     result: dict[str, object] = {
-        "schema_version": 3,
+        "schema_version": 4,
+        "deployment_protocol": "single-pass-v1",
         "deployment_target": target,
         "unit": unit,
         "commit_sha": "a" * 40,

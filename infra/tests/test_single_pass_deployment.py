@@ -308,9 +308,13 @@ def test_timing_subtracts_only_exclusive_wait_and_verify():
     assert timing.report(jobs)["status"] == "failed"
 
 
-def test_new_manifest_bundles_protocol_tools_and_preserves_v3():
-    assert "infra/deploy/deployment_transaction.py" not in manifest_tool.bundle_paths("fetcher", 3)
-    assert "infra/deploy/deployment_transaction.py" in manifest_tool.bundle_paths("fetcher", 4)
+def test_new_manifest_bundles_protocol_tools_and_rejects_v3():
+    # Schema 3 (the two-phase protocol) is retired (#744); every bundle carries the
+    # transaction tools.
+    for unit in ("findb", "fetcher"):
+        with pytest.raises(manifest_tool.ManifestError, match="schema_version"):
+            manifest_tool.bundle_paths(unit, 3)
+        assert "infra/deploy/deployment_transaction.py" in manifest_tool.bundle_paths(unit)
     contracts = manifest_tool.load_contract_manifest(ROOT / "contracts/manifest.json")
     m = manifest()
     m.update(
