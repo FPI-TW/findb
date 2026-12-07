@@ -366,9 +366,10 @@ def test_release_tag_binding_helper_is_conditional_kms_and_fail_closed() -> None
 def test_reusable_deployments_persist_production_acceptance_and_replay_only_accepted() -> None:
     for unit in ("findb", "fetcher"):
         text = (ROOT / ".github" / "workflows" / f"{unit}-deploy.yml").read_text()
-        assert "inputs.mode == 'candidate'" in text
-        assert f"{unit}/production/accepted/" in text
-        assert 'state:"accepted"' in text
+        # Acceptance is the single-pass receipt; production replay only takes
+        # production-accepted bundles.
+        assert "from deployment_receipt import publish" in text
+        assert f"^{unit}/production/accepted/" in text
         assert "ssm_wait_command" in text
         assert "PRODUCTION_DEPLOY_ENABLED" not in text
         assert 'test "$GITHUB_REF" = refs/heads/main' in text
@@ -385,12 +386,16 @@ def test_production_candidate_record_precedes_activation_and_bootstrap_has_targe
 ):
     for unit in ("findb", "fetcher"):
         text = (ROOT / ".github" / "workflows" / f"{unit}-deploy.yml").read_text()
+        # One transaction per run: apply, then the durable acceptance, then finalize.
         assert (
             text.index("Run candidate acceptance or accepted replay")
-            < text.index("Persist immutable target-aware acceptance record")
-            < text.index("Activate only after immutable acceptance is durable")
+            < text.index("Persist healthy single-pass acceptance")
+            < text.index("Finalize healthy single-pass transaction")
         )
-        assert 'host_mode=candidate; [ "$MODE" = replay ] && host_mode=activate' in text
+        assert "host_mode" not in text
+    receipt = (ROOT / "infra/deploy/deployment_receipt.py").read_text()
+    assert '"/production" if manifest["deployment_target"] == "production"' in receipt
+    assert 'state="accepted"' in receipt
     bootstrap = (ROOT / "infra/deploy/runtime-secrets/install_findb_bootstrap.sh").read_text()
     assert 'deployment_target="${4:?deployment target required}"' in bootstrap
     assert 'aws_account_id="${5:?AWS account id required}"' in bootstrap
@@ -547,11 +552,10 @@ def test_reusable_workflows_accept_staging_candidates_before_activation() -> Non
     for unit in ("findb", "fetcher"):
         text = (ROOT / ".github" / "workflows" / f"{unit}-deploy.yml").read_text()
         assert f"^{unit}/candidates/${{EXPECTED_SHA}}/" in text
-        assert "deployment_target:$target" in text
-        assert 'release_tag == ""' in text
+        assert '.deployment_target == "staging" and .release_tag == ""' in text
         assert "v1" in text and "staging" in text
-        assert text.index("Persist immutable target-aware acceptance record") < text.index(
-            "Activate only after immutable acceptance is durable"
+        assert text.index("Persist healthy single-pass acceptance") < text.index(
+            "Finalize healthy single-pass transaction"
         )
 
 
@@ -794,7 +798,8 @@ def test_every_ssm_run_shell_command_is_explicitly_wrapped_for_bash() -> None:
     wrapper = "python3 .deployment-driver/infra/deploy/ssm_bash_command.py"
     for unit in ("findb", "fetcher"):
         text = (ROOT / ".github" / "workflows" / f"{unit}-deploy.yml").read_text()
-        expected = 4
+        # Preflight, apply and finalize; the schema-3 activation step is gone (#744).
+        expected = 3
         assert text.count("--document-name AWS-RunShellScript") == expected
         workflow = yaml.safe_load(text)
         for step in workflow["jobs"]["deploy"]["steps"]:
@@ -832,8 +837,9 @@ def test_reusable_deployment_uses_current_validator_and_unified_acceptance():
     for unit in ("findb", "fetcher"):
         text = (ROOT / ".github/workflows" / f"{unit}-deploy.yml").read_text()
         assert 'validator=".deployment-driver/infra/deploy/release_manifest.py"' in text
-        assert ".schema_version == 3" in text
-        assert "schema_version:3" in text
+        assert '.schema_version == 4 and .deployment_protocol == "single-pass-v1"' in text
+        assert ".schema_version == 3" not in text
+        assert "schema_version:3" not in text
 
 
 def test_prepare_contracts_are_main_push_or_confirmed_manual_candidate_or_exact_replay() -> None:
@@ -871,13 +877,13 @@ def test_reusable_records_and_ssm_gates_are_immutable_and_bounded() -> None:
             'ssm_command_id | test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-'
             '[0-9a-f]{4}-[0-9a-f]{12}$")' in text
         )
-        assert (
-            "FINDB_DEPLOY_MODE=$q_host_mode" in text or "FETCHER_DEPLOY_MODE=$q_host_mode" in text
-        )
+        # The transaction itself runs the host script in apply mode.
+        assert f"{unit.upper()}_DEPLOY_MODE" not in text
+        assert 'deployment_transaction.py\\" apply --root' in text
         assert (
             text.index("Run candidate acceptance or accepted replay")
-            < text.index("Persist immutable target-aware acceptance record")
-            < text.index("Activate only after immutable acceptance is durable")
+            < text.index("Persist healthy single-pass acceptance")
+            < text.index("Finalize healthy single-pass transaction")
         )
 
 

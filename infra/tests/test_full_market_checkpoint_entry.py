@@ -128,7 +128,7 @@ def test_workflow_gate_provenance_and_remote_order(tmp_path):
     assert (
         remote.index("materialize-bundle")
         < remote.index("$checkpoint_entry_gate")
-        < remote.index("/runtime-secrets/deploy_fetcher_aws.sh")
+        < remote.index("/infra/deploy/deployment_transaction.py")
     )
     assert "guard=\\$(mktemp" in run
     assert 'base64 --decode > \\"\\$guard\\"' in run

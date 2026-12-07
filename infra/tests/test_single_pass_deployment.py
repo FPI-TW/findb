@@ -84,6 +84,40 @@ def test_exact_decision_binds_all_release_fields(unit, target):
             receipt.validate(invalid, m, bundle_sha=SHA, transaction_id=TX)
 
 
+@pytest.mark.parametrize("unit", ["findb", "fetcher"])
+def test_schema_3_evidence_is_no_longer_accepted(unit):
+    # The two-phase schema-3 protocol is retired (#744): neither a schema-3
+    # release nor a schema-3 acceptance record is a valid decision any more.
+    m = manifest(unit)
+    record = decision(m)
+    with pytest.raises(ValueError, match="schema mismatch"):
+        receipt.validate({**record, "schema_version": 3}, m, bundle_sha=SHA)
+    legacy = {key: value for key, value in m.items() if key != "deployment_protocol"}
+    with pytest.raises(ValueError, match="schema mismatch"):
+        receipt.validate(
+            {**record, "schema_version": 3}, {**legacy, "schema_version": 3}, bundle_sha=SHA
+        )
+    with pytest.raises(ValueError, match="schema mismatch"):
+        receipt.validate(record, legacy, bundle_sha=SHA)
+
+
+@pytest.mark.parametrize("unit", ["findb", "fetcher"])
+def test_deploy_workflow_runs_only_the_single_pass_transaction(unit):
+    text = (ROOT / f".github/workflows/{unit}-deploy.yml").read_text()
+    # No schema-3 acceptance, no separate activation, no host-level mode export:
+    # the transaction itself runs the deploy script in apply mode.
+    assert "schema_version == 3" not in text
+    assert "_activate_marker" not in text
+    assert f"{unit.upper()}_DEPLOY_MODE" not in text
+    assert 'deployment_transaction.py\\" apply --root' in text
+    for workflow in ("production-release.yml", "production-promote.yml"):
+        assert "3" not in "".join(
+            line
+            for line in (ROOT / ".github/workflows" / workflow).read_text().splitlines()
+            if "schema_version" in line
+        )
+
+
 def test_previous_acceptance_is_not_a_decision_for_replay():
     previous = decision(tx=SHA + "-12-2")
     receipt.validate(previous, manifest(), bundle_sha=SHA)
