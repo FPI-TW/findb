@@ -13,7 +13,7 @@ HOST_DIR = "/var/lib/findb-hsil-archive"
 def _archive_setup(archive: Path) -> str:
     helper = (REPO_ROOT / "infra/deploy/runtime-secrets/release_fetcher_provider.sh").read_text()
     start = helper.index("# HSIL reports HSIL no longer serves")
-    end = helper.index('\nif [ "$accepted_release" = false ]; then', start)
+    end = helper.index("\n# No consumer is memory-bounded", start)
     block = helper[start:end]
     assert block.count(HOST_DIR) == 1
     return block.replace(HOST_DIR, str(archive))

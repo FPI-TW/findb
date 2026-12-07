@@ -331,7 +331,8 @@ class FullMarketDeploymentTests(unittest.TestCase):
     def test_fixed_topology_installs_only_full_market_and_historical(self):
         source = (ROOT / "infra/deploy/runtime-secrets/deploy_fetcher_aws.sh").read_text()
         self.assertIn('for provider in "${providers[@]}"; do', source)
-        self.assertIn("findb-fetch-runtime --execution-profile full_market", source)
+        self.assertIn('command=(findb-fetch-runtime --execution-profile "$profile"', source)
+        self.assertIn("command=(findb-fetch-historical-backfill", source)
         # Each provider installs its default Full consumer, one per other lane, then historical.
         self.assertIn("consumers=(full_market:default)", source)
         self.assertIn("consumers+=(historical:default)", source)

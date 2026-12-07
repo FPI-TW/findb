@@ -2,7 +2,7 @@
 
 Only /opt/fetcher paths are relocated into a temporary directory. The actual
 validation, ERR trap, retirement, per-provider install and rollback shell paths
-execute; apply mode (the one deployment_transaction.py runs) is the default.
+execute in apply mode, the only mode deployment_transaction.py runs.
 """
 
 import hashlib
@@ -73,9 +73,7 @@ def release_provider(state, helper_args, environ):
             status = 5
         else:
             rows[previous] = rows.pop(stable)
-    # Candidate mode only validates; activate and apply start the new consumer.
-    starts = environ["FETCHER_DEPLOY_MODE"] in ("activate", "apply")
-    if not status and starts:
+    if not status:
         rows[stable] = dict(
             id="new-" + stable,
             image=image,
@@ -106,7 +104,7 @@ def release_provider(state, helper_args, environ):
                 ],
             )
     fault = state.get("fault", "")
-    if not status and fault.startswith("new-") and starts:
+    if not status and fault.startswith("new-"):
         # The new consumer ends, or will not stop cleanly, after it was started.
         if stable == PROVIDERS[0][0]:
             rows[stable].update(running=False, **NEW_RUNTIME_ENDINGS[fault.split("+")[0]])
@@ -126,9 +124,7 @@ def fake_call(state, command, args, parent, environ):
     state["log"].append([command, *args])
     output = []
     status = 0
-    if command == "commit-boundary":
-        state["committed"] = True
-    elif command == "sleep":
+    if command == "sleep":
         pass
     elif command == "stat":
         output.append("root:root:700")
@@ -154,12 +150,11 @@ def fake_call(state, command, args, parent, environ):
         # The coordinator waits on this wrapper; a signal for it goes here.
         state["coordinator"] = parent
         separator = args.index("--")
-        if args[separator + 1 : separator + 3] == ["bash", "-s"]:
-            # Apply mode: run the real per-provider heredoc. It calls the helper
-            # (a fake client) once per consumer of the provider.
-            return f"exec:{separator + 1}", ""
-        index = next(i for i, a in enumerate(args) if a.endswith("/release_fetcher_provider.sh"))
-        status = release_provider(state, args[index + 1 :], environ)
+        # Run the real per-provider heredoc. It calls the helper (a fake client)
+        # once per consumer of the provider.
+        if args[separator + 1 : separator + 3] != ["bash", "-s"]:
+            return 99, ""
+        return f"exec:{separator + 1}", ""
     elif command == "release_fetcher_provider.sh":
         status = release_provider(state, args, environ)
     elif command == "transaction-health":
@@ -194,7 +189,7 @@ def fake_call(state, command, args, parent, environ):
             else:
                 status = 0 if args[-1] in rows else 1
         elif args[0] == "inspect" and args[2].startswith('{"name":'):
-            # Apply mode: one immutable snapshot of every listed container.
+            # One immutable snapshot of every listed container.
             fault = state.get("fault", "").split(":")
             for name in args[3:]:
                 row = rows[name]
@@ -227,18 +222,7 @@ def fake_call(state, command, args, parent, environ):
                 status = 1
             else:
                 template = args[2]
-                field_fault = state.get("postcommit_field") if state.get("committed") else None
-                if field_fault and args[-1].startswith("old-") and field_fault[0] in template:
-                    if field_fault[1] in ["match-rc1", "match-rc81"]:
-                        output.append(
-                            row["id"] if field_fault[0] == ".Id" else row.get("image", "new")
-                        )
-                        status = int(field_fault[1].rsplit("rc", 1)[1])
-                    elif field_fault[1] in ["rc1", "rc81"]:
-                        status = int(field_fault[1][2:])
-                    else:
-                        output.append(field_fault[1])
-                elif ".State.Running" in template:
+                if ".State.Running" in template:
                     output.append(str(row["running"]).lower())
                 elif ".State.Restarting" in template:
                     output.append(str(row.get("restarting", False)).lower())
@@ -254,12 +238,6 @@ def fake_call(state, command, args, parent, environ):
                     output.append(row["id"])
                 elif ".Config.Image" in template:
                     output.append(row.get("image", "new"))
-                elif (
-                    template == "{{json .Config.Cmd}}"
-                    and state.get("command_query")
-                    and args[-1] == state["command_query"][0]
-                ):
-                    output.append(state["command_query"][1])
                 elif ".Config.Cmd" in template:
                     cmd = (
                         row["cmd"]
@@ -285,14 +263,6 @@ def fake_call(state, command, args, parent, environ):
                     output.append(row["accepted"])
                 else:
                     status = 99
-                fault = state.get("fault", "").split(":")
-                if (
-                    len(fault) == 4
-                    and fault[0] == "initial-field"
-                    and args[-1] == fault[1]
-                    and fault[2] in template
-                ):
-                    status = int(fault[3][2:])
         elif args[0] == "exec":
             if rows[args[1]].get("control") == "running":
                 output.append(
@@ -370,10 +340,8 @@ def execute(
     profile="unified",
     target="staging",
     source=None,
-    postcommit_field=None,
     full_checkpoint=True,
     accepted_replay=False,
-    command_query=None,
     checkpoint_kind="valid",
     inventory_change=None,
     absent_checkpoints=(),
@@ -453,23 +421,16 @@ def execute(
                 if isinstance(row.get("cmd"), str):
                     row["cmd"] = row["cmd"].replace(FULL_STATE, str(state_dir))
         checkpoint_bytes = [path.read_bytes() for path in files] if full_checkpoint else None
-        if postcommit_field:
-            script_source = script_source.replace(
-                "trap - ERR INT TERM HUP\nif ! cleanup_originals",
-                "trap - ERR INT TERM HUP\ncommit-boundary\nif ! cleanup_originals",
-            )
         script.write_text(script_source.replace("/opt/fetcher", str(host)))
         state = {
             "rows": rows,
             "log": [],
             "fault": fault,
-            "postcommit_field": postcommit_field,
-            "command_query": command_query,
         }
         binaries = root / "bin"
         fake_daemon.install(
             binaries,
-            ("docker", "sudo", "stat", "mv", "commit-boundary", "sleep", "transaction-health"),
+            ("docker", "sudo", "stat", "mv", "sleep", "transaction-health"),
         )
         account = "439622209937" if target == "staging" else "289112218471"
         registry = f"{account}.dkr.ecr.ap-southeast-1.amazonaws.com"
@@ -600,20 +561,41 @@ def test_unknown_inventory_is_not_absence(fault):
     assert not state.get("provider_images")
 
 
-@pytest.mark.parametrize(
-    "field,value",
-    [(".Id", "wrong"), (".Id", "rc1"), (".Config.Image", "wrong"), (".Config.Image", "match-rc81")],
-)
-def test_postcommit_identity_failure_never_deletes_originals(field, value):
-    # Activate mode only: apply leaves commit and original cleanup to
-    # deployment_transaction.py finalize (test_single_pass_deployment.py).
+@pytest.mark.parametrize("mode", ["candidate", "activate", "", "APPLY"])
+def test_retired_or_unknown_deploy_mode_fails_closed_before_docker(mode):
+    # The v3 candidate/activate host modes are retired (#744): only apply runs.
     before = original_rows()
-    completed, state, pointer = execute(before, mode="activate", postcommit_field=(field, value))
+    completed, state, pointer = execute(before, mode=mode)
     assert completed.returncode != 0
-    assert "committed_cleanup_failed committed=true" in completed.stderr
-    assert pointer == "a" * 64 + "-123-1"
-    assert {row["id"] for row in before.values()} <= {row["id"] for row in state["rows"].values()}
-    assert not any(call[:2] == ["docker", "rm"] for call in state["log"])
+    assert (
+        "FETCHER_DEPLOY_MODE is required" in completed.stderr
+        if mode == ""
+        else "reason=deploy_mode_invalid" in completed.stderr
+    )
+    assert state["log"] == []
+    assert_restored(before, state)
+    assert pointer == "b" * 64 + "-122-1"
+
+
+def test_every_bundle_topology_marker_stays_in_the_deploy_script():
+    # release_manifest.py binds the Fetcher bundle version to these markers in the
+    # real deploy script; they sit beside the one apply install loop.
+    source = DEPLOY.read_text()
+    loop = source.index('for provider in "${providers[@]}"; do\n  image="$(provider_image')
+    for marker in (
+        "historical-taifex-v1",
+        "factset-consumers-v1",
+        "backend-schedules-v1",
+        "shioaji-retired-v1",
+        "pilot-retired-v1",
+        "hkex-consumers-v1",
+        "fmp-consumers-v1",
+        "finlab-intraday-lane-v1",
+        "twse-tpex-consumers-v1",
+        "historical-lanes-v1",
+    ):
+        assert source.count(f"\n# {marker}:") == 1, marker
+        assert source.index(f"\n# {marker}:") < loop
 
 
 def test_apply_leaves_originals_and_pointer_for_the_runner_decision():

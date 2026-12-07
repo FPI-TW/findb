@@ -66,8 +66,8 @@ def test_mount_contract_matches_fetcher_deployment_paths() -> None:
         if row[2] == "historical" and row[3] == "default"
     }
 
-    # Every consumer loop reads the deploy script's single host layout table.
-    assert deploy.count('layout="$(provider_host_layout "$provider")"') == 3
+    # The one install loop reads the deploy script's single host layout table.
+    assert deploy.count('layout="$(provider_host_layout "$provider")"') == 1
     paths = _host_layouts(deploy)
     assert set(paths) == suffixes
     for suffix, (state, cache) in paths.items():
