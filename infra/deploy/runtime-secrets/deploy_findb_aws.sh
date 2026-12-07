@@ -50,8 +50,17 @@ if [ "$ECR_REGISTRY" != "$expected_ecr_registry" ] \
   echo "findb_aws_deploy=failed reason=ecr_image_contract" >&2
   exit 1
 fi
-deploy_mode="${FINDB_DEPLOY_MODE:?deployment mode is required}"
-case "$deploy_mode" in candidate|activate|apply) ;; *) exit 1 ;; esac
+# Two host modes exist. deployment_transaction.py runs apply for every new
+# release. On a FinDB abort it restores the previous release by running that
+# release's own copy of this script with activate: a check-only activation that
+# verifies the exact DB revision and never runs a schema upgrade. Any release can
+# become the previous one, so activate must keep that contract. The v3 candidate
+# mode is retired (#744); any other value fails closed before Docker is touched.
+deploy_mode="${FINDB_DEPLOY_MODE:-}"
+case "$deploy_mode" in
+  apply|activate) ;;
+  *) echo "findb_aws_deploy=failed reason=deploy_mode_invalid" >&2; exit 1 ;;
+esac
 # Only nonsecret deployment settings are preserved across sudo. The runtime
 # command itself creates and loads the secret environment after this boundary.
 preserve_env=DEPLOYMENT_TRANSACTION_ID,DEPLOYMENT_REPLAY,FINDB_TRANSACTION_COMPOSE_FILE,PROVIDER_WORK_REQUIRED,AWS_REGION,AWS_ACCOUNT_ID,APP_ENVIRONMENT,ECR_REGISTRY,FINDB_IMAGE_REF,DASHBOARD_IMAGE_REF,FINDB_PUBLIC_HOST,FINDB_NGINX_CONFIG_DIR,COMPOSE_FILE,COMPOSE_PROJECT_NAME,FINDB_RELEASE_ROOT,FINDB_DEPLOY_MODE,PREDEPLOY_EXPECTED_ALEMBIC_REVISION,PREDEPLOY_EXPECTED_RDS_ENDPOINT
@@ -161,18 +170,12 @@ require_root_owned_nginx_directory() {
 }
 
 if [ -n "${FINDB_RELEASE_ROOT:-}" ]; then
-  if [ "$deploy_mode" = candidate ]; then
-    nginx_config_dir="$release_root/rendered-nginx"
-    install -d -o root -g root -m 0755 "$nginx_config_dir"
-    export FINDB_NGINX_CONFIG_DIR="$nginx_config_dir"
-  elif [ "$nginx_config_dir" != /etc/findb/nginx ]; then
+  if [ "$nginx_config_dir" != /etc/findb/nginx ]; then
     echo "findb_aws_deploy=failed reason=staging_nginx_config_path_invalid" >&2
     exit 1
   fi
-  if [ "$deploy_mode" != candidate ]; then
-    require_root_owned_nginx_directory /etc
-    require_root_owned_nginx_directory /etc/findb
-  fi
+  require_root_owned_nginx_directory /etc
+  require_root_owned_nginx_directory /etc/findb
   require_root_owned_nginx_directory "$nginx_config_dir"
   for conf in nginx.conf source-allowlist.conf cloudflare-real-ip.conf; do
     if [ -e "$nginx_config_dir/$conf" ] \
@@ -221,30 +224,16 @@ compose_file="$1"
 docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} pull
 PULL_SCRIPT
 
-# A candidate must validate that its target-scoped nginx secret can load, but
-# it must never replace the live nginx bind mount under /run.  Its rendered
-# non-secret nginx configuration is already confined to $release_root above;
-# the runtime wrapper loads the nginx catalog into a short-lived tmpfs env and
-# removes it before returning.  Only activation/legacy may render the live
-# lookup-key file consumed by the fixed nginx container.
-if [ "$deploy_mode" = candidate ]; then
-  # Validate target-scoped TLS in short-lived tmpfs files without replacing
-  # any live nginx bind mount before durable candidate acceptance.
-  sudo --preserve-env="$preserve_env" "$nginx_runtime" "$catalog" "$AWS_REGION" \
-    "$FINDB_PUBLIC_HOST" "$APP_ENVIRONMENT" "$AWS_ACCOUNT_ID" validate
-  echo "findb_aws_deploy=candidate_nginx_runtime_validated"
-else
-  sudo --preserve-env="$preserve_env" "$nginx_runtime" "$catalog" "$AWS_REGION" "$FINDB_PUBLIC_HOST" "$APP_ENVIRONMENT" "$AWS_ACCOUNT_ID"
-  {
-    for tls_file in server.crt server.key; do
-      if [ ! -f "/run/findb-runtime-secrets/nginx/$tls_file" ] \
-        || [ "$(stat -c '%u:%g:%a' "/run/findb-runtime-secrets/nginx/$tls_file")" != "0:0:600" ]; then
-        echo "findb_aws_deploy=failed reason=tls_file_missing_or_unsafe" >&2
-        exit 1
-      fi
-    done
-  }
-fi
+# Render the live lookup-key and TLS files consumed by the fixed nginx container
+# into the tmpfs bind-mount source under /run.
+sudo --preserve-env="$preserve_env" "$nginx_runtime" "$catalog" "$AWS_REGION" "$FINDB_PUBLIC_HOST" "$APP_ENVIRONMENT" "$AWS_ACCOUNT_ID"
+for tls_file in server.crt server.key; do
+  if [ ! -f "/run/findb-runtime-secrets/nginx/$tls_file" ] \
+    || [ "$(stat -c '%u:%g:%a' "/run/findb-runtime-secrets/nginx/$tls_file")" != "0:0:600" ]; then
+    echo "findb_aws_deploy=failed reason=tls_file_missing_or_unsafe" >&2
+    exit 1
+  fi
+done
 
 run_runtime --consumer migration --consumer compose --consumer credentials \
   --map DATABASE_URL=APPLICATION_DATABASE_URL \
@@ -255,7 +244,7 @@ compose_file="$1"
 expected_revision="${PREDEPLOY_EXPECTED_ALEMBIC_REVISION:?target revision is required}"
 expected_rds_endpoint="${PREDEPLOY_EXPECTED_RDS_ENDPOINT:?RDS endpoint is required}"
 revision_policy=--allow-empty-database-bootstrap
-if [ "${FINDB_DEPLOY_MODE:-candidate}" = activate ] || [ "${DEPLOYMENT_REPLAY:-false}" = true ]; then
+if [ "${FINDB_DEPLOY_MODE:?deployment mode is required}" = activate ] || [ "${DEPLOYMENT_REPLAY:-false}" = true ]; then
   revision_policy=--require-exact-alembic-revision
 fi
 docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} run --rm --no-deps \
@@ -314,7 +303,7 @@ run_runtime --consumer migration --consumer compose --consumer credentials \
   -- bash -s -- "$compose_file" <<'MIGRATION_SCRIPT'
 set -euo pipefail
 compose_file="$1"
-if [ "${FINDB_DEPLOY_MODE:-candidate}" = activate ] || [ "${DEPLOYMENT_REPLAY:-false}" = true ]; then
+if [ "${FINDB_DEPLOY_MODE:?deployment mode is required}" = activate ] || [ "${DEPLOYMENT_REPLAY:-false}" = true ]; then
   # An accepted release is already migrated and reconciled. Replay/activation
   # must verify exact compatibility, never perform a new schema mutation.
   docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} run --rm --no-deps ingest \
@@ -339,7 +328,6 @@ docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_T
   ' </dev/null
 MIGRATION_SCRIPT
 
-# The candidate uses internal services while the public nginx entry stays stopped.
 if [ -n "${FINDB_RELEASE_ROOT:-}" ]; then
   release_services_may_have_started=1
 fi
@@ -349,11 +337,7 @@ compose_file="$1"
 if [ "$FINDB_DEPLOY_MODE" = apply ]; then
   docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} rm -f nginx </dev/null
 fi
-if [ "$FINDB_DEPLOY_MODE" = candidate ]; then
-  docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} up -d --remove-orphans rabbitmq serve ingest dispatcher worker dashboard </dev/null
-else
-  docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} up -d --remove-orphans </dev/null
-fi
+docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} up -d --remove-orphans </dev/null
 
 if ! docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} exec -T rabbitmq rabbitmq-diagnostics -q ping </dev/null >/dev/null; then
   echo "findb_aws_deploy=failed reason=rabbitmq_unhealthy" >&2
@@ -445,11 +429,6 @@ fi
 docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} exec -T -e CELERY_BROKER_URL ingest \
   python /app/scripts/check_queue_health.py \
   --attempts 12 --interval 5 --maximum-heartbeat-age 90 </dev/null >/dev/null
-
-if [ "$FINDB_DEPLOY_MODE" = candidate ]; then
-  echo "findb_aws_deploy=candidate_checks_passed image_refs=exact-digests public_entry=stopped"
-  exit 0
-fi
 
 if [ "$FINDB_DEPLOY_MODE" = apply ]; then
   nginx_new_id="$(docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} ps -q nginx </dev/null)"
@@ -550,14 +529,6 @@ if [ "$deploy_mode" = apply ]; then
   # The independent transaction watchdog owns this healthy provisional runtime.
   transaction_finalized=1
   echo "findb_aws_deploy=healthy_pending_acceptance"
-  exit 0
-fi
-
-if [ "$deploy_mode" = candidate ]; then
-  # No unaccepted process survives an SSM timeout or acceptance-write failure.
-  stop_fixed_candidate_containers
-  transaction_finalized=1
-  echo "findb_aws_deploy=candidate_ready_for_acceptance image_refs=exact-digests services=stopped"
   exit 0
 fi
 

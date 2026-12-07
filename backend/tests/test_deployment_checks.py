@@ -86,10 +86,13 @@ def test_neither_target_requires_calendar_seeding():
     assert "alembic upgrade head" in helper
 
 
-@pytest.mark.parametrize("mode", ["candidate", "activate"])
+@pytest.mark.parametrize(
+    ("mode", "replay"), [("apply", "false"), ("apply", "true"), ("activate", "false")]
+)
 def test_migration_script_does_not_let_compose_consume_remaining_commands(
     tmp_path: Path,
     mode: str,
+    replay: str,
 ) -> None:
     helper = (REPO_ROOT / "infra" / "deploy" / "runtime-secrets" / "deploy_findb_aws.sh").read_text(
         encoding="utf-8"
@@ -125,6 +128,7 @@ def test_migration_script_does_not_let_compose_consume_remaining_commands(
             "PATH": f"{fake_bin}:{os.environ['PATH']}",
             "APP_ENVIRONMENT": "production",
             "FINDB_DEPLOY_MODE": mode,
+            "DEPLOYMENT_REPLAY": replay,
             "DOCKER_CALLS": str(docker_calls),
             "PREDEPLOY_EXPECTED_ALEMBIC_REVISION": "c7e9a1b3d5f8",
             "PREDEPLOY_EXPECTED_RDS_ENDPOINT": "db.example.test",
@@ -134,7 +138,7 @@ def test_migration_script_does_not_let_compose_consume_remaining_commands(
 
     assert completed.returncode == 0, completed.stderr
     calls = docker_calls.read_text(encoding="utf-8").splitlines()
-    if mode == "activate":
+    if mode == "activate" or replay == "true":
         assert len(calls) == 1
         assert "--require-exact-alembic-revision" in calls[0]
         assert "alembic upgrade" not in calls[0]
@@ -193,6 +197,8 @@ def test_staging_migration_requires_exact_revision_before_reconciliation_or_serv
             **script_env(),
             "PATH": f"{fake_bin}:{os.environ['PATH']}",
             "APP_ENVIRONMENT": "staging",
+            "FINDB_DEPLOY_MODE": "apply",
+            "DEPLOYMENT_REPLAY": "false",
             "PREDEPLOY_EXPECTED_ALEMBIC_REVISION": "target-revision",
             "PREDEPLOY_EXPECTED_RDS_ENDPOINT": "db.example.com",
             "DOCKER_CALLS": str(docker_calls),
@@ -214,10 +220,13 @@ def test_staging_migration_requires_exact_revision_before_reconciliation_or_serv
     assert all("reconcile_" not in call for call in calls)
 
 
-@pytest.mark.parametrize("mode", ["candidate", "activate"])
+@pytest.mark.parametrize(
+    ("mode", "replay"), [("apply", "false"), ("apply", "true"), ("activate", "false")]
+)
 def test_predeploy_script_checks_credentials_without_consuming_remaining_commands(
     tmp_path: Path,
     mode: str,
+    replay: str,
 ) -> None:
     helper = (REPO_ROOT / "infra" / "deploy" / "runtime-secrets" / "deploy_findb_aws.sh").read_text(
         encoding="utf-8"
@@ -250,6 +259,7 @@ def test_predeploy_script_checks_credentials_without_consuming_remaining_command
             "PATH": f"{fake_bin}:{os.environ['PATH']}",
             "APP_ENVIRONMENT": "staging",
             "FINDB_DEPLOY_MODE": mode,
+            "DEPLOYMENT_REPLAY": replay,
             "DOCKER_CALLS": str(docker_calls),
             "PREDEPLOY_EXPECTED_ALEMBIC_REVISION": "c7e9a1b3d5f8",
             "PREDEPLOY_EXPECTED_RDS_ENDPOINT": "db.example.test",
@@ -263,7 +273,7 @@ def test_predeploy_script_checks_credentials_without_consuming_remaining_command
     assert "predeploy_db_check.py" in calls[0]
     assert (
         "--require-exact-alembic-revision"
-        if mode == "activate"
+        if mode == "activate" or replay == "true"
         else "--allow-empty-database-bootstrap"
     ) in calls[0]
     assert "reconcile_deployment_credentials.py" in calls[0]
@@ -1297,7 +1307,7 @@ def test_aws_host_helpers_reject_untrusted_ecr_images_before_docker_or_credentia
             "DASHBOARD_IMAGE_REF": "evil.example/dashboard@sha256:" + "a" * 64,
             "FINDB_PUBLIC_HOST": "findb.example.test",
             "FINDB_RELEASE_ROOT": "/opt/findb/releases/test",
-            "FINDB_DEPLOY_MODE": "candidate",
+            "FINDB_DEPLOY_MODE": "apply",
         },
     )
     assert invalid_findb.returncode != 0
@@ -1318,7 +1328,7 @@ def test_aws_host_helpers_reject_untrusted_ecr_images_before_docker_or_credentia
             + "b" * 64,
             "FINDB_PUBLIC_HOST": "findb.example.test",
             "FINDB_RELEASE_ROOT": "/opt/findb/releases/test",
-            "FINDB_DEPLOY_MODE": "candidate",
+            "FINDB_DEPLOY_MODE": "apply",
         },
     )
     assert valid_findb.returncode != 0
@@ -1463,7 +1473,7 @@ def test_aws_host_helpers_reject_untrusted_ecr_images_before_docker_or_credentia
                 "DASHBOARD_IMAGE": "439622209937.dkr.ecr.ap-southeast-1.amazonaws.com/findb/staging/dashboard",
                 "FINDB_PUBLIC_HOST": "findb.example.test",
                 "FINDB_RELEASE_ROOT": "/opt/findb/releases/test",
-                "FINDB_DEPLOY_MODE": "candidate",
+                "FINDB_DEPLOY_MODE": "apply",
             },
         )
         assert rejected_region.returncode != 0
@@ -1862,8 +1872,9 @@ def test_lookup_secret_is_rendered_only_to_tmpfs_and_compose_never_mounts_persis
     )
     assert "render_nginx_runtime.sh" in findb
     assert "/etc/findb/nginx/serve-key.conf" not in findb
-    assert '"$AWS_ACCOUNT_ID" validate' in findb
-    assert "candidate_nginx_runtime_validated" in findb
+    assert '"$AWS_ACCOUNT_ID" validate' not in findb
+    assert "candidate_nginx_runtime_validated" not in findb
+    assert "rendered-nginx" not in findb
     assert "tls_file_missing_or_unsafe" in findb
     assert 'nginx_config_dir="${FINDB_NGINX_CONFIG_DIR:-/etc/findb/nginx}"' in findb
     assert '[ "$nginx_config_dir" != /etc/findb/nginx ]' in findb
@@ -2035,22 +2046,33 @@ def test_findb_runtime_secret_deploy_replaces_verified_nginx_after_rendering_loo
     assert "wget -q --no-check-certificate -O /dev/null --timeout=10 --tries=1" in deploy
 
 
-def test_findb_staging_candidate_acceptance_checks_durable_topology_and_worker_ping() -> None:
+def test_findb_apply_acceptance_checks_durable_topology_and_worker_ping() -> None:
     deploy = (REPO_ROOT / "infra/deploy/runtime-secrets/deploy_findb_aws.sh").read_text(
         encoding="utf-8"
     )
     up_script = deploy.split("<<'UP_SCRIPT'\n", 1)[1].split("\nUP_SCRIPT", 1)[0]
+    up_script_end = deploy.index("\nUP_SCRIPT\n")
     topology = up_script.index("rabbitmqctl list_queues -p /findb name durable --formatter json")
     durable_check = up_script.index('"findb.normalize.v1", "findb.normalize.dlq.v1"', topology)
     worker_ping = up_script.index("celery -A app.task_queue inspect ping --timeout=10")
     queue_health = up_script.index("python /app/scripts/check_queue_health.py")
-    candidate_success = deploy.index("findb_aws_deploy=candidate_ready_for_acceptance")
+    apply_gate = deploy.index('if [ "$deploy_mode" = apply ]; then', up_script_end)
+    apply_finalized = deploy.index("transaction_finalized=1", apply_gate)
+    apply_success = deploy.index("findb_aws_deploy=healthy_pending_acceptance", apply_gate)
+    activate_gate = deploy.index('if [ "$deploy_mode" = activate ]; then', up_script_end)
 
     assert "rabbitmq_topology_invalid vhost=/findb" in up_script
     assert 'item.get("durable") is True' in up_script
     assert "celery_worker_ping_failed" in up_script
     assert topology < durable_check < worker_ping < queue_health
-    assert up_script.index("findb_aws_deploy=candidate_checks_passed") < candidate_success
+    assert queue_health < up_script.index("findb_aws_deploy=candidate_checks_passed")
+    # The retired v3 candidate exits are gone: apply leaves the healthy runtime
+    # to the transaction watchdog and only activate installs the bootstrap.
+    assert "candidate_ready_for_acceptance" not in deploy
+    assert "public_entry=stopped" not in deploy
+    assert up_script_end < apply_gate < apply_finalized < apply_success < activate_gate
+    assert "install_findb_bootstrap.sh" not in deploy[apply_gate:activate_gate]
+    assert activate_gate < deploy.index("install_findb_bootstrap.sh")
     assert "cleanup_unaccepted_candidate()" in deploy
     assert "unaccepted_candidate_stopped" in deploy
     for container in (
@@ -2067,8 +2089,11 @@ def test_findb_staging_candidate_acceptance_checks_durable_topology_and_worker_p
     assert "docker ps -a --format '{{.Names}}'" in deploy
     assert 'docker stop --time 30 "$container"' in deploy
     assert "release_services_may_have_started=1" in deploy
-    assert deploy.index("findb_aws_deploy=candidate_services_fail_stopped") < candidate_success
-    assert candidate_success < deploy.index("install_findb_bootstrap.sh")
+    # Failed apply/activate runs stop the fixed containers only through the trap.
+    assert deploy.index("findb_aws_deploy=candidate_services_fail_stopped") < deploy.index(
+        "trap cleanup_unaccepted_candidate EXIT"
+    )
+    assert deploy.count("stop_fixed_candidate_containers") == 2
 
 
 def test_findb_candidate_cleanup_surfaces_a_docker_stop_failure(tmp_path: Path) -> None:
@@ -3070,41 +3095,40 @@ def test_retired_deployment_identifiers_stay_removed(identifier: str) -> None:
     assert offenders == []
 
 
-def test_findb_candidate_migrates_and_checks_internal_health_before_acceptance() -> None:
+def test_findb_apply_migrates_and_checks_internal_health_before_acceptance() -> None:
     helper = (REPO_ROOT / "infra/deploy/runtime-secrets/deploy_findb_aws.sh").read_text(
         encoding="utf-8"
     )
-    candidate_gate = helper.index(
-        'if [ "$deploy_mode" = candidate ]; then', helper.index("\nUP_SCRIPT\n")
-    )
-    candidate_exit = helper.index("exit 0", candidate_gate)
+    up_script_end = helper.index("\nUP_SCRIPT\n")
+    apply_gate = helper.index('if [ "$deploy_mode" = apply ]; then', up_script_end)
+    apply_exit = helper.index("exit 0", apply_gate)
+    nginx_guard = helper.index('if [ "$nginx_config_dir" != /etc/findb/nginx ]')
+    live_render = helper.index('"$nginx_runtime" "$catalog" "$AWS_REGION" "$FINDB_PUBLIC_HOST"')
+    tls_check = helper.index("tls_file_missing_or_unsafe")
     writer_stop = helper.index(
         "writer_services=(nginx dashboard serve ingest dispatcher worker raw-cleanup)"
     )
     compose_up = helper.index(
-        'docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} up -d --remove-orphans'
+        'docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} up -d --remove-orphans </dev/null'
     )
     assert (
-        writer_stop
+        nginx_guard
+        < live_render
+        < tls_check
+        < writer_stop
         < helper.index("alembic upgrade head")
         < compose_up
-        < candidate_gate
-        < candidate_exit
+        < up_script_end
+        < apply_gate
+        < apply_exit
     )
-    assert "stop_fixed_candidate_containers" in helper[candidate_gate:candidate_exit]
-    candidate_render = helper.index('nginx_config_dir="$release_root/rendered-nginx"')
-    live_render_guard = helper.index('elif [ "$nginx_config_dir" != /etc/findb/nginx ]')
-    assert candidate_render < live_render_guard < candidate_exit
-
-    secret_dispatch = helper.split(
-        "# A candidate must validate that its target-scoped nginx secret can load, but", 1
-    )[1].split("\n\nrun_runtime --consumer migration", 1)[0]
-    candidate_secret_branch, live_render_branch = secret_dispatch.split("else", 1)
-    assert '"$nginx_runtime" "$catalog" "$AWS_REGION"' in candidate_secret_branch
-    assert '"$AWS_ACCOUNT_ID" validate' in candidate_secret_branch
-    assert "candidate_nginx_runtime_validated" in candidate_secret_branch
-    assert "/run/findb-runtime-secrets/nginx/serve-key.conf" not in candidate_secret_branch
-    assert '"$nginx_runtime" "$catalog" "$AWS_REGION" "$FINDB_PUBLIC_HOST"' in live_render_branch
+    # Every mode renders into the fixed live directory and the full stack
+    # (including the public nginx entry) is started; no partial-stack branch.
+    assert "rendered-nginx" not in helper
+    assert "install -d -o root -g root -m 0755" not in helper
+    assert "up -d --remove-orphans rabbitmq" not in helper
+    assert '"$AWS_ACCOUNT_ID" validate' not in helper
+    assert "stop_fixed_candidate_containers" not in helper[apply_gate:apply_exit]
 
 
 def test_fetcher_ci_builds_and_inspects_isolated_provider_images() -> None:
@@ -3380,19 +3404,18 @@ def test_activation_requires_database_at_the_single_exact_selected_revision() ->
     precheck_block = helper.split("<<'MIGRATION_CHECK_SCRIPT'\n", 1)[1].split(
         "\nMIGRATION_CHECK_SCRIPT", 1
     )[0]
-    assert '[ "${FINDB_DEPLOY_MODE:-candidate}" = activate ]' in precheck_block
+    assert '[ "${FINDB_DEPLOY_MODE:?deployment mode is required}" = activate ]' in precheck_block
+    assert re.search(r"FINDB_DEPLOY_MODE:-[^}]", helper) is None
     assert '[ "${DEPLOYMENT_REPLAY:-false}" = true ]' in precheck_block
     assert "revision_policy=--require-exact-alembic-revision" in precheck_block
     migration_block = helper.split("<<'MIGRATION_SCRIPT'", 1)[1].split("MIGRATION_SCRIPT", 1)[0]
     assert "alembic upgrade head" in migration_block
     assert "--require-exact-alembic-revision" in migration_block
-    activation, candidate = migration_block.split("\nfi\n", 1)
+    activation, upgrade = migration_block.split("\nfi\n", 1)
     assert "--require-exact-alembic-revision" in activation
     assert "exit 0" in activation
     assert "alembic upgrade" not in activation
-    assert candidate.index("alembic upgrade head") < candidate.index(
-        "--require-exact-alembic-revision"
-    )
+    assert upgrade.index("alembic upgrade head") < upgrade.index("--require-exact-alembic-revision")
     assert helper.count("alembic upgrade head") == 1
 
 
@@ -3482,7 +3505,7 @@ def test_empty_database_bootstrap_requires_same_explicit_checks_in_both_targets(
 def test_staging_predeploy_preserves_release_context_through_runtime_wrapper(
     tmp_path: Path,
 ) -> None:
-    """An incompatible target fails before writer-stop, migration, or candidate cleanup."""
+    """An incompatible target fails before writer-stop, migration, or service cleanup."""
     helper = (REPO_ROOT / "infra/deploy/runtime-secrets/deploy_findb_aws.sh").read_text(
         encoding="utf-8"
     )
@@ -3520,10 +3543,11 @@ def test_staging_predeploy_preserves_release_context_through_runtime_wrapper(
             "AWS_ACCOUNT_ID=439622209937",
             "APP_ENVIRONMENT=staging",
             "FINDB_RELEASE_ROOT=/opt/findb/releases/test",
+            "FINDB_DEPLOY_MODE=apply",
             "PREDEPLOY_EXPECTED_ALEMBIC_REVISION=incompatible-target",
             "PREDEPLOY_EXPECTED_RDS_ENDPOINT=db.example.com",
             "compose_file=/tmp/compose.yml",
-            "export AWS_REGION AWS_ACCOUNT_ID APP_ENVIRONMENT FINDB_RELEASE_ROOT PREDEPLOY_EXPECTED_ALEMBIC_REVISION PREDEPLOY_EXPECTED_RDS_ENDPOINT",
+            "export AWS_REGION AWS_ACCOUNT_ID APP_ENVIRONMENT FINDB_RELEASE_ROOT FINDB_DEPLOY_MODE PREDEPLOY_EXPECTED_ALEMBIC_REVISION PREDEPLOY_EXPECTED_RDS_ENDPOINT",
             preserve,
             "run_runtime() {",
             runtime_body,
@@ -3551,8 +3575,8 @@ def test_staging_predeploy_preserves_release_context_through_runtime_wrapper(
     assert "alembic upgrade" not in commands
     cleanup_arm = helper.index("release_services_may_have_started=1")
     migration_end = helper.index("\nMIGRATION_SCRIPT", helper.index("MIGRATION_SCRIPT"))
-    candidate_up = helper.index("<<'UP_SCRIPT'", migration_end)
-    assert cleanup_arm < migration_end < candidate_up
+    services_up = helper.index("<<'UP_SCRIPT'", migration_end)
+    assert cleanup_arm < migration_end < services_up
 
 
 def test_queue_health_requires_recent_worker_and_no_expired_leases() -> None:
@@ -3946,9 +3970,9 @@ fi
 def test_catalog_preflight_failure_prevents_migration_and_provisioning(tmp_path):
     helper = (REPO_ROOT / "infra/deploy/runtime-secrets/deploy_findb_aws.sh").read_text()
     block = helper.split("<<'MIGRATION_SCRIPT'\n", 1)[1].split("\nMIGRATION_SCRIPT", 1)[0]
-    activation, candidate = block.split("\nfi\n", 1)
+    activation, upgrade = block.split("\nfi\n", 1)
     assert "preflight_catalog_schedule" not in activation
-    script = candidate.split("ingest sh -euc '\n", 1)[1].split("\n  ' </dev/null", 1)[0]
+    script = upgrade.split("ingest sh -euc '\n", 1)[1].split("\n  ' </dev/null", 1)[0]
     calls = tmp_path / "calls"
     for executable in ("python", "alembic"):
         binary = tmp_path / executable
