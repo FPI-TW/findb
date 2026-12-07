@@ -88,16 +88,17 @@ docker exec findb-worker python scripts/check_r2_access.py worker --delete <同�
 
 兩環境都在 `ap-southeast-1`，共用 `findb-deploy.yml`／`fetcher-deploy.yml` 和主機部署腳本。
 新版均執行 preflight、單次 apply、健康檢查、immutable acceptance 與 finalize；replay 驗證既有 acceptance，
-仍需本次 transaction decision。舊 v3 bundle 維持 candidate／activation 協定。RDS 備份與 DB compatibility、Secrets Manager consumer isolation、controls stopped、
+仍需本次 transaction decision。Schema-v3 的兩段式 candidate／activation 協定已退役（#744），
+workflow 只執行 schema-v4 單次交易。RDS 備份與 DB compatibility、Secrets Manager consumer isolation、controls stopped、
 checkpoint 完整性及 activation health 並未因 staging 而放寬。兩環境的 Full market checkpoint
-路徑差異見下方持久化狀態表；schema-v3／統一 runtime 的 rollback 下限也同時適用。
+路徑差異見下方持久化狀態表；統一 runtime 的 rollback 下限也同時適用。
 
 ## 單次部署協定與五分鐘目標
 
 新版 manifest／acceptance 使用 schema v4、`deployment_protocol=single-pass-v1`。一般增量部署的
 目標為每個環境、每個 unit 低於 300 秒，包含 image build／push 或 promotion、編排、preflight、
 主機更新、健康檢查及提交。Verify/test 與純跨 unit 等待另列；不能把主機健康檢查改名為 verify
-來排除。冷快取、dependencies 大幅更新、大型 migration、故障復原及 v3 replay 另列實測。
+來排除。冷快取、dependencies 大幅更新、大型 migration 與故障復原另列實測。
 
 流程為 `preflight → apply → 健康檢查 → runner acceptance → finalize`。Preflight 不重複拉取
 images；apply 只更新一次服務。FinDB 在停止 writers 並核對 graceful shutdown 後執行 migration／
@@ -139,9 +140,11 @@ policy，仍須通過 CI 或可信 PR evidence；production verify 保留。Fetc
 
 ### 版本相容與部署順序
 
-V3 manifest／acceptance 及 immutable bundles 維持可讀，replay 使用其原 candidate／activation
-腳本；不覆寫既有 evidence。Fetcher topology 的 `fetcher_bundle_version=3` 獨立於 manifest schema，
-Shioaji 退休與統一 runtime 的 rollback 下限不變。Schema-v4 reader、host guard 與 promotion binding
+Schema-v3 的 manifest／acceptance 與 bundles 以 immutable 形式留在 S3、不覆寫，但已不能部署或 replay：
+deploy workflow、production release binding、promotion 與 `deployment_receipt.py` 只接受 schema 4、
+`deployment_protocol=single-pass-v1`（#744）。回到較早版本時，只能選 rollback 下限以上的 schema-4
+accepted bundle；兩環境現存可用的 accepted 紀錄都是 schema 4。Fetcher topology 的 `fetcher_bundle_version`
+獨立於 manifest schema，Shioaji 退休與統一 runtime 的 rollback 下限不變。Schema-v4 reader、host guard 與 promotion binding
 驗證同步更新；各環境發布新版前，須先更新該環境 S3 bucket policy，將 transactions prefix 納入不可覆寫條件。
 
 2026-11-09 09:55 UTC 已使用 OpenTofu 1.12.6 套用 staging 的 transactions 保護；production 的後續套用見下文。
@@ -273,7 +276,7 @@ Fetcher apply 的初始 inventory 以一次 Docker inspect 取得所需欄位，
 Staging 的 bundle preparation 移入 reusable deploy job，共用同一次 protected-main driver
 checkout、AWS 設定與 deploy role；publisher 仍是獨立 job／IAM role。新增的 preparation input
 只允許 main 的 staging candidate、空 bundle key 與空 release tag；production 與 replay 維持
-傳入既有 bundle 的路徑。CI gate、故障告警、Backend-first 與 v3 相容皆保留。
+傳入既有 bundle 的路徑。CI gate、故障告警與 Backend-first 皆保留。
 SSM 正常完成輪詢改為兩秒，deadline、成功 marker、取消確認與 acceptance 規則不變。
 主機 wrapper 額外輸出不含 secret 的 `deployment_runtime unit=... consumers=... seconds=... status=...`，
 可區分 consumer 載入與命令的合計耗時；Actions 淨耗時計算維持原有規則。
@@ -635,7 +638,6 @@ Staging replay 不執行 image publish；FinDB／Fetcher CD 的 deploy job 使�
    錯誤 stderr 與失敗 exit code 仍保留，不以 CloudWatch 的成功文字繞過 acceptance gate。
 6. Finalize 在主機鎖內核對本次 decision 與 runtime identity，提交 current pointer、啟用 restart
    policy 並清理舊容器，不重新部署。Fetcher daemon 可保持 idle，抓取 desired state 仍由 Owner 人工控制。
-   舊 schema-v3 bundle 的 replay／rollback 保留其 candidate／activation 路徑，不套用五分鐘承諾。
 
 日常 deployment 不執行 provider native 抓取 gate。不可因驗收而自動 start controls、重設首次日期，
 也不可將 FinLab／Shioaji／Twelve Data／TAIFEX 或 R2 未完成的 native 驗收描述成部署成功的一部分。

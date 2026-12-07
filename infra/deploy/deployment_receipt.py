@@ -15,8 +15,11 @@ PROTOCOL = "single-pass-v1"
 def validate(
     record: dict, manifest: dict, *, bundle_sha: str, transaction_id: str | None = None
 ) -> None:
-    version = manifest["schema_version"]
-    if type(record.get("schema_version")) is not int or record["schema_version"] != version:
+    # Only the single-pass protocol (schema 4) can still be deployed; schema-3
+    # records stay immutable in S3 but are no longer accepted (#744).
+    if manifest["schema_version"] != 4 or manifest.get("deployment_protocol") != PROTOCOL:
+        raise ValueError("acceptance schema mismatch")
+    if type(record.get("schema_version")) is not int or record["schema_version"] != 4:
         raise ValueError("acceptance schema mismatch")
     for field in (
         "unit",
@@ -46,19 +49,15 @@ def validate(
         r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", record.get("ssm_command_id", "")
     ):
         raise ValueError("acceptance command identity invalid")
-    if version == 4:
-        if record.get("deployment_protocol") != PROTOCOL or record.get("phase") != "healthy":
-            raise ValueError("acceptance phase mismatch")
-        tx = record.get("transaction_id", "")
-        if not re.fullmatch(re.escape(bundle_sha) + r"-[0-9]+-[0-9]+", tx):
-            raise ValueError("acceptance transaction invalid")
-        if (
-            tx
-            != f"{bundle_sha}-{record.get('workflow_run_id')}-{record.get('workflow_run_attempt')}"
-        ):
-            raise ValueError("acceptance run mismatch")
-        if transaction_id is not None and tx != transaction_id:
-            raise ValueError("acceptance belongs to another attempt")
+    if record.get("deployment_protocol") != PROTOCOL or record.get("phase") != "healthy":
+        raise ValueError("acceptance phase mismatch")
+    tx = record.get("transaction_id", "")
+    if not re.fullmatch(re.escape(bundle_sha) + r"-[0-9]+-[0-9]+", tx):
+        raise ValueError("acceptance transaction invalid")
+    if tx != f"{bundle_sha}-{record.get('workflow_run_id')}-{record.get('workflow_run_attempt')}":
+        raise ValueError("acceptance run mismatch")
+    if transaction_id is not None and tx != transaction_id:
+        raise ValueError("acceptance belongs to another attempt")
 
 
 def main() -> None:

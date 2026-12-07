@@ -89,7 +89,8 @@ jobs:
         [ "$(sha256sum "$RUNNER_TEMP/staging-bundle.tar" | cut -d ' ' -f1)" = "$bundle_sha256" ]
         python3 infra/deploy/release_manifest.py validate-bundle --bundle "$RUNNER_TEMP/staging-bundle.tar" --expected-bundle-sha256 "$bundle_sha256" --unit "$UNIT"
         tar -xOf "$RUNNER_TEMP/staging-bundle.tar" release-manifest.json > "$RUNNER_TEMP/staging-manifest.json"
-        [[ "$(jq -r .schema_version "$RUNNER_TEMP/staging-manifest.json")" =~ ^[34]$ ]]
+        [ "$(jq -r .schema_version "$RUNNER_TEMP/staging-manifest.json")" = 4 ]
+        [ "$(jq -r .deployment_protocol "$RUNNER_TEMP/staging-manifest.json")" = single-pass-v1 ]
         [ "$(jq -r .deployment_target "$RUNNER_TEMP/staging-manifest.json")" = staging ]
         [ "$(jq -r .release_tag "$RUNNER_TEMP/staging-manifest.json")" = "" ]
         [ "$(jq -r .registry "$RUNNER_TEMP/staging-manifest.json")" = "$SOURCE_REGISTRY" ]

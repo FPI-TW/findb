@@ -209,16 +209,16 @@ jobs:
           record_key="${BUNDLE_KEY%.tar}.acceptance.json"
           [ -f "$RUNNER_TEMP/acceptance.json" ] || aws s3api get-object --bucket "$BUNDLE_BUCKET" --key "$record_key" "$RUNNER_TEMP/acceptance.json" >/dev/null
           if [ "$TARGET" = production ]; then
-            jq -e --arg key "$BUNDLE_KEY" --arg sha "$bundle_sha256" --arg revision "$REVISION" --arg release_tag "$RELEASE_TAG" '(.schema_version == 3 or .schema_version == 4) and .deployment_target == "production" and .state == "accepted" and .bundle_key == $key and .bundle_sha256 == $sha and .unit == "findb" and .commit_sha == $revision and .release_tag == $release_tag and (.ssm_command_id | test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"))' "$RUNNER_TEMP/acceptance.json" >/dev/null
+            jq -e --arg key "$BUNDLE_KEY" --arg sha "$bundle_sha256" --arg revision "$REVISION" --arg release_tag "$RELEASE_TAG" '.schema_version == 4 and .deployment_protocol == "single-pass-v1" and .deployment_target == "production" and .state == "accepted" and .bundle_key == $key and .bundle_sha256 == $sha and .unit == "findb" and .commit_sha == $revision and .release_tag == $release_tag and (.ssm_command_id | test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"))' "$RUNNER_TEMP/acceptance.json" >/dev/null
           else
-            jq -e --arg key "$BUNDLE_KEY" --arg sha "$bundle_sha256" --arg revision "$REVISION" '(.schema_version == 3 or .schema_version == 4) and .deployment_target == "staging" and .release_tag == "" and .state == "accepted" and .bundle_key == $key and .bundle_sha256 == $sha and .unit == "findb" and .commit_sha == $revision and (.ssm_command_id | test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"))' "$RUNNER_TEMP/acceptance.json" >/dev/null
+            jq -e --arg key "$BUNDLE_KEY" --arg sha "$bundle_sha256" --arg revision "$REVISION" '.schema_version == 4 and .deployment_protocol == "single-pass-v1" and .deployment_target == "staging" and .release_tag == "" and .state == "accepted" and .bundle_key == $key and .bundle_sha256 == $sha and .unit == "findb" and .commit_sha == $revision and (.ssm_command_id | test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"))' "$RUNNER_TEMP/acceptance.json" >/dev/null
           fi
         fi
         aws rds describe-db-instances --db-instance-identifier '${{ env.RDS_DB_INSTANCE_IDENTIFIER }}' --output json > "$RUNNER_TEMP/rds.json"
         rds_endpoint="$(python3 .deployment-driver/infra/deploy/check_rds_backup.py --input "$RUNNER_TEMP/rds.json" --account "$AWS_ACCOUNT_ID" --identifier '${{ env.RDS_DB_INSTANCE_IDENTIFIER }}')"
-        schema_version="$(jq -r .schema_version "$RUNNER_TEMP/release-manifest.json")"
-        echo "schema_version=$schema_version" >> "$GITHUB_OUTPUT"
-        if [ "$MODE" = replay ] && [ "$schema_version" = 4 ]; then
+        [ "$(jq -r .schema_version "$RUNNER_TEMP/release-manifest.json")" = 4 ]
+        [ "$(jq -r .deployment_protocol "$RUNNER_TEMP/release-manifest.json")" = single-pass-v1 ]
+        if [ "$MODE" = replay ]; then
           python3 .deployment-driver/infra/deploy/deployment_receipt.py --manifest "$RUNNER_TEMP/release-manifest.json" --record "$RUNNER_TEMP/acceptance.json" --bundle-sha "$bundle_sha256"
         fi
         validator_sha256="$(tar -xOf "$RUNNER_TEMP/release-bundle.tar" infra/deploy/release_manifest.py | sha256sum | cut -d ' ' -f1)"
@@ -255,7 +255,6 @@ jobs:
     - name: Run candidate acceptance or accepted replay through bounded SSM
       id: ssm
       env:
-        SCHEMA_VERSION: ${{ steps.release.outputs.schema_version }}
         TARGET: ${{ inputs.deployment_target }}
         MODE: ${{ inputs.mode }}
         REVISION: ${{ inputs.revision }}
@@ -289,87 +288,16 @@ jobs:
         printf -v q_marker '%q' "$marker"
         printf -v q_dns '%q' "$DNS_CHECK_NAME"
         printf -v q_validator_sha '%q' "$VALIDATOR_SHA256"
-        host_mode=candidate; [ "$MODE" = replay ] && host_mode=activate
         printf -v q_host '%q' "$AWS_DNS_CHECK_NAME"
-        printf -v q_host_mode '%q' "$host_mode"
-        host_command="set -euo pipefail; trap 'printf \"findb_deploy_marker=%s status=failed\\n\" $q_marker' ERR; [ \"\$(aws sts get-caller-identity --query Account --output text)\" = $q_account ]; getent ahostsv4 $q_dns >/dev/null; bundle=/tmp/findb-$BUNDLE_SHA256.tar; validator=/tmp/findb-release-manifest-$BUNDLE_SHA256.py; root=/opt/findb/releases/$BUNDLE_SHA256-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT; aws s3api get-object --bucket $q_bucket --key $q_key \"\$bundle\" >/dev/null; [ \"\$(sha256sum \"\$bundle\" | cut -d ' ' -f1)\" = $q_sha ]; tar -xOf \"\$bundle\" infra/deploy/release_manifest.py > \"\$validator\"; [ \"\$(sha256sum \"\$validator\" | cut -d ' ' -f1)\" = $q_validator_sha ]; chmod 0700 \"\$validator\"; python3 \"\$validator\" materialize-bundle --bundle \"\$bundle\" --expected-bundle-sha256 $q_sha --unit findb --output \"\$root\" --commit-sha $REVISION --migration-revision $q_migration --image backend=$q_backend --image dashboard=$q_dashboard; [ \"\${APP_ENVIRONMENT+x}\" != x ] || [ \"\$APP_ENVIRONMENT\" = $q_target ]; [ \"\${DEPLOYMENT_TARGET+x}\" != x ] || [ \"\$DEPLOYMENT_TARGET\" = $q_target ]; export AWS_REGION=ap-southeast-1 AWS_ACCOUNT_ID=$q_account APP_ENVIRONMENT=$q_target ECR_REGISTRY=$q_registry FINDB_IMAGE_REF=$q_backend DASHBOARD_IMAGE_REF=$q_dashboard PREDEPLOY_EXPECTED_ALEMBIC_REVISION=$q_migration PREDEPLOY_EXPECTED_RDS_ENDPOINT=$q_rds FINDB_PUBLIC_HOST=$q_host $runtime_exports FINDB_NGINX_CONFIG_DIR=/etc/findb/nginx FINDB_RELEASE_ROOT=\"\$root\" FINDB_DEPLOY_MODE=$q_host_mode; if [ \"$SCHEMA_VERSION\" = 4 ]; then python3 \"\$root/infra/deploy/deployment_transaction.py\" apply --root \"\$root\" --bucket $q_bucket --mode $MODE; else \"\$root/infra/deploy/runtime-secrets/deploy_findb_aws.sh\"; fi; printf \"findb_deploy_marker=%s status=success\\n\" $q_marker"
+        host_command="set -euo pipefail; trap 'printf \"findb_deploy_marker=%s status=failed\\n\" $q_marker' ERR; [ \"\$(aws sts get-caller-identity --query Account --output text)\" = $q_account ]; getent ahostsv4 $q_dns >/dev/null; bundle=/tmp/findb-$BUNDLE_SHA256.tar; validator=/tmp/findb-release-manifest-$BUNDLE_SHA256.py; root=/opt/findb/releases/$BUNDLE_SHA256-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT; aws s3api get-object --bucket $q_bucket --key $q_key \"\$bundle\" >/dev/null; [ \"\$(sha256sum \"\$bundle\" | cut -d ' ' -f1)\" = $q_sha ]; tar -xOf \"\$bundle\" infra/deploy/release_manifest.py > \"\$validator\"; [ \"\$(sha256sum \"\$validator\" | cut -d ' ' -f1)\" = $q_validator_sha ]; chmod 0700 \"\$validator\"; python3 \"\$validator\" materialize-bundle --bundle \"\$bundle\" --expected-bundle-sha256 $q_sha --unit findb --output \"\$root\" --commit-sha $REVISION --migration-revision $q_migration --image backend=$q_backend --image dashboard=$q_dashboard; [ \"\${APP_ENVIRONMENT+x}\" != x ] || [ \"\$APP_ENVIRONMENT\" = $q_target ]; [ \"\${DEPLOYMENT_TARGET+x}\" != x ] || [ \"\$DEPLOYMENT_TARGET\" = $q_target ]; export AWS_REGION=ap-southeast-1 AWS_ACCOUNT_ID=$q_account APP_ENVIRONMENT=$q_target ECR_REGISTRY=$q_registry FINDB_IMAGE_REF=$q_backend DASHBOARD_IMAGE_REF=$q_dashboard PREDEPLOY_EXPECTED_ALEMBIC_REVISION=$q_migration PREDEPLOY_EXPECTED_RDS_ENDPOINT=$q_rds FINDB_PUBLIC_HOST=$q_host $runtime_exports FINDB_NGINX_CONFIG_DIR=/etc/findb/nginx FINDB_RELEASE_ROOT=\"\$root\"; python3 \"\$root/infra/deploy/deployment_transaction.py\" apply --root \"\$root\" --bucket $q_bucket --mode $MODE; printf \"findb_deploy_marker=%s status=success\\n\" $q_marker"
         host_command="$(printf '%s' "$host_command" | python3 .deployment-driver/infra/deploy/ssm_bash_command.py --timeout-seconds 900)"
         command_id="$(aws ssm send-command --region "$AWS_REGION" --document-name AWS-RunShellScript --instance-ids "$TARGET_ID" --cloud-watch-output-config "CloudWatchOutputEnabled=true,CloudWatchLogGroupName=${{ env.AWS_SSM_LOG_GROUP }}" --parameters "$(jq -nc --arg command "$host_command" '{commands: [$command], executionTimeout: ["1200"]}')" --query Command.CommandId --output text)"
         source .deployment-driver/infra/deploy/ssm_command_marker_gate.sh
         ssm_wait_command "$AWS_REGION" "$command_id" "$TARGET_ID" "findb_deploy_marker=$marker status=success" "findb_deploy_marker=$marker status=failed" 1260
         echo "command_id=$command_id" >> "$GITHUB_OUTPUT"
-    - name: Persist immutable target-aware acceptance record
-      id: acceptance
-      if: ${{ success() && inputs.mode == 'candidate' && steps.release.outputs.schema_version == '3' }}
-      env:
-        REVISION: ${{ inputs.revision }}
-        RELEASE_TAG: ${{ inputs.release_tag }}
-        CANDIDATE_KEY: ${{ steps.bundle.outputs.bundle_key }}
-        BUNDLE_SHA256: ${{ steps.release.outputs.bundle_sha256 }}
-        COMMAND_ID: ${{ steps.ssm.outputs.command_id }}
-        VALIDATOR_SHA256: ${{ steps.release.outputs.validator_sha256 }}
-        MIGRATION_REVISION: ${{ steps.release.outputs.migration }}
-        BACKEND_IMAGE: ${{ steps.release.outputs.backend }}
-        DASHBOARD_IMAGE: ${{ steps.release.outputs.dashboard }}
-        BUNDLE_BUCKET: ${{ env.DEPLOY_BUNDLE_BUCKET }}
-        KMS_KEY: ${{ env.DEPLOY_BUNDLE_KMS_KEY_ARN }}
-      run: |
-        set -euo pipefail
-        if [ "${{ inputs.deployment_target }}" = production ]; then
-          accepted_key="findb/production/accepted/${REVISION}/${BUNDLE_SHA256}.tar"
-        else
-          accepted_key="findb/accepted/${REVISION}/${BUNDLE_SHA256}.tar"
-        fi
-        if aws s3api head-object --bucket "$BUNDLE_BUCKET" --key "$accepted_key" >/dev/null 2>&1; then
-          aws s3api get-object --bucket "$BUNDLE_BUCKET" --key "$accepted_key" "$RUNNER_TEMP/existing.tar" >/dev/null
-          [ "$(sha256sum "$RUNNER_TEMP/existing.tar" | cut -d ' ' -f1)" = "$BUNDLE_SHA256" ]
-        else
-          aws s3api put-object --bucket "$BUNDLE_BUCKET" --key "$accepted_key" --body "$RUNNER_TEMP/release-bundle.tar" --if-none-match '*' --server-side-encryption aws:kms --ssekms-key-id "$KMS_KEY" >/dev/null
-        fi
-        record_key="${accepted_key%.tar}.acceptance.json"
-        jq -cn --arg target "${{ inputs.deployment_target }}" --arg unit findb --arg commit_sha "$REVISION" --arg bundle_sha256 "$BUNDLE_SHA256" --arg bundle_key "$accepted_key" --arg release_tag "$RELEASE_TAG" --arg candidate_key "$CANDIDATE_KEY" --arg ssm_command_id "$COMMAND_ID" --arg validator_sha256 "$VALIDATOR_SHA256" --arg migration_revision "$MIGRATION_REVISION" --arg backend "$BACKEND_IMAGE" --arg dashboard "$DASHBOARD_IMAGE" --arg workflow_run_id "$GITHUB_RUN_ID" --arg workflow_run_attempt "$GITHUB_RUN_ATTEMPT" '{schema_version:3,deployment_target:$target,unit:$unit,commit_sha:$commit_sha,bundle_sha256:$bundle_sha256,bundle_key:$bundle_key,release_tag:$release_tag,candidate_key:$candidate_key,ssm_command_id:$ssm_command_id,validator_sha256:$validator_sha256,migration_revision:$migration_revision,images:{backend:$backend,dashboard:$dashboard},workflow_run_id:$workflow_run_id,workflow_run_attempt:$workflow_run_attempt,state:"accepted"}' > "$RUNNER_TEMP/acceptance.json"
-        if aws s3api head-object --bucket "$BUNDLE_BUCKET" --key "$record_key" >/dev/null 2>&1; then
-          aws s3api get-object --bucket "$BUNDLE_BUCKET" --key "$record_key" "$RUNNER_TEMP/existing-acceptance.json" >/dev/null
-          jq -e --arg target "${{ inputs.deployment_target }}" --arg key "$accepted_key" --arg sha "$BUNDLE_SHA256" --arg revision "$REVISION" --arg release_tag "$RELEASE_TAG" '(.schema_version == 3 or .schema_version == 4) and .deployment_target == $target and .state == "accepted" and .unit == "findb" and .bundle_key == $key and .bundle_sha256 == $sha and .commit_sha == $revision and .release_tag == $release_tag' "$RUNNER_TEMP/existing-acceptance.json" >/dev/null
-        else
-          aws s3api put-object --bucket "$BUNDLE_BUCKET" --key "$record_key" --body "$RUNNER_TEMP/acceptance.json" --if-none-match '*' --server-side-encryption aws:kms --ssekms-key-id "$KMS_KEY" >/dev/null
-        fi
-        echo "accepted_bundle_key=$accepted_key" >> "$GITHUB_OUTPUT"
-    - name: Activate only after immutable acceptance is durable
-      if: ${{ success() && inputs.mode == 'candidate' && steps.release.outputs.schema_version == '3' }}
-      env:
-        BUNDLE_SHA256: ${{ steps.release.outputs.bundle_sha256 }}
-        TARGET_ID: ${{ steps.release.outputs.target_id }}
-        AWS_REGION: ${{ env.AWS_REGION }}
-        AWS_ACCOUNT_ID: ${{ env.AWS_ACCOUNT_ID }}
-        ECR_REGISTRY: ${{ env.ECR_REGISTRY }}
-        BACKEND_IMAGE: ${{ steps.release.outputs.backend }}
-        DASHBOARD_IMAGE: ${{ steps.release.outputs.dashboard }}
-        MIGRATION: ${{ steps.release.outputs.migration }}
-        RDS_ENDPOINT: ${{ steps.release.outputs.rds_endpoint }}
-        PROVIDER_WORK_REQUIRED: ${{ env.PROVIDER_WORK_REQUIRED || 'true' }}
-        TARGET: ${{ inputs.deployment_target }}
-      run: |
-        set -euo pipefail
-        runtime_variable_names="PROVIDER_WORK_REQUIRED"
-        runtime_exports=""
-        for name in $runtime_variable_names; do
-          printf -v q_runtime_value '%q' "${!name:-}"
-          runtime_exports+=" $name=$q_runtime_value"
-        done
-        printf -v q_host '%q' "$AWS_DNS_CHECK_NAME"
-        marker="findb-activate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-        root="/opt/findb/releases/${BUNDLE_SHA256}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-        printf -v q_root '%q' "$root"; printf -v q_account '%q' "$AWS_ACCOUNT_ID"; printf -v q_registry '%q' "$ECR_REGISTRY"
-        printf -v q_backend '%q' "$BACKEND_IMAGE"; printf -v q_dashboard '%q' "$DASHBOARD_IMAGE"; printf -v q_migration '%q' "$MIGRATION"; printf -v q_rds '%q' "$RDS_ENDPOINT"; printf -v q_target '%q' "$TARGET"; printf -v q_marker '%q' "$marker"
-        host_command="set -euo pipefail; trap 'printf \"findb_activate_marker=%s status=failed\\n\" $q_marker' ERR; root=$q_root; [ -d \"\$root\" ] && [ ! -L \"\$root\" ]; [ \"\$(aws sts get-caller-identity --query Account --output text)\" = $q_account ]; [ \"\${APP_ENVIRONMENT+x}\" != x ] || [ \"\$APP_ENVIRONMENT\" = $q_target ]; [ \"\${DEPLOYMENT_TARGET+x}\" != x ] || [ \"\$DEPLOYMENT_TARGET\" = $q_target ]; export AWS_REGION=ap-southeast-1 AWS_ACCOUNT_ID=$q_account APP_ENVIRONMENT=$q_target ECR_REGISTRY=$q_registry FINDB_IMAGE_REF=$q_backend DASHBOARD_IMAGE_REF=$q_dashboard PREDEPLOY_EXPECTED_ALEMBIC_REVISION=$q_migration PREDEPLOY_EXPECTED_RDS_ENDPOINT=$q_rds FINDB_PUBLIC_HOST=$q_host $runtime_exports FINDB_NGINX_CONFIG_DIR=/etc/findb/nginx FINDB_RELEASE_ROOT=\"\$root\" FINDB_DEPLOY_MODE=activate; grep -qx \"# findb_environment_contract=app-environment-v1\" \"\$root/infra/deploy/runtime-secrets/deploy_findb_aws.sh\"; \"\$root/infra/deploy/runtime-secrets/deploy_findb_aws.sh\"; printf \"findb_activate_marker=%s status=success\\n\" $q_marker"
-        host_command="$(printf '%s' "$host_command" | python3 .deployment-driver/infra/deploy/ssm_bash_command.py --timeout-seconds 900)"
-        command_id="$(aws ssm send-command --region "$AWS_REGION" --document-name AWS-RunShellScript --instance-ids "$TARGET_ID" --cloud-watch-output-config "CloudWatchOutputEnabled=true,CloudWatchLogGroupName=${{ env.AWS_SSM_LOG_GROUP }}" --parameters "$(jq -nc --arg command "$host_command" '{commands: [$command], executionTimeout: ["1200"]}')" --query Command.CommandId --output text)"
-        source .deployment-driver/infra/deploy/ssm_command_marker_gate.sh
-        ssm_wait_command "$AWS_REGION" "$command_id" "$TARGET_ID" "findb_activate_marker=$marker status=success" "findb_activate_marker=$marker status=failed" 1260
     - name: Persist healthy single-pass acceptance
       id: transaction_acceptance
-      if: ${{ success() && steps.release.outputs.schema_version == '4' }}
+      if: ${{ success() }}
       env:
         COMMAND_ID: ${{ steps.ssm.outputs.command_id }}
         VALIDATOR_SHA: ${{ steps.release.outputs.validator_sha256 }}
@@ -388,7 +316,7 @@ jobs:
           output.write(f'accepted_bundle_key={key}\n')
         PYTHON
     - name: Finalize healthy single-pass transaction
-      if: ${{ success() && steps.release.outputs.schema_version == '4' }}
+      if: ${{ success() }}
       env:
         BUNDLE_SHA256: ${{ steps.release.outputs.bundle_sha256 }}
         TARGET_ID: ${{ steps.release.outputs.target_id }}
@@ -408,7 +336,7 @@ jobs:
       env:
         TARGET_ID: ${{ steps.release.outputs.target_id }}
         BUNDLE_SHA256: ${{ steps.release.outputs.bundle_sha256 }}
-        ACCEPTED_BUNDLE_KEY: ${{ steps.transaction_acceptance.outputs.accepted_bundle_key || steps.acceptance.outputs.accepted_bundle_key || inputs.bundle_key }}
+        ACCEPTED_BUNDLE_KEY: ${{ steps.transaction_acceptance.outputs.accepted_bundle_key || inputs.bundle_key }}
       run: |
         set -euo pipefail
         printf 'accepted_bundle_key=%s\n' "$ACCEPTED_BUNDLE_KEY" >> "$GITHUB_OUTPUT"
