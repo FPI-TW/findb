@@ -66,17 +66,16 @@ case "$provider_release_mode" in
     exit 1
     ;;
 esac
-accepted_release=true
-if [ "$provider_release_mode" = transactional ]; then
-  case "${FETCHER_DEPLOY_MODE:-}" in
-    candidate) accepted_release=false ;;
-    activate|apply) accepted_release=true ;;
-    *)
-      echo "release_fetcher_provider=failed reason=deploy_mode_invalid" >&2
-      exit 1
-      ;;
-  esac
-fi
+# Only the single-pass apply transaction installs a consumer; the v3
+# candidate/activate modes are retired (#744). Anything else fails closed here,
+# before any host or Docker mutation.
+case "${FETCHER_DEPLOY_MODE:-}" in
+  apply) ;;
+  *)
+    echo "release_fetcher_provider=failed reason=deploy_mode_invalid" >&2
+    exit 1
+    ;;
+esac
 
 case "$provider" in
   factset)
@@ -333,8 +332,8 @@ fi
 if runtime_exists "$stable"; then
   stable_accepted="$(docker inspect --format '{{ index .Config.Labels "com.findb.fetcher.accepted" }}' "$stable")"
   if [ "$stable_accepted" = false ]; then
-    # A hard interruption may occur after candidate -> stable but before the
-    # coordinator rolls candidate mode back. It is never an accepted release.
+    # Left by the retired v3 candidate mode (#744) after a hard interruption
+    # between candidate -> stable and its rollback. It is never an accepted release.
     remove_recovery_runtime "$stable"
   fi
 fi
@@ -564,36 +563,12 @@ fi
 # No consumer is memory-bounded: a table load that outgrows the host's free
 # memory goes to the host swap instead of being killed inside its container.
 expected_memory=0
-if [ "$accepted_release" = false ]; then
-  # Candidate mode has already executed the CLI's offline check and strict
-  # stopped-state probe. Validate the final container configuration without
-  # ever starting an unaccepted scheduler process.
-  docker create --name "$candidate" --label "com.findb.fetcher.accepted=false" \
-    --restart no "${common_args[@]}" "${runtime_env_args[@]}" \
-    "$image" "$@" --run-forever >/dev/null
-  candidate_image="$(docker inspect --format '{{.Config.Image}}' "$candidate")"
-  candidate_user="$(docker inspect --format '{{.Config.User}}' "$candidate")"
-  candidate_restart="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$candidate")"
-  candidate_memory="$(docker inspect --format '{{.HostConfig.Memory}}' "$candidate")"
-  if [ "$candidate_image" != "$image" ] || [ "$candidate_user" != "10001:10001" ] \
-    || [ "$candidate_restart" != no ] || [ "$candidate_memory" != "$expected_memory" ]; then
-    echo "release_fetcher_provider=failed reason=candidate_config_invalid" >&2
-    false
-  fi
-  docker rm "$candidate" >/dev/null
-  trap - ERR INT TERM HUP
-  echo "release_fetcher_provider=ready provider=$provider mode=$provider_release_mode previous=$had_previous"
-  exit 0
-fi
-runtime_labels=(--label "com.findb.fetcher.accepted=$accepted_release")
-restart_policy=unless-stopped
-if [ "${FETCHER_DEPLOY_MODE:-activate}" = apply ]; then
-  : "${DEPLOYMENT_TRANSACTION_ID:?transaction identity required}"
-  runtime_labels=(--label "com.findb.deployment.transaction=$DEPLOYMENT_TRANSACTION_ID")
-  restart_policy=no
-fi
+# The consumer belongs to the deployment transaction and Docker never restarts
+# it before deployment_transaction.py finalizes the decision.
+: "${DEPLOYMENT_TRANSACTION_ID:?transaction identity required}"
+runtime_labels=(--label "com.findb.deployment.transaction=$DEPLOYMENT_TRANSACTION_ID")
 docker run -d --name "$candidate" "${runtime_labels[@]}" \
-  --restart "$restart_policy" "${common_args[@]}" "${runtime_env_args[@]}" \
+  --restart no "${common_args[@]}" "${runtime_env_args[@]}" \
   "$image" "$@" --run-forever >/dev/null
 candidate_image="$(docker inspect --format '{{.Config.Image}}' "$candidate")"
 candidate_user="$(docker inspect --format '{{.Config.User}}' "$candidate")"

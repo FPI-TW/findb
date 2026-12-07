@@ -89,7 +89,9 @@ docker exec findb-worker python scripts/check_r2_access.py worker --delete <同�
 兩環境都在 `ap-southeast-1`，共用 `findb-deploy.yml`／`fetcher-deploy.yml` 和主機部署腳本。
 新版均執行 preflight、單次 apply、健康檢查、immutable acceptance 與 finalize；replay 驗證既有 acceptance，
 仍需本次 transaction decision。Schema-v3 的兩段式 candidate／activation 協定已退役（#744），
-workflow 只執行 schema-v4 單次交易。RDS 備份與 DB compatibility、Secrets Manager consumer isolation、controls stopped、
+workflow 只執行 schema-v4 單次交易；Fetcher 主機腳本 `deploy_fetcher_aws.sh` 與
+`release_fetcher_provider.sh` 也只接受 `FETCHER_DEPLOY_MODE=apply`，candidate、activate 或其他值在
+任何 Docker 操作前以 `deploy_mode_invalid` 拒絕。RDS 備份與 DB compatibility、Secrets Manager consumer isolation、controls stopped、
 checkpoint 完整性及 activation health 並未因 staging 而放寬。兩環境的 Full market checkpoint
 路徑差異見下方持久化狀態表；統一 runtime 的 rollback 下限也同時適用。
 
@@ -2132,8 +2134,8 @@ Production 版本落後，運行問題延後處理；先以下列方式降低短
   （`SystemMaxUse=200M`、`SystemKeepFree=1G`），內容變更時才重啟 `systemd-journald`，每次都以
   `journalctl --vacuum-size=200M` 修剪。Container log 走 Docker json-file，不受影響。可重複執行，須在各環境
   `tofu apply` 後才生效（2026-11-29 production Fetcher 的 journal 為 546 MB）。
-- 兩環境的 Fetcher consumers 都不設容器記憶體上限；`release_fetcher_provider.sh` 在 candidate 與 activation
-  都核對 `HostConfig.Memory` 為 0，帶有上限的容器不會被接受。Staging 的 FinLab consumers 原本有
+- 兩環境的 Fetcher consumers 都不設容器記憶體上限；`release_fetcher_provider.sh` 啟動新 consumer 後
+  核對 `HostConfig.Memory` 為 0，帶有上限的容器不會被接受。Staging 的 FinLab consumers 原本有
   `--memory 1g --memory-swap 2g`，已移除：SDK 2.3.11 的每日差異更新在 production 量到的容器尖峰是 940 MiB
   （2026-11-16，含檔案快取），離 1 GiB 太近。移除在下次 staging Fetcher 部署重建容器後生效。
 

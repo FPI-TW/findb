@@ -2743,34 +2743,23 @@ def test_aws_fetcher_release_rejects_unaccepted_stable_after_hard_interruption(
     assert operations.index("rm") < operations.index("pull")
 
 
-def test_aws_fetcher_candidate_validates_created_container_without_starting_it(
-    tmp_path: Path,
+@pytest.mark.parametrize("deploy_mode", ("candidate", "activate", "", "APPLY"))
+def test_aws_fetcher_release_rejects_retired_or_unknown_deploy_modes_before_docker(
+    tmp_path: Path, deploy_mode: str
 ) -> None:
+    # The v3 candidate/activate host modes are retired (#744): only apply installs.
     completed = _run_twelve_fetcher_release_with_marker(
-        tmp_path,
-        marker_identity="full-market",
-        deploy_mode="candidate",
+        tmp_path, marker_identity="full-market", accepted_stable=True, deploy_mode=deploy_mode
     )
 
-    assert completed.returncode == 0, completed.stderr
-    state_dir = tmp_path / "state"
-    assert not (state_dir / "candidate").exists()
-    assert not (state_dir / "stable").exists()
-    operations = (tmp_path / "docker.log").read_text(encoding="utf-8").splitlines()
-    assert "create" in operations
-    assert operations.index("create") < operations.index("rm")
-    account_dir = tmp_path / "host" / "account" / "staging"
-    readiness_dir = tmp_path / "host" / "readiness"
-    assert account_dir.is_dir()
-    assert readiness_dir.is_dir()
-    arguments = (tmp_path / "docker-arguments.log").read_text(encoding="utf-8").splitlines()
-    assert f"type=bind,src={account_dir},dst={account_dir}" in arguments
-    assert (
-        f"type=bind,src={readiness_dir},dst=/var/lib/findb-account/readiness,readonly" in arguments
-    )
-    assert f"type=bind,src={readiness_dir},dst={state_dir}/readiness,readonly" in arguments
-    assert not any(argument.startswith("FULL_MARKET_ENABLED") for argument in arguments)
-    assert "FULL_MARKET_ENABLED" not in arguments
+    assert completed.returncode == 1
+    assert "reason=deploy_mode_invalid" in completed.stderr
+    assert not (tmp_path / "docker.log").exists()
+    assert not (tmp_path / "host").exists()
+    assert (tmp_path / "state" / "stable").read_text(encoding="utf-8").strip() == "running"
+    assert (tmp_path / "state" / "state-twelve_data.sqlite3").read_text(
+        encoding="utf-8"
+    ) == "durable-state\n"
 
 
 @pytest.mark.parametrize("had_original", (False, True))
@@ -2865,11 +2854,8 @@ kill -TERM "$$"
     assert not (state_dir / "previous").exists()
 
 
-def test_fetcher_release_root_mode_and_bounded_candidate_contract_are_exact() -> None:
+def test_fetcher_release_root_mode_is_exact() -> None:
     coordinator = (REPO_ROOT / "infra/deploy/runtime-secrets/deploy_fetcher_aws.sh").read_text(
-        encoding="utf-8"
-    )
-    provider = (REPO_ROOT / "infra/deploy/runtime-secrets/release_fetcher_provider.sh").read_text(
         encoding="utf-8"
     )
     manifest = (REPO_ROOT / "infra/deploy/release_manifest.py").read_text(encoding="utf-8")
@@ -2877,34 +2863,6 @@ def test_fetcher_release_root_mode_and_bounded_candidate_contract_are_exact() ->
     assert "os.mkdir(output.name, 0o700" in manifest
     assert "root:root:700" in coordinator
     assert "root:root:755" not in coordinator
-    assert "candidate) accepted_release=false" in provider
-    assert 'docker create --name "$candidate"' in provider
-    assert "--restart no" in provider
-    candidate_branch = provider.split('if [ "$accepted_release" = false ]; then', 1)[1].split(
-        "docker run -d", 1
-    )[0]
-    assert "docker start" not in candidate_branch
-    assert "docker run" not in candidate_branch
-    assert "candidate_restart" in candidate_branch
-    assert "com.findb.fetcher.accepted=$accepted_release" in provider
-    assert 'stable_accepted" = false' in provider
-
-
-def test_fetcher_activation_publishes_atomic_durable_pointer_before_provider_switch() -> None:
-    helper = (REPO_ROOT / "infra/deploy/runtime-secrets/deploy_fetcher_aws.sh").read_text(
-        encoding="utf-8"
-    )
-    activation = helper.index('if [ "$FETCHER_DEPLOY_MODE" = activate ]; then')
-    committed = helper.index("pointer_committed=1", activation)
-    atomic_replace = helper.index("mv -Tf --", committed)
-    first_provider = helper.index('register_provider "$stable" "${stable}-previous"')
-
-    assert activation < committed < atomic_replace < first_provider
-    assert "if [ -e /opt/fetcher/current ] && [ ! -L /opt/fetcher/current ]" in helper
-    assert "ln -sfn" not in helper
-    abort = helper.split("abort_transaction()", 1)[1].split("trap 'abort_transaction", 1)[0]
-    assert "previous_pointer" in abort
-    assert "mv -Tf --" in abort
 
 
 @pytest.mark.parametrize("signal_operation", ("rm", "rename", "start"))
@@ -3778,7 +3736,7 @@ def test_account_mount_is_nounset_safe_and_preserves_complete_installed_mounts(a
 def test_no_fetcher_consumer_is_memory_bounded(environment, provider):
     helper = (REPO_ROOT / "infra/deploy/runtime-secrets/release_fetcher_provider.sh").read_text()
     start = helper.index("expected_memory=0\n")
-    block = helper[start:].split('\nif [ "$accepted_release" = false ]', 1)[0]
+    block = helper[start:].split('\n: "${DEPLOYMENT_TRANSACTION_ID:?', 1)[0]
     result = subprocess.run(
         [
             "/bin/bash",

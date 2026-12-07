@@ -67,16 +67,6 @@ case "$operation" in
       [ "${FAKE_PREFLIGHT_FAIL:-0}" != 1 ]
     fi
     ;;
-  create)
-    name=""
-    previous=""
-    for argument in "$@"; do
-      if [ "$previous" = --name ]; then name="$argument"; fi
-      previous="$argument"
-    done
-    [ -n "$name" ]
-    printf 'created\n' > "$state_dir/$name"
-    ;;
   inspect)
     [ "$1" = --format ]
     format="$2"
@@ -97,7 +87,6 @@ case "$operation" in
         ;;
       *Config.Image*) printf '%s\n' "${FAKE_IMAGE:?}" ;;
       *Config.User*) printf '10001:10001\n' ;;
-      *HostConfig.RestartPolicy.Name*) printf 'no\n' ;;
       *HostConfig.Memory*) printf '%s\n' "${FAKE_MEMORY:-0}" ;;
       *State.Running*) [ "$status" = running ] && printf 'true\n' || printf 'false\n' ;;
       *State.Status*) printf '%s\n' "$status" ;;

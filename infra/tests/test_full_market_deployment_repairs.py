@@ -39,7 +39,9 @@ def test_production_container_arguments_bind_full_and_historical_inspection(
         helper.index("runtime_env_args=(\n") : helper.index('\nsudo mkdir -p "$state_dir"')
     ]
     common = helper[
-        helper.index("common_args=(\n") : helper.index('\nif [ "$accepted_release" = false ]; then')
+        helper.index("common_args=(\n") : helper.index(
+            '\n: "${DEPLOYMENT_TRANSACTION_ID:?transaction identity required}"'
+        )
     ]
     normal = helper[
         helper.index("runtime_labels=(") : helper.index(
@@ -108,7 +110,7 @@ def test_production_container_arguments_bind_full_and_historical_inspection(
                 f"provider={provider.replace('_', '-')}",
                 f"candidate={name}; stable={name}; historical_name={name}",
                 f"image={image}",
-                "accepted_release=true",
+                f"DEPLOYMENT_TRANSACTION_ID={'a' * 64}-123-1",
                 "state_dir=/checkpoint; cache_dir=-; historical_state_dir=/checkpoint/historical",
                 "provider_env=(" + " ".join("--env " + key for key in provider_env.split()) + ")",
                 f"account_mount=(--mount type=bind,src={Path(governor).parent},dst={Path(governor).parent})",
@@ -393,8 +395,6 @@ def test_retired_or_unset_consumer_profile_is_never_released(tmp_path, consumer)
         "stop-failure",
         "persistent-stop-failure",
         "retirement-failure",
-        "candidate",
-        "commit",
     ],
 )
 def test_named_full_journal_restores_names_state_and_stale_backup(
@@ -464,9 +464,9 @@ def test_named_full_journal_restores_names_state_and_stale_backup(
                     operations += (
                         "kill -TERM $$\n" if boundary == "signal-replacement" else "false\n"
                     )
-                elif boundary == "commit":
-                    operations += 'prepare_named_full_backup_cleanup\ntrap - ERR INT TERM HUP\ndocker rm "$previous"\ncleanup_named_full_backups\n'
                 else:
+                    # The remaining faults hit the retirement above or, when it had
+                    # nothing to stop, this rollback (never a successful exit).
                     operations += "rollback_processed\ntrap - ERR INT TERM HUP\n"
     shell = (
         "set -Eeuo pipefail\n"
@@ -491,30 +491,24 @@ def test_named_full_journal_restores_names_state_and_stale_backup(
         ["/bin/bash", "-c", shell], env=env, capture_output=True, text=True, timeout=10
     )
     assert checkpoint.read_bytes() == b"prepared payload debt and cursors"
-    if boundary == "commit":
-        assert result.returncode == 0, result.stderr
-        assert (state / stable).stat().st_ino != original_inode
-        assert not backup.exists()
-        assert not (state / (stable + "-transaction-backup")).exists()
+    assert result.returncode != 0, result.stderr
+    assert original.stat().st_ino == original_inode, result.stderr
+    if boundary == "persistent-stop-failure" and not running:
+        # External permanent refusal cannot restore stopped state. Fail
+        # explicitly, retain identity, and never force-remove the original.
+        assert "reason=transaction_rollback_failed" in result.stderr
+        assert original.read_text().strip() == "running"
+        assert "rm " not in (tmp_path / "docker.log").read_text()
     else:
-        assert (result.returncode == 0) == (boundary == "candidate"), result.stderr
-        assert original.stat().st_ino == original_inode, result.stderr
-        if boundary == "persistent-stop-failure" and not running:
-            # External permanent refusal cannot restore stopped state. Fail
-            # explicitly, retain identity, and never force-remove the original.
-            assert "reason=transaction_rollback_failed" in result.stderr
-            assert original.read_text().strip() == "running"
-            assert "rm " not in (tmp_path / "docker.log").read_text()
-        else:
-            assert original.read_text().strip() == ("running" if running else "stopped")
-        if stale_inode is not None:
-            assert backup.stat().st_ino == stale_inode
-            assert backup.read_text().strip() == ("running" if stale_running else "stopped")
-        elif original_name == "stable":
-            assert not backup.exists()
-        else:
-            assert not (state / stable).exists()
-        assert not (state / (stable + "-transaction-backup")).exists()
+        assert original.read_text().strip() == ("running" if running else "stopped")
+    if stale_inode is not None:
+        assert backup.stat().st_ino == stale_inode
+        assert backup.read_text().strip() == ("running" if stale_running else "stopped")
+    elif original_name == "stable":
+        assert not backup.exists()
+    else:
+        assert not (state / stable).exists()
+    assert not (state / (stable + "-transaction-backup")).exists()
 
 
 @pytest.mark.parametrize("running", [False, True])

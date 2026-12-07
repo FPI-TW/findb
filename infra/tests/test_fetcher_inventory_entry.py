@@ -754,53 +754,19 @@ def test_whole_parent_matching_identity_stdout_requires_success(tmp_path, field,
     assert not any(call[:2] == ["docker", "rm"] for call in actual["log"])
 
 
-@pytest.mark.parametrize(
-    "operation",
-    [
-        "restore",
-        "backup-prepare",
-        "backup-cleanup",
-        "original-prepare",
-        "commit-named",
-        "cleanup",
-    ],
-)
 @pytest.mark.parametrize("field,rc", [("{{.Id}}", 1), ("{{.Config.Image}}", 81), ("{{.Id}}", 0)])
-def test_conditional_identity_queries_require_success_before_mutation(
-    tmp_path, operation, field, rc
-):
+def test_conditional_identity_queries_require_success_before_mutation(tmp_path, field, rc):
     import re
 
     source = DEPLOY.read_text()
-    names = [
-        "restore_named_identity",
-        "prepare_named_full_backup_cleanup",
-        "cleanup_named_full_backups",
-        "prepare_original_cleanup",
-        "prepare_commit_backups",
-        "cleanup_originals",
-        "require_retired_runtime",
-    ]
     functions = "\n".join(
-        re.search(rf"{name}\(\) \{{\n.*?\n\}}", source, re.S).group() for name in names
+        re.search(rf"{name}\(\) \{{\n.*?\n\}}", source, re.S).group()
+        for name in ("restore_named_identity", "require_retired_runtime")
     )
-    calls = {
-        "restore": "restore_named_identity original relocated accepted-id accepted-image true",
-        "backup-prepare": "prepare_named_full_backup_cleanup",
-        "backup-cleanup": "cleanup_named_full_backups",
-        "original-prepare": "prepare_original_cleanup",
-        "commit-named": "prepare_commit_backups",
-        "cleanup": "cleanup_originals",
-    }
     setup = r"""set -euo pipefail
 runtime_inventory_recovery=none
-processed=(); named_full_originals=(); named_full_backups=(); commit_removals=()
+processed=(); named_full_originals=(); named_full_backups=()
 names=relocated
-case "$operation" in
-  backup-*|commit-named) names=backup; named_full_backups=('original|backup|accepted-id|accepted-image|false') ;;
-  original-prepare) names=previous; named_full_originals=('stable|previous|stable|accepted-id|accepted-image|false|-|-') ;;
-  cleanup) commit_removals=('original|accepted-id|accepted-image|original') ;;
-esac
 docker() {
   if [ "$1" = container ]; then
     if [ "$2" = ls ]; then printf '%s\n' "$names"; else [ "$3" = "$names" ]; fi
@@ -821,8 +787,7 @@ docker() {
         setup
         + _inventory_policy(source)
         + functions
-        + "\nif "
-        + calls[operation]
+        + "\nif restore_named_identity original relocated accepted-id accepted-image true"
         + '; then [ "$query_rc" = 0 ]; else [ "$query_rc" != 0 ]; fi\n'
     )
     events = tmp_path / "events"
@@ -830,7 +795,6 @@ docker() {
         ["/bin/bash", "-c", script],
         env={
             **script_env(),
-            "operation": operation,
             "failed_field": field,
             "query_rc": str(rc),
             "events": str(events),
@@ -841,7 +805,7 @@ docker() {
     assert result.returncode == 0, result.stderr
     if rc:
         assert not events.exists(), "Matching stdout with failed status cannot authorize mutation"
-    elif operation in ["restore", "legacy-restore", "backup-cleanup", "cleanup"]:
+    else:
         assert events.exists(), "Successful status control must execute real mutation branch"
 
 
