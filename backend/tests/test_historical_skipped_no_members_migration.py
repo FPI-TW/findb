@@ -29,7 +29,7 @@ async def _item(engine, request_id, day: date, status: str) -> None:
 @pytest.mark.asyncio
 async def test_skipped_no_members_status_and_its_downgrade():
     async with get_active_migration_database_factory().clone(
-        "1587769858c0", "historical_skipped_no_members"
+        "e0649188f071", "historical_skipped_no_members"
     ) as (url, engine):
         await run_alembic(url, PREVIOUS)
         request_id = uuid7()

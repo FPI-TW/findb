@@ -184,8 +184,6 @@ journal（`provider-work-<provider>.sqlite3`）；所有 journal 連線與 Full 
     封存物件和其他 raw 一樣依 R2 lifecycle 保存 90 天。
   - 官方名單快照（`work_response` 的 `official_snapshot:*`）在下載的同一次呼叫內就寫入 R2，不重複封存。
   任一 delivery 缺 receipt 的工作整筆保留。只寫過回應、沒有 manifest 或 delivery 的工作同樣納入清理。
-- fetcher-v0.1.51 之前所有 provider 共用的 `provider-work.sqlite3` 已退役：staging 於 2026-11-29 封存到 R2 後
-  刪除，production 於 2026-12-03 刪除。Fetcher 不再讀取或清理這個檔（#879）。
 - Full checkpoint：以 `daily:full_market:<dataset>:<trade_date>` 對應 plan，刪除該 plan 的
   `full_work` 及其 receipt、diagnostic、empty outcome、member repair，以及 plan、reconcile、outage、
   no-data trip／round 與 schedule 列。仍有 prepared body 但沒有 receipt 的 plan 整筆保留。
@@ -277,27 +275,23 @@ repair、raw 與 canonical 都在 Backend。以兩個工具清除，不另外封
 在 ingest container 內執行：`python scripts/retention.py inspect`。每日服務的結果記在
 `findb-raw-cleanup` 的 log（`Retention cleanup completed: {...}`）。
 
-2026-11-11 staging 以相同期限手動 `--apply`：prepared body 7,940 列（8.53 MiB）清為 NULL、刪除
-1 筆 previewed batch 與 61 筆 session；再執行一次 dry run，三類皆為 0。Production 盤點共 343 MiB
-prepared body，其中約 316 MiB 已超過 7 天；兩環境盤點數據見 #494。
-
 ## Production universe與historical backfill
 
 Historical capability 現由 provider catalog 推導；Source execution-config 是 daily 設定發布，
-不作 historical request／claim／acquisition 的額外 gate。四個 historical runners 與 production
-planner 改讀 image 隨附的 `execution_descriptors.v1.json`，不讀 daily schedule／full-market config；
-FinLab `tw_etf_eod` historical 已開放（`executable`，沒有靜態 universe descriptor）。PR4 已移除 image／build／release 的舊排程檔；daily 改讀 Backend 快照，historical 不依賴該 API。
+不作 historical request／claim／acquisition 的額外 gate。Historical runners 與 production
+planner 讀 image 隨附的 `execution_descriptors.v1.json`，不讀 daily schedule／full-market config；
+daily 讀 Backend 快照，historical 不依賴該 API。可回補的 feed 是 catalog `capabilities.historical` 為
+`declared` 或 `executable` 者：HKEX 的恒指成分股名單與變動兩條 feed 為 `unsupported`，只走 daily。
 
 Twelve Data 與 FinLab 的 historical request 不使用靜態清單：每個日期凍結該日 Full plan 的 release
 （沒有 plan 時為該日以前最新 published release）中已上市的 mapped 成員，另外補查之後才發布的清單多出的成員
 （有資料就記為清單外，不列入 expected），Fetcher 以 Full daily adapter 逐成員抓取，結果可為 `partial` 並附逐成員 evidence；規則見
-[以 historical 回補 Full 缺漏](full_market.md#以-historical-回補-full-缺漏twelve-datafinlab)。沒有 cohort 的舊 request
-已全部結束，舊 executor 與靜態 reviewed universe 已移除（2026-11-27）。
+[以 historical 回補 Full 缺漏](full_market.md#以-historical-回補-full-缺漏twelve-datafinlab)。
 
 Production EOD historical control plane允許最近366個calendar days；catalog 的 `historical_lookback_days`
 可為個別 feed 延長（見 [Provider metadata](../architecture/provider_metadata.md)；除了 HKEX 官方港股日線與
-FinLab 四條盤中 feed，所有 historical feed 都已延長），但一筆 request 最多 366 個 calendar days。Shioaji 已停止新申請，既有 minute request 的 31 天視窗語意保留。
-日期視窗以 provider 日曆市場的當地今天計算（Twelve Data 為紐約、FinLab／TAIFEX 為台北、FactSet 為香港），
+FinLab 四條盤中 feed，所有 historical feed 都已延長），但一筆 request 最多 366 個 calendar days。
+日期視窗以 provider 日曆市場的當地今天計算（例如 Twelve Data 為紐約、FinLab／TAIFEX 為台北、FactSet 為香港），
 建立、preview、claim 與過期判定共用同一個邊界。休市日是否略過，所有 provider 都跟 daily 使用同一個
 `*_SKIP_NON_TRADING_DAYS`；preview 與建立 request 套用相同規則。
 仍依published market calendar與 provider policy 建立
@@ -306,7 +300,7 @@ Twelve Data historical與daily同樣以`adjust=none`抓取
 實際成交價；回補可依較新的`fetched_at`覆寫同來源舊列，但不會把拆股調整價寫入canonical。
 本變更前以`adjust=splits`完成的回補列，若之後已有拆股，可能與實際成交價不同，須依原raw
 與拆股日期個別核對後重跑，不得整批覆寫。切換前已保存回應或prepared body但尚未完成的
-historical work會保留原bytes並以manual review結束，處理方式見[價格基準切換與舊回應快取](full_market.md#價格基準切換與舊回應快取)。Shioaji 舊 `tw_equity_minute` 與 `tw_etf_minute` 的 manifest／receipts 由 Backend 保留供查核，不再提供新回補；Fetcher 本機副本依[退役 provider 的本機資料](#退役-provider-的本機資料)清除。
+historical work會保留原bytes並以manual review結束，處理方式見[價格基準切換與舊回應快取](full_market.md#價格基準切換與舊回應快取)。Shioaji 分 K 不再提供新回補，見[下節](#shioaji-股票etf-分鐘回補)。
 建立正式
 request前先使用`findb-fetch-backfill-plan --provider ... --dataset-key ... --start-date ...
 --end-date ...`（預設dry-run）保存日期、預估calls／rows及無效日期；只有核對計畫後才加
@@ -315,35 +309,28 @@ preview／create／list API，不持有provider secret；Fetcher worker只消費
 已核准request。任何scheduler在backfill期間仍保持`stopped`，未驗證Raw R2、Source、outbox、DQ、
 canonical與Serve前不可擴大下一批。
 
-`APP_ENVIRONMENT=production` 是 planner 的環境前提；`--schedule-file` 已移除，
-`FETCHER_HISTORICAL_SCHEDULE_FILE` 不再被 runner 或 planner 使用，沒有舊檔 fallback。
+`APP_ENVIRONMENT=production` 是 planner 的環境前提；runner 與 planner 不讀排程檔。
 Planner 不讀 universe 檔：Admin preview 對每個有效日期回傳 `members`，也就是現在建立 request 時該日期會凍結的
 成員數（`dated_release` 為該日 release 已上市的 mapped 成員，早於第一份 release 的日期用最早那份，`current_release` 為今天的 release；之後清單多出、
 會一併請求的成員不計入）。逐成員計費的 Twelve Data 以成員數估算呼叫與筆數，任一日期缺少成員數就拒絕估算；
 FinLab 每日固定 5 次 SDK 呼叫，筆數為成員數；TAIFEX 的成員由當日報表決定，preview 沒有成員數，筆數為 `null`。
 
-移除排程檔依賴不會擴大日期、權限或歷史 scope。新 Twelve Data／FinLab historical payload 的
-`delivery.scheduled_for` 為 request 交易日 UTC 00:00 的日期標記；request/job keys、target date、
-重試／等待參數、frozen universe 與 attempt 不改算，已有 prepared bytes 保持原樣。
+Twelve Data／FinLab historical payload 的 `delivery.scheduled_for` 為 request 交易日 UTC 00:00 的日期標記。
 Daily API 失敗不阻擋 historical 啟動，但 Source claim／lease／acquisition／quota／calendar 與
 原 cutoff 檢查仍須成功。Source unavailable 時依既有等待／復原流程保留 prepared delivery。
 
 ### Shioaji 股票／ETF 分鐘回補
 
-Shioaji historical consumer 已移除，Backend 的新申請 capability 也已移除。即使 dataset 仍為
-active、保留 scheduler／Source scope，scopes API 也不再列出 `tw_equity_minute` 或 `tw_etf_minute`
-的 Shioaji 選項；有效日期的 preview 回報 `provider_dataset_unsupported`，新 request 回傳 HTTP 422。
-Dashboard 使用同一 scopes API，因此不需另維護退役選項清單。TW 分 K 改由 FinLab 盤中 feed（`tw_equity_bar_1m`、
+Shioaji 沒有 historical consumer，Backend 也沒有新申請 capability：scopes API 不列出 `tw_equity_minute`
+或 `tw_etf_minute` 的 Shioaji 選項（Dashboard 使用同一 API），有效日期的 preview 回報
+`provider_dataset_unsupported`，新 request 回傳 HTTP 422。TW 分 K 改由 FinLab 盤中 feed（`tw_equity_bar_1m`、
 `tw_etf_bar_1m`，2026-11-18 起）提供；舊 dataset 10/13–11/17 的缺口不回補。
 
 Backend 的 requests／items、frozen manifest、prepared bytes、receipts、repair／ACK 與 canonical 分 K 均保留；
 Fetcher 本機的 journal 與 checkpoint 副本依[退役 provider 的本機資料](#退役-provider-的本機資料)清除。
-Admin 歷史列表／分頁、既有取消操作與 Serve 分 K 查詢維持原有權限與語意。
-相同 request key、scope 與仍在原日期視窗內的重送只回傳原 request，不重開 failed work 或新增工作。
-歷史 request 的台北日期與 31 天視窗仍用於原證據解讀及收尾，不代表恢復抓取能力。
-
-關閉新回補申請時未改寫既有 claim／交付收尾協定；Source credentials 之後已撤銷（見
-[Shioaji 退役的 rollback 下限](deployment.md#shioaji-退役的-rollback-下限)）。無現行 Shioaji executor，不可將保留 API 當作重新啟用授權。
+Admin 歷史列表／分頁、既有取消操作與 Serve 分 K 查詢維持原有權限與語意。相同 request key、scope 與仍在原日期
+視窗內的重送只回傳原 request，不重開 failed work 或新增工作。歷史 request 的台北日期與 31 天視窗只用於原證據
+解讀，Source credentials 已撤銷，保留的 API 不代表可重新啟用抓取。
 
 現行 providers 的 Historical CLI 收到`SIGTERM`／`SIGINT`後立即停止新日期claim，完成當前日期的raw-first交付與
 terminal回報；idle時立即退出。部署停止期限為90秒，執行中的日期可能較久，應先等待request
@@ -354,8 +341,7 @@ generation／token 並恢復原 work。先排空原 prepared／accepted runs；�
 settle 至 FIFO 尾端，保留原日期 scope、immutable identity、checkpoint、receipts、budgets 與 cooldown。
 日期僅保證首次由早到晚入列；延遲 retry 不阻擋同 request 的後續 runnable 日期，
 因此完成日期可能不連續。請以每個 item／work 的 terminal evidence 判斷完成，不能只看最後日期。
-不要手動刪除 raw／SQLite 或縮短 lease 來跳過此恢復邊界。僅已確認staging舊historical映像有exit `137`過渡例外，範圍與digest
-見[部署流程](deployment.md)；新historical worker、日常scheduler、OOM或Docker Error仍fail closed。
+不要手動刪除 raw／SQLite 或縮短 lease 來跳過此恢復邊界。
 
 維護 historical backfill API 與 service 測試時，涉及日期視窗或 claim／lease 的案例應明確使用
 test-local、UTC-aware 固定 service clock，並由同一時鐘建立交易日期與 calendar fixtures；
@@ -378,7 +364,7 @@ Backend 測試核對兩份相同。Daily 一律抓五個商品。
 使用既有 Admin／Dashboard「歷史回補」與 `findb-fetch-backfill-plan`，不建立或結清
 daily plan。Historical 完成後，恢復的日常 runtime 仍自行交付／對帳。
 
-1. 確認環境已完成 provider-work cutover、shared inode attestation 與 Source credential scope。
+1. 確認 shared inode attestation 與 Source credential scope。
    Historical 與 daily 共用 owner，不要求停止 TAIFEX Full control。
 2. 預覽 production CLI，檢查 scope、日期與 calendar source；預設不下載 provider。
    正常下載預估為每有效日期五次，rows 為 `null`（未知），實際重試可能增加 calls。
@@ -396,8 +382,7 @@ findb-fetch-backfill-plan --provider taifex --dataset-key tw_futures_eod \
 # 核對上述 dry-run 後，使用相同參數加 --deliver --wait。
 ```
 
-CLI 與 runner 讀取生成的非排程 metadata；daily 與 historical 均已移除
-`FETCHER_FULL_MARKET_CONFIG` 及舊 schedule manifest 的 runtime／build 依賴。Daily 每輪向
+CLI 與 runner 讀取生成的非排程 metadata。Daily 每輪向
 Backend 取得排程；historical 直接使用 request 日期、frozen scope 與原有 acquisition authorization，
 不要求 daily schedule API 成功或 daily controls 為 running。
 Staging／local 亦可直接使用 Admin preview／create 及
@@ -439,21 +424,20 @@ receipt 與重試狀態跨重啟／fenced owner recovery 保留；不得刪檔�
 
 ## Full-market universe maintenance
 
-Full-market 清單與既有 reviewed bounded manifests 分開。官方 US、HKEX、TWSE／TPEx 與 TAIFEX
+官方 US、HKEX、TWSE／TPEx 與 TAIFEX
 快照保留不可變原始來源 checksum、effective date、分類、provider symbol／contract mapping；
 不得在 runtime 靜默改集合。第一份完整 baseline 先由 Owner 依官方證據發布；之後相對已
 published release 異動超過 2% 時需明確 exception approval，未通過的 candidate 不改
 既有 plan。
 
-TW ordinary equity 與各種 ETF 分開 dataset，ETF 不限 0050／0056 等 pilot；US ADR 與多股類，
+TW ordinary equity 與各種 ETF 分開 dataset；US ADR 與多股類，
 HK GEM，以及 TAIFEX 實際月／週合約都需列入官方 expected。Mapping 不支援時保存 gap，
 不能濾除。Futures expected 以 product／expiry／session 計數，日盤和盤後不合併；settlement
 與 open interest 缺失保持 null。
 
-Rollback 停止新 full-market scope，恢復前一 accepted bounded runtime及其 versioned universe；保留 canonical、
-raw、prepared checkpoint 與原 daily gaps。不可刪除 gap 或改寫舊 plan 達成 complete；已有
-schema migration 仍採 forward fix。Full-market 只補 activation 後缺口，不建立 continuous
-futures 或 historical backfill 工作；既有 bounded EOD historical workflow 維持獨立操作。
+Rollback 保留 canonical、raw、prepared checkpoint 與原 daily gaps；不可刪除 gap 或改寫舊 plan 達成
+complete，已有 schema migration 採 forward fix。Full-market daily 只補 activation 後缺口，不建立 continuous
+futures 或 historical backfill 工作；historical 回補維持獨立操作。
 
 ## EOD 年度分區範圍
 
@@ -486,16 +470,14 @@ migration-owned partition。Staging monitoring以一筆為告警門檻，因此�
 
 ## Provider work 模式的 historical／raw rerun
 
-所有環境須完成 [provider-work cutover](deployment.md#provider-work-切換)。
-TAIFEX stopped-controls 維護窗口與獨立 historical TTL lease 已退役；
-可在 Full desired running 時提交所有既有支援 scope 的回補。
+Provider work 是所有環境的必要協定（`PROVIDER_WORK_REQUIRED` 不能設為 false）。
+可在 Full desired running 時提交所有支援 scope 的回補。
 它們依同 provider FIFO 排隊；日期由早到晚入列，daily／request 決策與證據不互相覆蓋。
-可用 scope 以後端 capability matrix 與 active scheduler scope 為準；現行為 Twelve Data US EOD、
-FinLab TW equity EOD、TAIFEX futures EOD、FactSet HK EOD。Shioaji minute 已停止新申請，
-TW ETF EOD 仍不支援 historical。
+可用 scope 以後端 catalog 的 historical capability 與 active scheduler scope 為準（scopes API 與
+Dashboard 列出）；不支援的只有 HKEX 恒指成分股名單與變動兩條 feed，以及已退役的 Shioaji 分 K。
 
 Twelve Data／FinLab historical 會保存 frozen universe、native response、immutable prepared jobs 與所有 receipts；
-Shioaji 保存全部 minute sequences，TAIFEX 保存五報表與 whole-day manifest。Queue retry 重用原 scope／budget，
+TAIFEX 保存五報表與 whole-day manifest。Queue retry 重用原 scope／budget，
 不重新抓取已持久化的 prepared work。TAIFEX completion 依 durable actual canonical-write evidence，後續 upsert
 改寫 canonical 最新 run_id 不會抹除原證據；格式／DQ error 保留 failed／manual，不當作正常 no_data。
 

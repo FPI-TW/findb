@@ -49,8 +49,7 @@ Dashboard 透過具名 session 與 Admin API 提供監控及授權操作，不�
 
 入口為 `/dashboard/operations/deliveries`，分為缺漏告警、Universe 名單與歷史回補，預設開啟缺漏告警；
 viewer 不顯示歷史回補。舊的計畫分頁連結（`tab=plans`）會帶著 `dataset`、`date` 導向資料完整性頁。
-Pilot profile 已退役，頁面只呈現 Full market，沒有執行模式分頁；
-Dashboard 所有請求固定帶 `execution_profile=full_market`。
+頁面只呈現 Full market，沒有執行模式分頁；Dashboard 所有請求固定帶 `execution_profile=full_market`。
 
 - 歷史回補列表只讀各請求的狀態件數（`include_items=false`）；展開某一列時才分頁載入該請求的日期項目，
   每個日期另列出該日期寫入的清單外代碼。
@@ -152,10 +151,10 @@ URL 的 `tab=alerts|candidates|backfills`、告警 `p/ps`、Universe 名單分�
 測試方式見 [testing.md](testing.md)；全市場交付判定與操作邊界見 [full_market.md](full_market.md)。
 
 Overview、freshness、schedulers、plans、alerts 的 Admin API 請求固定帶 `execution_profile=full_market`。
-導入概況只有一個排程區塊與一組 Owner「全部啟動／全部停止」，不再顯示 profile 分頁或跨 profile 重疊警告；
+導入概況只有一個排程區塊與一組 Owner「全部啟動／全部停止」；
 排程卡片分為「Owner 設定」與「Runtime 實況」兩欄，主區另顯示最近一輪 cycle 與當期交付進度；
 Revision、Heartbeat、cycle 原始時間、poll 間隔、凍結範圍、feed readiness 與 control 所屬環境
-收在「詳細」，不再顯示已退役的環境旗標。批次控制區以「N 已啟用 · M 抓取中」計數並顯示可部署總結。
+收在「詳細」。批次控制區以「N 已啟用 · M 抓取中」計數並顯示可部署總結。
 尚未納入抓取範圍的 feed
 若有 blocker，顯示實際原因；沒有 blocker 則顯示「尚未啟用」，不視為日曆缺漏或資料缺漏。
 啟停成功後，卡片先套用 scheduler 回應，再重新取得 freshness；freshness 的 activation 只對其計算時的
@@ -175,18 +174,19 @@ FactSet 的排程卡片、批次啟動跳過提示與確認視窗把 `full_marke
 
 交付監控頁的「供應商工作佇列」顯示跨每日抓取／historical／maintenance／rerun 的 provider owner、
 FIFO 位置、等待原因、round、not_before 與 heartbeat。依供應商分頁，各頁標示工作數並只列出該供應商的工作，
-保留原 FIFO 順序；固定保留 Twelve Data、FinLab、Shioaji、TAIFEX、FactSet 五個供應商分頁，
+保留原 FIFO 順序；固定分頁來自生成 catalog 的 Source providers（`SOURCE_PROVIDERS`，目前八個現役供應商），
 即使 API 沒有回傳該供應商的未結算工作，仍顯示 `(0)` 與空清單提示。預設選取 `twelve_data`。
-API 回傳的其他供應商仍可動態補入；固定清單也供 Source 憑證表單使用，FactSet 僅對應 `hk_equity_eod`。
+API 回傳的其他供應商仍可動態補入；同一清單也供 Source 憑證表單使用（各供應商的 dataset 來自
+`SOURCE_PROVIDER_DATASETS`，例如 FactSet 僅對應 `hk_equity_eod`）。
 切換供應商不影響下方的交付功能分頁；定期或手動更新保留目前選取的供應商。
 資料來自唯讀 Admin `/provider-work`，不包含 lease token；
 初次回應前顯示 loading，使用既有 operations query refresh 註冊與 session query scope。
 
-Shioaji daily 另顯示每日抓取窗口／下次開窗時間、最近已結算批次成員數與耗時、完成／待處理／
-人工處理數，以及最近實際失敗原因；historical 延後重試另附延後原因、供應商錯誤類別與 HTTP status
+每列另顯示最近已結算批次成員數與耗時、完成／待處理／人工處理數，以及最近實際失敗原因；有每日抓取窗口時
+另顯示下次開窗時間（現役供應商都沒有 provider-wide 每日窗口）；historical 延後重試另附延後原因、供應商錯誤類別與 HTTP status
 （見 [Full market](full_market.md) 的診斷段落）。`第 N 次執行` 是 provider work 的 queue attempt 序號（FIFO 輪替），停止／恢復、Source 錯誤或批次讓出
 都會開始新的一次；它不是成員失敗重試，也不是 no-data 重試輪數（後者含首輪最多 5 輪，記在 Fetcher）。
-「每日抓取窗口外」與「等待共用帳號配額或冷卻」是等待狀態；23:00 後未完整交付仍保留逾期告警。
+「每日抓取窗口外」與「等待共用帳號配額或冷卻」是等待狀態。
 批次統計是 Fetcher checkpoint 的執行證據，最終資料完整性以交付計畫 canonical evidence 為準。
 
 ### 市場排程顯示
@@ -194,5 +194,5 @@ Shioaji daily 另顯示每日抓取窗口／下次開窗時間、最近已結算
 排程卡片依 market 分組，使用 Backend 發布的逐 feed 時間與時區；FinLab equity／ETF
 維持同一 control。Slot 不再顯示或參與分組，API 舊欄位維持相容。
 缺少已發布排程時顯示「尚無發布排程」，不把舊 card-level 時間當作替代設定。
-新 Source credential 的 provider／dataset 選項來自生成 catalog；退役 Shioaji credential 仍可
-讀取歷史紀錄，但不提供新的建立選項。
+新 Source credential 的 provider／dataset 選項來自生成 catalog；退役 provider（Shioaji）的 credential
+仍可讀取歷史紀錄，但不提供新的建立選項。

@@ -59,8 +59,10 @@ Dashboard 每 60 秒輪詢的 Admin 讀取，成本會乘上輪詢次數，曾�
 | 任務 | 位置 | 邊界 |
 | --- | --- | --- |
 | Engine／session | `app/models/base.py` | Async engine、sessionmaker與revision／table驗證 |
-| Canonical tables | `app/models/canonical.py` | Instrument、EOD、corporate action、macro與futures |
-| Registry tables | `app/models/registry.py` | Dataset、run、job、outbox與DQ state |
+| Canonical tables | `app/models/canonical.py` | Instrument、calendar、EOD、minute、盤中分區索引、交易所官方行情、corporate action、macro與futures |
+| 其他 canonical tables | `app/models/index_reference.py`、`institutional_flow.py`、`correction.py` | 恒指成分股文件、三大法人表、Admin 修正紀錄 |
+| Registry tables | `app/models/registry.py` | Dataset、universe、daily plan、scheduler、run、job、outbox與DQ state |
+| Provider work | `app/models/provider_work.py`、`calendar_closure.py` | Provider work FIFO、owner、prepared 與 receipts |
 | Raw payload | `app/models/raw.py` | `raw` schema短期保存與ingest idempotency scope |
 
 ### 規則
@@ -91,6 +93,13 @@ Dashboard 每 60 秒輪詢的 Admin 讀取，成本會乘上輪詢次數，曾�
   Raw R2 的物件裡，已由 Fetcher 轉成契約發布的欄位。整天驗證、整天替換，寫成 Canonical R2 的日檔並更新
   `intraday_partition` 索引；不解析 provider 專屬欄位，不寫 PostgreSQL 行情表。規則見
   `docs/architecture/intraday_storage.md`。
+- `intraday_partition.v2` -> `IntradayMonthContractNormalizer`；只用於盤中整月回補，一檔一個月直接寫成月檔。
+- `exchange_daily_quote.v1` -> `ExchangeDailyQuoteNormalizer`（`normalize/exchange_quote.py`）；寫入交易所官方表與
+  報表歸檔，港股同日列由官方值逐欄修正 `market_data_eod`（`normalize/exchange_overlay.py`）。
+- `institutional_flow_summary.v1`／`institutional_flow_stock.v1` -> `InstitutionalFlowSummaryNormalizer`／
+  `InstitutionalFlowStockNormalizer`（`normalize/institutional_flow.py`）；整張表驗證、整張替換。
+- `index_constituents.v1`／`index_constituent_changes.v1` -> `IndexConstituentsNormalizer`／`IndexChangesNormalizer`
+  （`normalize/index_reference.py`）。
 
 Full market 的 universe 與 daily plan 核心由 `app/services/full_market.py` 管理。Source credentials 必須同時
 符合 provider 與 dataset scope；每日成員凍結後，以 `fp1:<part UUID hex>` 連結 ingestion run。

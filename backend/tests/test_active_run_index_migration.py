@@ -21,7 +21,7 @@ async def _index(engine) -> str | None:
 
 @pytest.mark.asyncio
 async def test_upgrade_indexes_in_flight_runs_and_downgrade_drops_it():
-    async with get_active_migration_database_factory().clone("1587769858c0", "active_run") as (
+    async with get_active_migration_database_factory().clone("e0649188f071", "active_run") as (
         url,
         engine,
     ):

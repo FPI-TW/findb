@@ -37,7 +37,7 @@ async def _report(engine) -> dict[str, str]:
 
 @pytest.mark.asyncio
 async def test_the_feeds_join_the_hkex_control_with_the_config_seed_declares():
-    async with get_active_migration_database_factory().clone("1587769858c0", "hsil_feeds") as (
+    async with get_active_migration_database_factory().clone("e0649188f071", "hsil_feeds") as (
         url,
         engine,
     ):

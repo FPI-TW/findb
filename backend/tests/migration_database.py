@@ -26,12 +26,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 MAX_DATABASE_IDENTIFIER_LENGTH = 63
 
-# Migrations below the Backend rollback floor (c7e9a1b3d5f8, AGENTS.md) never run
+# Migrations below the Backend rollback floor (e28706e77614, AGENTS.md) never run
 # again on a deployed database, so their tests are gone.  The template sits one
 # revision below the floor so a test can still seed data before the floor
 # migration runs; later revisions are applied only inside each test's cloned
 # database.  When the floor moves, move the template and drop the tests below it.
-MIGRATION_TEMPLATE_REVISIONS = ("1587769858c0",)
+MIGRATION_TEMPLATE_REVISIONS = ("e0649188f071",)
 
 _REVISION_PATTERN = re.compile(r"^[0-9a-f]{12}$")
 _DATABASE_IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,62}$")

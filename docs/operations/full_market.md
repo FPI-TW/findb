@@ -61,19 +61,13 @@ Health 輸出不隨失敗成員數成長，避免把同一個 container 的本�
 - 內容沒有變化時（不計 `observed_at`），cycle 的 health 每 10 分鐘才重複一次（`HEALTH_LOG_INTERVAL_SECONDS`），
   有變化時當輪就印。Control 的 heartbeat 與輪詢不受影響；log 一段時間沒有 health 行不代表程序停住。
 
-本次 SQLite 變更僅新增索引與 reconciliation table，啟動時在原 schema lock 下建立，不需
-PostgreSQL migration，也不重建 checkpoint、清除 body／receipt 或重設 governor。
-部署後應在 controls stopped、必要交付完成時，核對 runtime CPU、owner、prepared／receipt、
-normalization terminal 與 SDK actual-start 計數；本機測試不替代 production CPU 改善驗收。
-
 ### Shioaji 歷史資料
 
-Shioaji 已退出 acquisition catalog、Source credential 管理與新回補 scopes。兩條 TW 分 K
+Shioaji 已退出 acquisition catalog、Source credential 管理、新回補 scopes 與 Fetcher runtime。兩條 TW 分 K
 registry 保持 active，供 canonical／Serve 與 Admin 歷史查詢；work、attempt、prepared／receipt、
 repair、archive 與 frozen plans 在 Backend 不改寫；Fetcher 本機副本依
-[退役 provider 的本機資料](data_maintenance.md#退役-provider-的本機資料)清除。部署條件、資產保留與 rollback 下限見
-[Shioaji 退役](deployment.md#shioaji-退役的-rollback-下限)。TW 分 K 改由 FinLab 盤中 feed 提供，舊 dataset 不再更新。
-舊每日窗口與輪替規則僅存在於歷史 frozen evidence，不能當成重新啟用 Shioaji 的依據。
+[退役 provider 的本機資料](data_maintenance.md#退役-provider-的本機資料)清除。保留資產見
+[production 維運](production.md#shioaji-backend-退役部署基準)。TW 分 K 改由 FinLab 盤中 feed 提供，舊 dataset 不再更新。
 
 ### Scheduler scope 與有效抓取範圍
 
@@ -83,9 +77,9 @@ Scheduler 的 `dataset_keys` 是控制／Source 認證的相容範圍，不代�
 | 範圍 | 權威來源 | 用途 |
 | --- | --- | --- |
 | 相容 scope | `scheduler_dataset`／scheduler `dataset_keys` | 驗證 control identity 與 Source credential；Twelve Data 僅 US，HK 已永久退役 |
-| 安裝 feeds | `backend/configs/provider_catalog.v1.json` 及其生成的 Fetcher config | Backend catalog 與 Fetcher config 均為九條：五條日線與 FinLab 的四條盤中 feed（Shioaji 分 K 僅保留歷史查詢，見 [deployment](deployment.md)）；Twelve Data 僅 US EOD，HK EOD 配置給 FactSet |
+| 安裝 feeds | `backend/configs/provider_catalog.v1.json` 及其生成的 Fetcher config | 八個 providers、二十二條 feeds；其中 `us_equity_fmp_eod` 為 `acquisition=false`，只走回補，不在每日排程與 control 範圍。FinLab 四條盤中 feed 在 `intraday` 執行線，其餘在 `default`；Twelve Data 僅 US EOD，HK EOD 配置給 FactSet |
 | 凍結 admission | `admitted_dataset_keys`／`admission_id` | Owner 最近一次啟動時凍結的可用 datasets；停止後投影仍可能保留 |
-| 即時抓取授權 | Source `full-market/authorization?consumer=full_market\|maintenance` 的 `acquisition_allowed`／`acquisition_blockers` | 驗證 control、Source credential、baseline 與 provider cutover；deprecated `full_market_enabled` 固定為 `true` |
+| 即時抓取授權 | Source `full-market/authorization?consumer=full_market\|maintenance` 的 `acquisition_allowed`／`acquisition_blockers` | 驗證 control、Source credential 綁定、published baseline 與每日窗口 |
 
 Source `execution-config?execution_profile=full_market` 已發布 credential 範圍內的排程快照，
 不包含 running／quota 授權；Admin 的逐 feed schedule 使用相同 resolver。Fetcher daily 每輪規劃前
@@ -94,7 +88,7 @@ Source `execution-config?execution_profile=full_market` 已發布 credential 範
 （見 [provider_metadata](../architecture/provider_metadata.md)）。
 
 新 daily 入列使用安裝 feeds 與 admission 的交集；新抓取仍須通過即時授權、交易日期／窗口及平台配額。
-FactSet 的安裝 feed 也不代表已獲准取得 HK 新資料，仍須發布 baseline 並明確 cutover。
+安裝 feed 不代表已獲准取得新資料，仍須發布 baseline 並由 Owner 啟動 control。
 
 `desired_state=running` 是 Owner 的持續意圖。統一 CLI 在 idle poll 與 cycle 完成後回報
 `observed_state=stopped`，進入 cycle 時才回報 `running`。因此 running／stopped 組合須連同
@@ -138,13 +132,6 @@ I/O，也不消耗 maintenance attempt；只以原 owner 排空 server-retained 
 所有已接受 runs 達 terminal 後，結算 `failed / RETIRED_FEED_MANUAL_REVIEW`，保留原
 manifest、plan、成員、receipt、manual／missing；不將缺漏改成成功或 no_data。Source settlement
 不豁免未接受的 prepared deliveries，normalization 未完成時持續保有 owner 與 shared inode。
-
-Migration 的 `legacy_id` 工作還須核對同 provider／dataset／日期的本機 checkpoint：每個已保存
-sequence 必須與 server-retained 原 bytes 相符。無法核對、本機 checksum 損壞或原交付排空失敗
-時保留 owner，要求明確復原，不能只憑 server prepared 清單為空就釋放。本機 body、逐 sequence
-receipt 與 retry budget 不重寫。操作前先停止相關 control、保存 checkpoint，再以相同 shared
-inode 復原；不得藉重新啟動 daemon、等待 TTL 或刪除相容 scope 排除舊工作。Staging 實際處置見
-[FactSet 部署證據](deployment.md#2026-10-21-staging-hk-切換)。
 
 `expected = data + no_data + missing + blocked + unavailable`。Plan 在 `data + no_data + unavailable = expected`
 時完整。Data 必須有該 plan 所屬 run 的持久化 canonical 寫入證據；
@@ -288,8 +275,8 @@ Claim 不重算政策；可先建立當日請求，但必須到凍結快照的�
 後續日曆修訂不改變既有工作的界線；已準備的交付可繼續完成。
 既有失敗／過期與序列執行規則保留。略過不計入 expected、missing 或 no_data。
 實際非交易日回應依原有 canonical evidence、完整 minute snapshot 與 DQ 判定，空回應不等於成功。
-Migration `91a4c7e2d630` 保留既有計畫及歷史項目，用升級當時有效日曆建立 `legacy_migration_snapshot`，
-不聲稱它是原始建立時的日曆；不補入舊回補範圍中原本省略的日期。這是新的 rollback 下限。
+舊計畫與歷史項目的 `legacy_migration_snapshot` 是 migration 當時以有效日曆補建的，不代表原始建立時的日曆；
+不補入舊回補範圍中原本省略的日期。
 
 ### 來源尚未發布的等待與休市判定
 
@@ -315,8 +302,8 @@ auth／scope 錯誤仍依原規則 failed／manual，不得誤分類成尚未發
 不得以新 revision 自動覆寫。若目前 skip flag 為 false，work 仍維持人工處理；須先明確決定是否
 透過部署啟用政策，不能跳過下節對目前政策與證據的檢查直接修復。
 
-四個現役 provider 的 Full daily canonical 回合，另在第一個需要新 provider I/O 的成員 claim
-前查詢一次同一 calendar status；FactSet 則在第一次 snapshot 請求前查詢。已完成、manual、
+逐成員交付的 Full daily canonical 回合，另在第一個需要新 provider I/O 的成員 claim
+前查詢一次同一 calendar status；整批 snapshot 交付的 FactSet 則在第一次 snapshot 請求前查詢。已完成、manual、
 deferred 或未 mapped 的成員、本地已有 prepared bytes 的排空與 historical 回合都不觸發查詢。
 若結果為 `repair_required`，work 以 `CALENDAR_DECISION_REPAIR_REQUIRED` failed，不改寫任何
 local member checkpoint（既有 no-trade 等證據保留），不授權、不呼叫 provider，也不消耗 member attempts；
@@ -325,9 +312,8 @@ local member checkpoint（既有 no-trade 等證據保留），不授權、不�
 
 監控與 freshness 判斷應有資料的日期（`acquisition_dates`）時，`planned` 的 frozen decision 若同時符合下列條件，
 該日不算應有資料（#478 A 類）：已發布的日曆（`calendar_source = published`）現在標示休市，而且這個 plan 從沒有寫入，
-也就是沒有任何 run、摘要的 data 與 no_data 都是 0。早期版本在日曆發布前為週末與假日建了 plan，整批成員記成
-`blocked / source_error`，從沒有交付；production 有 21 筆（台股、ETF、期貨各 6 筆：10/17、10/18、10/23 颱風、
-10/24–10/26；美股 3 筆：10/17、10/18、10/24）。告警以 `SKIPPED_CALENDAR` 關閉，`reason = closed_day_unwritten_plan`，
+也就是沒有任何 run、摘要的 data 與 no_data 都是 0（早期版本在日曆發布前為週末與假日建的 plan，整批成員記成
+`blocked / source_error`，從沒有交付）。告警以 `SKIPPED_CALENDAR` 關閉，`reason = closed_day_unwritten_plan`，
 details 記下 `plan_id` 與日曆的 `calendar_revision_id`。Frozen decision、plan、成員與 work 都不改寫。休市日卻有寫入時
 仍算應有資料，告警留著，表示日曆或資料需要核對。
 
@@ -454,18 +440,6 @@ SHA-256，再將 decision 改為 `skipped_calendar`、`plan_id=NULL`，並結清
 該 audit 保存，原 plan／part／member、expected、blocked、first dates 與 control revision 不變。
 任何檢查失敗應整批 rollback；重跑同一 operation ID 只核對已完成結果，不能重複建立 audit。
 
-Staging 的 `manual-pilot-weekend-calendar-20261019-v1` 於 2026-10-19 11:24（Asia/Taipei）
-依明確授權處理六條非 TAIFEX feeds 的 10/17、10/18，共 12 筆 decision／alert，新增 12 筆
-`action=calendar_decision_repair`、`actor_type=aws_operator` 稽核。每個原 plan 在首階段維持
-`expected=2、data=0、no_data=0、missing=0、blocked=2`；這些原值亦隨下述封存保留，
-不改記成功或 no_data。此作業未部署 application／schema，也未更換 image 或設定。
-套用 SSM command：`1280065f-4683-43e7-be8d-c8c8614d2975`；完整原值與前後差異以 DB audit 為準。
-11:24:28、11:25:28 自然 monitor scan 後均未重開；11:27 後驗確認 25 plans、25 parts、
-52 member identities、14 first dates、12 controls 及日曆／flags fingerprints 不變，27 筆
-decisions 中僅指定的 12 筆改變，其餘告警狀態不變。12 個原 plan 的完整成員紀錄亦逐筆與
-audit before 相符，Backend／Fetcher images 和 SQLite checkpoints 不變。後驗 SSM commands：
-`0d81ba54-4c29-4e13-8db1-d7191a9aae86`、`071c705c-0270-4a99-a132-7d79873874b6`。
-
 後驗應跨至少兩次自然 monitor scan，核對告警不重開、audit hashes 與前後資料一致，並確認
 其他日期／profiles 的告警仍正常。daily 回合在新抓取前會查詢 calendar status（見上節），但不會自動更正 decision；既有 checkpoint 的
 manual 狀態仍保留，不應重置後直接重跑舊 plan。如需撤回，以新 operation ID 和新 audit
@@ -486,24 +460,10 @@ PostgreSQL 依 members → parts → plans 在同一交易刪除；SQLite 依 wo
 刪除。兩者不能共用 transaction，須以持久化階段紀錄協調；任何一側失敗，先核對實際 commit
 狀態，再恢復 checkpoint 或完成已提交的一側。兩側一致後才能恢復 runtime，不刪除 prepare audit。
 
-Staging 已依另次明確授權完成 `manual-pilot-weekend-plan-archive-20261019-v1`：12 plans、
-12 parts、24 members 及對應的 12 SQLite plans／24 work rows 完整封存至 Admin audit 後移出
-活動資料。活動計畫由 25 降為 13，交付頁保留 14 筆休市略過（含原有 2 筆 TAIFEX）；
-原 12 筆決策更正 audit、27 筆 daily decisions、已結清 alerts、first dates、controls、日曆，
-以及其餘 Backend／SQLite 資料的保護 fingerprints 均相符。原 expected／blocked 值保存在
-封存 audit，沒有造出 complete 或 no_data。
-
-本次短暫 pause／unpause 共用 Pilot checkpoint 的四個服務，未部署 application／schema、
-未換 image 或設定。恢復時 Shioaji／Twelve Data 各以 exit code 2 自動重啟一次，後驗均維持
-running，其他兩個沒有重啟；containers IDs 與 digests 均未變。僅 pause 仍會保留程序中的
-舊 plan 參照，後續此類活動計畫移除須安排 runtime 靜止與恢復驗收，不能以 DB／SQLite
-交易已完成便假設舊程序可無中斷繼續。Checkpoint bytes 還原及中斷交易 rollback 已先在本機演練。
-
-Prepare SSM：`477ef221-ad3e-4086-9389-76f26bfe794b`；Backend 刪除：
-`abe7d74f-67ea-4022-b7b4-a671ee781e3c`；完成 audit：
-`01a1524d-5328-7cc1-9240-8f0ac2918799`。如需還原，須在 runtime 靜止時從 prepare audit
-先恢復 Backend plans → parts → members，再恢復 SQLite plans → work，核對原文與 hashes，
-並新增復原 audit；已更正的 skipped_calendar 決策不隨計畫還原自動改回 planned。
+僅 pause 仍會保留程序中的舊 plan 參照，移除活動計畫須安排 runtime 靜止與恢復驗收，不能以 DB／SQLite
+交易已完成便假設舊程序可無中斷繼續。如需還原，須在 runtime 靜止時從 prepare audit 先恢復 Backend
+plans → parts → members，再恢復 SQLite plans → work，核對原文與 hashes，並新增復原 audit；已更正的
+skipped_calendar 決策不隨計畫還原自動改回 planned。
 
 ## 平台限制與用量
 
@@ -513,8 +473,10 @@ Prepare SSM：`477ef221-ad3e-4086-9389-76f26bfe794b`；Backend 刪除：
 | --- | --- | --- |
 | Twelve Data | 1597 API credits／分鐘 | Durable governor 依 1597／分鐘平均 pacing，分鐘與日窗口以 credits（一次 batch 的 symbol 數）計；HTTP 429 與 HTTP 200 payload code 429 均寫入 60 秒帳號 cooldown 後等待／重試。實際帳號用量以 readiness probe 的 `/api_usage` 人工核對；每日路徑尚未讀取 response credit headers |
 | FinLab | 5000 MB／日 | 以 SDK API 回傳的 `quota`／`limit_size` 核對帳號累計用量，達限後等待平台重置。API 隨每次取表回報的當日用量（`quota`／`limit_size`）會記錄下來：Fetcher log 的 `{"finlab_quota": {"dataset", "used_mb", "limit_mb"}}`（API 有回報這次取表計費的位元組數時另帶 `billed_bytes`，是該次更新與整表下載的合計），以及帳號 governor SQLite 的 `acquisition_usage`（`bytes`／`limit_bytes`／`remaining_bytes`，與該次取表的 `acquisition_intent` 同一個 `operation_id`）。SDK 直接讀本機 cache、沒有向 API 發出請求時不會有紀錄。盤中四條 feed 每個代號只下載分區，不取表，API 不回報用量；因此每一輪（第一輪與每次無資料重試）結算前另讀一次帳號用量，以同樣的 `finlab_quota` 與 `acquisition_usage` 記錄，`dataset` 是該 feed 的 dataset key，前後兩筆相減即是該輪用量。這次讀取是一個本機版本日期為現在的 metadata 請求（`price:收盤價.recent`），FinLab 不給下載網址、不扣配額（staging 2026-11-18 連續五次讀到相同用量）；讀取失敗只輸出 `{"finlab_quota_unavailable": {"dataset", "code"}}`，不影響這一輪（#601）。一輪在接收關閉後才被重啟的 consumer 接回（例如 control 停止後部署或重啟）只剩交付與結算，不能再取得抓取授權，所以不讀用量，也不留這兩行 |
-| Shioaji | 500 MB／日、行情查詢 50 次／10 秒 | 以 `api.usage()` 的 bytes／limit_bytes／remaining_bytes 核對；API 回報的 524288000 bytes 為 500 MiB；依 10 秒視窗控制查詢速率 |
 | TAIFEX | OpenAPI 不需帳號，未公布明確 requests／bytes 數值上限 | 以 HTTP 429 作為觸及平台上限的訊號，依 `Retry-After` 或既有 backoff 等待／重試，不自行設定 provider 配額數值 |
+
+FMP、TWSE 與 TPEx 依 catalog `platform_limits.requests_per_minute`（300／10／30）pacing（TWSE 的依據見下方
+「速率與存取」）；FactSet 與 HKEX 未設數值請求配額。
 
 Twelve Data daily 以同一 frozen part 為單位共用 provider 請求：part 中第一個需要抓取的成員，把同 part
 後續仍需抓取的成員（已 mapping、沒有 prepared body、eligible：無 lease、退避或未到的 no-data 重試輪）
@@ -527,12 +489,12 @@ member 失敗、no-data 重試輪與 breaker；整批錯誤（例如 429）由�
 實測（2026-11-11）：回應以 symbol 為 key，錯誤項為 `{code, message, meta, status:"error"}`，其 `meta.symbol`
 為整串清單；無效代號也計費（`api-credits-request` 等於 symbol 數）。
 
-Twelve Data credits 計算見[官方說明](https://support.twelvedata.com/en/articles/5615854-credits)；
-Shioaji 限制見[官方使用限制](https://sinotrade.github.io/zh/tutor/limit/)；TAIFEX 平台與 endpoint
+Twelve Data credits 計算見[官方說明](https://support.twelvedata.com/en/articles/5615854-credits)；TAIFEX 平台與 endpoint
 定義見[官方 OpenAPI](https://openapi.taifex.com.tw/)及[Swagger schema](https://openapi.taifex.com.tw/swagger.json)。
 TAIFEX 429 的等待策略採用現行 runtime 的 rate-limit handling。
 
-每個 provider 只安裝 `findb-full-market-*` 與 `findb-historical-*` 兩個 consumers，使用獨立 container／checkpoint names。
+每個 provider 安裝 `findb-full-market-*` 與 `findb-historical-*` 兩個 consumers，FinLab 另有盤中執行線的
+`findb-full-market-intraday-finlab` 與 `findb-historical-intraday-finlab`（共十八個），使用獨立 container／checkpoint names。
 Installed consumers 的用量與 cooldown 由 durable governor 保存，process restart 不清除帳號已用量。
 FinDB internal Source API 的 2400 RPM 為內部服務設定，與 provider 的平台配額分開。
 Payload／R2 object／解壓縮／IPC bounds 屬於傳輸與資料處理保護，不列為額外 provider 配額證據。
@@ -593,12 +555,6 @@ Provider-work journal 的 Twelve Data 日資料快取（`work_response` 的 `twe
 fetcher-v0.1.51 之前的主機共用 journal。該檔已退役（見
 [已結案工作的本機保留](data_maintenance.md#已結案工作的本機保留)），Fetcher 不再辨識或另行處理這類回應（#879）。
 
-2026-10-30 唯讀核對：production journal 沒有 `twelve_daily` 快取，13 筆 queued US daily
-尚未開始；staging 有 6 筆含舊快取的 Pilot daily 均為 completed 且 receipts 齊全，不會再被
-claim。切換當下兩環境均無受影響工作。SSM：production `312dd583-1106-43a6-a026-95efdfbf3e60`／
-`b76aca73-1d06-476d-bdeb-4b9c9ac341b3`，staging `ae01c182-e7ce-4157-9b95-9edcc361762b`／
-`17c9ba56-09c5-42c5-954f-c3d4e904a37b`。
-
 Full daily 成員迴圈（`_deliver_plan`）中以下失敗會附加一列到 Fetcher SQLite
 `full_work_diagnostic`（work key、分類、HTTP status、provider code、是否已派送、時間）：
 Twelve Data provider 錯誤（上表分類）、已派送的 quota 失敗（`quota_blocked`），以及其他 provider 的
@@ -630,26 +586,16 @@ server 層的 regex 比對；兩個放寬端點都使用相同 IP allowlist、pr
 仍驗證 dataset scope、最多 30,000 個成員與 evidence；上限不是略過驗證的權限。
 中途停機、撤銷某市場權限或任一回應失敗時，不提交部分 catalogue evidence。
 
-這些程式保護不等於 native 驗收通過。驗收仍須包含真正 locked object 的重複寫入、五條現役 feeds
-各自的非零 canonical／Serve 證據，以及 profile、plan、run 與 R2 bytes 的對應。
-Shioaji 共用 runtime 明確套用既有 `SHIOAJI_SIMULATION=true` 驗證，再建立隔離 SDK；
-Pilot／Full market 均使用資料擷取用 simulation，catalogue raw evidence 也記錄相同模式。
-不合法設定在 child process 建立前拒絕，不能默默回退至 live-account mode。
-
-啟動資格的程式修改位於 `refactor/full-market-baseline-calendar-start`；migration
-`3553ed95cfbf` 允許 admission 的 legacy enrollment reference 為 null，保留既有歷史綁定。
-所有環境的新抓取均不讀取 readiness／enrollment／expiry／capacity proof。Owner start 只依
-published baseline；日曆缺少時依市場`weekend_days`預設，內建市場預設週六日休市；新抓取另遵守 running control、Source
-及 provider API 認證與資料驗證。每次部署仍須確認 installed revision 與環境；最新 staging 資料查核見上方現況。
-Nasdaq MIC 與 publication 排序修正已隨上述 c744a36 staging release 部署；production 狀態見 deployment runbook。
+這些程式保護不等於 native 驗收通過。驗收仍須包含真正 locked object 的重複寫入、各現役 feed
+的非零 canonical／Serve 證據，以及 plan、run 與 R2 bytes 的對應。
 
 ## 治理資料明確需求
 
 啟動必要治理資料只包含 published baseline，其餘診斷／部署資料不列為啟動前提：
 
-| 資料 | 必備內容 | 驗收方式／目前 staging 狀態 |
+| 資料 | 必備內容 | 驗收方式 |
 | --- | --- | --- |
-| Published baseline | 每 provider／dataset 的 release ID、effective date、完整官方成員／provider mapping、來源 URL／SHA256 與不可變原始資料參考、member count／SHA256、Owner publication timestamp／audit | 同 provider／dataset、status=`published`、effective date 不晚於當地今天；staging 七個 feeds 已發布，release IDs 見上表。首份發布提供 `evidence_note` 與 `first_baseline_approved=true`；重大成員異動仍遵循既有 publish 規則 |
+| Published baseline | 每 provider／dataset 的 release ID、effective date、完整官方成員／provider mapping、來源 URL／SHA256 與不可變原始資料參考、member count／SHA256、Owner publication timestamp／audit | 同 provider／dataset、status=`published`、effective date 不晚於當地今天。首份發布提供 `evidence_note` 與 `first_baseline_approved=true`；重大成員異動仍遵循既有 publish 規則 |
 
 TAIFEX baseline 成員保留 TX／MTX／TMF／TE／TF、實際月／週到期 contract code／month 與
 regular／after_hours sessions，排除價差與 continuous futures。官方成員與 mapping gaps 保留，
@@ -673,30 +619,7 @@ latest 日期不符時使用 TX／MTX／TMF／TE／TF 分產品歷史報表，�
 `GET /admin/universes?status=candidate` 可列出候選，`GET /admin/universes/{release_id}/diff`
 可唯讀核對相對最近 published release 的成員差異。這些入口不會自動發布或改寫 plan。
 HTTP、認證、配額、cooldown 與 R2 故障仍中止本輪，不冒充日期略過。
-既有計畫、成員與 terminal work 不受新日期限制影響。此變更須先部署 Backend，再部署 Fetcher，
-部署期間維持 controls stopped；SQLite 僅新增 prerequisite table，保留原有 rows 與 quota debt。
-
-舊版若已用前一交易日 release 凍結 TAIFEX 計畫，不得把已到期且未出現在當日官方報表的契約
-改記 `no_data`，也不得改寫原 plan、成功 run 或 canonical evidence。一次性處置須先停止 TAIFEX control，取得當日官方歷史報表與 SHA-256，確認 provider owner 已釋放、
-provider work 已 terminal 且沒有 prepared delivery，再以 Admin prepare audit 完整封存 Backend 與
-checkpoint 原值。只有在 checkpoint snapshot digest 相符時，才能移除該 plan 的活動 SQLite
-plan/work，將該 dataset/profile 的治理起始日移到 exact-date universe 保護開始的首日，並以
-commit audit 結清舊告警。Backend 原 plan、parts、members、runs、canonical evidence 及 terminal
-provider work 必須保留；恢復 control 後至少跨兩輪自然 heartbeat/monitor 驗證告警未重開、
-checkpoint 無 unresolved plan、active provider work 為空。
-
-Staging 的 `manual-pilot-taifex-1015-activation-boundary-20261027-v1` 依上述流程處理 Pilot
-`tw_futures_eod`：10/15 plan `01a13ed6-ac22-757c-b152-ec5789a07804` 誤用 effective date
-10/14 release，凍結已到期的 `MTX:202610W2`；10/15 官方 MTX 歷史報表 SHA-256 為
-`e11e37614d41128349618522fb9d733b2b083c79b740e320d6356df4e2d9208a`，不含 W2、包含 W4。
-Prepare audit `01a17c1f-0e5f-7014-894f-4dca381161ed` 保存 checkpoint snapshot digest
-`7093d8560c349faf3f33b0e94aaa6999f324cbbaf762e34b0d05818fd12544bd`；活動 checkpoint 移除
-1 plan／4 work 後 integrity check 為 `ok`。Commit audit
-`01a17ca9-7a73-7ed3-b654-bf785a854129` 將 Pilot 起始日更正為 10/16，告警 resolution 設為
-`STALE_UNIVERSE_PLAN_OUTSIDE_ACTIVATION`。原 1 plan、1 part、4 members、2 completed runs、
-2 canonical evidence 與 failed provider work 均保留。恢復後兩輪驗證皆為 open alerts 0、active
-TAIFEX provider work 0、checkpoint `unresolved=[]`／`manual_required=0`；Full Market TAIFEX
-維持 stopped。
+既有計畫、成員與 terminal work 不受新日期限制影響。
 
 一般股票 universe 的自動發布使用 2% 變更門檻，不另設絕對筆數上限；異動比例超過時保留 candidate，
 由 Owner 附 exception approval 發布。Owner 也可以在 Dashboard「Universe 名單」手動更新名單，手動更新
@@ -748,12 +671,19 @@ docker exec findb-ingest python scripts/reconcile_taifex_rollover.py \
 | FinLab | `tw_equity_eod`、`tw_etf_eod` | TW |
 | FinLab（盤中） | `tw_equity_bar_1m`、`tw_etf_bar_1m`、`tw_equity_tick`、`tw_etf_tick` | TW |
 | TAIFEX | `tw_futures_eod` | TAIFEX |
+| HKEX | `hk_equity_official_eod`、`hk_index_constituents`、`hk_index_changes` | HK |
+| FMP | `hk_index_eod` | HK |
+| FMP | `us_index_eod`、`us_dollar_index_eod` | US |
+| TWSE | `tw_twse_index_eod`、`tw_twse_institutional_summary`、`tw_twse_institutional_stock` | TW |
+| TPEx | `tw_tpex_index_eod`、`tw_tpex_institutional_summary`、`tw_tpex_institutional_stock` | TW |
+
+只走回補的 `us_equity_fmp_eod` 借用 Twelve Data 同日 plan 的 release（見「FMP 補 Twelve Data 美股缺口」）。
 
 ### FinLab 盤中 feed
 
 四條盤中 feed 是 1 分 K 與逐筆成交，股票與 ETF 各一條，契約為 `intraday_partition.v1`：每個（標的、交易日）
-一筆交付，資料存 Canonical R2（見 [盤中儲存](../architecture/intraday_storage.md)）。Staging 於 11/16、11/17
-兩個交易日先行驗收；production 自 2026-11-18 起每日執行四條 feed，Serve 查詢見
+一筆交付（整月大量回補使用 v2），資料存 Canonical R2（見 [盤中儲存](../architecture/intraday_storage.md)）。
+Production 每日執行四條 feed，Serve 查詢見
 [API 使用說明](../api/api_usage_guide.md#盤中資料)。剩餘工作見 [設計文件](../dev/finlab-intraday-batch1.md)。
 
 - **啟用**：四個 dataset 由 migration 建立，和其他 dataset 一樣是啟用狀態（系統沒有「啟用 dataset」的操作；
@@ -801,9 +731,8 @@ FinLab 的回覆分不出來，所以由 Source 對照同一個 provider 同一�
 - 台股的開高低收只由整張成交產生，零股只增加成交股數。FinLab 當天沒有給成交價時，日 K 依上方 `source_proven_no_trade` 的規則以最近一個收盤價補值交付，所以 canonical 日 K 的開、高、低、收都等於前一筆日 K 的收盤價。
 - 接受為無成交的條件：日 K 計劃中該成員為 `no_data`（`daily_no_data`），或同日 canonical 日 K 由同一個 provider 寫入，而且開高低收都等於前一筆日 K 的收盤價（`carried_close`，記下前一筆的日期）。
 - 已經以 `blocked`（`empty_response`）結算的成員，plan 分類時也套用同樣的對照：符合上一點時算 `no_data`，成員的 `outcome`
-  與 daily work 的結算都不改寫。這是為了 #612（production 2026-11-20 03:01 UTC）上線前，舊規則只認成交量不足一張，
-  零股加總超過一張的日子因此被記成受阻：production 的 1538（11/18、11/19）、009806（11/18）、00682U（11/19），
-  1 分 K 與逐筆各一筆，共 8 筆。之後的 `empty_response` 若日 K 後來顯示沿用收盤價，也會同樣改算。
+  與 daily work 的結算都不改寫（#612 之前的舊規則只認成交量不足一張，零股加總超過一張的日子曾被記成受阻）。
+  日 K 後來顯示沿用收盤價的 `empty_response` 也會同樣改算。
 - 成交量不列入判定。2026-11-18、11-19 production 的實測：FinLab 日 K 有成交價的標的全部都有分區，沒有成交價的全部都沒有；被舊規則（成交量少於 1000 股）擋下的 4 檔次，都是零股合計超過 1000 股、FinLab 沒有給價格。反過來，有幾檔 ETF 成交不到 1000 股，FinLab 卻有價格，也有分區。
 - 拒絕的情況（409，`no_data_not_corroborated`）：日 K 有成交價、價格與前一筆收盤不同、沒有更早的日 K、日 K 由其他來源寫入，或日 K 還沒有結果。Fetcher 收到這個拒絕就照舊回報 `blocked`，並在下一輪重試；日 K 之後有結果，下一輪會再判定一次。
 - 已知的誤判風險：真的有整張成交、全天只有一個價格、又剛好等於前一日收盤的標的，如果它的分區在判定當下還沒產生，會被記為無成交。這種標的每天約 1–12 檔，但它們都有分區，兩天的實測中沒有遇到分區晚到。
@@ -915,8 +844,7 @@ start controls。Production 執行 Full daily；staging 平時保持停止，Own
 1597 credits／分鐘上限，
 因此 staging 一次啟動一個 provider 驗收時不需事先協調 production 配額（#449）。若之後提高單一
 consumer 的並行度或速率，須重新評估，必要時改以兩環境 allocation 切分配額。Daily 只抓當日，
-回補天數由管理者建立回補時決定；完整範圍回補在 production 執行。Staging fetcher 主機記憶體小（見
-[部署 OOM 紀錄](deployment.md#2026-10-22-staging-historical-finlab-oom-阻擋部署)），FinLab worker 一律載入
+回補天數由管理者建立回補時決定；完整範圍回補在 production 執行。Staging fetcher 主機記憶體小，FinLab worker 一律載入
 整張 dataset；staging 只做少量回補，啟動後須觀察記憶體與 OOM。
 
 ### Provider 變更的驗收清單
@@ -1033,8 +961,7 @@ Fetcher 逐成員使用 Full daily 的 adapter（`provider_symbol`、商品類�
 
 確定性的成員錯誤不觸發整日重試。暫時錯誤每成員（FinLab 為每日期共用表）最多 5 次 native 嘗試，用盡後
 該成員記 `missing`；FinLab 共用表用盡則該日期失敗。有任何非 data／no_data 成員時 item 為 `partial`，
-Backend 逐成員驗證 evidence 與本 work 的實際寫入證據。本變更前建立的 request（沒有 cohort）仍沿用舊
-排程器 executor 與靜態清單，至排空為止。
+Backend 逐成員驗證 evidence 與本 work 的實際寫入證據。
 
 ```bash
 cd fetcher
@@ -1045,8 +972,9 @@ uv run --env-file .env findb-fetch-runtime --execution-profile full_market --pro
   --config configs/bootstrap.local.v1.json --state-path .state/full_market/state-finlab.sqlite3 --run-forever
 ```
 
-Consumer 以 `FETCHER_CONSUMER_PROFILE=full_market|maintenance|historical` 標示角色（部署 consumers 只用
-`full_market`／`historical`）；未設定時為 legacy bounded 行為。`FETCHER_EXECUTION_PROFILE` 已退役。Full runtime 一律使用共用 account governor，已無各
+Consumer 角色（`FETCHER_CONSUMER_PROFILE`）由 CLI 設定：`findb-fetch-runtime` 為 `full_market`（`--sync-universes`
+時為 `maintenance`），`findb-fetch-historical-backfill` 為 `historical`；部署 helper 只接受 `full_market`／`historical`，
+未設定或其他值 fail closed。`FETCHER_EXECUTION_PROFILE` 已退役。Full runtime 一律使用共用 account governor，已無各
 checkpoint 自帶的本機 limiter 路徑；各 consumer 共用同一 governor 絕對路徑，不能把 checkpoint 與
 account DB 指向同一檔。既有 governor 的 pins、debt、unknown liability、cooldown 不得刪除或重設。
 維護同步（universe sync）只依 Source credential 綁定授權，不需要 enrollment 或已發布 baseline，
@@ -1110,7 +1038,7 @@ FinLab 的 historical work 只要以相同契約、相同 provider symbol 凍結
 canonical 寫入證據，該成員即算 data，解除 gap 與 missing-delivery 告警；原 Full work 的結算不改寫。
 Plan 凍結時是 mapping gap 的成員沒有 provider symbol 可比對：之後名單補上對應（例如 7869 在 2026-11-26），
 historical work 以 mapped 凍結它並寫入時同樣算 data，不再是 unavailable；成員的 `mapping_status` 與 outcome
-不改寫。這條修正上線前已完成的回補，用下面的 `rebuild_delivery_plan_summaries.py` 重建該 dataset 的摘要。
+不改寫。
 Historical 的 no_data 證據同樣會讓同 dataset／provider／date 的 plan 成員算 no_data（#595），條件是：
 
 - 回補項目（`historical_backfill_item`）以 completed 或 partial 結束；request 之後被取消不影響已完成的項目。
@@ -1122,8 +1050,7 @@ Historical 的 no_data 證據同樣會讓同 dataset／provider／date 的 plan 
 
 這份證據優先於 daily 記下的 blocked（例如舊版的 `blocked / source_error`），但 canonical 寫入仍優先於 no_data。
 成員的 `outcome`、原 Full work 的結算與 receipts 都不改寫，只影響 plan 的統計、lateness 與告警。
-No_data 沒有 run，所以回補項目完成時，Backend 直接重新分類這些成員所在的 part。修正上線前已完成的回補，
-用下面的 `rebuild_delivery_plan_summaries.py` 重建。分鐘資料不在這個範圍。
+No_data 沒有 run，所以回補項目完成時，Backend 直接重新分類這些成員所在的 part。分鐘資料不在這個範圍。
 
 TAIFEX `tw_futures_eod` 的 historical 也會修復同日的 plan（#595），規則不同於逐檔日線：
 
@@ -1164,22 +1091,18 @@ host／container 執行，不能交給 Fetcher。每批獨立 commit，可安全
 升降版同時執行。先 migration，再完成初始化／重建與驗收，不能只以 `/health` 判定完成。
 
 ```bash
-uv --directory backend run python scripts/rebuild_delivery_plan_summaries.py --provider shioaji --profile full_market
-uv --directory backend run python scripts/rebuild_delivery_plan_summaries.py --provider shioaji --profile full_market --apply
+uv --directory backend run python scripts/rebuild_delivery_plan_summaries.py --provider finlab --profile full_market
+uv --directory backend run python scripts/rebuild_delivery_plan_summaries.py --provider finlab --profile full_market --apply
 ```
 
 工具也接受 `--dataset` 與 `--batch-size`（1–100，預設 5）。Canonical／證據的直接維修應在
 維護時段完成並重建，避免讓已維修但尚未重建的摘要對外顯示。一般 application 寫入不需要
-人工重建，所有 GET 仍保持唯讀。Schema 為 additive；移除摘要表前須停止新版 application。
-Migration `b4d6f8a1c3e5` 只新增 nullable 的 part 計數與 `parts_synced_at`，不回填；既有 plan
-在下一次寫入時完整重算一次。回滾到前一版不需降版：舊版忽略新欄位，其摘要寫入讓
-`parts_synced_at` 落後，新版回來後先完整重算；降版只刪除這些衍生計數。
+人工重建，所有 GET 仍保持唯讀。
 
 ## 用量與傳輸保護
 
 正常抓取使用 provider catalog `platform_limits`（經 Fetcher 打包的 execution descriptor 由
-`platform_limits.py` 讀取）中的已確認限制。Twelve Data 按 1597 credits／分鐘 pacing；
-Shioaji 按 50 行情請求／10 秒 pacing，並在 Kbars 前查 `api.usage()`，每日達 500 MiB 就拒絕抓取。
+`platform_limits.py` 讀取）中的已確認限制。Twelve Data 按 1597 credits／分鐘 pacing。
 FinLab 由 authenticated SDK API 執行每日 5000 MB 配額；detached dataframe bytes 只用於傳輸
 驗證，不當作 API network usage。TAIFEX 不填造數值配額，429 保留 account cooldown。
 FinLab SDK 的完整歷史 DataFrame 仍計入既有回應大小上限，但以每批 16 個欄位計算
@@ -1280,22 +1203,12 @@ FinLab SDK 固定在 2.3.11（`fetcher/pyproject.toml` 與 `providers/finlab.py`
 - 本機 cache 在 host 的 `/var/lib/findb-finlab-fetcher/cache`（container 內 `~/finlab_db`，同環境的 FinLab consumers
   共用，SDK 以檔案鎖協調）。每張表一個 `.feather`（價格表約 18 MB、成交股數約 30 MB），第二次讀取起旁邊另有
   SDK 的解碼副本 `.decoded`（28–41 MB）；五張表合計約 260 MB。SDK 不寫 `/tmp`。
-- 升級後第一次取表只下載差異，不會整張重新下載：SDK 沿用 1.5.7 留下的 `.pickle` 要求差異更新，合併後寫成
-  `.feather`。2026-11-16 兩個環境的實際結果：staging 五張表合計計入 7.1 MB；production 每張 1.4–1.5 MB、合計
-  7.4 MB，之後 cache 只剩 `.feather` 與 `.decoded`。離線以假的 API 重現時曾得到「整張下載」的結果，與真實 API
-  不符，不可作為估算依據。
-- 本機沒有 cache 時才整張下載，依壓縮後的檔案大小計費：2026-11-16 實測五張表合計約 103 MB 配額
-  （`billed_bytes`）。回復到 1.5.7 的 image 時，舊 SDK 讀不到 `.feather`，預期會整張重新下載（未實測）。
+- 本機有 cache 時只下載差異；沒有 cache 時才整張下載，依壓縮後的檔案大小計費：2026-11-16 實測五張表合計約
+  103 MB 配額（`billed_bytes`）。離線以假的 API 重現時曾得到「整張下載」的結果，與真實 API 不符，不可作為估算依據。
 - 記憶體：子程序設定 `ARROW_DEFAULT_MEMORY_POOL=system`（Arrow 預設的配置器不立即歸還已釋放的記憶體）。
-  以價格表大小的資料（4,808 × 2,800）與假的 API 在本機 Linux container 量測子程序的 RSS 峰值：
-
-  | 路徑 | 1.5.7 | 2.3.11 |
-  | --- | --- | --- |
-  | 整張下載 | 約 535 MB | 約 430 MB |
-  | 每日差異更新 | 約 535 MB | 約 680–710 MB（未設定配置器時約 880 MB） |
-
-  每日更新比 1.5.7 多約 150–175 MB：SDK 先載入本機的舊表，合併後再整張讀回。合成資料是不可壓縮的亂數，
-  比真實的表重：2026-11-16 以真實 API、當時 staging 的 container 設定（`--read-only`、16 MB 的 `/tmp`、1 GiB
+  以價格表大小的資料（4,808 × 2,800）與假的 API 在本機 Linux container 量測子程序的 RSS 峰值：整張下載約
+  430 MB，每日差異更新約 680–710 MB（未設定配置器時約 880 MB）；每日更新時 SDK 先載入本機的舊表，合併後再整張
+  讀回。合成資料是不可壓縮的亂數，比真實的表重：2026-11-16 以真實 API、當時 staging 的 container 設定（`--read-only`、16 MB 的 `/tmp`、1 GiB
   記憶體上限）取五張表，整張下載與讀取本機 cache 的子程序峰值都是約 360–375 MB，沒有 OOM。
 - 真實資料的每日差異更新（容器的 `memory.peak`，含檔案快取，都沒有 OOM）：staging 在 1 GiB 上限下是
   785–800 MiB（2026-11-13 的 daily）；production 沒有上限，是 940 MiB（2026-11-16 的 daily）。Staging 的上限
@@ -1316,15 +1229,13 @@ backoff，等待受 `FETCHER_MAX_RETRY_AFTER_SECONDS` 限制，嘗試次數受 `
 既有 debt/cooldown 不重設，也不輸出 credential。Twelve Data fingerprint 去除前後空白；
 FinLab gateway、identity 與 installed allocation 比對均使用 `credential.strip()[:64]`，
 符合 SDK `login(token)`／`get_token` 的前 64 字元選取，長 token 的後綴不另建帳號 ledger。
-同一有效 credential 的空白格式變動不另建 ledger。Full／Pilot／historical Shioaji 的 key／secret 與 SDK 輸入一致去除前後空白；
+同一有效 credential 的空白格式變動不另建 ledger。
 只合併可由同一有效 credential 證明關聯的 pins：FinLab 包含明確提供與 SDK 等值 installed
 token 的 raw、舊去空白與新 SDK 等值 fingerprints；未知或不同實際 key 不合併。Request debt
 加總、cooldown 取最大、alias merge 冪等，原 ledger 與 audit 保留；不合併不明身份的 orphan。
-首次升級尚未建立對照時，若舊 allocation 遺失、損壞或沒有可用 account ID，舊 schema 沒有
-provider／credential 關聯可供還原。此例外以 credential fingerprint 建立新 ledger，只依平台
-實際配額；原 ledger 用量與 cooldown 保留供稽核，不猜測、改標籤或合併匿名債務。
-此操作接受舊用量與 cooldown 無法接續的風險；應在首次升級前保留可辨識的 allocation 與
-governor 以維持完整接續。不同環境不設分配或預算，平台累計用量與服務端限流仍包含外部用量。
+Credential 尚無 pin、installed allocation 也沒有可用 account ID 時（新 provider 或換新 credential），以
+credential fingerprint 建立新 ledger，只依平台實際配額；既有 ledger 用量與 cooldown 保留供稽核，不猜測、
+改標籤或合併匿名債務。不同環境不設分配或預算，平台累計用量與服務端限流仍包含外部用量。
 Governor 保留用量、pacing、cooldown；舊 capacity violation/repair 資料保留稽核，正常抓取不再
 以它們作前提，也不刪除既有 debt。HTTP／SDK／IPC／R2 大小、格式與 provenance 驗證仍保留；
 過大或不合法 response 不得變成成功 payload，但不新增永久 account capacity 封鎖。
@@ -1332,7 +1243,7 @@ Governor 保留用量、pacing、cooldown；舊 capacity violation/repair 資料
 Account acquisition protocol v2 對同一 governor 路徑／account 使用跨 process OS advisory lock
 及 process thread mutex，從 durable preparation 持有至 operation 完成／durable finalization。
 SQLite transaction 只做短暫 ledger 更新，不跨 network／SDK 等待；其他 account 可以同時執行。
-HTTP 在 transport send boundary、FinLab 在 `data.get`、Shioaji 在 child `api.kbars` 記錄 actual start。
+HTTP 在 transport send boundary、FinLab 在 `data.get` 記錄 actual start。
 Twelve Data HTTP boundary 使用該 client 實際 config credential（保留 raw／normalized pin 合併），
 即使環境變數指向另一個 key，account lock、request debt 與 cooldown 都跟隨實際送出的 key。
 FinLab SDK 的 `login(token)` 只選取 process-global token，不算上游 acquisition；
@@ -1372,19 +1283,6 @@ HTTP 429 的 headers 一到就 durable MAX 保存 cooldown，先於 body 讀取�
 不偽造精確 start，不重設歷史債務；已知 finalization 不重複計數。Persistence 失敗或無法終止的 SDK
 child 保留 lock，直到 process 結束與後續 recovery，避免其他 consumer 越過未確認操作。
 
-Shioaji SDK child 由明確 allowlisted environment 啟動，provider keys 僅由 private pipe 傳入；
-argv／environment／READY-GO 不包含 Source credential、cloud 或其他 provider keys。
-Parent 作 Source check，child 收到共享 lock FD、key-free GO 與最多 5 秒前的 `api.usage()` sample，
-在 actual `kbars` 前再檢查 freshness／lease／minute／500 MiB。Parent SIGKILL 後 child 仍持有相同 lock FD，
-SDK completion 的 quota／usage／cooldown 先 durable finalize，再交付結果。
-
-SDK scalar observations 保存 sample／observation timestamps、bytes／limit／remaining。官方 counter
-按交易日台北 08:00 reset，SDK 沒有可證明的 epoch 欄位；跨該可能 reset boundary 重新取樣，
-不推定 UTC quota day 為 counter epoch。當前 fresh authoritative counter 達 500 MiB 或 unavailable／
-inconsistent 時拒絕新 Kbars。Crash 後重新查 current counter；歷史 reset／unknown bytes 與 legacy
-cumulative floors 只保留稽核，不加上 counter delta 重複計費，也不用 response／IPC 大小捏造 API byte bound。
-部署與 rollback 的全 consumer 升級要求見 [deployment.md](deployment.md)。
-
 首次 Full checkpoint bootstrap 僅傳入與 config 一致的 `APP_ENVIRONMENT`，在 local／staging／production
 以離線 `--initialize-state` 建立 SQLite；不載入 Source/provider secrets。已有 checkpoint 跳過初始化。
 Full profile 的此步驟僅套用 `full_market` consumer 與 `findb-fetch-full-market` CLI；
@@ -1397,44 +1295,16 @@ Full profile 的此步驟僅套用 `full_market` consumer 與 `findb-fetch-full-
 不使用 detached Permit 預先預留行情請求；body／encoding／observer failure 仍保留已開始的 request
 及 cooldown。Twelve Data daily／catalogue、官方 universe、TAIFEX fallback report 的非 200 回應
 與中途 transport failure 都不得解析為成功 data／universe。201／206 同樣拒絕；錯誤 JSON 只供
-遮蔽 secrets 的診斷。HTTP／IPC body 長度是傳輸驗證 evidence，不能代替 Shioaji SDK network bytes，
+遮蔽 secrets 的診斷。HTTP／IPC body 長度是傳輸驗證 evidence，不能代替 provider 計費的 network bytes，
 無 counter 時記 unknown／unavailable，不虛構 0 bytes 或退款。Prepared Source drain 保持可完成。
-
-SDK bootstrap 也屬受保護 operation：dormant child 在 account lock／armed intent／FD ownership
-與最後 current Source GO 之前，不建立 SDK instance、不 login、不查 lazy contracts。每次 construction、
-login、TSE／OTC group、Kbars 分開授權／finalize；cached detached catalogue 不新增抓取。
-Kbars 在首次 durable finalization 記錄實際 SDK 呼叫的成功／錯誤；已開始但失敗的 Kbars
-仍計一次 request，後續錯誤處理不覆寫已 finalized 的結果，logout cleanup 維持 zero-unit。
-所有入口的 account identity 取實際 SDK key 正規化後的 fingerprint，顯式 key B 不套用 environment
-key A 的 pins、allocation、cooldown 或 login budget。已知 raw／normalized pins 只按可證明關聯合併，
-含 `_`／`%`／backslash 的合法 account IDs 以 literal prefix 保留 allocation rows，不匹配其他 account。
-
-Shioaji 官方最多 1000 login／day；此 runtime 使用**本地保守 rolling 86400 秒最多 1000 actual login
-starts**，不假設官方 login reset epoch。`operation_kind=sdk_login` 的已知 start（包括 SDK 登入失敗）
-各占一筆；crashed armed login 以可能區間重疊保留一筆 unknown liability；cancel／stale GO 不算
-已知 login，其他 bootstrap／Kbars／cleanup 不占 login 次數。Operation ID 與 alias reassignment
-使 finalize／recovery 冪等；不可重設已知歷史或把它變成所有 Full new acquisition 的日預算。
-首次尚未登入時 api.usage 不可用，保存 `not_authenticated`，只允許 fresh Source 授權的 bootstrap；
-login 後必須取得 consistent、fresh current bytes／connections，才可查 contracts／Kbars。
-
-SDK official usage observations 保留 `connections`（舊資料為 null，不造 0）、sample timestamps、
-bytes／limit／remaining。Authenticated connections 須為 1–5；已知 fresh connections≥5 拒絕新的
-login／reconnect，既有有效 session=5 可沿用。首次／無 fresh observation 的平台拒絕仍記一筆
-known login 並 bounded cleanup；不建立 person_id admission ledger 或捏造不同 keys 的 person_id 關聯。
-Native 驗收須保存 official connections、登入拒絕與 cleanup evidence；目前仍待正式 deployment／native acceptance。
-
-Logout 是既有資源 cleanup，Source stopped／revoked 不阻止關閉；它不發起 login、contract 或 Kbars。
-Same-account lock／zero-unit cleanup intent 保護至 durable completion；crash 保留 cleanup unknown
-cooldown，不捏造行情 request 或 SDK bytes。Parent timeout／EOF／SIGKILL 期間 child 保留共享 FD，
-先 finalize／cleanup 再交 ACK／釋放；無法終止的 child 留 lock 供後續 recovery。
 
 ## TAIFEX historical 與日常 catchup
 
 TAIFEX 指定歷史日期回補沿用獨立 historical control plane，操作見
 [資料維護](data_maintenance.md#taifex-futures-eod-回補)。日常與 historical 共用日期 CSV 的
 raw-first／契約／時段解析；historical 不受 daily control、activation first date 或今日 universe
-限制，也不改寫 Full frozen plans；不必停止 TAIFEX control。部署要求兩環境各 provider
-安裝 Full 與 historical 兩個 consumers；TAIFEX 共用既有公開資料 governor、Source key 與 Twelve Data image，無新增 provider secret。
+限制，也不改寫 Full frozen plans；不必停止 TAIFEX control。TAIFEX 與其他 provider 一樣安裝 Full 與
+historical 兩個 consumers，共用 Twelve Data image，沒有 provider secret。
 
 ## Provider work FIFO
 
@@ -1475,12 +1345,15 @@ HK 新抓取使用 FactSet 與 `market_eod.v2`；Twelve Data 只負責 US，HK �
 | HKEX `hk_equity_official_eod`、`hk_index_constituents`、`hk_index_changes` | 香港 21:05 | 09:05 |
 | Twelve Data `us_equity_eod` | 紐約 17:00 | 18:00（美國夏令時間 17:00） |
 | FMP `us_index_eod` | 台北 08:30（抓前一個紐約交易日） | 20:30 |
-| FMP `us_dollar_index_eod` | 紐約 17:15 | 05:15 |
+| FMP `us_dollar_index_eod` | 紐約 17:15 | 18:15（美國夏令時間 17:15） |
+| TWSE `tw_twse_index_eod`、TPEx `tw_tpex_index_eod` | 台北 14:15 | 02:15 |
+| TWSE `tw_twse_institutional_summary` | 台北 15:30 | 03:30 |
+| TWSE `tw_twse_institutional_stock` | 台北 16:45 | 04:45 |
+| TPEx `tw_tpex_institutional_summary`、`tw_tpex_institutional_stock` | 台北 17:30 | 05:30 |
 
 既有 plan 以儲存的 `deadline_at` 判定，不因後續
 catalog 修改提早或延後告警。Bounded US 09:15 是另一政策，使用自己的 timezone／day offset。
 Dashboard 依 market 分組，逐 feed 顯示交易所當地觸發時間；slot 僅保留交付契約相容用途。
-DB 舊值修正與發布下限見 [PR5 遷移](deployment.md#provider-catalog-pr5-發布與遷移)。
 
 ## FMP 市場指數
 
@@ -1538,11 +1411,10 @@ FMP 提供 76 檔市場指數的日線（港股 3、美股 72、美元指數 1�
   - **成交量 0 不覆蓋**（`index_quality.zero_volume_keeps_stored`）：FMP 指數的 0 不覆蓋同一 source 已存的非 0
     成交量，開高低收照常更新；手動回補拿到成交量是 0 的版本時也一樣。
   - 每天多出港股 3、美股 72 個請求，Dashboard 的回補清單每天多兩筆。
-- **歷史回補**以建立請求時的名單服務每一天（`current_release`），每天的請求數為港股 3、美股 73；本輪不執行。
+- **歷史回補**以建立請求時的名單服務每一天（`current_release`），每天的請求數為港股 3、美股 73；進度見 #800。
   交易所日曆已補到 HK 1987、US 1953 年起（見「有效日曆與每日政策」）。Production 回補窗口依 catalog 可回到
-  2000 年前後（一筆 request 最多 366 天），staging 31 天；早於各指數起始日的日期要等 #754 PR E。
-- staging 驗收：只啟動 `fmp`，兩個 dataset 的首日都先設成單一日期，確認 Source → raw → queue → canonical →
-  Serve 與 `expected = data + no_data + missing + blocked + unavailable`，完成後停止 control。
+  2000 年前後（一筆 request 最多 366 天），staging 31 天。早於指數起始日的日期，該指數仍列為成員並呼叫 API，
+  當天記為 partial；資料不受影響（Owner 11-28 決定不依起始日排除成員）。
 
 ## FMP 補 Twelve Data 美股缺口
 
@@ -1589,10 +1461,7 @@ FactSet 引用 HKEX 的停牌紀錄：Twelve Data 的 feed、排程、重試與�
 - **實測**：
   - production 12-02，Twelve Data 當天沒有列的 58 檔中，57 檔 mapping gap 全部在 FMP 的檔案裡；另 1 檔是 Nasdaq 停牌。
   - 每天第六次重試仍沒有新 K 棒的成員（`no_data_exhausted`）約 1～8 檔，FMP 對它們都有平盤列。
-  - staging 驗收（11-27）：57/57 補到，Twelve Data plan 由 unavailable 56、blocked 1 變為完整。
-  - production 驗收（12-01～12-03，fetcher-v0.1.65、findb-v0.1.72）：
-    - 12-01 補到 56/56、12-02 補到 57/57，兩天的 Twelve Data plan 都由 unavailable 56～57 變為完整。
-    - 12-03 補到 61/62；FMP 檔案沒有 LEGO，日期記為 `partial`。
+  - FMP 檔案偶有缺列的成員（例如 12-03 的 LEGO），該日期記為 `partial`。
 
 ## HSIL 恒指參考資料
 

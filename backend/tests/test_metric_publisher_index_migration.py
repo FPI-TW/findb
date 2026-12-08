@@ -23,7 +23,7 @@ async def _indexes(engine) -> dict[str, str]:
 @pytest.mark.asyncio
 async def test_upgrade_indexes_the_counted_rows_and_downgrade_drops_them():
     async with get_active_migration_database_factory().clone(
-        "1587769858c0", "metric_publisher"
+        "e0649188f071", "metric_publisher"
     ) as (url, engine):
         await run_alembic(url, PREVIOUS)
         assert await _indexes(engine) == {}

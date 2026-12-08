@@ -102,7 +102,7 @@ OHLC 衝突列保留原 raw 與 error DQ（含 symbol、trade_date、source_symb
 批次的 run 均為 `completed_with_errors`，可依原 v2 raw 重跑；這不是完整交付或 no_data 證明。
 Source precedence 仍適用，既有其他來源行情不能充當本次寫入證據。
 
-HK seed 同時接受 v1／v2；明確切換後的新 FactSet 抓取輸出 v2。Serve 對 `market_eod` 明確支援版本 1／2，使用相同唯讀
+HK seed 同時接受 v1／v2；FactSet 抓取輸出 v2。Serve 對 `market_eod` 明確支援版本 1／2，使用相同唯讀
 canonical read model；不支援的版本仍 fail closed。
 
 EOD v2 daily／historical 可結算 `partial`：所有 accepted runs 必須 terminal，原 prepared 已交付
@@ -118,7 +118,7 @@ FactSet 港股缺列成員若 HKEX 官方日線同一天記為停牌，同樣不
 
 ## `market_minute.v1`
 
-適用`tw_equity_minute`與`tw_etf_minute`。每列是一分鐘bar：
+適用 Shioaji 時期保留的`tw_equity_minute`與`tw_etf_minute`，目前沒有現役 producer。每列是一分鐘bar：
 
 - `trade_date`使用台灣本地日期；`market_timezone`固定`Asia/Taipei`。
 - `bar_start_time`、`bar_end_time`、`signal_time`為UTC-aware時間，且
@@ -212,7 +212,7 @@ v1 相同；不把整月放進一個物件，因為熱門標的的逐筆一個�
 ## `exchange_daily_quote.v1`
 
 交易所官方每日報表的逐檔行情，目前只對應 HKEX 的每日報表（主板與 GEM 各一份），由 dataset
-`hk_equity_official_eod`（provider `hkex`）接受；兩環境已於 2026-11-23 上線。報表行為與合併方式見
+`hk_equity_official_eod`（provider `hkex`）接受。報表行為與合併方式見
 [HKEX 官方港股日線](../operations/hkex.md)。
 
 Batch 的 `source_raw_ref`／`source_raw_sha256` 必填，指向 producer 存進 Raw R2 的報表 gzip；
@@ -279,8 +279,6 @@ Normalizer 第一次遇到某份報表時，以 Worker 的 Raw reader 讀出 gzi
   只含被取代欄位的 `before`／`after`（去掉尾端零的十進位字串）、官方報表的 `archive_id` 與套用修正的 run。
 - 被取代的收盤價不同，或成交量差異超過官方成交量的 1%，另在套用修正的 run 記
   `EOD_EXCHANGE_QUOTE_DIFFERENCE` warning，供監控 provider 的品質。
-- 以 staging 2026-11-20 的 2,596 列 FactSet 港股列與當日主板、GEM 報表重播：收盤、最高、最低、
-  成交量全部一致，兩種寫入順序結果相同，沒有修正紀錄也沒有 warning。
 
 ## `institutional_flow_summary.v1` 與 `institutional_flow_stock.v1`
 

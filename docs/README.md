@@ -12,7 +12,8 @@
 | 協調同 provider daily／historical／maintenance／rerun、排查 FIFO／fencing 與新增 provider | [architecture/provider_work.md](architecture/provider_work.md) |
 | 實作或升級Fetcher與Source間的versioned contract | [architecture/ingress_contracts.md](architecture/ingress_contracts.md) |
 | 呼叫Source、Serve或Admin API | [api/api_usage_guide.md](api/api_usage_guide.md) |
-| 部署、migration、credential設定、Shioaji 退役、release或rollback | [operations/deployment.md](operations/deployment.md) |
+| 部署、migration、credential設定、release或rollback | [operations/deployment.md](operations/deployment.md) |
+| Production AWS 資源、IaC plan／apply、secrets、credential 與 calendar 初始化 | [operations/production.md](operations/production.md) |
 | 啟用 Full market、管理 runtime/account enrollment、操作 Full market controls 與 drain；各 provider feed 的規則（含 HSIL 恒指參考資料與歸檔匯入） | [operations/full_market.md](operations/full_market.md) |
 | 執行檢查與測試、了解 PostgreSQL fixture 隔離及並行驗證 | [operations/testing.md](operations/testing.md) |
 | 使用營運台、交付分頁與統一重整／載入規範 | [operations/dashboard.md](operations/dashboard.md) |
@@ -21,10 +22,9 @@
 | 執行partial dump、seed、backfill、cache、reset或raw retention | [operations/data_maintenance.md](operations/data_maintenance.md) |
 | 重跑staging／production效能基線、判斷何時進行效能優化，或查 provider 吞吐與序列點 | [operations/performance.md](operations/performance.md) |
 | 查看尚未完成且已核准的工作 | [dev/backlog.md](dev/backlog.md) |
-| 查看待分流的全專案風險與孤兒盤點 | [dev/project-risk-review.md](dev/project-risk-review.md) |
 | 盤中資料（1 分 K、逐筆成交）在 Canonical R2 的物件、索引表、正規化規則與月底合併 | [architecture/intraday_storage.md](architecture/intraday_storage.md) |
-| FinLab 盤中資料導入的設計、已定事項與尚未完成的工作 | [dev/finlab-intraday-batch1.md](dev/finlab-intraday-batch1.md) |
-| FMP provider 的需求範圍、已定事項、分階段導入計畫與待決事項 | [dev/fmp-provider.md](dev/fmp-provider.md) |
+| FinLab 盤中資料的實測事實、設計理由與尚未整併的項目 | [dev/finlab-intraday-batch1.md](dev/finlab-intraday-batch1.md) |
+| FMP provider 的需求範圍、實測、指數選取依據、後續階段與待決事項 | [dev/fmp-provider.md](dev/fmp-provider.md) |
 | 還原價的調整因子表、各 provider 的調整行為、計算方式與 DQ | [dev/price-adjustment-factors.md](dev/price-adjustment-factors.md) |
 | FactSet 港股 EOD、每日 HKEX 清單與現行名單回補 | [operations/factset_hk.md](operations/factset_hk.md) |
 | HKEX 官方港股日線：報表行為、欄位層修正 FactSet、三方比對與原始報表歸檔 | [operations/hkex.md](operations/hkex.md) |

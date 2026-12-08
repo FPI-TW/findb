@@ -520,7 +520,7 @@ Canonical tables仍保留，但沒有active feed的資料域不構成公開Serve
 
 ```bash
 curl -H "X-API-Key: $SERVE_KEY" \
-  "https://<host>/api/v1/serve/eod?instrument_id=<uuid>&start_date=2026-07-01&end_date=2026-07-31&page_size=100"
+  "https://<host>/api/v1/serve/eod?instruments=<uuid>&start_date=2026-07-01&end_date=2026-07-31&page_size=100"
 ```
 
 ## Full-market control API
@@ -550,15 +550,15 @@ Source `POST /source/full-market/readiness` 只接受已 enrollment 的 ID/diges
 `GET /source/full-market/authorization` 為唯讀 immediate acquisition projection，heartbeat 不延長 evidence。
 `GET /source/full-market/enrollment-verification` 需要 Source key 與 `enrollment_id`、`source_client_id`、
 `declaration_sha256`、`runtime_id` query；只驗證目前有效管理 enrollment 和 90 秒內 installed ACK，
-回傳 typed canonical declaration、installation digest、UUID 與 ACK timestamp。Owner stopped/flag-off
+回傳 typed canonical declaration、installation digest、UUID 與 ACK timestamp。Owner stopped 時
 仍可核對容量修復證據；它不授權抓取，也不寫 control/audit。
-旗標關閉、Owner 停止或 Source key 撤銷／到期阻擋新 acquisition/plan，既有 frozen prepared delivery 與 normalization 可完成。
+Owner 停止或 Source key 撤銷／到期阻擋新 acquisition/plan，既有 frozen prepared delivery 與 normalization 可完成。
 詳細管理 enrollment、平台限制與治理資料見 [runbook](../operations/full_market.md)。
 所有環境的 startup 都不以日曆完整性為 gate；新抓取不要求 enrollment、readiness、expiry 或 capacity proof。
-`GET /source/full-market/authorization` 仍驗證 Source key/provider/scope、flag 與 running control；
+`GET /source/full-market/authorization` 仍驗證 Source key/provider/scope 與 running control；
 `consumer=maintenance` 允許已認證且 Source credential 綁定的 candidate 蒐集，無須先 start、enrollment
 或已發布 baseline。Authorization 與 scheduler 回應已不含 `full_market_enabled`。
-未知 consumer 拒絕；舊 digest/runtime query 不再影響新抓取資格。此分支尚未部署。
+未知 consumer 拒絕；舊 digest/runtime query 不再影響新抓取資格。
 `GET /admin/delivery-plans` 與 `/{plan_id}/summary` 提供 expected／data／no_data／missing／blocked／unavailable、
 mapping_gap、deadline、late 與 gaps（`status` 為 missing、blocked 或 unavailable）。這些 control mutation 不可使用 Serve key，也不可將 Admin key 提供給 Fetcher。
 
@@ -665,8 +665,8 @@ EOD correction（`PATCH /api/v1/admin/eod/{instrument_id}/{trade_date}`）在同
 保持原值，修正的欄位在 `field_sources` 記為 `"manual"`。之後的 rerun、同 provider 較新的 fetch、
 優先度更高的 provider，或交易所官方行情的欄位層修正都不會再覆寫這一列。要再改這一列，只能送出新的修正。
 
-Instrument cache的coverage與Serve instrument契約一致，包含`eod`、`minute`及可空的`futures`；
-既有只含前兩者的cache仍可讀取，下一次Admin替換或更新時會正規化為`futures: null`。
+Instrument cache的coverage包含`eod`、`minute`，以及可空的`futures`、`intraday_bars`與`intraday_ticks`；
+既有只含前兩者的cache仍可讀取，下一次Admin替換或更新時缺少的domain會正規化為null。
 
 Credential plaintext只在簽發時顯示一次。Admin machine key不得提供給Fetcher或一般
 Serve consumer；同一請求不得同時帶Bearer session與`X-API-Key`。完整端點以OpenAPI的

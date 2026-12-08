@@ -25,11 +25,11 @@ PostgreSQL。
 | --- | --- | --- |
 | FinDB backend | `serve`、`ingest`、`dispatcher`、`worker`、`raw-cleanup` | API、durable queue orchestration、normalization、DQ、canonical與migration |
 | Dashboard | FinDB EC2上的獨立image | 透過Serve/Admin API提供營運介面，不直接連DB |
-| Fetcher | 獨立EC2上的Twelve Data／TAIFEX、FinLab、FactSet images | Provider抓取、contract mapping、Raw R2、retry、checkpoint與delivery status |
+| Fetcher | 獨立EC2上的三個images：Twelve Data（TAIFEX、HKEX、FMP、TWSE、TPEx共用）、FinLab、FactSet | Provider抓取、contract mapping、Raw R2、retry、checkpoint與delivery status |
 | Infrastructure | PostgreSQL RDS、RabbitMQ、nginx | Durable data、可重建delivery與TLS／routing |
 
 FinDB backend與Dashboard同屬一個deployment unit；Fetcher為另一個deployment unit。
-四個GitHub workflows分離FinDB CI/CD與Fetcher CI/CD。Contract變更採
+FinDB與Fetcher各有獨立的CI/CD workflows（`findb-*`、`fetcher-*`），production另由promotion workflows發布staging已接受的digests。Contract變更採
 backend-first expand/migrate/contract，不能假設兩個EC2同步更新。
 
 ## Active feeds
@@ -58,8 +58,7 @@ Daily plan 凍結完整 published cohort；期貨按 product／contract 選擇�
 空集合阻塞；plan 建立後 universe 更新與重試不得改寫成員。
 
 Shioaji 只保留歷史分 K、契約及工作證據；兩條 minute registry 保持 active 供查詢，
-Source credentials 撤銷，controls retired，且不列入 acquisition catalog。見
-[退役 runbook](../operations/deployment.md#shioaji-退役的-rollback-下限)。
+Source credentials 撤銷，controls retired，且不列入 acquisition catalog。
 
 Serve catalog 由 active registry 動態解析，canonical 資料可跨 profile 共用；交付完成證據不共用。
 `delivery_member_evidence` 與 canonical writes 在同一 normalization transaction 保存，另一 profile
@@ -67,8 +66,7 @@ Serve catalog 由 active registry 動態解析，canonical 資料可跨 profile 
 
 ## Full-market governance
 
-Full market 在 local/staging/production 皆為 opt-in，預設 false。Registry acceptance 與 acquisition
-admission 分離：Source 仍驗證 dataset existence/active/provider/scope，Full-only feeds 普通 ingress
+Registry acceptance 與 acquisition admission 分離：Source 仍驗證 dataset existence/active/provider/scope，Full-only feeds 普通 ingress
 不接受，需 `fp1` frozen plan。Owner 手動 scheduler start 各自凍結當時 ready feeds，首次日期以 dataset＋profile 隔離，首日為 exchange-local
 今天且永不重設；合法 legacy cutoff 保留。啟動 eligibility 只檢查 published baseline；日曆缺日期依市場`weekend_days`預設，內建市場預設週六日休市。所有環境的新抓取不依賴 enrollment、readiness ACK／expiry 或 capacity proof；API 認證、
 平台配額、running control 與資料驗證保留。
@@ -77,9 +75,12 @@ admission 分離：Source 仍驗證 dataset existence/active/provider/scope，Fu
 | Provider | 目標範圍 | Contract |
 | --- | --- | --- |
 | `twelve_data` | US 主要交易所普通股與 ADR | `market_eod.v1` |
-| `factset` | HKEX 現行主板／GEM 普通股；切換後的新 HK 抓取 | `market_eod.v2` |
-| `finlab` | TW 上市／上櫃普通股與各類 ETF 日線 | `market_eod.v1` |
+| `factset` | HKEX 現行主板／GEM 普通股 | `market_eod.v2` |
+| `hkex` | 主板／GEM 每日報表逐檔官方行情；恒指成分股與變動文件 | `exchange_daily_quote.v1`、`index_constituents.v1`、`index_constituent_changes.v1` |
+| `finlab` | TW 上市／上櫃普通股與各類 ETF 日線；同一名單的 1 分 K 與逐筆 | `market_eod.v1`、`intraday_partition.v1` |
 | `taifex` | TX、MTX、TMF、TE、TF 實際月／週到期合約，日盤與盤後分開 | `futures_eod.v1` |
+| `fmp` | 固定名單的港股、美股市場指數與美元指數；補 Twelve Data 缺口的美股日線只走回補 | `market_eod.v2` |
+| `twse`、`tpex` | 加權指數、櫃買指數與各自的三大法人表（固定成員） | `market_eod.v2`、`institutional_flow_summary.v1`、`institutional_flow_stock.v1` |
 
 Universe 由官方清單建立 immutable release，保留來源 URL、checksum、觀測時間、effective
 date、classification 與 provider mapping。第一份 baseline 需要 Owner 明確 audited approval；
@@ -90,7 +91,7 @@ Mapping gap 仍列為 expected，不能刪除成員來降低分母；範圍排�
 每個 profile／已到排程時間的日期建立 frozen daily delivery plan，以 release 固定成員、日期與 work item；
 只有 provider 明確設定跳過非交易日時才記錄 durable skip。TAIFEX 新計畫使用同日期官方報表的 published release。
 完整度恆等式是 `expected = data + no_data + missing + blocked + unavailable`；data 只計入成功 canonical
-lineage，no_data 只接受停牌／無成交的 durable source evidence，unavailable 是 provider 無法提供的已知情境（無 mapping），
+lineage，no_data 只接受停牌／無成交的 durable source evidence，unavailable 是 provider 無法提供的已知情境（無 mapping、新掛牌尚未交易），
 plan 不缺其他成員即完整。清單只用來算缺漏：catalog 宣告
 `unlisted_symbols: deliver` 的全市場 feed 也寫入清單外有提供的標的，另計 `unlisted_data`，不進 expected。成功部分立即可查，partial
 coverage 不等同全日 complete；quota、permission 或 source error 均保留 gap，mapping gap 列為 unavailable。
@@ -100,8 +101,8 @@ TAIFEX trade date 使用交易所歸屬日，盤後不由 timestamp 推算成隔
 interest 保留 null。Published exchange calendar 是開市日權威，TAIFEX 使用獨立市場日曆。
 
 治理資料只要求 Owner published official baseline；日曆缺日期依市場`weekend_days`預設，內建市場預設週六日休市。平台限制為 Twelve Data
-1597 credits／分鐘、FinLab API 5000 MB／日、Shioaji 500 MiB／日與 50 行情查詢／10 秒；
-TAIFEX OpenAPI 無帳號及明確數值配額，收到 429 時等待／重試。帳號 ledger 保留用量與 cooldown，
+1597 credits／分鐘、FinLab API 5000 MB／日、FMP 300 次／分鐘、TWSE 10 次／分鐘與 TPEx 30 次／分鐘；
+FactSet、HKEX 與 TAIFEX 未設數值請求配額，TAIFEX OpenAPI 收到 429 時等待／重試。數值以 catalog 的 `platform_limits` 為準。帳號 ledger 保留用量與 cooldown，
 不設跨環境分配或额外 capacity 前提；API 權限、payload 與資料驗證仍保留。
 操作與治理交付資料見 [runbook](../operations/full_market.md#治理資料明確需求)。
 停止或失效只阻擋新 acquisition，已有 prepared frozen delivery 可完成。
@@ -192,7 +193,8 @@ whole-work OS flock 另約束外部 provider I/O 與 descendants。Source accept
 `PROVIDER_WORK_REQUIRED` 缺省 true；false 會拒絕啟動，無 legacy acquiring／acceptance fallback。遠端切換仍須完成 deployment runbook 的 audited preflight。
 新增 provider 的 acquisition、universe/catalogue、historical 與 rerun 都必須接入此 protocol。
 
-四個 historical runners 與 backfill planner 使用 Fetcher package 內生成的非排程 execution metadata；
-Twelve Data／FinLab 共用 executor 只接收執行參數，request 日期與 frozen universe 決定回補內容。
+每個 provider 一個 historical runner，backfill planner 使用 Fetcher package 內生成的非排程 execution metadata；
+除 TAIFEX、FactSet 外都經共用的逐成員 runner（`member_historical`）以 Full daily adapter 抓取，request 日期與
+frozen cohort 決定回補內容。
 Historical 不依賴 daily execution-config API 或 running 狀態，Source acquisition authorization 與
 既有 lease／cutoff 仍有效。Daily 排程切換與發布階段見 [provider metadata](provider_metadata.md)。

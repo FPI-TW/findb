@@ -1,7 +1,8 @@
 # FMP（Financial Modeling Prep）provider 導入規劃
 
-> 狀態：階段 1 盤點與港股 HKEX 比對已完成（2026-11-19）；已定事項由 Owner 確認，其餘列在「待決事項」，尚未開始實作。
-> 2026-11-20 起港股個股不由 FMP 供應，下一個優先是市場指數。追蹤 issue：
+> 狀態：階段 1 盤點已完成；階段 2 的市場指數日線已在兩環境上線，現行規則見
+> [Full market 的「FMP 市場指數」](../operations/full_market.md#fmp-市場指數)；FMP 補 Twelve Data 美股缺口另見同檔
+> 「FMP 補 Twelve Data 美股缺口」。階段 3 之後尚未開始，其餘列在「待決事項」。追蹤 issue：
 > [#606](https://github.com/FPI-TW/findb/issues/606)。非交易日資料的共用設計與 FinLab 擴充
 > [#564](https://github.com/FPI-TW/findb/issues/564) 第 2 階段合併處理。
 > 完成後依 `docs/dev/` 的規則，把仍有效的內容整併到 `docs/` 的現行文件並刪除本檔。
@@ -17,20 +18,16 @@
 - 指數只要**日線行情**（例如 `^GSPC`、`^NDX`、`^DJI`、`^HSI`），不含成分股名單與異動。
 - **FMP 不承接港股個股日線**（Owner 於 2026-11-20 決定）。2026-11-19 曾決定港股改由 FMP 供應，三方比對後改回
   FactSet，並以 HKEX 官方值優先，見 [HKEX 官方港股日線](../operations/hkex.md)。
-- **下一個優先是市場指數日線**（美股與港股），見「階段 2」。
 - **FMP 是市場指數的資料來源**（Owner 於 2026-11-20 確認），依據見「指數準確率」。
-- 第一批是已比對的 10 檔指數；依更新時間分組、每組一個 dataset；所有指數 feed 都必須有已發布的交易所日曆；VIX 依美股交易日曆、非交易日
-  沒有值；控制台依新功能調整。細節見「階段 2」。
+- 指數依更新時間分組、每組一個 dataset；所有指數 feed 都必須有已發布的交易所日曆；VIX 依美股交易日曆、非交易日
+  沒有值。細節見「階段 2」。
 - 美債殖利率曲線（`/treasury-rates`）不做，改用 FRED。
 - **美股個股日線維持 Twelve Data。**
 - **還原價要存**，以調整因子表示，所有 provider 共用，設計見
   [還原價：調整因子表設計](price-adjustment-factors.md)。
 - **VWAP 不由 FMP 取得，也不在本次範圍。** 港股改從 HKEX 取得，台股由 FinLab 成交金額計算，之後一起做；
   美股不做。實測與規劃見「VWAP」。
-- **指數分兩組**（Owner 於 2026-11-21 定案）：港股組排在香港時間 20:00，美股組排在台北時間隔天 08:30。
-  見「分組與排程」。
 - **指數每日逐檔查詢**（Owner 於 2026-11-21 決定），不用 `eod-bulk`，見「每日抓取方式」。
-- 不設原定交付日，目標是盡快上線。
 
 ## 需求依資料形狀分類
 
@@ -48,15 +45,15 @@
 
 ## 現有機制的限制
 
-以下已在程式碼中核對（2026-11-19，`main` 為 `bfea4c5`）：
+以下是導入 C–G 類資料時要處理的限制：
 
 - **Fetcher 只有按交易日排程的工作。** 每個 dataset 每個日曆日一份 plan，休市日記為 `skipped_calendar`；另有
   universe maintenance 與 rerun（`fetcher/src/findb_fetcher/full_market_runtime.py`）。沒有定期申報、事件區間或
   新聞類的工作型態。
 - **Catalog enum 很窄。** `backend/app/provider_catalog.py` 的 `FeedDefinition` 只接受 `market` 為 US／HK／TW、
-  `asset_class` 為 equity／etf／future、`frequency` 為 daily／minute／tick；非盤中 feed 一律視為 daily。
-- **Contract 只有行情。** `market_eod`（v1、v2）、`futures_eod`（`source` 固定為 TAIFEX，品種限 TX／MTX 等）、
-  `intraday_partition`。商品期貨不能用 `futures_eod`。
+  `asset_class` 為 equity／etf／future／index、`frequency` 為 daily／minute／tick；非盤中 feed 一律視為 daily。
+- **Contract 只有行情與交易所參考資料。** `market_eod`（v1、v2）、`futures_eod`（品種限 TX／MTX／TMF／TE／TF）、
+  `intraday_partition`、`exchange_daily_quote`、三大法人兩張表與恒指成分股文件。商品期貨不能用 `futures_eod`。
 - **`market_data_eod` 只存 as-traded 價格**，沒有調整價與 VWAP 欄位
   （[ingress contracts](../architecture/ingress_contracts.md)）。
 - **`corporate_action`、`macro_series`／`macro_observation` 有表但沒有 writer**；財報、估值、預估、新聞、逐字稿、
@@ -65,7 +62,8 @@
   `trade_date` 與行情表為準。非交易日資料要用 `full_market.required=false` 加自己的 freshness 監控，或新增
   完整性分支。
 - **每個 dataset 只能有一條 Source feed**（`backend/scripts/seed_data.py` 的 `_catalog_feed`），canonical upsert
-  依 dataset 的 `source_precedence` 整列取捨，不做欄位合併。
+  依 dataset 的 `source_precedence` 整列取捨；唯一的欄位合併是港股以 HKEX 官方值逐欄修正（見
+  [ingress contracts](../architecture/ingress_contracts.md)）。
 - **Catalog 沒有每日呼叫上限。** `platform_limits` 只有 `requests_per_minute` 與 `max_response_bytes`，Fetcher 的
   `requests_per_day` 寫死為空值。
 - **FMP 的 API key 可以用 `apikey` header 傳送**（已實測），和現有 provider 一樣不放進 URL；raw evidence 與錯誤
@@ -176,7 +174,7 @@
     152 檔的成交量或價格改了，另多出 221 列（204 列成交量為 0）。補正後成交量差超過 1% 的部分從占成交金額 17.1%
     降到 0.1%，0005.HK、3988.HK 與 HKEX 完全相同。補正時間落在隔天 09:00 到 20:31 之間，沒有更細的觀測。
     當天 21:30 前的值不是定案值，這也是歷史比對中大型股多半一致的原因。
-- 美股尚未測量。
+- 美股指數見「階段 2」的「發布時間實測」；美股個股尚未測量。
 
 ### 指數準確率
 
@@ -198,7 +196,7 @@
   - VIX 在美國假日有值（Cboe 延長交易時段的計算值），`^RUT` 也有一列落在週六。
 - FMP 的港股指數只有 `^HSI`、`^HSCE`，**沒有恒生科技指數**。
 - 指數成交量各家定義不一（`^NDX` 兩邊幾乎全不同，港股指數 FMP 有 38–46 天是 0）。Owner 於 2026-11-23 決定
-  仍照 FMP 原值寫入（見下方 Fetcher 的說明），使用前要注意。
+  仍照 FMP 原值寫入（見「指數成交量」），使用前要注意。
 - 美股其他指數沒有取得官方值：FRED 從測試環境連線逾時，Stooq 要求瀏覽器驗證。
 
 ### 其他端點
@@ -221,15 +219,13 @@
 
 ### 階段 1：唯讀盤點（已完成）
 
-結果見「階段 1 盤點結果」。尚未測量的項目併入階段 2 開工前確認：
+結果見「階段 1 盤點結果」。尚未測量：30 日頻寬上限與實際用量、429 與 `Retry-After` 行為。
 
-- ~~美股指數的發布時間，以及未收盤列在收盤後是否會被修正~~：2026-11-20 實測完成，見「階段 2」的「發布時間實測」。
-- 30 日頻寬上限與實際用量、429 與 `Retry-After` 行為。
+### 階段 2：Provider 基礎與市場指數日線（已上線）
 
-### 階段 2：Provider 基礎與市場指數日線
-
-範圍：美股與港股的市場指數日線，Owner 於 2026-11-20 定為下一個優先。全球指數、類股 ETF、跨資產與盤後最後成交
-（17）在之後的批次。
+範圍：美股與港股的市場指數日線。現行排程、名單、重試、隔天重抓與資料品質規則見
+[Full market 的「FMP 市場指數」](../operations/full_market.md#fmp-市場指數)；本節保留選取依據與實測。全球指數、類股 ETF、
+跨資產與盤後最後成交（17）在之後的批次。
 
 **第一批是已完成準確率比對的 10 檔**（Owner 於 2026-11-20 確認）：
 
@@ -253,12 +249,11 @@ Owner 於 2026-11-20 決定：
 
 - **依更新時間分組，每組一個 dataset。** 一個 dataset 每天只有一份工作，沒有「每檔各自的可抓時間」；更新時間不同
   的指數放在同一個 dataset，晚到的那檔會讓整份工作等待或失敗。分組依「發布時間」的實測決定，每組排在組內最晚
-  定案的時間之後；2026-11-21 定案，見「分組與排程」。
+  定案的時間之後；2026-11-21 定案，見「分組與排程的依據」。
 - **所有指數 feed 都必須有已發布的交易所日曆才執行。** 缺少日曆時不得以週一至週五的預設代替，而是停在可重試的
   等待狀態並顯示原因。FMP 在休市日回的列一律不寫入。
 - **VIX 依美股交易日曆，非交易日沒有值。** VIX 由 S&P 500 選擇權計算；Cboe 在美國假日公布的延長交易時段計算值
   不入庫。
-- **控制台依新功能調整**：一個 provider 底下有不同市場、時區與排程的 feed，必要時重構介面。
 
 其他已知事實：
 
@@ -289,45 +284,24 @@ Owner 於 2026-11-20 決定：
 - 港股 11-19 的 `^HSI` 隔天 11:20 HKT 被改：收盤 22841.62 → 22841.63、成交量從 0 補上；HKEX 官方是 22841.62。
 - `eod-bulk` 緊接著的第二次呼叫一律 429（70 次全部），單檔端點 2,980 次全部 200。
 
-#### 分組與排程
+#### 分組與排程的依據
 
-Owner 於 2026-11-21 定案：
+Owner 於 2026-11-21 定案港股組（`hk_index_eod`）排在香港時間 20:00、美股組（`us_index_eod`）排在台北時間 08:30
+抓前一個紐約交易日：
 
-| 組 | 指數 | 排程 | 完成期限 | 交易日曆 |
-| --- | --- | --- | --- | --- |
-| 港股（dataset `hk_index_eod`） | `^HSI`、`^HSCE` | 香港時間 20:00，`target_date_lag_days` 0 | 隔天 08:00 HKT | HK |
-| 美股（dataset `us_index_eod`） | 其餘 8 檔，含 `^VIX` | 台北時間 08:30，`target_date_lag_days` 1 | 同日 20:30（台北） | US |
-
-- dataset 名稱 `hk_index_eod`、`us_index_eod` 由 Owner 於 2026-11-23 確認。
-- 美股組以台北時間排程，抓的是前一個紐約交易日。台北 08:30 在美國冬令時間是 19:30 ET，夏令時間是 20:30 ET。
-  - 11-20（冬令時間）最晚的 `^NDX` 在 19:01 ET 定案，離排程約 30 分鐘。
-  - 前一天的列從 00:03 ET 起被換成錯的版本，台北 08:30 在這之前。
+- 台北 08:30 在美國冬令時間是 19:30 ET，夏令時間是 20:30 ET。11-20（冬令時間）最晚的 `^NDX` 在 19:01 ET 定案，
+  離排程約 30 分鐘；前一天的列從 00:03 ET 起被換成錯的版本，台北 08:30 在這之前。
 - 星期六 08:30 抓星期五，星期一 08:30 的目標日是星期日，依美股日曆沒有工作。
-- 完成期限依現行規則為排程加 12 小時。
-- 定案後不再重抓覆寫：觀測到的隔天改值，一種是半夜出現錯的版本，另一種是改成和官方差 0.01。
-  - 後來改為隔天重抓前一交易日（#680，2026-11-26）：40 小時連續觀測顯示，錯的版本只在收盤後約 12.5 小時內與正確版本輪流出現，之後穩定在正確版本；成交量一天內才補齊。做法見 `docs/operations/full_market.md`「FMP 市場指數」。
+- 隔天重抓前一交易日（#680）的依據：40 小時連續觀測顯示，錯的版本只在收盤後約 12.5 小時內與正確版本輪流出現，
+  之後穩定在正確版本；成交量一天內才補齊。
 
 #### 指數的資料模型
 
 Owner 於 2026-11-23 決定：
 
-- `asset_class` 為 `index`。Canonical 的詞彙表（`backend/app/vocabulary.py`）已有 `index`，只需擴充 catalog
-  `FeedDefinition` 的 `asset_class`。
+- `asset_class` 為 `index`。
 - 市場與交易日曆：美股組 `US`，港股組 `HK`；幣別 `USD`、`HKD`。
 - **代號沿用 FMP 原樣**，例如 `^GSPC`、`^HSI`。
-- 2026-11-23 唯讀查 production：沒有 `asset_class = 'index'` 的 instrument，也沒有指數 dataset，不會和舊資料衝突。
-  `backend/scripts/backfill_world_names.py` 的 `INDEX_NAMES` 第一批 10 檔已改用 FMP 代號（PR 2，新增 `^NYA`）；
-  其他指數維持原代號，等之後導入時再對應。
-
-#### 歷史回補
-
-Owner 於 2026-11-23 決定：**回補功能本次要做完整，但先不執行。** 等補齊交易所日曆後，下一輪再跑。
-
-- catalog 的 `historical` 設為 `executable`，Fetcher 的 historical runner、回補 CLI 與「依 feed 取時區」都在本次完成並測試。
-- 本次上線只啟動每日更新，不送出回補請求。
-- 「必須有已發布日曆」同樣適用於回補。2026-11-23 已在兩環境補齊過往日曆：美股 1953 年起、港股 1987 年起
-  （依據見 [Full market 維運](../operations/full_market.md)「有效日曆與每日政策」）。回補範圍仍受 production 最近
-  366 天的限制。
 
 #### 每日抓取方式
 
@@ -337,116 +311,23 @@ Owner 於 2026-11-23 決定：**回補功能本次要做完整，但先不執行
 - 歷史回補同樣逐檔呼叫 `historical-price-eod/full`，`^GSPC` 從 1927 年起。
 - 個股與 ETF 之後若改由 bulk 取得，目標日之後有分割生效的標的要改以單檔 `non-split-adjusted` 補抓。
 
-#### 與現行排程設計的相容性
+#### 排程的已知限制
 
-2026-11-20 核對程式碼：排程本來就以 feed 為單位。每條 feed 依自己的時區與時間排入當天工作
-（`fetcher/src/findb_fetcher/full_market_runtime.py` 的 `_queued_cycle`），Backend 依 dataset 的市場建立工作、
-凍結日曆並計算期限（`backend/app/services/feed_schedule.py`、`full_market.py`）。`scheduler_control` 的
-`scheduled_local_time`、`timezone` 與 `slot_id` 只用於顯示與篩選，不決定執行時間。同一個 provider 的工作依序執行，
-港股工作等待發布時不會擋住美股工作。
-
-一個 provider 底下有不同市場與時區的 feed，需要調整：
-
-- ~~歷史回補的「今天」以 provider 為單位~~：PR 1 已改為依 feed 的 calendar market 計算
-  （`historical_backfill.py` 的 `FEED_TIMEZONES`）。`test_catalog_slot_migration.py` 仍要求一個 control 只有一個
-  時段，隨啟用 FMP 的 PR 一起調整。
-- ~~seed 以字串比大小挑「最早的 feed」~~：PR 2 改為把各 feed 的排程換算成同一天的 UTC 時刻比較
-  （`backend/scripts/seed_data.py` 的 `earliest_feed`），FMP 的 control 會顯示台北 08:30。
-- ~~排程時區必須等於交易所時區~~：PR 2 核對 Backend 與 Fetcher 的排程計算（`data_ready_at`、`latest_due_date`、
-  期限、`next_scheduled_at`、Fetcher 規劃日期與發布窗口）都依 feed 自己的時區與 lag，移除這條測試限制，並以
-  台北 08:30、lag 1 的指數 feed 補測試（`backend/tests/test_cross_timezone_schedule.py`）。
-- ~~控制列的時段~~（PR 5）：Admin 的 `slot_id` 篩選改依各 feed 的 slot，FMP 在兩個 slot 都會出現；
-  market-freshness 新增 `markets`。控制台每條 feed 顯示市場、時間、時區、抓當日或前幾日與下次執行時間，
-  多市場的 control 只顯示一張卡（`HK / US`）；slot 依原決定不顯示。
-  - 「未部署的 provider 不可 start」不做：每個 catalog provider 都有 consumers；Backend 先於 Fetcher 部署時
-    若先 start，Fetcher 部署前檢查要求 controls 停止，不會在沒有 consumer 時抓取。
 - **啟動資格以 provider 為單位**：任何一條 feed 沒就緒，整個 provider 都不能抓
   （`backend/app/services/full_market_admission.py`）。指數 feed 少，第一版沿用；之後 feed 變多再評估改成依 feed。
-- `not_before` 依 dataset 的市場收盤時間計算（`backend/app/services/provider_work.py` 的 `daily_readiness`），
-  FMP 指數直接適用。
 - 之後若要加每日抓取窗口，必須以 feed 為單位，不能沿用 FactSet 那種 provider 層級的寫死窗口。
 
-#### 必須有交易所日曆
+#### 指數成交量
 
-**機制已完成**（PR 1）：catalog 的 feed 欄位 `calendar_required`，行為見
-[Full market 維運](../operations/full_market.md)。指數 feed 在啟用 FMP 的 PR 設為 `true`。
+**成交量照 FMP 原值寫入，0 就存 0**（Owner 於 2026-11-23 決定：沒有其他來源可以取代）。指數本身沒有成交量，
+FMP 的值也不是一致的數列，使用時要注意（2021-01 至 2026-11 比對）：
 
-- 建立 plan 時檢查（`create_plan`），在凍結決策之前；以 409 `CALENDAR_UNPUBLISHED` 回絕，Fetcher 收到後
-  改為等待重試（`DAILY_CALENDAR_UNPUBLISHED`），不會變成永久的 `DAILY_SOURCE_REJECTED`。
-- 同一天其他 feed 照常規劃：Fetcher 規劃同日 sibling 時跳過等待日曆的那條，港股日曆缺少不會卡住美股。
-- 不做成啟動資格的阻擋條件：那是以 provider 為單位，一條 feed 缺日曆會讓整個 provider 都不能抓。
-  缺日曆改由工作的 failure code 與缺漏告警的 `CALENDAR_UNPUBLISHED` 細節顯示。
-- 歷史回補同樣檢查，範圍內有未發布的日期就整個拒絕。
-- 兩環境目前的日曆：美股 1953–2026（production 另有 2027–2028）、港股 1987–2026；2027 年起港股指數要等該年
-  日曆發布才會執行。
-
-#### PR 切分
-
-比照 HKEX：先做不登記 provider 的準備，最後一個 PR 才把 `fmp` 加進 catalog。catalog 一加入 provider，
-Fetcher descriptors、infra inventory、部署與 host 檢查都會要求它存在，所以 catalog、migration 與 infra 必須同時上。
-
-| PR | 內容 | 狀態 |
-| --- | --- | --- |
-| 1 | `calendar_required`、缺日曆時等待重試、歷史回補時區改依 feed | 已合併（#646） |
-| 2 | Backend 準備：`asset_class` 加 `index`、名單成員可用 `^` 開頭的指數代號、`FMP_SKIP_NON_TRADING_DAYS`、seed 依 UTC 時刻挑最早的 feed、跨時區與 lag 1 的排程測試、`backfill_world_names.py` 改用 FMP 代號 | 已合併（#648） |
-| 3 | Fetcher：FMP client 與 adapter、名單刷新、歷史回補經通用的 member runner（尚不登記到 `ADAPTERS`） | 已合併（#649） |
-| 4 | 啟用：catalog 的 `fmp` 與兩條 feed、migration `e5a7c9b1d3f2`（dataset、stopped control、凍結 schedule inspection）、Serve 的指數 scope、Fetcher 登記、infra（bundle v7、secrets、部署腳本）、端到端驗收測試 | 已合併（#650），staging 已部署 |
-| 5 | Dashboard 與 Admin：逐 feed 顯示市場、時間、時區與抓取日期，多市場 control 一張卡；slot 篩選依 feed | 本 PR |
-| 6 | staging 驗收：只啟動 `fmp`，首日先設成單日 | 未開始 |
-
-#### 實作要點
-
-- **Backend**
-  - `backend/configs/provider_catalog.v1.json` 新增 provider `fmp` 與各組指數 feeds；擴充 `FeedDefinition` 的
-    `asset_class`（`index`，PR 2 已加）與「需要已發布日曆」設定，以 `backend/scripts/export_provider_catalog.py`
-    重產生 artifacts。
-  - Instrument 模型：`asset_class` 為 `index`、代號沿用 FMP，見「指數的資料模型」。名單成員只有 `index` 可以用 `^`
-    開頭（PR 2）；market_eod contract 與 instruments 對代號沒有格式限制，normalizer 會轉成大寫。
-  - ~~`backend/app/config.py` 新增 `FMP_SKIP_NON_TRADING_DAYS`~~（PR 2 已加，runtime configuration 中可省略）。
-  - `backend/scripts/seed_data.py` 的 `SUPPORTED_DATASETS` 與 dataset 定義；registry、scheduler dataset、control
-    `full_market_fmp_v1` 與 Source credential scope。
-  - 完成期限固定為排程加 12 小時（`backend/app/provider_catalog.py` 的
-    `COMPLETION_DEADLINE_HOURS_AFTER_SCHEDULE`）：港股組隔天 08:00 HKT，美股組台北時間 20:30。
-  - ~~美股組是第一條 `target_date_lag_days` 為 1 的 feed，`data_ready_at`、`latest_due_date` 與期限計算要補測試~~
-    （PR 2）。
-  - 新增 control 與 feed 時，要一併提供新的凍結 schedule inspection（目前是 `b3d5f7a9c1e2`，由
-    `scripts/preflight_catalog_schedule.py` 在每次部署前執行），否則會判為 `unknown_difference`、中止部署。
-- **Fetcher**（PR 3 已完成以下兩項，登記到 `ADAPTERS` 留到啟用的 PR）
-  - `providers/fmp.py`：client、`from_env`、contract mapping；key 只放在 `apikey` header，錯誤訊息遮蔽。
-    - 每檔每天一次 `historical-price-eod/full`（`from` = `to` = 目標日），journal 只在回應已有目標日那一列時才重播，
-      所以「尚未發布」的空回應不會被重用。
-    - 開高低收四個值都必須有、為正且有限；高低順序交給 Backend DQ 判斷。
-    - **成交量照 FMP 原值送出，0 就存 0**（Owner 於 2026-11-23 決定：沒有其他來源可以取代）。指數本身沒有
-      成交量，FMP 的值也不是一致的數列，使用時要注意（2021-01 至 2026-11 比對）：
-      - `^RUT`、`^NYA` 約九成交易日與 `^GSPC` 的值完全相同，yfinance 也一樣；
-      - `^SOX`、`^VIX` 一律為 0；
-      - `^NDX` 約是 yfinance 的 1/6；
-      - `^HSCE` 依數量級是成交股數，不是成交金額。2024-10-08 起，FMP 沒有標示就把單位從「股」改成「千股」：
-        2024-10-07 是 4,488,874,200，10-08 是 10,624,600（同日 `^HSI` 為 11,257,900,000）。
-        換單位之後和 yfinance 相同，之前是 yfinance 的 1000 倍。每日抓取與回補都存原值，不換算。
-  - `provider_adapters/fmp.py`：`ProviderAdapter` 子類；每檔一次 JSON 請求、一個 raw 物件，沿用 json raw 格式。
-    - 兩組的指數清單寫在 adapter（`INDEX_UNIVERSES`）。名單刷新讀 FMP 的 `/stable/index-list`（帶金鑰，經
-      `UniverseContext.http` 走 runtime 的 governed client），每個指數都要在清單上、幣別相符，否則中止刷新、
-      保留上一份名單；這份清單就是名單的 evidence。名單生效日為排程時區當天減 `target_date_lag_days`，
-      美股組因此是前一個紐約日。lag 只由 Source 的排程快照提供（`UniverseContext.target_date_lags`），拿不到就中止刷新；
-      staging 第一次刷新時 adapter 還讀 image 內的 descriptors（沒有排程欄位），美股名單生效日因此是台北當天，已修正。
-    - 沒有目標日的列：每日工作視為尚未發布（`wait=publication`，在發布重試窗口內重試）；歷史回補記為
-      `missing`／`no_source_row`，並引用 FMP 回的空回應。
-    - 方案不涵蓋的指數（HTTP 402／403）只影響該檔；429 進入帳號冷卻；其他錯誤結束本輪、稍後重試。
-    - 名單刷新與每日規劃只能結算為重試或失敗：429 與格式錯的清單結算為重試（429 的冷卻已由 governor 記錄），
-      不會丟出例外讓整輪停住。
-    - 歷史回補沿用通用的 `MemberHistoricalRunner`，以「建立時的名單」（`current_release`）服務整個請求的
-      每一天；runner 類別與 CLI 登記留到啟用的 PR。
-    - raw 物件的 `source-symbol` metadata 接受開頭的 `^`（物件鍵只含代號的雜湊）；journal 的回應與 Raw R2
-      相同，加入 `_R2_BACKED_RESPONSES` 隨 closed work 清理。
-  - 共用程式碼裡的 provider 清單：`execution_config._IMPLEMENTED_ADAPTERS`、`historical_backfill_cli.py` 的
-    runner、`production_backfill_cli._scope`。
-  - 沿用 `image_key: twelve_data`（同 TAIFEX），不新增 image、ECR 與 workflow。
-- **Infra**：`release_fetcher_provider.sh`、`deploy_fetcher_aws.sh`、`fetcher.json` secrets bundle、
-  `infra/tofu/{staging,production}/secrets.tf`、`deployment_transaction.py`、`fetcher-ci.yml` 的 provider 迴圈。
-- **測試與驗收**：Fetcher per-provider 測試與共用矩陣（`test_provider_adapters.py`、golden fixtures、
-  `execution_config.v1.json`）、`backend/tests/test_provider_catalog.py`、infra inventory 測試；
-  Source → raw → queue → canonical → Serve 驗收；staging 只啟動 `fmp`，首日先設成單日再 start。
+- `^RUT`、`^NYA` 約九成交易日與 `^GSPC` 的值完全相同，yfinance 也一樣；
+- `^SOX`、`^VIX` 一律為 0；
+- `^NDX` 約是 yfinance 的 1/6；
+- `^HSCE` 依數量級是成交股數，不是成交金額。2024-10-08 起，FMP 沒有標示就把單位從「股」改成「千股」：
+  2024-10-07 是 4,488,874,200，10-08 是 10,624,600（同日 `^HSI` 為 11,257,900,000）。
+  換單位之後和 yfinance 相同，之前是 yfinance 的 1000 倍。每日抓取與回補都存原值，不換算。
 
 #### 第二批指數
 
@@ -477,10 +358,7 @@ feed，不改排程，只延長 `INDEX_UNIVERSES`，`historical_requests_per_dat
 - `^EMCLOUD` 一年內有 2 列高低價與開收不一致，遇到時由 Backend DQ 擋下該檔當天的資料。
 - 成交量有值的只有 `^DJT`、`^DJU`、`^OEX`、`^MID`、S&P 500 類股、`^DJUSSC`、`^DJUSPM` 與 `512.HK`，其餘一律為 0，
   照原值寫入。
-- 名稱改由寫入時自動帶入（`app/services/index_names.py`，原本在 `backfill_world_names.py`）；已寫入但名稱為空的
-  instrument 在下一次寫入時補上，所以已抓過的環境不必再手動執行回補腳本。
-- 第二批沒有逐檔量測定案時間。美股組排在台北 08:30（紐約前一天 19:30 或 20:30 之後），尚未發布的指數每 15 分鐘重試到期限前 30 分鐘（台北 20:00）；
-  staging 驗收時確認每一檔在排程時都已有目標日的列。
+- 第二批沒有逐檔量測定案時間；尚未發布的指數依現行規則每 15 分鐘重試到期限前 30 分鐘。
 
 #### 日股交易日曆（2026-11-24 確認）
 
@@ -561,8 +439,8 @@ Owner 於 2026-11-19 決定：
 ## 待決事項
 
 - 商品與跨資產的 instrument 模型：`asset_class`、市場代碼、交易日曆、幣別與代號格式。指數已定案，見「指數的資料模型」。
-- 指數歷史回補的起始年份。日曆已補齊（美股 1953、港股 1987 年起），但 production 回補窗口只有最近 366 天，
-  更早的年份需要另外決定做法。
+- 指數早於 2000 年的歷史。日曆已補齊（美股 1953、港股 1987 年起），production 回補窗口
+  （`historical_lookback_days`）只到 2000 年前後，更早的年份需要另外決定做法（#754）。
 - 美股 515 檔的名單來源，以及每個 dataset 的 bounded universe。
 - 階段 5 的批次順序。
 - 授權條款是否允許內部再提供給下游專案。

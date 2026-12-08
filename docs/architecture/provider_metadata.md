@@ -14,11 +14,10 @@ FinLab TW equity／ETF EOD、TAIFEX futures EOD，以及 FinLab 的四條盤中 
 只有盤中 feed 的頻率不是 `daily`：1 分 K 為 `minute`，逐筆為 `tick`。
 Shioaji 已完成退役，不列入這份 catalog；Twelve Data 不提供 HK。
 
-## 目前導入階段
+## 現況
 
-PR1 已完成 [staging 產物與服務驗收](../operations/deployment.md#provider-catalog-pr1-staging-驗收)。
-PR2 將 Backend Source scopes、credential specs、feed descriptors、calendar 設定名稱、historical
-capability 與 active provider 型別接到生成 metadata，並新增唯讀 execution-config API。
+Backend Source scopes、credential specs、feed descriptors、calendar 設定名稱、historical capability 與 active
+provider 型別都來自生成 metadata，並由唯讀 execution-config API 發布排程。
 `app.services.provider_metadata` 在 process 內載入並驗證 image 隨附的 metadata digest；
 發布新版 Backend 後使用新值，不提供環境排程 override。
 
@@ -27,15 +26,14 @@ bootstrap。Dashboard 依 market 分組，逐 feed 顯示市場、時間、時�
 一個 control 的 feeds 涵蓋多個市場時（FMP 指數），卡片只出現一次，放在合併的市場分組（例如 `HK / US`）。DB schedule 是 catalog
 投影；新 plan 與無 plan 的監控使用 catalog deadline，已有 plan 使用 frozen `deadline_at`。
 Historical runner／planner 不讀 daily 排程 API，也不再依賴本機排程檔。
-兩環境排程 DB／API／UI 的核對見 [PR5 兩環境整合驗收](../operations/deployment.md#pr5-兩環境整合驗收)。
 未完成範圍見 [backlog](../dev/backlog.md#provider-metadata-與排程統一)。
 
 ## 宣告與邊界
 
 - Provider 定義穩定 ID、container suffix、image 共用、consumer roles、credential **設定名稱**、
-  Source API rate limit 與平台靜態限制。TAIFEX 共用 Twelve Data image，兩者仍是不同 provider。
-- Feed 以 `(provider, dataset_key)` 識別；Source、acquisition、historical 能力分開。
-  FinLab ETF 支援日資料，但目前不支援 historical，不因 ingress scope 自動擴張。
+  Source API rate limit 與平台靜態限制。TAIFEX、HKEX、FMP、TWSE、TPEx 共用 Twelve Data image，仍是不同 provider。
+- Feed 以 `(provider, dataset_key)` 識別；Source、acquisition、historical 能力分開。historical 能力不因 ingress
+  scope 自動擴張；`declared` 與 `executable` 都可建立回補，`unsupported`（HSIL 參考資料）不可。
 - Lifecycle 分為 active／draining／retired。Acquisition 與 historical 只允許 active Source feeds；
   consumers 由明確 roles 定義，不能因沒有 acquisition 就自動刪除排空程序。
 - Contract 明列 current／accepted versions，並核對 `contracts/manifest.json` 與實際 artifact checksum。
@@ -50,12 +48,13 @@ Historical runner／planner 不讀 daily 排程 API，也不再依賴本機排�
   Full-market admission／acceptance、historical provider cutoff 與 seed delivery expectation 都引用這份對照。
 - `delivery.slot_id` 只表示既有 contract 相容欄位與 Dashboard 區域分組，不能作為時鐘或新 acquisition
   權威。Seed 的 delivery expectation 與 `scheduler_control` 的 slot、時鐘、時區都由 catalog 投影
-  （`seed_datasets` 會更新現役 control 的 slot），既有列由 migration `c3f6a9d1e2b7` 投影一次；
+  （`seed_datasets` 會更新現役 control 的 slot）；
   `test_cross_timezone_schedule.py` 強制 seed 與 catalog 一致。
 - `historical_cohort` 宣告 historical 日期如何凍結成員，historical feed 必填、其它 feed 為 null：
   `dated_release`（每個日期綁定當天適用的 Full release，早於第一份 release 的日期沿用最早那份，並補查之後
-  清單多出的成員；Twelve Data、FinLab）、`current_release`
-  （整個 request 綁定建立時的現行 release；FactSet 只能查當下名單）、`daily_report`（成員來自當天報表，
+  清單多出的成員；Twelve Data、FinLab 日線與盤中、FMP 美股互補日線）、`current_release`
+  （整個 request 綁定建立時的現行 release；FactSet、HKEX、FMP 指數、TWSE、TPEx；FinLab 盤中的整月回補也綁定
+  建立時的 release）、`daily_report`（成員來自當天報表，
   無凍結名單；TAIFEX）。Historical 沒有打包的靜態 universe。Backend 的
   cohort 綁定、成員驗證與 EOD completion 依此欄位，不再依 provider 名稱；`current_release` 的 frozen
   snapshot 仍寫 `cohort: current_hkex`，這是 Fetcher executor 檢查的既有 wire 值。兩種 release cohort 的
@@ -69,7 +68,7 @@ Historical runner／planner 不讀 daily 排程 API，也不再依賴本機排�
   記在 snapshot 的 `dates.<日期>.selected`，`selection` 記模式；claim 時只交出選中的成員，成員證據也只核對
   它們。`daily_report` 的成員要抓到報表才知道，一律整份回補。
 - `historical_requests_per_date` 是 planner 估算每個日期的 provider 請求數：固定次數（共用報表或表格，例如 TAIFEX
-  五個商品；TMF 上市前的日期實際只有四個以下，估算偏高）、FinLab 五張表、FactSet 一次查詢），或 `per_member`（每個成員一次；Twelve Data），historical feed 必填。
+  五個商品；TMF 上市前的日期實際只有四個以下，估算偏高）、FinLab 日線五張表、FactSet 一次查詢），或 `per_member`（每個成員一次；Twelve Data、FinLab 盤中），historical feed 必填。
   `per_member` 只能用在 `dated_release`，因為要有成員清單才能計數。
 - `historical_lookback_days` 可延長該 feed 在 production 的回補窗口（367–10950 個 calendar days），`null`
   沿用預設的最近 366 天；只有 historical feed 可以設定，local／staging 一律維持 31 天。窗口是滾動的，
@@ -118,11 +117,11 @@ uv --directory backend run python scripts/export_provider_catalog.py --check
 | --- | --- |
 | `backend/configs/provider_catalog.v1.schema.json` | Catalog 結構 schema |
 | `backend/app/generated/provider_metadata.v1.json` | Backend metadata、時間與 Source scopes |
-| `backend/app/generated/provider_ids.py` | Active Source provider 型別；舊 Shioaji readiness evidence 額外保留明確歷史型別 |
+| `backend/app/generated/provider_ids.py` | Active Source provider 型別 |
 | `fetcher/configs/bootstrap.{environment}.v1.json` | 程序版本、環境身分、polling；無 feed、觸發時間或 deadline |
 | `fetcher/src/findb_fetcher/data/execution_descriptors.v1.json` | Fetcher 非排程 metadata，隨 Python package／image 打包 |
 | `dashboard/src/lib/generated/provider-catalog.ts` | Typed provider constants 與 scope |
-| `infra/deploy/generated/provider_inventory.v1.json` | 三 images、五 providers、十 consumers 的明確 inventory（HKEX 與 TAIFEX 共用 Twelve Data image） |
+| `infra/deploy/generated/provider_inventory.v1.json` | 三 images、八 providers、十八 consumers 的明確 inventory（TAIFEX、HKEX、FMP、TWSE、TPEx 共用 Twelve Data image） |
 
 資料產物包含 schema version 與 SHA-256；Backend 保存 canonical source digest，其它消費端保存
 各自正向欄位投影的 digest。來源物件與集合排序不改變輸出；只改 Backend 時間不改非排程 Fetcher
@@ -151,10 +150,9 @@ Backend 未來新增欄位時把排程設定一起發布到 Fetcher image。
 
 刻意保留手寫、且不放入 catalog 的項目：
 
-- **Universe 檔格式與 executor 重試**：`production_backfill_cli` 依 provider 選擇 reviewed universe 檔的解析器
-  （Twelve Data 與 FinLab 的檔案格式不同）；historical runner 以 `retries_operations` 宣告自己在 lease 內重試每個
-  操作（TAIFEX），此時 Source 授權每次只送一次、暫時拒絕交回 runner 重試，其它 runner 使用 Source client 的重試。
-  兩者都是 executor 實作，不是 feed 規則。
+- **Executor 重試**：historical runner 以 `retries_operations` 宣告自己在 lease 內重試每個操作（TAIFEX），此時
+  Source 授權每次只送一次、暫時拒絕交回 runner 重試，其它 runner 使用 Source client 的重試。這是 executor 實作，
+  不是 feed 規則。
 - **Credential 正規化**：FinLab SDK token、FactSet `HOST:PORT:USER`（不含密碼，輪替保留帳務）為
   adapter identity；名稱須是 catalog 已發布的 credential 設定（測試約束）。多於一個設定名稱且未定義
   adapter 規則的 provider fail closed。
@@ -198,27 +196,22 @@ Retired／非 acquisition feeds 的 schedule 為空。Card 下一次時間取逐
 Bounded missing-delivery 使用獨立 `deadline_timezone`／`deadline_day_offset`，US 仍是次日
 台北 09:15，不使用 daily trigger 的 timezone／date lag。Ingest close-plus-grace 不變。
 遷移內嵌固定目標與已核對舊值，未知差異中止；seed 保留 enabled、action、threshold、notes，
-重新投影排程與期限。操作見 [PR5 發布與遷移](../operations/deployment.md#provider-catalog-pr5-發布與遷移)。
+重新投影排程與期限。
 
 ## Historical 與 daily 隔離
 
-PR3 的 `findb_fetcher.execution_metadata` 只載入 package 內的 `execution_descriptors.v1.json`，
-驗證版本、digest、唯一 identity、環境與 historical capability。Twelve Data／FinLab 使用不含
-觸發時間的 `ExecutionDescriptor`；FactSet／TAIFEX 從相同投影讀取交付 metadata。
-既有 scheduler service 會將非排程參數轉為 descriptor，並另外提供 daily delivery metadata，
-共用 executor 本身不計算觸發時間。
+`findb_fetcher.execution_metadata` 只載入 package 內的 `execution_descriptors.v1.json`，驗證版本、digest、
+唯一 identity、環境與 historical capability；historical runners 從這份投影讀取不含觸發時間的
+`ExecutionDescriptor` 與交付 metadata，共用 executor 本身不計算觸發時間。
 
-Historical 日期仍來自 request／lease；不讀 Source execution-config、不檢查 daily running，亦不因
-daily 時間變更改變回補範圍。既有 journal identity、attempt、universe freeze、prepared bytes、
-calendar snapshot、cutoff 與 acquisition authorization 保留。本變更前建立的 Twelve Data／FinLab
-historical request 沿用舊 executor，payload 的 `delivery.scheduled_for` 使用 request 交易日 UTC 00:00
-作為穩定日期標記，不表示 daily 觸發時間；已有 prepared body 完全沿用原值。新 request 凍結各日期的
-Full release cohort，成員範圍由 Backend 決定，不讀 descriptor 的 universe。Slot 只供現行交付契約與
+Historical 日期來自 request／lease；不讀 Source execution-config、不檢查 daily running，亦不因
+daily 時間變更改變回補範圍。Journal identity、attempt、universe freeze、prepared bytes、
+calendar snapshot、cutoff 與 acquisition authorization 保留。Request 依 feed 的 `historical_cohort`
+凍結成員，成員範圍由 Backend 決定，不讀 descriptor 的 universe。Slot 只供現行交付契約與
 journal identity 相容。
 
-Planner 以相同 descriptor／reviewed universe 估算，Backend preview 決定日期及權限是否合法；
-historical capability 只由 catalog 宣告開放（FinLab `tw_etf_eod` 已為 `executable`），不因日資料能力
-自動開放。詳細操作見
+Planner 以相同 descriptor 估算，Backend preview 決定日期及權限是否合法；historical capability 只由
+catalog 宣告開放，不因日資料能力自動開放。詳細操作見
 [historical runbook](../operations/data_maintenance.md#production-universe與historical-backfill)。
 
 ## Fetcher 動態排程
@@ -248,7 +241,5 @@ Historical request、lease、calendar snapshot、cutoff 與權限保持獨立。
 
 ## 發布邊界
 
-PR4 沿用 schema-v4 單次部署交易，Fetcher bundle 格式升至 4，allowlist 改為 bootstrap 加生成 inventory。
-已接受的 bundle 3 仍可被驗證與回復，但新 runtime 不讀舊 config。Backend owner-lock providers 由
-同一 catalog 的 consumer roles 推導。部署與 production 分組見
-[deployment](../operations/deployment.md#provider-catalog-pr4-發布邊界)。
+部署沿用 schema-v4 單次部署交易；Fetcher bundle 的 allowlist 是 bootstrap 加生成 inventory，rollback 下限見
+[deployment](../operations/deployment.md)。Backend owner-lock providers 由同一 catalog 的 consumer roles 推導。

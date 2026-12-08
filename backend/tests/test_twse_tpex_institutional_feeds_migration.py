@@ -64,7 +64,7 @@ async def _scopes(engine) -> dict[str, list[str]]:
 @pytest.mark.asyncio
 async def test_the_feeds_join_their_controls_with_the_config_seed_declares():
     async with get_active_migration_database_factory().clone(
-        "1587769858c0", "twse_tpex_institutional"
+        "e0649188f071", "twse_tpex_institutional"
     ) as (url, engine):
         await run_alembic(url, BEFORE)
         # The deploy preflight runs the new inspection before the upgrade.

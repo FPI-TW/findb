@@ -31,7 +31,7 @@ INDEX = "CREATE INDEX idx_futures_expiry ON public.futures_contract USING btree 
 
 @pytest.mark.asyncio
 async def test_upgrade_drops_the_expiry_column_and_downgrade_restores_it():
-    async with get_active_migration_database_factory().clone("1587769858c0", "futures_expiry") as (
+    async with get_active_migration_database_factory().clone("e0649188f071", "futures_expiry") as (
         url,
         engine,
     ):

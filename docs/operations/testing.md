@@ -73,8 +73,8 @@ pnpm test:parallel --skip dashboard-e2e # 本機 3000 port 已被 dev server 佔
   上表是 Fetcher 改用 xdist 之前的量測；現在只剩 migration 是單一程序。
 - 記憶體不是限制：測試程序合計最高約 6 GB，各組量測期間全機沒有記憶體壓力，swap 沒有增加，系統也沒有回報
   因過熱而降速。溫度本身需要 `sudo powermetrics` 才讀得到，未納入量測。
-- 測試數（預設設定）：Backend 2,316 passed／3 skipped、migration 45、Infra 977 passed／3 skipped 與 203 個
-  subtests、Fetcher 1,905、Dashboard unit 223／browser 9／e2e 16。
+- 測試數（2026-12-08 collect，不含 subtests）：Backend 非 migration 3,038、migration 17、Infra 1,110、
+  Fetcher 2,396、Dashboard unit 286／browser 9／e2e 18。上表耗時是測試數較少時的量測。
 
 直接呼叫 `uv --directory backend run pytest` 或 `uv --directory fetcher run pytest` 仍預設序列執行；設定檔不注入 worker flags，
 因此測試中的 nested pytest subprocess 不會意外再建立 workers。
@@ -104,56 +104,33 @@ Fetcher 的 slow owner RPC／dispatch grant 測試使用局部可控的 wall／m
 後，合法的新分鐘額度使舊債務阻擋斷言失效。產品的 quota rollover 規則維持不變。
 現役 provider 沒有 provider-wide 每日窗口，`daily_window` 一律開放；窗口關閉的 queue、admission
 與授權路徑由測試直接覆寫 `daily_window` 驗證。
-`RuntimeHarness` 的 Shioaji 功能驗收預設使用 `shioaji_dispatch_clock`：Backend 的標準
-`utc_now` aliases、Source checked-at／lease、Fetcher queue、account governor、SDK child 及
-historical coordinator／SQLite checkpoint 共用邏輯 UTC；明確覆寫的時間邊界 clock 保留。
-UTC 起點位於當下分鐘的第 30 秒，避免真實分鐘 rollover；pacing sleep 推進邏輯 UTC，
-FIFO 重試的 `offset += 61` 同時釋放 account 與 checkpoint 的 rolling window。
-Grant monotonic clock 在功能案例中受控，因此 ASGI／DB 排程延遲不會意外觸發 50ms 到期。
-實際 Source 認證、scope、fence、header/body 一致性及 expiry 判定仍執行，沒有放寬產品限制。
-功能 fake SDK 沿用 runtime 的 30 秒 IPC 上限，不使用任意縮短的 2 秒上限。
+`RuntimeHarness` 共用的 heartbeat thread 可能與 native delivery 重疊；harness 只序列化共用測試
+AsyncSession 的 HTTP／normalization 使用，保留 request 前的故障 barriers 與正式程式的並行行為。
+時間限制案例使用顯式 clock，不依賴跑測試當下的時刻。
 
-`test_shioaji_historical_functional.py` 注入第一檔／最後一檔 acquisition 失敗，驗證原始
-50-member manifest、FIFO receipts、canonical evidence 與 snapshot 重用，並驗證逐檔診斷不含
-provider 訊息或 credentials。Heartbeat 重疊案例用事件強制與 delivery 同時進入，不等待
-真實 20 秒 interval；harness 僅序列化共用測試 AsyncSession 的 HTTP／normalization 使用，
-保留 request 前的故障 barriers、真實 heartbeat thread 與正式程式的並行行為。
-`test_shioaji_time_limits.py` 以顯式 clock 獨立驗證 50ms grant
-及 50 次／60 秒 rolling limit；31 天日期限制／台北跨日與 SDK timeout
-分別由 `test_historical_backfill.py` 與 Fetcher 的
-`test_shioaji.py`／`test_provider_process_reap.py`／`test_provider_worker.py` 驗證。
-時間限制案例不依賴跑測試當下的時刻。
-
-Shioaji 每輪輸出逐檔 `code`／`stage`／`retryable`、checkpoint attempts／status／terminal code
-及安全的 attempt history；即使 coordinator 拋出例外，也保存安全的 exception type、Source
-失敗路徑／status 與 checkpoint。不輸出 provider exception text、raw payload、Source body 或 credentials。
 Captured warning 保存在失敗的 `pytest.log`，不受 assertion repr 截短影響。
-`FINDB_TEST_DIAGNOSTICS_DIR` 可指定 JSONL 目錄；CI 設為
-`$RUNNER_TEMP/findb-ci-backend/diagnostics`，隨既有 Backend artifact 成功或失敗均保存 14 天。
-每個 harness 使用獨立 UUID 檔名供 xdist 並行；本機未設定時寫入該測試自己的暫存目錄。
 Collection 階段產生 UUID 等非決定性值的 parameters 必須提供穩定情境 ID，避免不同
 workers 的 node IDs 不同；測試輸入與 assertions 仍保留原本情境。
 
 ## Provider-work 退役驗證
 
-Cutover proof 包含 catalog 的全部現役 providers（`provider_work.CUTOVER_PROVIDERS`，目前為 FactSet、
-FinLab、HKEX、TAIFEX、Twelve Data）；所有 runtime harness（包含 `test_factset_runtime.py`）建立 host lock
-identities 時都讀這份清單，不寫死 provider。
-Shioaji 歷史 owner／prepared／receipts 的保留與舊五-provider proof 拒絕，由
+Cutover proof 包含 catalog 中有 consumer 的全部 providers（`provider_work.CUTOVER_PROVIDERS`，目前為
+Twelve Data、FactSet、FinLab、TAIFEX、HKEX、FMP、TWSE、TPEx）；所有 runtime harness（包含
+`test_factset_runtime.py`）建立 host lock identities 時都讀這份清單，不寫死 provider。
+Shioaji 歷史 owner／prepared／receipts 的保留與退役 provider proof 拒絕，由
 `test_shioaji_backend_retirement.py` 驗證。修改 cutover inventory 時須執行完整 Backend
 非 migration suite，涵蓋各 provider 的獨立 harness，不能只跑 `test_provider_work*.py`。
 `test_provider_work_daily_faults.py` 以正式 decorator 與隔離 fake provider 走 Source→raw→normalization→canonical，
 驗證 native 失敗後下一個 attempt 完成原 scope、單檔 no_data 只重試該檔，以及尚未發布時重啟後重抓原 operation；
 測試不呼叫真實 provider，不能代替 production 根因驗收。
 
-所有五 provider 的設定／無 owner 拒絕矩陣在 Backend `test_provider_work_retirement.py`
+現役 provider 的設定／無 owner 拒絕矩陣在 Backend `test_provider_work_retirement.py`
 與 Fetcher `test_provider_work_required.py`；後者另驗證 image 只安裝現行指令，
 以及 daily cycle／drain 只呼叫 queue dispatcher。部署的 false 拒絕與
 bootstrap shared account path 分別由 Infra `test_provider_work_retirement.py`、
 `test_aws_configuration.py`、`test_full_market_deployment_repairs.py` 覆蓋。
 
-舊 CLI parser、summary、私人 smoke IPC 與 TAIFEX standalone executor tests 已移除；
-實際隔離 worker／FD／timeout／輸出抑制仍由現行 provider process／SDK suites 驗證。
+隔離 worker／FD／timeout／輸出抑制由現行 provider process／SDK suites 驗證。
 `test_runtime_owner_contract.py` 直接驗證真實空 claim 的 idle、缺少 owner 時不能動 retained state，
 以及 member executor 使用已驗證 owner 依序 restore／authorize／reserve，沒有 owner 可選 fallback。
 `test_historical_owner_contract.py` 覆蓋歷史 executor 的 stopped scope、drain-only、closed／draining、
@@ -161,7 +138,7 @@ bootstrap shared account path 分別由 Infra `test_provider_work_retirement.py`
 空 item 可 idle，缺少 owner 則必須在 claim 前拒絕；Source fence 不得一般化成失敗或釋放 owner。
 
 `test_runtime_image_defaults.py` 讀取 provider Dockerfile 的實際 CMD 並執行，不以另一個
-CLI 覆蓋命令。CI 對 FinLab／Shioaji／FactSet 也使用無參數 `docker run`，確保預設入口可用。
+CLI 覆蓋命令。CI 對 FinLab／FactSet image 也使用無參數 `docker run`，確保預設入口可用。
 `test_runtime_initialization.py` 在同 provider 的真實 flock 已被持有時啟動獨立 CLI，核對另一
 profile checkpoint 可初始化、inode／原 bytes 不變且原 owner 仍排他；symlink fail closed。
 Infra preflight regression 同時確認初始化不能令 held lock 通過 attestation。
@@ -171,14 +148,14 @@ Account unit decorator 以 worker 明確傳入的 `path` 決定 lock 根目錄�
 
 `test_source_recovery.py` 以 MockTransport 核對兩個 control clients 對 408／429／5xx
 （含 521）的 bounded retries、永久錯誤拒絕與安全日誌；直接執行現行 Full CLI
-的五 provider 啟動，以及 drain／poll／gate／cycle／completion／error-report 中斷恢復。
+每個現役 provider 的啟動，以及 drain／poll／gate／cycle／completion／error-report 中斷恢復。
 實際 subprocess 的 SIGTERM／SIGINT 測試覆蓋內層 Retry-After 與外層 outage wait；
 active work 的 bounded backoff 不因停止訊號跳過 drain。額度測試分別中斷 initial owner、
 governed gate、Source authorization 與 dispatch owner recheck，並驗證實際 acquisition
 已派送後保留用量／attempt；十二次中斷跨 checkpoint reopen 仍保留原 failure budget。
 既有 prepared／receipts、work budget 與 quota windows 不重設，Source outage 不誤報 SDK error。
-`test_source_wait_budgets.py` 另覆蓋 historical／maintenance、FactSet、TAIFEX 與 Shioaji
-各自帳本的派送前後分界；十二次 Shioaji SOURCE_WAIT 不耗 failure budget／rolling allowance。
+`test_source_wait_budgets.py` 另覆蓋 historical／maintenance、FactSet 與 TAIFEX
+各自帳本的派送前後分界。
 Historical control 的 transport cause 與缺少 status 的 protocol error 亦分開驗證。
 
 `test_full_market_error_outcomes.py` 覆蓋一般 provider／transport 錯誤的 Source outcome、
@@ -190,20 +167,13 @@ Backend `test_provider_work_error_reports.py` 以真實 Source／claim／settle 
 後移除補報例外、其他 eligible work 能前進。Malformed／重複／越界 member 或錯誤 kind 的
 補報 proof 必須拒絕。TAIFEX snapshot decorator 與函式本體間的 stop／window 競態不回報
 來源錯誤，也不消耗 acquisition failure budget。
-Shioaji coordinator 的 attempt ceiling 在 governor、SDK、一般與 dispatched quota 例外都使用
-同一 `terminal_on_exhaustion`：預設 staging 為 false，耗盡後維持 `ATTEMPT_BLOCKED`；
-production subclass 為 true，最後一次失敗即保存 `ACQUISITION_ATTEMPTS_EXHAUSTED`。
 Predispatch quota wait 不耗 budget，也不能轉 terminal。設定測試同時核對 Backend／Fetcher
 truthy 解析、false 與 invalid boolean 診斷，且 owner／descriptor 檢查不能被任一 truthy 值繞過。
 
-原 compatibility cycle／獨立 lease orchestration 測試由正式 FIFO lifecycle／native adapter
-integration 測試取代；不保留已退役 CLI 的成功抓取預期。跨環境／profile 的 frozen membership
-仍由 `test_execution_profile_parity.py` 直接驗證原 plan identity，calendar／normalizer 測試沿用。
-Backend `test_provider_work*` 與 `test_shioaji_historical_functional.py` 使用真實 DB fence、Source、
-prepared intent／confirm、receipts、normalization、canonical／Serve 與 native subprocess 替身，
-涵蓋 crash/recovery、cancel/expiry drain、429/503、完整 sequence proof 與 durable retry budget。
-Migration tests 只在建立 pre-queue schema fixture 時模擬舊 acceptance；升級後 replay 使用正式 fence，
-核對 raw hash／prepared bodies／receipt lineage／部分 sequence checkpoint 保留。
+跨環境／profile 的 frozen membership 由 `test_execution_profile_parity.py` 直接驗證原 plan identity。
+Backend `test_provider_work*` 使用真實 DB fence、Source、prepared intent／confirm、receipts、
+normalization、canonical／Serve 與 native subprocess 替身，涵蓋 crash/recovery、cancel/expiry drain、
+429/503 與 durable retry budget。
 
 一般 payload-focused tests 明確使用 `owned_client`／`OwnedHistoricalClient` 建立隔離的 owned scope；
 protocol rejection tests 保留 raw client。Account governor／SDK／mapper layer unit tests以 fixture
@@ -263,31 +233,12 @@ production drain／attestation／native 驗收與 rollback 均須另依部署 ru
 與 `pnpm audit`。
 另驗證 TanStack serialization、登入、權限保護與 SSR／hydration；browser tests 目前可能
 輸出既存 TanStack virtual-module pre-transform 訊息，必須比較基準並檢查測試退出狀態。
-GitHub 告警需在修復整合至預設分支並重新掃描後確認關閉，本機通過不能代替遠端結果。
+GitHub 告警需在修復整合至預設分支並重新掃描後確認關閉，本機通過不能代替遠端結果；
+`pnpm audit` 為零只是 npm 依賴掃描結果，不代表 GitHub 告警已關閉。
 
-2026-11-18 的修補對應 Dependabot #65–#67（seroval 兩項、minimatch）與 #72、#73（Backend
-pyarrow）。Fetcher 的 #68–#71（pyarrow 17.0.0、cryptography 48.0.1）只鎖在 Intel Mac 與
-macOS 10.15／11 的解析分支，是 FinLab SDK 自己的 marker；linux image 與 Apple Silicon 安裝的
-pyarrow 26.0.1、cryptography 50.0.2 都已修補，尚未處理。
-
-先前一次修補對應 GitHub Dependabot #50–#63：certifi 兩項、virtualenv 四項、launch-editor
-三項與 Vite 五項。另由 npm audit 發現並修復 Vitest mocker 的
-[GHSA-qxg6-89mg-rqv8](https://github.com/advisories/GHSA-qxg6-89mg-rqv8) 與
-[GHSA-xp26-3454-mjgp](https://github.com/advisories/GHSA-xp26-3454-mjgp)。
-
-Shioaji SDK 版本集中於 `providers/shioaji.py` 的 `SHIOAJI_SDK_VERSION`，與 `pyproject.toml`
-的 pin 一致。Shioaji 會從 PyPI 索引移除舊版（1.7.1–1.7.6 已不在索引，只剩 lockfile 內的檔案
-網址可下載），此時 Fetcher lockfile 無法重新解析，需升級 SDK。Fetcher CI 安裝 `shioaji` extra，
-`test_shioaji_sdk_contract.py` 對已安裝 SDK 檢查 adapter 使用的 client 方法參數、`contracts`／
-`Contracts` 綁定、`ContractsApi.get`、`KBars`／`UsageOut` 欄位與審核過的 `BaseContract`；
-不建立連線、不登入。其餘 Shioaji 測試使用離線替身；login、contract lookup、kbars 與 usage
-的實際行為仍須於 staging 以真實帳號驗收。
-
-Production SSR、匿名權限導向、登入 POST RPC、已登入營運台與 Lookup hydration smoke
-通過。Smoke fixture 須先呼叫 `/fixture/reset` 初始化資料；未初始化時不應期待有執行中的
-scheduler control。真實 provider 驗收與 runtime image 驗證仍依各自流程執行。
-安全依賴驗收（2026-10-23）的 `pnpm audit` 各嚴重度皆為零；這是 npm 依賴掃描結果，
-不代表 GitHub 告警已關閉。
+Dashboard smoke（production SSR、匿名權限導向、登入 POST RPC、已登入營運台與 Lookup hydration）的
+fixture 須先呼叫 `/fixture/reset` 初始化資料；未初始化時不應期待有執行中的 scheduler control。
+真實 provider 驗收與 runtime image 驗證仍依各自流程執行。
 
 ## CI 與測試隔離
 
@@ -303,8 +254,8 @@ FinDB CI 將測試分成三個 jobs：`backend` 保留 format／lint／type chec
 suites（Fetcher inventory、full-market repair 與 checkpoint entry）放在 `infra/tests`。
 GitHub 4 vCPU runner 上 Backend 與 Infra 固定四個
 workers；migration job 維持序列執行。Migration tests 只涵蓋 Backend rollback 下限
-`c7e9a1b3d5f8`（見 `docs/operations/deployment.md` 的現行 rollback 下限）及之後的 revisions；
-session template 停在下限前一版 `1587769858c0`，讓測試能在下限 migration 執行前建立種子。
+`e28706e77614`（見 `docs/operations/deployment.md` 的現行 rollback 下限）及之後的 revisions；
+session template 停在下限前一版 `e0649188f071`，讓測試能在下限 migration 執行前建立種子。
 下限前進時，同時前移 template，並刪除只驗證下限以前 revisions 的測試；部署 preflight 載入的
 schedule inspection 由 `test_catalog_schedule_preflight_migration.py` 驗證。
 `test_schema_drift_migration.py` 比對 `alembic upgrade head` 與 ORM metadata 的結構、CHECK
@@ -317,14 +268,15 @@ migration 建表的 server defaults 由上述 drift 比對涵蓋；並以 `Asia/
 日曆時間戳代表正確 instant，不能由 Python defaults
 掩蓋 DB default 缺漏。這些測試只操作 session 自行建立的資料庫。
 
-Fetcher deployment transaction harness 以 fake Docker／sudo／sleep 驗證十五個 consumers；
+Fetcher deployment transaction harness 以 fake Docker／sudo／sleep 驗證 generated inventory 的全部
+十八個 consumers；
 每個案例保留 90 秒程序上限，供 CI 四個 workers 下數百次模擬 CLI 啟動使用。此上限不是正式
 部署 SLA；實際健康觀察次數、原 container 身分、checkpoint 與 rollback 斷言仍須全部通過。
 
 Migration job 另以正式 `backend/Dockerfile` 建置 image，執行
 `infra/tests/test_backend_runtime_container.py`。測試從 deploy helper 擷取實際 migration container
 argv，在獨立 internal Docker network 與 PostgreSQL 16 上驗證空 DB、從 rollback 下限
-`c7e9a1b3d5f8` 升級、exact head、重跑與 sentinel 保留。Runtime image 不掛 repo、不含 Fetcher／
+`e28706e77614` 升級、exact head、重跑與 sentinel 保留。Runtime image 不掛 repo、不含 Fetcher／
 pytest，不允許對外網路或寫入 root filesystem；fixture 只清理自己建立的 containers／network。
 一般 Infra suite 未指定 image 時略過這兩個案例；CI migration job 明確設定 image，不能略過。
 本機重現：
@@ -352,11 +304,10 @@ step 至報告建立的時間，包含 dependencies、checks／smoke 與 tests�
 初始化或 artifact upload。測試輸出以 `pipefail` 捕捉，pytest 失敗仍使 reusable workflow
 及 Required CI 失敗。
 
-CI 效能驗收仍需外部實測：同 runner 規格至少三次成功執行，Backend 與 Infra 各自 job
-時間中位數低於 8 分鐘，全部 jobs 的總 runner-time 相較有效基準增加不超過 20%。
-比較時須使用 GitHub job 的完整 started／completed 時間，計入新增 job 的 setup、service
-與 upload 成本，不能只用 pytest 或 artifact 中的 elapsed 值。失敗或缺少 runtime dependencies
-的舊執行不構成有效基準；本機通過不能代替這項 CI benchmark。目前尚待遠端成功執行的證據。
+CI 效能門檻：同 runner 規格至少三次成功執行，Backend 與 Infra 各自 job 時間中位數低於 8 分鐘。
+計時使用 GitHub job 的完整 started／completed 時間，計入 setup、service 與 upload 成本，不能只用 pytest 或
+artifact 中的 elapsed 值；本機通過不能代替。2026-12-04～12-08 共 26 次成功的 Required CI（ubuntu-26.04）：
+`findb / backend` 中位數約 4.2 分鐘、`findb / infra-tests` 約 2.1 分鐘，達到門檻。
 
 Backend／Infra 的跨 application 回歸測試以 `sys.executable -I` 執行實際 Fetcher CLI 與 reader，
 驗證部署 checkpoint 邊界。Fetcher 是 Backend 的 editable dev dependency，isolated mode 下
@@ -410,24 +361,21 @@ probe 送 EOF 並收完輸出。EOF grace 45 秒逾時後，僅對該測試建�
 `SIGKILL`、清理強制結束 child 或機器中斷，仍可能留下 `findb_orm_*` DB，清理前須確認其 session 已結束，
 不可依 prefix 批次刪除仍在使用中的 DB。
 
-
-舊版 staging bounded pilot catalog、Fetcher feed evidence probe 與五 feeds Pilot assessment 已隨 Pilot
-退役刪除。`infra/acceptance/collect_staging_feed_evidence.py` 只保留唯讀 SSM evidence transport，collection
+`infra/acceptance/collect_staging_feed_evidence.py` 只保留唯讀 SSM evidence transport，collection
 與 assessment 由 `collect_native_feed_evidence.py`／`native_feed_evidence.py` 依生成的 execution descriptors
 綁定 Full market scope。`backend/tests/test_staging_provider_pilots.py` 只核對共用 feed catalog 與 Source
 scope／supported contracts、兩環境期貨 provisioning 政策，以及 TAIFEX Source → queue → canonical → Serve
 與重送；CI 缺少新 provider 的 catalog／startup acceptance 時 fail closed。
 
-Fixture tests 與 live pipeline observations 分開；live 門檻是四個 providers／五條日線 feeds 各自最新 eligible
-已完成交易日的 frozen Full cohort coverage、同 run lineage 的 Source 202、raw、completed queue／canonical
-與 Serve proof。兩日期觀測不要求歷史 backfill。
+Fixture tests 與 live pipeline observations 分開；live 門檻是 catalog 中有 acquisition 且有 table-backed
+讀取模型的每條 feed（`native_feed_evidence.sampled_feed()`，目前七個 providers、十條日線 feeds）各自最新
+eligible 已完成交易日的 frozen Full cohort coverage、同 run lineage 的 Source 202、raw、completed
+queue／canonical 與 Serve proof。兩日期觀測不要求歷史 backfill。
 
 Staging evidence 使用 backend unit-local `published_year` 驗證完整已發布官方年度日曆，輸出
-`target_calendar_evidence` v1 的 UTC 觀測時刻、revision metadata 與最多 16 日的日期／收盤窗口；
-collector 依 aware UTC 時鐘與 runtime 邊界選日（US 台北 08:15 trigger／lag 1，TW EOD／minute
-14:30，TAIFEX 18:00），再檢查官方收盤。US 的交付 deadline（排程開始後 12 小時）不是改選舊日的邊界；
-minute 17:00 acquisition cutoff 後仍要求當日 proof。休市回退到官方前開市日，calendar 缺失、
-不完整、revision／timezone 不符或觀測時間差超過五分鐘時 fail closed，不從最新成功 run 推導日期。
+`target_calendar_evidence` v1 的 UTC 觀測時刻、revision metadata 與最多 16 日的日期／收盤窗口供核對。
+`collect_native_feed_evidence.py` 由操作人員以 `--trade-date` 指定交易日，collector 不依時鐘選日，
+也不從最新成功 run 推導日期。
 同 target 的 missing／blocked／failed 工作不能被舊 completed 遮蔽。每個 run 的 canonical
 coverage 只投影一次，所有 accepted／duplicate attempt receipts 與 request SHA-256 保留；
 不一致 receipts 或同日失敗 run 使 functional gate 失敗。outbox 依 run 聚合所有 delivery generation receipts，
@@ -454,11 +402,10 @@ Collector 先檢查 raw 8 MiB、compressed 2 MiB、最多 175 chunks 與 byte/co
 shell wrapper 與模擬 24k SSM stdout 驗證五 feeds／兩日期及難壓縮多 chunk roundtrip、checksum、
 錯誤與清理；不連 AWS，不增加 bucket、IAM 或跨 unit credentials。
 
-
 ## 環境與 profile 一致性
 
 兩個 AWS 環境共用部署 schema、設定 loader、必要 gates 與健康驗收。
-`test_execution_profiles.py` 覆蓋七條 feed 的凍結樣本、`full_market` 以外 profile 的 422 拒絕、canonical 覆寫後持久化證據及缺漏告警；
+`test_execution_profiles.py` 覆蓋九條日線 feed 的凍結樣本、`full_market` 以外 profile 的 422 拒絕、canonical 覆寫後持久化證據及缺漏告警；
 `test_scheduler_start.py`／`test_full_market_lifecycle.py` 驗證
 緊急停止的 audit、冪等與 first dates 保留；Infra `test_fetcher_host_preflight.py` 驗證主機上的
 Pilot／Shioaji 殘留與統一版以前的 scheduler 都以 unknown consumer 拒絕。
@@ -473,73 +420,7 @@ Shutdown 的 activate 案例約上千次呼叫，不再各自啟動 Python 直�
 執行 repo 自身 Python／pytest 子行程的測試（例如 migration、ORM 隔離）仍繼承完整環境；
 `backend/tests/test_script_env.py` 掃描 backend／infra 測試：每個 `subprocess` 呼叫都須明確傳入
 `env=`（省略即隱式繼承），並阻擋其他繼承完整環境的寫法。
-AWS 實際部署與七條 native feeds 驗收是另外的結果，不以 fixtures 或靜態檢查替代。
-
-2026-10-15 staging Pilot 已核對四條 feeds：FinLab `tw_equity_eod`／`tw_etf_eod`，
-以及 Shioaji `tw_equity_minute`／`tw_etf_minute`。每條計畫均為
-`expected=2, data=2, no_data=0, missing=0, blocked=0`，Source receipt、normalization、
-canonical 與 Serve projection 一致，R2 bytes／hash 與 frozen checkpoint 亦符合；
-minute 同時具完整 sequenced snapshot。
-Backend 最新唯讀證據命令為 `f7b10581-110e-4241-a3ad-6d5559c6cd6e`，
-FinLab Fetcher 為 `aad9978e-a510-4ea7-b702-accfbaecae04`，
-Shioaji Fetcher 為 `af29aac1-217c-421f-8d4e-37932b93adca`。
-七條 feed assembler 判定這四條通過，整體仍為 4／7。
-Owner 於台北時間 2026-10-16 將香港移出本次 native 驗收；本次目標改為其餘六條，
-美股後續驗收通過後目前為 5／6（證據見下文），待 TAIFEX 通過後才接續 production。這是驗收範圍調整，
-不代表香港成功；七條 feed 的部署／fixture 範圍、香港既有計畫與失敗紀錄維持。
-追加單次香港 HKEX 診斷 `c91545a9-1d55-4240-acd7-f524b138b477` 仍回傳 HTTP／provider code 400。
-診斷後由 Owner 停止 Twelve Data Pilot，`d5e9e9c1-844f-4d7f-9b4e-55842d976913` 確認
-Pilot／Full market／account checkpoint integrity 正常，active leases、prepared 與 armed 均為 0。
-[Twelve Data 官方說明](https://support.twelvedata.com/en/articles/12682324-end-of-day-eod-pricing-market-data)
-將 XHKG 列為需授權或未支援市場；實際帳號可用性仍待確認。
-FinLab 資料完成後主機仍於 11:35 UTC 發生 global OOM，所有 Pilot 已停止；
-資料證據通過不代表 runtime 穩定性、Full market 或 production 通過。
-剩餘 provider 問題見 [原生驗收待辦](../dev/production-foundation-cutover-plan.md)。
-
-FinLab FileStorage 與各 feed 目錄缺欄隔離修復已經 PR #304／#306 部署；
-該輪部署後 staging Fetcher 為 `50cb51faadd9`，Fetcher CD `38769679416` 成功。
-部署前 RDS snapshot `findb-staging-native-20261015-1605` 為 available，
-Fetcher 備份為 `/var/backups/findb-unification/staging-20261015T163004Z`。
-Owner 允許的 historical Shioaji 短暫啟停命令 `135b700c-be9b-42fa-86d7-af58cd092f5c`
-正常退出（exit 0、未 OOM、image 不變），未建立歷史工作。
-部署後 `97771109-be24-44ae-8642-0dea78395605` 確認 11 個容器使用 accepted images，
-並逐一比對備份所列全部 16 份 SQLite 的 durable rows、配額及 cooldown。
-`e2ba2c33-7b4e-4315-b16d-9d162eda0cd5` 確認 Backend 八組資料指紋、首次日期與 controls
-完全一致，所有抓取控制仍為 stopped。
-
-三輪普通、受 governor 控制的 FinLab universe refresh 診斷
-`c8f1fedb-fc6c-4ec4-adc8-30f647a4f5ed` 在同一程序執行，三輪均為 exit 0，
-實際 storage 為 FileStorage、`use_cache=false`、`cached_frames=0`。
-RSS 依序為 273,304／284,036／284,036 KiB；peak RSS 為 284,024／284,960／290,900 KiB。
-股票 1,948 項與 ETF 361 項目錄依既有規則發布，第二、三輪重用相同 release；
-這不表示每個商品都有資料。唯讀查詢 `4ee06208-f870-4b14-83cb-91eefac42d6d` 與
-`cfdbf8ee-f1cb-45f3-b722-a992df8669a8` 確認 equity mapped 1,947、gap `8908`，
-ETF mapped 360、gap `00415A`；不再因單一 ETF 缺欄將整批 equity 標成 gap。
-相同查詢也確認三輪診斷未改寫既有 plans、首次日期、歷史工作或 controls。
-健康命令 `70d6fad4-920b-413c-a6a2-ed93bbdfa499` 未見此次部署後新 OOM，
-11 個容器 restart 均為 0。
-這是目錄多輪穩定性證據，沒有新 market delivery，不增加 4／6 的 native 通過數；
-仍需多輪日常抓取及同時運作的記憶體觀測。Production 尚未進行本輪 native 驗收。
-
-TAIFEX 同日期目錄修正 PR #307 已合併為 `0a8d491a064d`，完整 `pnpm check`／`pnpm test`
-及修正後完整 Fetcher 1,394 項測試通過。獨立 `gpt-6.1-sol` High 最終審查為 CLEAR，
-另執行 Fetcher 118 + 355、Backend 66 項針對性測試與修改模組 typecheck。
-部署前備份命令 `8a9d2d59-52a9-4aaa-afec-4c51f411652f` 確認 11 個 runtime 全部優雅退出，
-16 份 SQLite 保存於 `/var/backups/findb-unification/staging-20261015T170222Z`，
-archive SHA-256 為 `7db30f43f177e1229885a9d8d705701061755e6d22e7b8fe59a665f62821c059`；
-RDS snapshot `findb-staging-native-20261015-1702` 為 available。
-Backend CD `38775214962` 成功；`5eae0a88-778c-499f-bc22-3afce819015b` 核對實際安裝版本，
-八組資料指紋、controls、首次日期與既有 plans／歷史工作均未改變。
-Fetcher CD `38775214709` 已成功。台北 2026-10-16 07:02 的命令
-`6e170400-ef45-45aa-b931-9218398752b7` 確認全部 16 份 SQLite integrity 正常，
-既有 durable rows 與備份相同、quota／cooldown 未倒退，11 個容器均使用 accepted digests。
-`8b9ef1b3-36f6-4691-8d16-c698268f63a3` 再次核對 Backend 八組資料指紋與部署前相同，
-所有 controls 均 stopped。`58f2fb93-8e5f-428a-a0f5-ad2149e13116` 確認 Fetcher
-自本次部署後沒有重啟或 OOM，可用記憶體 761 MiB。
-Backend 健康命令 `8789d81c-6a7b-4b26-a969-d44bde78d4f8` 確認 ingest／serve HTTP 200、
-服務健康與 queue check 通過，DLQ／過期 lease／未發布 outbox 均為 0；
-既有 missing deliveries 29 與 retry exhausted 1 仍保留，不因部署驗收通過而結案。
-本次不重設 2026-10-15 的 TAIFEX terminal checkpoints，也不以部署通過代替 native 驗收。
+AWS 實際部署與 native feeds 驗收是另外的結果，不以 fixtures 或靜態檢查替代。
 
 `fetcher/tests/test_finlab_file_cache.py` 覆蓋五欄位重複呼叫的 frame 釋放、
 實際 storage 與舊 package alias、storage replacement、各錯誤路徑及 SDK lock。
@@ -553,66 +434,12 @@ SDK 的登入）。只有沒裝 extra 的環境才會略過這個模組；CI 另
 
 ## 有效日曆政策回歸
 
-`test_effective_calendar.py` 覆蓋 staging／production、七 feeds 的無日曆／週末／跳過政策，
+`test_effective_calendar.py` 覆蓋 staging／production、五條日線 feeds 的無日曆／週末／跳過政策，
 以及 draft、部分發布、閏年與不寫入的預設查詢。Fetcher recovery 測試驗證週末仍取得 Source 決策，
 skipped_calendar 不建立本機抓取工作。Dashboard 驗證來源標示、政策略過與 profile cache 隔離。
 
 `pnpm check`、`pnpm test` 與兩環境 IaC format／validate／plan 必須通過後才能部署。
 以上架構與 fixture 驗收不代表 provider／R2 native 資料問題已排除。
-
-2026-10-16 US 排程到期後，凍結 Pilot 計畫 `01a141cf-70f7-7ad5-a2f9-ecfa9002bd9e`
-選定 `A`／`AA`，兩者尚未交付。單日查詢診斷
-`cbf0694e-d81d-4317-9470-59a0b2eb9919` 回傳 HTTP 400，最新兩筆診斷
-`f63c484d-c78d-4786-b506-c9f8120f0d35` 則含 10 月 15 日。
-同一商品改以 10 月 15 日至 16 日為 provider 範圍的診斷
-`66fe44c0-b9d5-4b2b-9c52-d88e7eca9d97` 成功且只回傳 10 月 15 日；
-此證據支持修正同日查詢的上界，不代表完整 native 交付通過。
-診斷後 Owner 已停止 Pilot（revision 23），`0963c33a-1323-4cc7-b911-54784e5bd6d0`
-確認 Pilot／Full market／account integrity 正常，active leases、prepared、armed 全為 0；
-US 兩項工作仍 pending，各保留四次嘗試，香港失敗紀錄維持。
-
-本次日期修正部署前，備份命令 `c023be63-db49-45d9-bb9a-f164e8c38382` 已確認
-11 個 Fetcher 容器優雅退出，16 份 SQLite 存入
-`/var/backups/findb-unification/staging-20261015T232242Z`；archive SHA-256 為
-`c2fc293951db5804cbd1c66861fd0b96caf8a83ebc5bbdef589eec1052e20e90`。
-Backend 部署前唯讀基準 `2d4d896c-aceb-47f7-81f7-d5c36526d6dc` 保存八組資料指紋，
-包含新增 US 計畫，所有 controls 仍 stopped。
-
-US 日期邊界修正 PR #309 已合併為 `efbca9f2e3df`，Required CI `38824002467` 通過。
-完整 `pnpm check`／`pnpm test` 通過：Backend 2,201、migration 54、Infra 148 加 268 個子測試、
-Fetcher 1,406、Dashboard unit 192／browser 10／E2E 15。
-獨立 `gpt-6.1-sol` High 最終審查為 CLEAR，另執行 227 項相關測試與四個修改模組 mypy；
-審查前後程式與文件指紋一致。本次無 IaC 或環境變數變更。
-Fetcher CD `38824347083` 成功，staging 實際安裝版本為 `efbca9f2e3df`。
-部署後 `3171a2cf-3b96-4815-b8d3-47fee3b72b30` 確認 11 個容器均使用 accepted digests，
-16 份 SQLite 與 `staging-20261015T232242Z` 備份逐表比對通過，quota／cooldown 未倒退。
-Backend 未重新部署；`d3d466c8-b8d0-4446-aa63-d89e403bbccc` 確認八組資料指紋、首次日期、
-計畫與 controls 與部署前完全相同。`c8a12685-3f00-41bb-b4e6-99ec8f7698dd` 確認
-服務健康、ingest／serve HTTP 200 與 queue check 通過；既有 29 項 missing deliveries、
-1 項 retry exhausted 仍保留，DLQ／過期 lease／未發布 outbox 均為 0。
-
-修正部署後 Owner 短暫啟動 Twelve Data Pilot（revision 24），Dashboard 於台北 07:53
-顯示 provider fetched 與 normalization completed，兩條 feed 中一條完成。
-隨後 Owner 停止至 revision 25；`c5b64289-8b00-4067-b122-a50cba48bef4` 的純統計核對顯示
-Twelve Data 兩項 complete、兩項既有 manual，所有 profiles 的 active leases、prepared 與 armed
-均為 0。完整 native 驗收另外依下列 Backend／R2 證據判定，不以工作統計取代。
-
-Owner 明確授權將 staging native 證據經 SSM 傳回本機 `/private/tmp` 後，
-台北 2026-10-16 08:41 完成唯讀匯出與七條 feed assembler 核對；未啟動任何抓取。
-AWS MCP 當時回報工具不存在，改以 staging AWS SDK 呼叫既有 SSM transport／exporters；
-先核對帳號 `439622209937`，本機證據檔權限為 `0600`，不包含 credentials。
-Backend 命令為 `4a8cc257-9104-4999-aa06-df4231c8c276`，
-Twelve Data Fetcher 為 `2cf10532-9e3e-4cd4-8a83-fc53c36fdace`。
-美股 `us_equity_eod` 的原凍結計畫 `01a141cf-70f7-7ad5-a2f9-ecfa9002bd9e`
-為 `expected=2, data=2, no_data=0, missing=0, blocked=0`；兩項 checkpoint 工作均 complete。
-抽樣商品 A 的 run `01a141fb-fe7c-706e-bd7d-6705553f614d` 與 normalization job 均 completed，
-Source receipt、frozen plan／checkpoint 識別及 request hash 一致；R2 實讀 296 bytes 並驗證 hash，
-canonical projection 與 HTTP 200 Serve 回應完全一致。此證據為整個計畫完成加每條 feed 抽樣鏈路核對，
-不宣稱逐筆驗證全市場資料。
-同一輪再次核對 FinLab／Shioaji 四條通過；原七條 assembler 為 5／7、整體 `passed=false`，
-香港已排除本次目標，因此本次 native 範圍為 5／6。
-TAIFEX 舊計畫仍為 `native_plan_incomplete`，待台北 2026-10-16 17:00 新日期計畫；
-香港仍為 `nonzero_native_sample_missing`，不因排除而標成成功。Production 驗收尚未開始。
 
 ## Provider work 整合測試
 
@@ -620,31 +447,15 @@ Backend dev group 以 editable path 安裝 Fetcher，僅供真實跨 application
 不會安裝 Fetcher 或 provider SDK。`test_provider_work_runtime.py` 以 sync transport bridge 將實際 Fetcher
 FullMarketRuntime／historical runner 連至 authenticated ASGI Source，再執行真實 normalization、DB fencing、
 canonical proof 與 shared flock；只替換外部 provider response／R2 upload。它驗證 Full → historical → Full
-handoff 與 controls 保持 running。`test_provider_work.py` 另涵蓋 queue enforcement、四 provider historical
-授權、acceptance／close transaction barrier、FIFO／retry／heartbeat recovery 與 retained-raw rerun。
+handoff 與 controls 保持 running。`test_provider_work.py` 另涵蓋 queue enforcement、Twelve Data／FinLab／TAIFEX
+historical 授權、acceptance／close transaction barrier、FIFO／retry／heartbeat recovery 與 retained-raw rerun。
 
-`test_provider_work_adapters.py` 的 enabled native runtime 矩陣完整執行五個 historical scopes：
-Twelve Data US equity EOD、FinLab TW equity EOD、Shioaji TW equity minute／TW ETF minute，以及
-TAIFEX TW futures EOD；使用真 adapter、Source client、authenticated ASGI、worker 與 canonical proof，
-僅以 fixtures 取代 native SDK／HTTP 回應與 R2。Shioaji fixture 仍執行實際隔離 child 的 IPC／FD protocol，
-不需下載 provider SDK 或持有 live credentials。Harness 將 Shioaji 5/s 的帳號 pacing 間隔縮為 10 ms；
-pacing floor 與等待路徑仍執行，實際間隔由 Fetcher 單元測試覆蓋。
-
-Production Shioaji 另以真實 reviewed v2 manifest 驗證股票 50／ETF 3 條 sequences 經
-FIFO → authenticated Source → worker → canonical，逐一對帳 receipts、member evidence 與
-sequence_count；既有 recovery cases 明確使用四成員小型 fixture。Backend historical tests
-涵蓋 production scopes、preview／create／idempotency／cancel、credential scope／撤銷／lease、
-台北日期跨 UTC 邊界與 Shioaji 最近 31 天上下界，以及凍結日曆收盤授權。
-Fetcher tests 驗證 production manifest／dataset 拒絕、dry-run／deliver 的 50／3 calls 與未知 rows、
-當日／30 天前的完整 raw-first 交付及 checkpoint 重開不新增 SDK calls；超過 31 天與未來日期不抓取。
-Production 50 成員 nominal 驗收使用 `shioaji_dispatch_clock`，讓 parent、forked fake SDK child
-與 Source client 共用 monotonic clock domain，避免平行 suite 的程序排程延遲耗盡每成員的
-50ms dispatch budget；durable quota／window wait 仍依 FIFO 重試並由局部 account clock 推進。
-這只改變測試時鐘座標；產品 grant／quota／lease 下限、IPC timeout 與 process termination
-不放寬。過期、FD／owner fencing、真實授權失效及跨分鐘案例由獨立 dispatch boundary tests 覆蓋。
-50 成員的 harness 設定 `execution_timeout=90`；`RuntimeHarness.run()` 會依此重設 deadline，
-不能只改 `deadline` 而沿用四成員 fixture 的 25 秒預設，否則平行執行可能在中途造成 heartbeat
-與 settlement 被測試本身截斷。
+`test_provider_work_adapters.py` 的 enabled native runtime 矩陣完整執行 `provider_work_runtime_support.SCOPES`
+的 historical scopes（Twelve Data US equity EOD、FinLab TW equity EOD、TAIFEX TW futures EOD）；使用真
+adapter、Source client、authenticated ASGI、worker 與 canonical proof，僅以 fixtures 取代 native SDK／HTTP
+回應與 R2，不需下載 provider SDK 或持有 live credentials。`RuntimeHarness.run()` 依 `execution_timeout`
+（預設 25 秒）重設 deadline；需要較長時間的 harness（例如 FactSet）設定 `execution_timeout`，不能只改
+`deadline`，否則平行執行可能在中途造成 heartbeat 與 settlement 被測試本身截斷。
 
 Fault cases 包含 intent commit ACK 遺失、local save 後
 confirm 前取消、local save crash、intent／cancel transaction barrier，以及 daily stop 後 prepared 排空。
@@ -658,13 +469,10 @@ not-before／batch-yield／recovery、historical expiry eligibility 與 current�
 影響的毫秒斷言；SQL 形狀與呼叫數是回歸條件。Production endpoint 上線驗收仍須另行執行。
 
 Admin single／bulk endpoint 測試驗證新 run／audit／FIFO fence；failed rerun 使用實際 worker failure path，
-不以直接改 run status 代替 normalization。Migration case 保留舊 prepared body／raw hash／receipt，
-停止後只允許同 work 原 payload 導入 descriptor 並 replay。
+不以直接改 run status 代替 normalization。
 
-Closed-round 回歸涵蓋 daily、FinLab、Twelve Data 與 Shioaji：close commit 後失去 ACK，復原不新增
-provider I/O；partial frozen scope 先安全 retry，再完成原 members。Shioaji 多日期／三 ETF sequences 的
-429、503、lost accepted ACK 與 terminal polling timeout，分別在 running／cancelled 狀態下驗證原 bytes、
-tail FIFO、後續日期不被取消、budgets／receipts 保留，以及 cancelled 只排空原 prepared。
+Closed-round 回歸涵蓋 daily、FinLab 與 Twelve Data：close commit 後失去 ACK，復原不新增
+provider I/O；partial frozen scope 先安全 retry，再完成原 members。
 Daily 另驗證 stopped 429／503 retry 可 claim，且結束後不再阻塞 provider。
 Stop／drain handoff 另驗證原 prepared 已 terminal、只剩未抓取 members 時，stopped queued work
 不能以「曾有 prepared」反覆占據 runnable head；maintenance consumer 可直接前進。合法 start 同
@@ -679,12 +487,10 @@ uncertain-stop quarantine 與四種 native response 的 raw-upload crash／resta
 manual pending identities，安全結束後 provider 可用。Source／Admin single／bulk 三路 retained-raw
 rerun 使用真 worker 驗證較新 canonical precedence 的零寫入 failed settlement 與 lost-ACK replay。
 Scoped FIFO 測試以兩把不同 dataset 權限的 authenticated Source keys 和 transaction barrier，驗證
-較窄 consumer 不能超越全域 provider head、其他 provider 可同時前進。完整 Alembic upgrade 測試
-覆蓋 stock／ETF minute 原三個 sequences 中已完成前兩個的 partial group，保留原 checkpoint bytes、
-raw／receipt IDs，再 replay 前兩個並交付第三個至真 normalization／proof settlement。
+較窄 consumer 不能超越全域 provider head、其他 provider 可同時前進。
 
 `test_provider_work_daily_faults.py` 以 actual daily adapters、authenticated Source、真 worker 與 proof
-覆蓋現有七條 feeds（含僅支援 daily 的 HK EOD／TW ETF EOD）；429、503、lost accepted ACK 與
+覆蓋 Twelve Data US EOD、FinLab TW equity／ETF EOD 與 TAIFEX futures EOD；429、503、lost accepted ACK 與
 native network fault 後同一 attempt 不再新增 member acquisition／intent，下一 attempt 完成原 scope。
 `test_provider_work_transitions.py` 覆蓋 failure-induced sibling cancellation 後無 historical consumer 的
 maintenance claim，以及 actual account governor 四次 predispatch quota wait 後恢復；保留真正 dispatch
@@ -707,20 +513,17 @@ authorization 返回時推進 51ms，驗證原 50ms grant 失效、無 native I/
 408／503 案例另注入實際 60ms Source work-authorization 延遲，確認原 prepared bytes 可繼續排空、
 不新增 native I/O。
 
-Provider-work native harness 以 fork 注入離線 Shioaji fake；production `_ProviderProcess` 使用
-`subprocess.Popen`／exec 與明確 `pass_fds`。測試在再次啟動 native child 前，所有 quota 注入與
-SQLite diagnostics 都必須先 commit、再 close；`sqlite3.Connection` 的 context exit 只處理 transaction，
-不會 close。不得將 live governor SQLite／WAL VFS state 帶入 fork child，否則 cleanup 可出現
-`SQLITE_IOERR_SHORT_READ`。Fake launcher 的 `sdk-boundary-errors.jsonl` 只記 SQLite error name／
-frame location，不保存 SDK exception message、payload 或 credentials；SDK timeout／terminate／kill／
-reap 邊界維持原設定。完成 normalization 的測試 stub 必須提供與該 member records 一致的
+Production `_ProviderProcess` 使用 `subprocess.Popen`／exec 與明確 `pass_fds`；測試也以 subprocess／exec
+啟動子行程，不用 `fork()`：多執行緒的 pytest process 呼叫 `fork()` 時，`backend/tests/conftest.py` 會讓
+整個 session 失敗。`sqlite3.Connection` 的 context exit 只處理 transaction，不會 close；測試在再次啟動
+native child 前，quota 注入與 SQLite diagnostics 須先 commit、再 close。完成 normalization 的測試 stub 必須提供與該 member records 一致的
 `total_records`／`success_records`，不能只給 status 而把 AttributeError 當作 Source error。
 
 `test_provider_work_maintenance.py` 以 authenticated ASGI／owned PostgreSQL 驗證 explicit／automatic
-兩條 maintenance 路徑在 daily controls stopped 時，四 provider 的 native catalogue／official HTTP 503
+兩條 maintenance 路徑在 daily controls stopped 時，Twelve Data、FinLab 與 TAIFEX 的 native catalogue／official HTTP 503
 都能安全結束 round、tail retry、釋放 host FD 並直接 claim 下一工作；另有 transport、403、格式拒絕、
 真正 predispatch quota 四次等待及跨 runtime restart 原預算耗盡驗證。
-Daily native 十二資料 HTTP 429／200-code429 測試只涵蓋已支援的 US／HK daily feeds，historical 只用
+Daily native 十二資料 HTTP 429／200-code429 測試只涵蓋 Twelve Data US daily feed，historical 只用
 US scope；以 native MockTransport、真 Source／normalization／proof，分別驗證 daily `FULL_WORK_MAX_ATTEMPTS` 與 historical
 schedule 上限、cooldown 跨 tail／重啟保存、耗盡 manual 或最後合法 attempt 成功，沒有增加 historical scopes。
 Account clock fixture 只移動 governor、PG queue／retry sender 與已由 Source 驗證的回傳 authorization 時間座標，不清除 usage、
@@ -735,21 +538,21 @@ fence 優先、pure predispatch wait、原 prepared bytes 與 tail deadline，he
 Maintenance 503 的有效body與被bounded reader拒絕的body都保留實際HTTP status並安全tail retry；
 原public ReadinessBlockedError／quota exception相容性仍驗證，malformed HTTP200維持明確failed/manual。
 
-Maintenance 實際 Source／owned PostgreSQL matrix 另納入四 provider 的 transport／403／malformed200／
+Maintenance 實際 Source／owned PostgreSQL matrix 另納入上述三個 provider 的 transport／403／malformed200／
 predispatch quota siblings，以及 TAIFEX 官方 HTTP200 `{}`、空list、非object row、缺Date、Date非字串、
 無效／不一致日期、有效日期但錯誤report body；兩入口都須明確 failed/manual、owner free、下一runnable
-可claim，且不能產生 no_data proof。FinLab／Shioaji malformed200 依現有pipeline先取得4份official
+可claim，且不能產生 no_data proof。FinLab malformed200 依現有pipeline先取得4份official
 snapshots才解析，TAIFEX官方JSON格式案例僅1個native call；historical五report/manifest驗證維持原路徑。
 
 `test_provider_work_first_plan.py` 不預建 TAIFEX daily plan：actual native latest503／dated503、純quota、
 not-published 與永久403均驗證安全round／下一工作claim；依原Admin規則發布dated universe後，同一
 work完成，valid native reports不重抓。`test_provider_work_not_published.py` 與 daily fault suite驗證
-TD US historical／US+HK daily 在 fresh runner 下從舊日期200回覆恢復，首原operation真正native兩次，
-negative bytes/hash、原budgets及全scope保留；不增加HK historical。Fetcher journal tests另驗證valid／
+TD US historical／US daily 在 fresh runner 下從舊日期200回覆恢復，首原operation真正native兩次，
+negative bytes/hash、原budgets及全scope保留。Fetcher journal tests另驗證valid／
 invalid legacy cache升級、prepared與budget不變，以及有效raw cache的原crash/restart行為。
 
-`test_provider_work_dispatch_fence.py` 以 HTTP MockTransport、FinLab SDK gateway 與 production Shioaji
-child protocol 驗證 governor wait／account-auth return 後的 heartbeat／generation races：native calls 與
+`test_provider_work_dispatch_fence.py` 以 HTTP MockTransport、FinLab SDK gateway 與 FactSet 子行程
+驗證 governor wait／account-auth return 後的 heartbeat／generation races：native calls 與
 charged requests 必須為0，保持 recovery blocked；另驗 legacy governor reopen、reason/deadline單調保留及
 cooldown publication ACK失聯隔離。正常SDK bootstrap與account security suites仍須通過。
 `test_provider_work_unknown_cooldown.py` 以 authenticated Source／owned PostgreSQL 保存 crash-point
@@ -764,14 +567,14 @@ owner、manifest、原job budget與armed／unknown／legacy floor snapshot，然
   expired IPC grant、worker 不連 PyPI 與 stop-reap；另驗證 negative table snapshot 跨 reopen 保留，
   valid cache 不新增 SDK I/O，prepared bytes／budget 不變且不序列化任意 SDK 物件。
 - `backend/tests/test_provider_work_expired_cutover.py` 以 authenticated Source／fixture-owned
-  PostgreSQL 跑五種 historical scopes，涵蓋 prepared expired 首項、空 expired head 加 prepared
+  PostgreSQL 跑 `SCOPES` 的三種 historical scopes，涵蓋 prepared expired 首項、空 expired head 加 prepared
   sibling、重複兩次 cutover、原 body 排空及後續 claim；一般 manual failure 不復活。
 - `backend/tests/test_provider_work_not_published.py` 的 FinLab 案例驗證缺目標日期先保存
   negative observation，下一輪完成原 frozen members 且不清除原 budget／觀測。
 
 這些測試使用離線 SDK／HTTP／R2 seam，沒有驗證 live provider 或 AWS rollout。
 
-- `backend/tests/test_provider_work_live_expiry.py` 驗證五種 historical scope 的精確當地
+- `backend/tests/test_provider_work_live_expiry.py` 驗證 `SCOPES` 三種 historical scope 的精確當地
   到期邊界、兩條授權路徑、成功授權不更新 item lease、新 manifest／intent 拒絕，及 active owner
   已保存 prepared 的原 body 排空與 `BACKFILL_EXPIRED` 保留。
 - `fetcher/tests/test_provider_work_suspension_budget.py` 涵蓋 daily／historical／maintenance
@@ -800,9 +603,8 @@ owner、manifest、原job budget與armed／unknown／legacy floor snapshot，然
 各自測試通過卻無法互通。Provider-work integration tests 驗證重啟後的新排程不改寫 frozen feed、
 calendar、plan、prepared bytes 與收據；只有同一 daily identity 的明確 frozen-feed 回應可略過 enqueue。
 
-Fetcher CI 在三個實際 images 中禁止網路、以唯讀 root 執行四 providers 的 `--check`、
-兩個 profiles 的 `--initialize-state`／`--health` 與 historical `--check`，並確認 image 不含舊排程檔。
-舊排程資料與 `legacy_schedules` fixtures 已移除；跨環境 frozen membership 的 parity 測試以 installed
-descriptor 的全部 acquisition feeds 參數化。
-部署測試包含格式 3 已接受主機升級、格式 4 bootstrap／inventory allowlist、未知／缺失 consumer 拒絕，
-以及 activation failure 恢復原 container、image、pointer 與 checkpoint。
+Fetcher CI 在三個實際 images 中禁止網路、以唯讀 root 對八個 providers 執行 `--check`、
+`full_market` 的 `--initialize-state`／`--health` 與 historical `--check`（FinLab 另含 `intraday` lane），並確認 image 不含舊排程檔。
+跨環境 frozen membership 的 parity 測試以 installed descriptor 的全部 acquisition feeds 參數化。
+部署測試涵蓋 bundle v10 的 bootstrap／inventory allowlist、未知／缺失 consumer 拒絕，以及 apply 失敗時
+還原原 container、image、pointer 與 checkpoint。

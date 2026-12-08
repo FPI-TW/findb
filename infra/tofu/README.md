@@ -125,9 +125,7 @@ Before the first unified release, inventory the live accounts, review a fresh
 zero-delete plan, converge IAM and secret metadata, and migrate the configuration
 values. Preserve each environment's credentials and storage. Follow the
 [deployment runbook](../../docs/operations/deployment.md) for stop/drain, backups,
-Backend-first migration, candidate acceptance, activation and rollback. Current
-cutover progress is tracked in the
-[unfinished work](../../docs/dev/environment-runtime-unification.md).
+Backend-first migration, candidate acceptance, activation and rollback.
 
 Production pins `host_ami_id` to the existing hosts' immutable AMI rather than
 Canonical's moving `current` SSM parameter. Changing this ID requires a separate
