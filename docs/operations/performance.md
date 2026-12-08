@@ -222,7 +222,7 @@ deferrals、R2 PUT、provider credits 與錯誤，並分前／中／後段比較
 
 FinLab 日 K 的整表共用沒有做：子行程只回傳該 dataset 名單內各欄的完整歷史（加上名單外欄位的最近幾列），
 股票與 ETF 的結果不同；要共用必須讓整表跨 pipe 留在父行程，或改用長駐 SDK worker，每天只省約 15–50 秒。
-併入 provider 吞吐擴充設計（`docs/dev/provider-throughput-scaling.md`）的長駐 worker 一起評估。
+併入長駐 worker 一起評估（#885）。
 
 Fetcher 每個 consumer 單執行緒逐成員串行，同一 provider 的所有 dataset、daily 與 historical 共用一個 owner。
 Fetcher 並行之後，Backend 依序會碰到的上限（推估，以單一 provider、單一 dataset 計）：
@@ -237,6 +237,45 @@ Fetcher 並行之後，Backend 依序會碰到的上限（推估，以單一 pro
 
 已確認沒有問題：dispatcher（1 秒 poll、每批 100）、nginx（無限流）、plan summary（P1／P5 增量）、盤中月檔
 （只在月底合併，不是每檔重寫）、RabbitMQ。
+
+## Provider 吞吐與序列點
+
+Owner 2026-11-24 決定交付單位維持**逐成員**：每個成員、每個日期一筆 ingest，不改成批次參照交付；
+同一 provider 改為多條執行線（lane），規則見 [Provider work FIFO](../architecture/provider_work.md) 的「執行線（lane）」。
+FinLab 拆成 `default`（日 K）與 `intraday`（四條盤中）兩條，每條各有 Full 與 historical consumer（#691）。
+Daily 優先與 historical 最低進度見 #615；帳號鎖範圍、並行、Backend 容量與回補效率的後續見 #885。
+
+**逐成員模型的容量推算**（推估，用來判斷需要多少並行度，不是承諾）：
+
+| 情境 | 單線串行 | 說明 |
+| --- | --- | --- |
+| 一個 TW 日更 dataset，約 2,300 檔 | 約 13 分鐘／天 | FinLab 日 K production 實測 0.33 秒／檔 |
+| 一百個日更 dataset | 約 21–36 小時／天 | 超過一天，必須並行 |
+| 一個 dataset 回補 20 年（約 4,900 個交易日、約 1,100 萬筆） | 約 42 天 | 每個日期另外重新載入整表 |
+
+即使下列序列點都放寬，長期回補仍以「天」為單位（例如 1,000 檔／分鐘時，1,100 萬筆約 7.6 天）；回補範圍與
+順序要依實測吞吐排定，實測後仍不足時再由 Owner 決定是否調整交付單位。
+
+**並行時依序會碰到的序列點**（2026-12 現況）：
+
+1. **Fetcher 帳號鎖**：`acquisition.py` 的 `account_lock` 從 `Acquisition.__enter__` 持有到 native 呼叫（含子行程）
+   結束，同一帳號一次一個請求。FinLab 盤中改用自己的鎖（#756、#758），daily 一次 2 檔（#759），整月回補一次
+   12 天（#868）；其他 provider 與 FinLab 日 K 仍由帳號鎖串行。
+2. **Fetcher host lock**：依 `(provider, lane)`，同一條執行線一次一個 consumer 持有 work；同 lane 的 Full 與
+   historical consumer 共用。
+3. **Backend lane lock**：`lock_provider()` 依執行線取 advisory lock，work authorize、prepare 與 ingest 都在鎖內，
+   推估每條執行線約 550–650 檔／分鐘。
+4. **Source rate limit**：每個 Source client 2,400／60 秒，daily 與 historical 共用。2026-11-26 實測 FinLab 日 K
+   約 540、盤中約 240 次／分。
+5. **Normalization**：dataset advisory lock，worker 2 個 prefork slot；盤中鎖內含 2 次 R2 往返。
+6. **主機與 RDS**：FinDB 主機 2 vCPU 同時跑 ingest、worker、serve；RDS 有 CPU credit。
+
+**兩條執行線同時跑的量測**（2026-11-27 staging 第 3b 步驗收，交易日 11-26）：RDS CPU 在日 K 與盤中重疊時段平均
+19%、最大 25%，DBLoad 0.49，DB 連線 9–11；Source 429 為 0；normalization 從建立到完成中位數約 1.1 秒、p95 1.7 秒；
+Fetcher 沒有 OOM，日 K 容器峰值 902 MiB、盤中 277 MiB。Production 11-27 盤中四條實跑 3.4 小時（原 6.1 小時）。
+
+加更多執行線或並行前，先量 FinDB 主機 CPU、DB 連線與 Serve 延遲、Fetcher `memory.peak`／swap／PSI／OOM，以及共用
+governor SQLite 的等鎖時間與 `local_state_busy` 次數。
 
 ## 2026-09-15 baseline
 
