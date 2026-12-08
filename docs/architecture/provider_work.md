@@ -1,7 +1,7 @@
 # Provider work FIFO
 
 現役八個 providers（Twelve Data、FinLab、TAIFEX、FactSet、HKEX、FMP、TWSE、TPEx）只使用 provider-work-v1。
-Shioaji 已退役；下文相關 checkpoint／repair 說明僅供判讀 Backend 保留的證據，不授權新的抓取。
+Shioaji 已退役；Backend 保留的 checkpoint／repair 證據只供判讀，不授權新的抓取。
 Fetcher 本機的 Shioaji journal 與 checkpoint 列依[退役 provider 的本機資料](../operations/data_maintenance.md#退役-provider-的本機資料)清除。
 Full daily、historical、maintenance 與 retained-raw rerun 共用同 provider 的 FIFO、owner fence
 與 whole-work host lock。`PROVIDER_WORK_REQUIRED` 保留為部署相容性斷言：缺省為 `true`，
@@ -9,27 +9,9 @@ Backend／Fetcher 接受一般布林 true 寫法（不分大小寫的 `true`、`
 明確 false 拒絕停用協定，空字串／無效值則回報布林解析錯誤。部署檔案仍統一使用 `true`，
 不再選擇另一套執行協定。
 
-程式碼退役不代表環境已完成切換；環境升級仍須依
-[deployment runbook](../operations/deployment.md#provider-work-切換) 完成 drain、備份、單 host／
-shared inode preflight 與 Owner attestation。未 attested 的 Source claim 一律拒絕。
-Production 已於 2026-10-29 完成 Owner attestation、兩端 enforcement 與 v0.1.12 部署，十五個
-consumers 均正常且原 checkpoint／prepared／receipts／budgets 保留；切換驗收時 controls 全部停止。
-後續 control 啟停與不可重試堆積的保留證據結案紀錄，見下述 production 維運文件。
-此為部署與保留性驗證，native canonical／recovery 驗收仍未完成。原唯讀快照、未結束工作與本次
-發布證據見 [production 維運](../operations/production.md)。
-
-舊 acquiring CLI（provider-specific scheduler、Twelve Data one-shot、FinLab／Shioaji smoke、
-Shioaji staging 與 TAIFEX pilot）的指令與模組都已移除，image 只安裝現行指令；呼叫舊名稱只會找不到指令，
-不會載入 secrets、建立 state 或抓取。
-使用 `findb-fetch-runtime`、`findb-fetch-historical-backfill` 與 runtime 的 queued universe refresh。
-共用 mapper／executor、舊 checkpoint parser、prepared bytes、receipts、raw lineage、operation budgets、
-account pins／debt／cooldown 全部保留；不執行清檔、重新入列全部 backlog 或資料 migration。
-舊 TAIFEX pilot checkpoint 已於 2026-11-26 封存於 staging Fetcher 主機
-`/var/backups/findb-pilot-retirement/`，唯讀 parser 隨之移除。其餘仍使用的 shared mapper／executor／
-checkpoint parser 繼續放在各自模組，退役入口不再匯入它們。
-原 TAIFEX 格式使用 rollback journal。Reader 在 SQLite connect 前拒絕 WAL 格式，避免
-`mode=ro` 仍建立 sidecars；即使 sidecars 不存在也不忽略 WAL。WAL 檔須先經 SQLite
-一致性備份取得 rollback 格式的離線副本，不以 `immutable=1` 跳過尚未 checkpoint 的證據。
+舊 acquiring CLI 的指令與模組都已移除，image 只安裝現行指令：`findb-fetch-runtime`、
+`findb-fetch-historical-backfill` 與 runtime 的 queued universe refresh。共用 mapper／executor、prepared bytes、
+receipts、raw lineage、operation budgets、account pins／debt／cooldown 全部保留。
 
 Member executor 一開始取得 `require_owner()` 回傳的 fenced session，restore、authorize 與 reserve
 直接使用同一 owner。Queue claim 無 runnable work 時仍可回傳 `work: null`，cycle／drain／
@@ -38,11 +20,8 @@ Historical `_run_once()` 同樣保存 `require_owner()` 回傳的 session，停�
 draining round 與例外處理全部使用該 owner，不重讀可為空的 `active()` 或採用無 owner fallback。
 同一 owner 取得的 historical item 仍可能為空，此時正常返回 idle，不能跳過最初的 fence 驗證。
 
-退役移除以下已重現的分歧：跨 request 的獨立 historical lease 可並行且 TTL 自動重派；
-FinLab publication wait 存取不存在的 owner；TD／FinLab 無 durable historical retry authority；
-TD／FinLab／Shioaji 只憑最後單筆 run 即完成；Source 暫時錯誤後繼續抓取；domain 與 FIFO 終態分離；
-以及 FactSet false 模式僅健康回報卻無抓取。現在 completion 一律須通過原 work 的完整 manifest、
-receipts／canonical proof；lease 欄位僅為同一 queue owner 的歷史投影，不能獨立授權或重派。
+Completion 一律須通過原 work 的完整 manifest、receipts／canonical proof；lease 欄位僅為同一 queue owner
+的歷史投影，不能獨立授權或重派。
 
 ## Source 暫時中斷與恢復
 
@@ -69,12 +48,9 @@ initial owner authorize、governed acquisition gate／Source authorization 及�
 owner recheck。一旦任一步已 started／possibly-started，原 failure budget、quota、unknown
 liability、cooldown 均保留；先前 attempts、其他成員 prepared／receipts 不重設。
 
-同一個明確的 Source authorization wait 也適用於 TD／FinLab historical operation、
-universe maintenance、FactSet snapshot、TAIFEX historical operation，以及 Shioaji historical
-sequence 的獨立帳本。各層以本次 dispatch observation 差值決定是否退還當次預留，再原樣
-拋出 recovery error。Shioaji 追加 `waiting / SOURCE_WAIT` audit，與既有 `QUOTA_WAIT`
-一樣排除本地 failure budget／rolling request allowance；不重分類舊 started／unknown／failed
-紀錄，不修改既有 snapshot 或日曆／空回應決策。TAIFEX operation 亦保留 `source_wait`
+同一個明確的 Source authorization wait 也適用於逐成員 historical operation、
+universe maintenance、FactSet snapshot 與 TAIFEX historical operation。各層以本次 dispatch observation
+差值決定是否退還當次預留，再原樣拋出 recovery error。TAIFEX operation 亦保留 `source_wait`
 audit 與至少 60 秒的下一次時間。任一前置 SDK login／catalogue 已派送即保留整次預留。
 
 ## 權威、範圍與排序
@@ -132,9 +108,9 @@ PostgreSQL `provider_work` 保存穩定工作，`provider_work_attempt` 以 sequ
   結算為 failed。
 - **目前狀態**：只有 FinLab 的四條盤中 feed（`tw_equity_bar_1m`、`tw_etf_bar_1m`、`tw_equity_tick`、
   `tw_etf_tick`）在 `intraday` lane，由 `findb-full-market-intraday-finlab` 執行（#691 第 3b 步）；FinLab 日 K
-  （`tw_equity_eod`、`tw_etf_eod`）、historical 與其他 provider 都在 `default`。部署共十三個 consumers。一輪
-  4–6 小時的盤中工作不再擋住 FinLab 日 K 或之後加入 default lane 的 dataset。Migration `e5979e281ba9` 把
-  既有的盤中 work 移到 `intraday`（見[部署](../operations/deployment.md#finlab-盤中改走-intraday-執行線)）。
+  （`tw_equity_eod`、`tw_etf_eod`）與其他 provider 都在 `default`；FinLab 盤中的回補由
+  `findb-historical-intraday-finlab` 在 `intraday` 執行。部署共十八個 consumers。一輪 4–6 小時的盤中工作不再擋住
+  FinLab 日 K 或之後加入 default lane 的 dataset。
 - **為什麼要多條 lane**：原本每個 provider 只有一條 FIFO、一個 owner 與一個 consumer，同一 provider 的所有
   dataset 逐成員串行，FinLab 盤中一輪約 6.5 小時會擋住同 provider 的其他工作。不採用把 FinLab 拆成兩個
   provider 名稱：provider 名稱寫在 canonical 的 `source`、source precedence 與 credential scope 裡，等於改資料身分。
@@ -205,7 +181,7 @@ FinLab 的抓表失敗是例外：五張表由整個 cohort 共用，失敗時�
 日線卻尚未提供；`full_work.reason` 與 `no_data` 相同，`full_work_diagnostic` 保留 `not_found` 類別以便分辨。其他 Twelve Data
 錯誤類別（含 `invalid_symbol`、`plan_restricted`）維持停止該輪。
 
-非 Shioaji 的 daily 結算：plan 尚有未結成員時，`mapping_gap` 與 `no_data_exhausted` 的 manual 成員只影響
+Daily 結算：plan 尚有未結成員時，`mapping_gap` 與 `no_data_exhausted` 的 manual 成員只影響
 自身，該輪 tail retry 繼續處理其餘成員；其他 manual 原因可能是系統性問題，仍立即
 `failed`／`MANUAL_INTERVENTION_REQUIRED`。Breaker 連續觸發 5 次且其間沒有取得任何資料時同樣 `failed`；取得資料
 即重新計算，provider 恢復後可接續。全面無資料時，breaker 中斷後接續同一輪的未抓成員，累計 5 次即結束 plan：大型
@@ -214,9 +190,7 @@ plan 約 100 次呼叫（5 × 20 個 member），小型 plan 另含每輪未滿 
 對應缺口（`mapping_gap`）在 plan 統計中是 `unavailable`，不是 blocked（#593）：provider 沒有這個代號，不會呼叫
 provider，也沒有重試能解決。Plan 只缺 unavailable 成員時就是完整，daily work 以 `completed` 結算。之後 universe
 取得對應時，以 historical 回補該日期；回補實際寫入後，該成員在 plan 上算 data（見
-[Full market](../operations/full_market.md)的 historical 修復）。舊版 Fetcher 依舊統計（blocked 全是 `mapping_gap`）送出的
-`partial` 結算（proof 的 `mapping_gaps` 列出這些成員），Source 仍以現行統計（`blocked` 與 `missing` 為 0、
-`unavailable` 全是 `mapping_gap`）驗證後接受。FactSet daily 走整批路徑，原本就以逐成員 evidence 結算 `partial`。
+[Full market](../operations/full_market.md)的 historical 修復）。FactSet daily 走整批路徑，原本就以逐成員 evidence 結算 `partial`。
 Tail round 不再對已終結、退避中或等待重試輪的 member 查詢 prepared。
 原 controls／request 仍允許抓取時，下一 attempt 才可接續同一 frozen scope 的剩餘 members。
 Daily member 的一般例外會先持久保存 `source_error_pending`，再回報 Source `source_error`；
@@ -252,11 +226,11 @@ FinLab daily target-not-ready 與 FactSet daily 尚未發布在該交易日排�
 不保存可 replay 的空 snapshot；historical 及超過 deadline 的缺列仍依 terminal partial／manual
 處理。每次 retry 在任何新 provider I/O 前，以 owner fence 重新讀取目前 published calendar；若 frozen planned decision
 之後的新 published revision 將該日改為休市，保存 `CALENDAR_DECISION_REPAIR_REQUIRED` 並停止
-重試，等待人工修復，絕不自動改寫 frozen decision。四個現役 provider 的 daily canonical 回合也在
+重試，等待人工修復，絕不自動改寫 frozen decision。Daily canonical 回合也在
 第一個新抓取成員 claim 前（FactSet 為第一次 snapshot 前）查詢一次，命中時不授權、不派送、
 不消耗 member attempts，也不改寫既有 local member checkpoint。詳見 [Full market runbook](../operations/full_market.md#來源尚未發布的等待與休市判定)。
 
-已人工改為 `skipped_calendar` 的舊 Shioaji daily canonical work 也拒絕 acquisition，
+已人工改為 `skipped_calendar` 的 daily canonical work 也拒絕 acquisition，
 即使仍有原 plan／manifest；calendar_skip manifest 與 prepared drain 保持原行為。
 TAIFEX maintenance 官方 JSON 須為非空 row list，每列具有效且一致的 `Date` 字串，才可推導報表日期並
 進行完整 report validation。空／錯誤形狀、缺欄位、錯誤日期或永久 body 格式錯誤會保留 safe failure
@@ -276,13 +250,10 @@ Crash 復原先驗證 owner fence，再以原 cooldown 阻止新 native I/O；pr
 cooldown 發起新 native request。Executor 分別保存
 `provider_dispatched`、`predispatch_quota_wait` 與 `prepared_delivery_wait`：已完成 provider acquisition 的
 immutable prepared 重送只等待 Source，不增加 acquisition failure；純 governor predispatch wait 才退還
-本輪未派送的 reservation。FinLab 共用相同 result metadata；Shioaji／TAIFEX 的明確 predispatch 證據規則不變。
+本輪未派送的 reservation。FinLab 共用相同 result metadata；TAIFEX 的明確 predispatch 證據規則不變。
 Quota wait 必須有明確的 predispatch quota 證據才不扣 failure budget；SDK／HTTP 已派送或結果未知，
-不退款。Shioaji public／legacy SDK boundary 保持安全的 `ShioajiSdkError`；只有已持有 queue work 的
-consumer 才可取得明確 predispatch quota 的 typed wait，scope／auth／unknown 不會藉此退款。
-TAIFEX 保存 operation reservation、wait 與 dispatch outcome history；Shioaji 的 audit numbering
-與 failure budget 分開，明確 `QUOTA_WAIT` 不占 reviewed rolling request allowance，原 limiter／attempt
-rows 仍保留。真正派送仍扣 allowance，真正 failure／unknown 仍受原 budget 限制。
+不退款。TAIFEX 保存 operation reservation、wait 與 dispatch outcome history；真正 failure／unknown 仍受原
+budget 限制。
 尚未 accepted 的 original intent 可在 delivery／SDK 已停止、accepted runs 全 terminal 後隨安全 round
 排到尾端，保留原 bytes 與 `not_before`，不因 Source 429／503 長時間獨占 provider。
 Stopped daily 的既有 prepared 不會被 claim filter 擋住；stop／cancel 後的 attempt 保存
@@ -304,14 +275,14 @@ Controls／request 仍允許 acquisition 的正常 retry 可接續原 frozen sco
 明確保存 failed／manual failure code、原 bytes 與 `manual_pending_prepared` proof，不能默默丟棄。
 `expected = data + no_data + missing + blocked + unavailable`、first dates、calendar decisions、Full checkpoints 與
 原 controls／admission audits 不變。Historical 可在 Full desired running 時執行。
-FactSet HK historical 在建立 request 時凍結現行 HKEX cohort；EOD v2 daily／historical 可依完整成員證據結算 partial，historical 繼續下一日期。原 work 的 completed 只採認自己的 receipts。Shioaji historical 已停止新申請；既有股票／ETF minute 的 frozen 成員、sequences 與完整 receipts 保留供查詢及稽核。TW ETF EOD historical 仍不支援。詳見 [FactSet runbook](../operations/factset_hk.md) 與 [資料維護](../operations/data_maintenance.md#shioaji-股票etf-分鐘回補)。
+FactSet HK historical 在建立 request 時凍結現行 HKEX cohort；EOD v2 daily／historical 可依完整成員證據結算 partial，historical 繼續下一日期。原 work 的 completed 只採認自己的 receipts。詳見 [FactSet runbook](../operations/factset_hk.md)。
 
 ## 雙層排他、fencing 與復原
 
 每個 consumer 先在同一環境 shared account bind mount 取得
 `provider-work-{environment}-{provider}.lock` 的 whole-work OS flock，才可 claim PostgreSQL owner。
-所有 provider-I/O subprocess 必須繼承同一 FD；Shioaji IPC child 的 `pass_fds` 包含此 FD。
-FactSet MySQL、FinLab blocking SDK 與 Shioaji isolated session 在有 timeout／terminate／kill／reap 的獨立 process group 執行。
+所有 provider-I/O subprocess 必須繼承同一 FD。
+FactSet MySQL 與 FinLab blocking SDK 在有 timeout／terminate／kill／reap 的獨立 process group 執行。
 無法證明 child／descendant group 已停止時，保留 flock 並標示 recovery blocked；timeout 不是死亡證據。
 FD 只 close，不對與 child 共用的 open file description 呼叫 `LOCK_UN`，因此 orphan child 仍會阻擋下一 owner。
 
@@ -338,8 +309,7 @@ Prepared 使用兩階段邊界：在任何 adapter／profile 保存本地 immuta
 因此 local save 後、confirm 前發生取消仍可確認並交付原 bytes；intent 已 commit 但 ACK 遺失或
 local save crash 時，復原先從受保護 `/prepared` 讀回 server 原 body，不能重建 timestamp／idempotency
 或重新抓取。Generation 旋轉仍綁定原 work；closed／draining 不得新增 intent，停止／取消後不能以
-新 body 或新 member 冒充 prepared。既有 migration 前 prepared 可由原 work 的已接受 receipt 與
-相同 payload digest 導入 descriptor，保留原 bytes、raw 與 receipt identity。
+新 body 或新 member 冒充 prepared。
 
 Source transport 使用 `X-FinDB-Work-Id`、`X-FinDB-Work-Generation`、`X-FinDB-Work-Token`、
 `X-FinDB-Work-Member`。它們與 immutable contract body／payload hash／idempotency 分開。
@@ -375,10 +345,6 @@ Source 明確拒絕的 HTTP 4xx（408／429 除外）屬永久交付錯誤；ori
 不作永久拒絕證據；deadline／transport unknown 先以原 identity reconcile，普通
 RuntimeError 不會被一律視為永久拒絕。Owner fence 錯誤則停止並要求復原，不當作 payload manual failure。
 
-Expand migration 匯入未完成 daily plans 時，以每個 minute snapshot group 的最新各 sequence 判定
-完整性；只有全部 sequence 成功且連號完整才排除該 member。部分 group 的原 plan、raw、receipts、
-checkpoint 與 sequence identity 均保留，復原 replay 原 receipts 後繼續原未交付 sequence。
-
 Canonical `delivery_member_evidence` 與實際 canonical writes 同 transaction 保存，不依賴會被後續 upsert
 替換的最新 canonical `run_id`。記錄證據時依 run 的 `data_date` 與 coverage 限定 `trade_date` 範圍，
 再以 `run_id` 找出寫入的列：canonical 表只索引 `trade_date`，`market_data_eod` 又依年度分區，不限定
@@ -407,11 +373,8 @@ lock、不結案或修改任何 work／attempt，不授予新 acquisition；正�
 （`work_id`、`delivery_key`、不含 body 的 `descriptor` 與原 `body`），intent 只插入新列、confirm 只
 更新該列 descriptor，不會重寫同一 work 的其他 bodies。fence、claim、acceptance、receipt、settle、
 projection 只讀 delivery key 或 descriptor；只有 Source `prepared`
-lookup 回傳原 bytes。讀取順序沿用舊 JSONB 物件的 key 順序（長度後位元組）。
-Migration `9c1e4f7a2b6d` 逐 work 驗證搬移後可無損重建原 JSONB 才刪除舊欄位，任何不一致即整批
-失敗；downgrade 重建原物件後再逐列拆回比對，並核對每個 work 的筆數才刪表。Runtime 要求 Alembic
-revision 完全相符，舊 image 不能直接連新 schema；退版規則見
-[部署文件](../operations/deployment.md#prepared-逐列儲存的-rollback-下限)。已存在 stable key 的 enqueue 重播只讀 identity，不取得 provider lock；新建 work
+lookup 回傳原 bytes。讀取順序是 delivery key 的長度再比位元組。Runtime 要求 Alembic revision 完全相符，
+舊 image 不能直接連新 schema。已存在 stable key 的 enqueue 重播只讀 identity，不取得 provider lock；新建 work
 仍在 lock 內再次確認。Fetcher 每個程序對同一 stable key 只送出一次已確認的 enqueue，Source 失敗
 未確認者下輪重送；重啟後第一輪會再確認一次，不影響原 FIFO 順位。
 
@@ -434,16 +397,10 @@ Source queue claim 須已有 Owner cutover 保存的相同 shared inode identity
 Source `/provider-work/{work_id}/authorize` 在既有 provider transaction lock 下回傳原 work ID、provider、
 generation／token、UTC-aware checked_at 與目前 owner expires_at；此 projection 不續約 owner。
 Fetcher 嚴格驗證身份及時間欄位，缺少或 malformed 的證據 fail closed；heartbeat 仍以既有流程續約，
-下個授權讀取最新 expiry。部署須先更新 Backend，舊 Fetcher 可忽略新增欄位；新 Fetcher 的 Backend
-rollback 下限是提供此完整授權契約的版本。若須回復更早 Backend，先停止並回復 Fetcher 至相容版本，
-保存原 owner、journal、prepared bytes、budget 與 cooldown；不得用 claim 時的舊 expiry 代替。
+下個授權讀取最新 expiry；不得用 claim 時的舊 expiry 代替。
 Admin `GET /provider-work` 是唯讀 projection，包含 active work、FIFO 順位、wait reason、retry time、round
 與 heartbeat，並公開 `drain_only`／`prepared_drain` 等排空狀態。Dashboard「交付監控」共用同一 projection；初次 loading、背景 refresh 與頁首刷新規則相同。
 Dashboard 的「僅排空原交付」獨立於等待原因顯示；未到 `not_before` 時仍同時顯示 cooldown／重試時間。
-
-Shioaji 的實際 parent READY／GO handshake 在送出 SDK command 及 GO 前都檢查 whole-work fence、
-shared FD 與 heartbeat failure；child 在 usage／SDK I/O 前驗證繼承 FD identity。一般 account governor
-與 acquisition locks 繼續保留。legacy smoke CLI 一律 fail closed，不提供 FIFO 外的 SDK 入口。
 
 ## 新增 provider 的必要條件
 
@@ -477,30 +434,17 @@ reviewed symbols 數量，不保存任何儲存格的值、DataFrame attrs、SDK
 表已有 target 但發布時間早於該日 18:32（FinLab 的最終版時間）時同樣回報 target-not-ready，不保存負向觀測，
 輸出一行 `{"finlab_target_not_final": {"dataset", "target_date", "published_at"}}`（見 `docs/operations/full_market.md`）。
 負向觀測不授權 replay，重啟後可依原 budget 重抓，valid legacy table 仍可沿用；已有 prepared bytes 不改寫。
-Shioaji invalid/date payload 保持既有永久 `KBARS_PAYLOAD` 規則，
-七向量皆空則獨立分類 `empty_response / unknown`，daily 每 work／symbol／date 最多三次原生觀測、
-間隔至少十五分鐘；原始 bytes、checksum 與未知派送 debt 保留，不構成 no_data。
-`work_shioaji_probe` 保存派送前 reservation 與安全 SDK／向量／用量診斷，`work_shioaji_grant` 保存
-initial 及核准額度，均與既有 local failure／account governor 分離。明確 predispatch wait 或
-gateway 在 `_run("kbars")` 前的 validation／bootstrap 失敗，只將當前 unknown probe 記為
-`predispatch`；SDK 建立、登入與 contracts 的已派送用量及一般 failure attempts 保留，不依整體
-dispatch counter 推斷 Kbars 是否派送。崩潰未保存證據仍保守保留 unknown。
-runtime 不因觀測 gate／calendar 錯誤關閉存活的 gateway；transport／child 清理由 gateway 負責，
-dead child／pause／close 的回收保留。cache replay、重啟、換 attempt 不重置。未知派送從首次即套用上限與
-退避；尚無空回應證據時不回報 empty_response。本地 continuation 先於 calendar／outcome RPC
-保存，避免 Source calendar 失聯遺失續報或耗掉本輪 local claim。
 不把其他格式錯誤變成無限 not-published retry。新 provider 必須在 replay authority 前驗證 target，並保留
 negative observation 的 audit 與有界重試驗收。
 
 所有 native dispatch 在 account governor／pacing／account authorization 等阻塞返回後，必須再確認
-whole-work heartbeat、generation、scope；HTTP／FinLab 的 `confirm_start` 與 Shioaji child command／
+whole-work heartbeat、generation、scope；HTTP／FinLab 的 `confirm_start` 與 provider worker 的
 READY→GO 都有此 gate，失效直接 recovery blocked，不能轉普通 retry/manual 或執行 SDK。
 正常 request pacing 是完整 work 內的節流，仍可短暫等待，但等待後不得沿用舊 work grant。
 派送順序是 account prepare／pacing 返回、fresh Source work-fence RPC、最後取得全新 Source account
 grant，再以純本機檢查驗證 heartbeat、原 provider／work ID／generation／token 與 shared FD inode，
 最後確認 account grant deadline 並 confirm／GO。最後 grant 返回後不再讀 SQLite 或呼叫 owner RPC，
-避免一般網路延遲耗盡 50ms 本機派送窗口；HTTP、FactSet connect／SELECT、FinLab get 與
-Shioaji READY→GO 共用此順序。Owner 遠端證據從 RPC 發送前的 monotonic 時點起最多五秒，
+避免一般網路延遲耗盡 50ms 本機派送窗口；HTTP、FactSet connect／SELECT 與 FinLab get 共用此順序。Owner 遠端證據從 RPC 發送前的 monotonic 時點起最多五秒，
 同時受 server checked_at 與 expires_at 限制，monotonic expiry cap 不因 wall clock 後退而延長。
 遠端 stop／generation 撤銷以此有界證據生效；兩次 RPC 與 I/O 間仍有競態，不宣稱瞬時撤銷。
 觀察到本機 heartbeat／fence／FD 失效則立即拒絕。Account grant 仍保留原 50ms、本機 minute rollover、
@@ -570,7 +514,7 @@ Daily control 在 claim 後停止時，也拒絕首次 manifest 寫入；已存�
 
 ### 排程與 historical 隔離
 
-PR5 只投影 daily schedule／bounded deadline，既有 plan、work、prepared bytes、receipts 與 historical
-request 不重寫。Historical runners／planner 仍依非排程 descriptors、request 日期、lease、calendar
+Catalog 只投影 daily schedule／bounded deadline，既有 plan、work、prepared bytes、receipts 與 historical
+request 不重寫。Historical runners／planner 依非排程 descriptors、request 日期、lease、calendar
 snapshot、cutoff 與既有 acquisition authorization 執行；daily 觸發時間、execution-config API 故障或
-scheduler running 狀態不構成新增前提。FinLab ETF historical scope 不擴張。
+scheduler running 狀態不構成新增前提。

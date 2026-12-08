@@ -4,7 +4,7 @@ FactSet 負責港股 EOD 抓取，是港股個股日線的正式來源；Twelve 
 HKEX 每日報表以官方值逐欄修正 FactSet 的港股列（收盤、最高、最低、成交量、成交金額，開盤價保留 FactSet），
 FactSet 缺列時也引用 HKEX 的停牌或無成交證據；規則、報表行為與三方比對見 [HKEX 官方港股日線](hkex.md)。
 正式抓取需要 provider-work enforcement、已發布的 HKEX baseline，以及 Owner 啟動 Full control，
-與其他 provider 相同。HK provider cutover 閘門已於 2026-11 退役（#616），既有 cutover 紀錄只作歷史證據。
+與其他 provider 相同；沒有另外的 HK 專用閘門。
 
 ## 清單與歷史範圍
 
@@ -103,10 +103,8 @@ exit code 3；只有 completed 回傳 0。未指定 `--deliver` 仍只是 previe
 有效 data 或持久 no_data 中斷該成員的 streak；休市不計。沒有 frozen plan 時記錄 feed 缺漏，
 不推測成員範圍。
 
-Monitor 依 dataset 的 `allowed_sources` 掃描，Twelve Data 已不在 HK scope，不會建立新告警。
-Migration `c7d2e9a4f1b3` 結清既有 open 告警，保留原 details 並加上
-`resolution.code=FEED_RETIRED`；歷史紀錄上的 `PROVIDER_RETIRED` 不再新增。
-切換前日期的資料改以 FactSet historical request 回補。
+Monitor 依 dataset 的 `allowed_sources` 掃描；Twelve Data 不在 HK scope，不會建立新告警（見
+[Twelve Data 舊 HK work 結案](#twelve-data-舊-hk-work-結案)）。
 
 來源修正後，可建立新的歷史回補 request。相同 provider／dataset／日期、相同 frozen
 上市識別碼的 historical 實際寫入，可解除 daily monitoring 的缺漏；原 daily work 的 partial
@@ -180,11 +178,10 @@ FactSet 來源庫有 loader 稽核表可用：`fds_FDS_COMMAND_HISTORY` 記每�
 ## 環境啟用
 
 1. 更新 backend、執行 Alembic head 與 seed。HK registry 同時保留 v1、v2 acceptance，舊
-   prepared／raw rerun 按原 identity 路由。Migration `c4e6a8b0d2f4` 將仍是 `["twelve_data"]` 的
-   `source_precedence` 改為 `{"factset": -1, "twelve_data": 0}`（staging 先前由 cutover 寫入的同一值）。
+   prepared／raw rerun 按原 identity 路由。
 2. 安裝 FactSet image／credentials；所有 controls 預設 stopped。
 3. 依 [provider-work 維運](../architecture/provider_work.md) 完成單 host／shared inode／所有 consumers
-   停止及排空的 preflight attestation，再開啟 `PROVIDER_WORK_REQUIRED`。
+   停止及排空的 preflight attestation（`PROVIDER_WORK_REQUIRED` 一律為 true）。
 4. 使用 FactSet maintenance 同步 HKEX 清單，由 Admin 確認並發布第一份 baseline。
    之後沿用既有差異門檻與人工例外核准規則。
 5. 確認 `full_market_dataset_state.first_start_date`：Owner start 會從首日補抓到今天。更早日期以
@@ -206,39 +203,16 @@ mock TLS 測試或本機快照重播，均不足以完成 staging 實際連線�
 
 ## Twelve Data 舊 HK work 結案
 
-Twelve Data 不再擁有 HK 抓取路徑：Fetcher 已移除香港 country catalogue、HKEX 名單與 HK
-日資料分支；Migration `c7d2e9a4f1b3` 移除 scheduler、未撤銷 credential 與 `allowed_sources`
-上的 `twelve_data` × `hk_equity_eod` scope。Twelve Data 對 XHKG 的單次診斷
-（凍結商品 `0001`，含 `exchange=HKEX`）均回 HTTP／provider code 400 `no_data_response`；
-官方將 XHKG 列為需授權或未支援市場，因此港股不再列為 Twelve Data 待解項目。
+Twelve Data 沒有 HK 抓取路徑，也沒有 HK 權限（官方將 XHKG 列為需授權或未支援市場），此退役為永久決定。
+Twelve Data 的 catalog source scope 只有 `us_equity_eod`，Source credential 無法涵蓋 `hk_equity_eod`，
+新 plan、manifest、prepare 與 claim 因而 fail closed；新交付與舊 raw rerun 也因不在 `allowed_sources`
+而拒絕。不另設依 provider 名稱的閘門；未來新增的 HK 來源同樣依 provider scope、`allowed_sources` 與
+execution manifest 治理。
 
-方案沒有 HK 權限，此退役為永久決定。Twelve Data 的 catalog source scope 只有 `us_equity_eod`，
-Source credential 無法涵蓋 `hk_equity_eod`，新 plan、manifest、prepare 與 claim 因而 fail closed；
-新交付與舊 raw rerun 也因不在 `allowed_sources` 而拒絕。不另設依 provider 名稱的閘門；未來新增的
-HK 來源同樣依 provider scope、`allowed_sources` 與 execution manifest 治理。
+既有 raw、run、plan、work、universe release、canonical 列及已撤銷 credential 都保留；這組舊 Full daily
+work 以 `failed / RETIRED_FEED_MANUAL_REVIEW` 結案，沒有 prepared bytes 或 receipts。舊 HK open 告警以
+`resolution.code=FEED_RETIRED` 結清，歷史紀錄上的 `PROVIDER_RETIRED` 不再新增。
 
-Migration 只處理 scope 與 open 告警，保留 raw、run、plan、work、universe release、canonical
-列及已撤銷 credential。若此組合仍有非 terminal work／run、未結算 attempt、未交付 prepared 或
-進行中的 historical request，migration 會中止，不代為結算。Downgrade 為 no-op。
-
-2026-11-02 以唯讀 transaction 核對，兩環境此組合的 accepted runs 與 raw 皆為 0，canonical 也沒有
-Twelve Data HK 列，關閉 rerun 沒有資料受影響。Staging 曾套用 HK cutover（2026-10-21）；production
-未套用，也沒有 FactSet work 或 HK canonical 資料。閘門退役後兩環境都依「環境啟用」上線。
-
-2026-10-30 06:10 UTC 以唯讀 transaction／SQLite `mode=ro` 核對兩環境，結案條件全部成立：
-
-| 環境 | Source work | Plans | Owner／在途 | Fetcher checkpoint |
-| --- | --- | --- | --- | --- |
-| Production | 12 筆 Full daily（10/13–10/24）均 `failed / RETIRED_FEED_MANUAL_REVIEW`，prepared 0、receipts 0、未結 attempts 0 | 12 份，expected 33,852 全為 blocked | owner 無 attempt；非 terminal runs 0、未發布 outbox 0；Pilot／Full controls stopped | Full 12 份本機 plan 仍 `complete=0`：33,288 `pending/source_error`、564 `manual/mapping_gap`，prepared bodies 0、receipts 0；Pilot 0 |
-| Staging | 2 筆 Pilot daily（10/15–10/16）均 `failed / RETIRED_FEED_MANUAL_REVIEW`，prepared 0、receipts 0、未結 attempts 0 | 2 份，expected 4 全為 blocked | owner 無 attempt；非 terminal runs 0、未發布 outbox 0；Pilot／Full controls stopped | Pilot 2 份本機 plan：4 筆 `manual/retry_exhausted`，prepared bodies 0、receipts 0；Full 0 |
-
-本機 checkpoint 的未完成 HK plans 是舊執行的保留證據，會持續出現在 `--health` 的
-`unresolved`；不得清檔、改成 complete／no_data 或重設預算。這些成員沒有 prepared bytes
-或 receipts，不會再交付。切換日前的港股資料若需補齊，一律以 FactSet historical request 處理。
-Pilot 退役後，上表 staging 的 Pilot work 與 plans 已由 migration `a7c3e1f9d2b4` 刪除，Pilot 本機
-checkpoint 改以 tar＋SHA-256 封存於 `/var/backups/findb-pilot-retirement/`；Full 的 rows 與 checkpoint 不變。
-
-SSM 證據：production DB `408e1514-f6fb-4c24-bfa9-445a7675824f`、Fetcher SQLite
-`876d9006-82f7-487e-aaf8-d603e0482d20`；staging DB `57ed7c13-70c4-4552-9614-96073634aed8`、
-Fetcher SQLite `0c1d31f2-6738-4f8e-8ac8-d1d0c614c223`。核對未改動 controls、work、plans、
-checkpoint、credentials 或預算。
+Fetcher 本機 checkpoint 的未完成 Twelve Data HK plans 是舊執行的保留證據，可能持續出現在 `--health` 的
+`unresolved`；不得清檔、改成 complete／no_data 或重設預算。這些成員不會再交付。港股缺漏一律以 FactSet
+historical request 回補。

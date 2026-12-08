@@ -112,7 +112,7 @@ findb/
 - Source provider names 正規化為穩定 lowercase，例如 `twelve_data`、`finlab`、`shioaji`。
 - Dependencies 由 `uv` 管理，來源是 `backend/pyproject.toml` 與 `backend/uv.lock`。
 - Schema 變更一律透過 Alembic migrations；runtime `init_db()` 只檢查 Alembic revision 與 required tables，不執行 `create_all()`。
-- 後端保留 `/static` mount 供 generated instrument／macro cache 使用；公開查詢頁位於 Dashboard 的 `/dashboard/lookup`。
+- 後端保留 `/static` mount 供 generated instrument cache 使用；公開查詢頁位於 Dashboard 的 `/dashboard/lookup`。
 - OpenAPI（`/openapi.json`、`/docs`）的每條 summary 與 description 一律英文在前、繁體中文在後，並列於同一份文件：description 的中文自成段落，接在全部英文段落之後（以空行分隔）；單行 summary 寫成 `English / 繁中`，每個路由都要明確設定 `summary=`。來源包含路由 `summary=`／`description=`、路由函式與 Pydantic model／Enum 的 docstring、`Field`／`Query`／`Path` 的 `description=` 與 `responses` 說明。Serve 的英文是外部 LLM agent 產生 tool 的依據，補中文時不改既有英文措辭。格式見 `backend/app/openapi_text.py`，`backend/tests/test_openapi_bilingual.py` 檢查整份文件。
 
 ## 專案反模式
@@ -269,6 +269,7 @@ uv --directory backend run alembic downgrade -1
 | `findb-app`                         | 本機 `APP_ROLE=all` FastAPI app                | `8080` by default               |
 | `findb-postgres`                    | PostgreSQL 16                                  | host `5435` -> container `5432` |
 | `findb-rabbitmq`                    | 本機 durable delivery broker                   | container network only          |
+| `findb-dashboard`                   | 本機 Dashboard（TanStack Start）               | `3333`                          |
 | `findb-dispatcher` / `findb-worker` | 本機 outbox dispatcher 與 normalization worker | n/a                             |
 | `findb-raw-cleanup`                 | daily raw TTL 與暫存副本清理，profile: `tools` | n/a                             |
 | `findb-pgadmin`                     | pgAdmin UI，profile: `tools`                   | `5056` -> `80`                  |

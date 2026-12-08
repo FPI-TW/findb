@@ -34,8 +34,7 @@ EOD，一般（regular）與盤後（after_hours）分開保存；價差與 cont
 - 報表為空、格式不符、日期不符或**沒有任何一般時段列**，一律視為尚未發布：保存 date
   prerequisite，一小時後重試，不寫入 durable response、不提交 universe、不推論 no_data。
 - 日期 D 的換倉規則只與 effective date 不晚於 D 的最新 published release 比較，避免 D 在
-  D+1 已發布後重試時被判為倒退；早於所有 published release 的日期才以最新一份比較。依序處理時，2026-10-12 至 10-29 的實際週／月換倉（含 10/21
-  月到期）皆符合自動發布規則。
+  D+1 已發布後重試時被判為倒退；早於所有 published release 的日期才以最新一份比較。
 - 計畫成員為報表中實際存在的「契約 × 時段」。成交量為 0 且 OHLC／結算價／未平倉量全空才是
   no_trade，並附報表 SHA-256 與原列摘錄；成員在報表中缺列時記為 blocked，不記 no_data。
 - 交付時官方 408／429／5xx、網路中斷或報表尚未發布，屬於整份報表不可用：不扣成員失敗額度、
@@ -87,5 +86,3 @@ curl -sS -X POST https://www.taifex.com.tw/cht/3/futDataDown \
   --data 'down_type=1&commodity_id=TX&commodity_id2=&queryStartDate=2026/10/29&queryEndDate=2026/10/29' \
   | iconv -f cp950 -t utf-8 | awk -F, 'NR>1 && $3 !~ /\// {print $18}' | sort | uniq -c
 ```
-
-尚未完成的上線項目見 [backlog](../dev/backlog.md#taifex-正式上線)。

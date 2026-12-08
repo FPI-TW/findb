@@ -2,7 +2,7 @@
 
 ## Scope and current evidence boundary
 
-`infra/tofu/staging/monitoring.tf` declares the Phase 6 control-plane baseline:
+`infra/tofu/staging/monitoring.tf` declares the control-plane baseline:
 one private KMS-encrypted SNS topic, one required email subscription, nine
 native EC2/RDS alarms, and the applied custom-metric expansion.
 The expansion uses two 30-minute SSM reconciliation associations to install and
@@ -19,22 +19,18 @@ Since 2026-11-23 no staging alarm sends notifications; see
 The tracked configuration remains an **IaC declaration, not evidence by
 itself**. A merged configuration, a successful `tofu validate`, or a
 pull-request refresh plan does not establish that AWS resources exist, an email
-subscription is confirmed, or an alert can be delivered. The live record below
-is the separate evidence for the initial apply and notification exercise. Keep
-the original safety distinction explicit: **IaC declarations, not live-apply or delivery evidence**,
+subscription is confirmed, or an alert can be delivered; those need the separate
+live records described in [Evidence levels](#evidence-levels). Keep the safety
+distinction explicit: **IaC declarations, not live-apply or delivery evidence**,
 are all that repository source alone can prove.
 
-## Shioaji retirement
+## Active-feed coverage
 
-PR #418 disables notification actions for retained Shioaji alarm identities in both
-environments and tags them retired; missing metrics are non-breaching. The standard CI
-plan permits no deletes, so physical alarm deletion needs a separate approved retirement
-plan. Shioaji expected container/mount entries are removed from the collector.
 Active ingestion failure metrics cover every `active` feed of the provider catalog,
 read from the Backend inside `findb-ingest` on each run, so a new provider or feed
-is covered without editing the collector (#725). Retired minute datasets stay
+is covered without editing the collector (#725). The retired Shioaji minute datasets stay
 queryable and do not generate new missing-delivery alerts. Cloud resources change
-only after the reviewed IaC plan is applied; see the [retirement runbook](deployment.md#shioaji-退役的-rollback-下限).
+only after the reviewed IaC plan is applied.
 
 ## Fetcher consumer inventory
 
@@ -43,9 +39,9 @@ Fetcher container and scheduler alarm identities derive from the generated
 collector hand-maintains current consumer names.
 
 - Both `monitoring.tf` roots read the inventory with `jsondecode(file(...))`. Every
-  `consumers[].name` (currently `findb-full-market-*` and `findb-historical-*` for
-  FactSet, FinLab, TAIFEX and Twelve Data) gets health, restart and runtime-security
-  alarms. Every `providers[]` entry gets heartbeat and freshness alarms for its
+  `consumers[].name` (currently the 18 `findb-full-market-*` and `findb-historical-*`
+  consumers of the eight providers, including FinLab's `intraday` lane) gets health,
+  restart and runtime-security alarms. Every `providers[]` entry gets heartbeat and freshness alarms for its
   `full_market_<provider>_v1` control.
 - `backend/scripts/export_provider_catalog.py` writes the same inventory into the
   `BEGIN/END GENERATED PROVIDER INVENTORY` block of
@@ -66,9 +62,10 @@ collector hand-maintains current consumer names.
   `findb-fetcher-finlab-scheduler` and `findb-fetcher-shioaji-scheduler`, and the
   scheduler keys `twelve_data_us_common_stocks_daily_v1`, `finlab_tw_equity_eod_v1`
   and `shioaji_tw_pilot_v1`, remain as retired alarms under the zero-delete plan
-  policy. They have no notification actions, `notBreaching` missing data and
-  `RuntimeStatus=retired`. The collector no longer publishes them, so they settle to
-  `OK`. Physically deleting them needs a separately approved retirement plan.
+  policy (the standard CI plan permits no deletes). They have no notification actions,
+  `notBreaching` missing data and `RuntimeStatus=retired`. The collector no longer
+  publishes them, so they settle to `OK`. Physically deleting them needs a separately
+  approved retirement plan.
 - The collector publishes neither a heartbeat nor a freshness datum for a stopped
   control, so heartbeat and freshness alarms in both environments treat missing data
   as not breaching. Staging controls are normally stopped, and production controls
@@ -83,63 +80,11 @@ collector hand-maintains current consumer names.
   account and `findb-production-*` alarm ARNs. Without that grant every alarm action
   fails with `Failed to execute action` (the state before #477).
 
-## Live acceptance record (2026-09-01 to 2026-09-15)
+## Evidence levels
 
-- CloudTrail records Tyler creating the private SNS topic at
-  `2026-09-01 10:58:38 +08:00`, then creating the email subscription and all
-  six declared alarms at `12:40:11`–`12:40:12 +08:00`.
-- The topic uses the customer-managed KMS key behind
-  `alias/findb-staging-operational-alerts`. Inventory on 2026-09-03 showed one
-  confirmed email subscription, zero pending subscriptions, and all six alarms
-  with actions enabled against the same topic.
-- At `2026-09-03 09:53:47 +08:00`, Tyler set
-  `findb-staging-findb-status-check-failed` from `OK` to `ALARM` with the
-  explicit Phase 6 synthetic-test reason. The alarm was reset to `OK` at
-  `09:54:04 +08:00`.
-- The SNS metric for that interval recorded one delivered notification and
-  zero failed notifications. The named inbox owner separately confirmed actual
-  email receipt. This proves the CloudWatch alarm-to-SNS-to-inbox path for the
-  controlled test; it does not prove a real EC2 or RDS failure mode.
-- `/findb/staging/findb/ssm` and `/findb/staging/fetcher/ssm` remain
-  KMS-encrypted with 30-day retention.
-- On 2026-09-09, a zero-destroy OpenTofu apply added
-  `findb-staging-dlm-policy-unhealthy`. The FinDB collector has an exact
-  `dlm:GetLifecyclePolicy` grant for `policy-0d0a29c9e19f6323e`; it published
-  `DLMPolicyHealthy=1` after verifying both `State` and `StatusMessage` are
-  `ENABLED`. The new alarm and all other 42 staging alarms were then `OK`.
-  This detects a disabled/error policy or missing collector data; it does not
-  prove that DLM created a usable snapshot.
-- Later on 2026-09-09, a second zero-destroy apply added three active-feed
-  anomaly alarms and updated the existing FinDB publisher in place (`3 added,
-  4 changed, 0 destroyed`). A controlled calibration cloned the latest
-  retained real Twelve Data delivery: removing required `close` persisted a
-  `422/INGRESS_SCHEMA_INVALID` attempt, while an empty snapshot was accepted as
-  a governed `202` warning run. The collector observed rejected and empty
-  metrics changing from `0` to `1`; both alarms changed from `OK` to `ALARM`.
-  `ActiveFeedDQErrors` stayed `0/OK`, proving that the signals remained
-  separated. These are staging calibration records, not production incidents.
-- On 2026-09-16, protected-`main` merge SHA
-  `a72fe2e3ebcd12392ad9c806d207249984f73413` added four governance/security
-  alarms. The fresh saved plan was `4 create, 5 in-place update, 0 destroy`
-  with no replacements; apply was `4 added, 4 changed, 0 destroyed`, and the
-  plan-time IAM policy update required no write after apply-time recomputation.
-  The post-apply plan had no changes. FinDB and Fetcher publisher associations
-  both completed successfully, and the new lineage orphan, EOD default
-  partition, credential usage aggregate mismatch, and invalid-credential
-  series each published `0` in the 09:50 and 09:55 five-minute buckets.
-- A controlled request used an explicitly invalid non-production key and
-  returned `403`; neither the collector nor CloudWatch retained the supplied
-  value. `InvalidCredentialEvents` changed from `0` to `1`, and alarm
-  `findb-staging-invalid-credential-events` changed `OK -> ALARM` at 09:57.
-  CloudWatch recorded a successful SNS action; SNS recorded one delivery and
-  zero failures for the transition. After the overlapping ten-minute log
-  window expired, the metric naturally returned to `0` and the alarm changed
-  `ALARM -> OK` at 10:07 without `SetAlarmState`. Final inventory was 46
-  bounded metric series and 54/54 alarms `OK`, with actions enabled on all.
-
-This record closes the owner/channel, subscription-confirmation, SSM log
-retention, and synthetic-notification portion of Phase 6. It does not close the
-coverage gaps below.
+`/findb/staging/findb/ssm` and `/findb/staging/fetcher/ssm` are KMS-encrypted with
+30-day retention. The staging topic uses the customer-managed KMS key behind
+`alias/findb-staging-operational-alerts`.
 
 ### Declaration, applied state, and live synthetic confirmation
 
@@ -261,48 +206,20 @@ check compares only durable counters; invalid-key events are counted from the
 two API containers over an overlapping ten-minute window without parsing or
 retaining the rejected key.
 
-The four governance/security metrics and alarms completed protected-`main`
-apply, two healthy periods, and controlled invalid-key notification acceptance
-on 2026-09-16. They extend the prior 42-series/50-alarm baseline to 46 series
-and 54 alarms.
-
 The thresholds and evaluation settings are fixed-by-validation variables in
 `infra/tofu/staging/variables.tf`; changing them requires a reviewed IaC
 change. FinDB container sets are explicit in source and Fetcher sets come from the
 generated provider inventory; there
 are no per-queue, per-symbol, per-request, or other unbounded dimensions.
 
-PR [#237](https://github.com/FPI-TW/findb/pull/237) merged the custom metrics and alarms;
-PR [#238](https://github.com/FPI-TW/findb/pull/238) corrected the State Manager cadence so its
-supported 30-minute association installs and maintains the local five-minute timer. Live apply
-created 36 custom alarms in addition to the six native alarms. Associations
-`974a1570-3ace-4cc8-be97-09f4c5ba9eae`（FinDB）與
-`9de9a3a4-ddc2-414c-8410-0dc1af9536e6`（Fetcher）均成功，`FinDB/Staging`
-有34組bounded metric series，兩台collector連續成功，42個alarms後驗皆為`OK`。
-2026-09-09追加DLM policy health後為35組bounded metric series與43個alarms；active-feed
-anomaly expansion再增加3組series與3個alarms。2026-09-15的TLS與Fetcher runtime-security
-expansion再增加4組series與4個alarms，因此穩態為42組series與50個alarms。受控校準期間
-ingress-rejected與empty-snapshot為`ALARM`；17:20再次發布0後，兩者分別於17:24:42與17:24:56
-自然回到`OK`，DQ全程為`OK`。不得在事件仍位於觀察窗時手動把alarm設回`OK`來掩蓋訊號。
-
-PR [#257](https://github.com/FPI-TW/findb/pull/257) 合併後，2026-09-15由乾淨且與
-`origin/main`一致的merge SHA `5a7f6c74ab8e972b9a798026a9f37a3c7523b18b`執行fresh saved plan。
-Plan為4 create、5 in-place update、0 destroy且無replacement；apply結果為4 added、4 changed、
-0 destroyed，另一個plan-time IAM policy update在apply重算後無需寫入。FinDB與Fetcher association
-均更新至version 5並成功；後續SSM commands
-`23d84369-59d4-44fe-8070-3ac0c12f8584`（FinDB）與
-`c8d5562d-ba11-4d83-bb87-35002ed287f0`（Fetcher）再次執行publisher，均為`Success`／exit 0／
-stderr空白，輸出分別保存於既有KMS-encrypted log groups。相鄰兩個五分鐘bucket的
-`TLSCertificateDaysRemaining`為`71.33820040579862`與`71.33503951233797`天，三個
-`DockerRuntimeSecurityHealthy` series兩輪均為`1`。四個新alarm使用2/2個五分鐘週期並以missing data
-為breaching，健康評估均為`OK`；全體inventory後驗為50/50 `OK`、0 `ALARM`、0
-`INSUFFICIENT_DATA`。這是正常路徑與fail-closed設定的live驗收，不宣稱曾將真實憑證推近到期或
-弱化運行中container來做故障注入；既有SNS synthetic notification evidence仍獨立有效。
+Do not manually set an alarm back to `OK` while its event is still inside the
+observation window to hide the signal; let the next datum return it to `OK`.
 
 ## Active-feed evidence and anomaly calibration
 
-`infra/acceptance/collect_native_feed_evidence.py` 以明確的 environment 與 trade date 收集共用 catalog 的五條日線 feeds；FinLab 的四條盤中 feed 存的是 Canonical R2 物件，這份取樣尚未涵蓋。舊五條 feed／固定商品的三個 CLI 已停用；其純函式
-保留作投影與有界 SSM transport 共用及回歸測試，不再作現行 native 驗收入口。
+`infra/acceptance/collect_native_feed_evidence.py` 以明確的 environment 與 trade date 收集共用 catalog 中有
+acquisition 且有 table-backed 讀取模型的 feeds（`native_feed_evidence.sampled_feed()`，目前十條日線 feeds）；
+FinLab 的四條盤中 feed（Canonical R2 物件）、HKEX 官方行情、三大法人表與 HSIL 參考資料尚未涵蓋。
 
 ```bash
 AWS_PROFILE=staging python3 infra/acceptance/collect_native_feed_evidence.py \
@@ -318,8 +235,7 @@ nonce 與讀取後清理；輸出檔使用 exclusive create 與 0600，不覆蓋
 
 Backend 以 read-only repeatable-read transaction 取得 plan 與持久化 member evidence，交叉核對
 Source accepted／duplicate 202、raw、run、published outbox、completed job、無 DQ error 與
-非零 canonical。Minute 另要求該 run 所屬 sequenced snapshot 完整；Serve HTTP 回應需包含與
-canonical 相同的公開投影。historical 回補等後續寫入更新 canonical 的最新 run_id 不會抹除原 plan 證據。
+非零 canonical；Serve HTTP 回應需包含與 canonical 相同的公開投影。historical 回補等後續寫入更新 canonical 的最新 run_id 不會抹除原 plan 證據。
 
 Fetcher 以唯讀 SQLite 核對凍結 plan hash、work member、receipt、prepared body checksum、
 Source request checksum 及 Raw R2 reference；從既有 provider container 有界 GET 並核對實際 bytes
@@ -328,30 +244,22 @@ Shared account governor 的 recent operations、official usage 與 unknown／arm
 不得將缺少 usage 解讀為零用量，也不得抹除既有 debt 以通過驗收。
 
 每條 feed 至少有一筆真實非零資料，且該 plan 全部 expected 成員已有 data／有證據的 no_data 或屬於 unavailable，
-missing／blocked 為零、Fetcher 工作全部完成，才通過。五條日線 feeds 全數通過才可將 staging native 結果用於
+missing／blocked 為零、Fetcher 工作全部完成，才通過。取樣的 feeds 全數通過才可將 staging native 結果用於
 production promotion 決策；all-no_data、未到排程時間、未建立 plan、空批次、quota failure 與部署
 健康成功皆不能替代。Production 使用同工具與 `--environment production`（`--profile` 只接受且預設
 `full_market`）；先完成 staging Full native 驗收，再依部署 runbook promotion 相同 digests。工具的 passed 只代表
 所觀察日期的資料鏈證據，不自動授權 promotion，也不取代 release、governor 與 R2 retention 設定核對。
 
-2026-10-15 staging 診斷 prefix `acceptance/raw_lock_probe/` 已設 7 天 bucket lock；真實重複
-conditional PUT 回傳 409 後 GET 比對相同 58 bytes 成功，直接覆寫以明確
-`ObjectLockedByBucketPolicy` 拒絕。這只證明該診斷物件的鎖定與重試；不代表 staging 全 bucket
-已套保留規則，也不代表五條 active native feeds 已通過。期限依 Cloudflare policy 畫面獨立核對。
+Staging 的 7 天 bucket lock 只套用於診斷 prefix `acceptance/raw_lock_probe/`，不代表 staging 全 bucket
+已套保留規則；期限依 Cloudflare policy 畫面獨立核對。
 
 `infra/acceptance/calibrate_staging_provider_alerts.py` is staging-only. It
 uses a retained real Twelve Data request, generates fresh bounded request and
 idempotency keys, and exercises missing-required-field and empty-snapshot
 outcomes without calling the provider or changing scheduler state. The empty
 warning run is excluded from pass-only delivery-policy baselines. Preserve its
-attempt/run IDs in the live acceptance record; do not reuse this tool in
-production.
-
-Controlled tests使`findb-staging-findb-disk-used`與
-`findb-staging-fetcher-deployment-failed`分別完成`OK -> ALARM -> OK`；SNS delivery metrics
-記錄delivery且failed為0。這證明periodic與sparse custom alarm可抵達既有SNS topic；因本次未取得兩封
-custom synthetic email的獨立收件確認，端到端inbox證據仍沿用前述native alarm測試，不把SNS delivery
-metrics單獨描述為custom email收件證據。
+attempt/run IDs in the change record; do not reuse this tool in production.
+SNS delivery metrics alone are not inbox-receipt evidence for a custom alarm.
 
 The SNS topic is KMS encrypted at rest and has no public allow statement. Its
 topic policy gives the account root only a small enumerated set of topic and
@@ -540,26 +448,14 @@ fails closed. Queue-depth trends, broader market-data freshness policy, and
 other log-derived monitoring remain out of scope. These remaining domains must
 not be inferred from the healthy alarm set.
 
-The two current root volumes have been replaced with encrypted volumes, the
-RDS restore rehearsal and SSH-ingress removal have also been completed; their
-2026-09-01 to 2026-09-03 live records were removed from `deployment.md` and are
-traceable through Git history.
 A one-time encrypted migration and a recurring backup chain are separate
-controls; migration or backup chain evidence must remain distinct. Daily DLM policy
-`policy-0d0a29c9e19f6323e` was created for the two exact current root volumes and immediate encrypted
-snapshots completed. The 2026-09-08 live check found the policy in `ERROR` because copied source-volume
-tags and schedule `TagsToAdd` both contained `Purpose`. The schedule-only key was changed to
-`BackupPurpose`; a guarded zero-delete OpenTofu plan applied one in-place update, and AWS now reports the
-policy as `ENABLED`. The DLM policy-health metric/alarm was then added with disabled, error, query-failure,
-and missing-data behavior failing closed. The 2026-09-14 readback confirmed at least five distinct
-dual-volume scheduled cycles through 2026-09-13, with five completed, encrypted, correctly tagged
-recovery points per volume; the first two distinct cycles and recurring backup-chain acceptance are
-therefore complete. Fetcher SQLite recovery, RabbitMQ rebuild from PostgreSQL,
-different-digest rollback, and schema-rejection rehearsal completed on 2026-09-03; exact evidence is
-in the linked deployment record. SSH ingress/recovery-key retirement was also completed: the matching host keys and both EC2
-key-pair resources are absent, while unit-specific Session Manager break-glass
-sessions and CloudTrail audit events were verified. HA and production recovery
-remain separate scopes and must not be inferred from the staging controls.
+controls; their evidence must remain distinct. A daily DLM policy snapshots the staging
+root volumes; its policy-health metric/alarm fails closed on a disabled or error policy,
+query failure or missing data, but does not prove that a snapshot is usable. Copied
+source-volume tags and the schedule's `TagsToAdd` must not share a key (a shared
+`Purpose` key once put the policy in `ERROR`; the schedule uses `BackupPurpose`).
+HA and production recovery are separate scopes and must not be inferred from the
+staging controls.
 
 AWS charges can arise from CloudWatch alarm evaluation, SNS publishes/email
 notifications, and customer-managed KMS key/API use. CloudWatch native metric
@@ -576,12 +472,11 @@ operator test evidence according to the project's change/audit practice.
 ## Full-market monitoring acceptance
 
 Full-market monitoring 使用 durable daily plan，將 universe／release、expected、data、no_data、
-missing、blocked、deadline 與 gap reason 分開呈現。Staging Full metrics 與
-staging 原生告警不證明 production 範圍已上線；未執行 external capability 與實際 daily-plan coverage 驗證 前，不
-宣稱全市場健康或 production coverage 完成。
+missing、blocked、deadline 與 gap reason 分開呈現。Staging Full metrics 與 staging 原生告警不證明
+production 的狀態；全市場健康以各環境實際 daily-plan coverage 判定。
 
 每個交易日核對 Source plan summary 與 canonical lineage；每條 feed 都在排程開始後 12 小時截止
-（換算台北時間為次日 05:00 至 20:30，逐 feed 見 [Catalog 排程與 frozen deadline](full_market.md#catalog-排程與-frozen-deadline)）。晚到資料可供查詢但須保留遲到紀錄；停牌／無成交的 no_data
+（逐 feed 的台北時間見 [Catalog 排程與 frozen deadline](full_market.md#catalog-排程與-frozen-deadline)）。晚到資料可供查詢但須保留遲到紀錄；停牌／無成交的 no_data
 必須有 durable official/provider evidence。Quota、entitlement、mapping、source error 形成
 blocked；空 response 與缺結果不能歸為 no_data。
 
@@ -590,13 +485,11 @@ Missing-delivery scan 只對 `full_market` scheduler control 為 `desired_state=
 open alerts 以 `resolution.code=SCHEDULER_STOPPED` 關閉；control 恢復 running 後，下一次掃描對仍未完成的
 plan 重開告警。已發布日曆標示休市、而且從沒有寫入的 `planned` plan 不算應有資料，告警以
 `SKIPPED_CALENDAR`（`reason = closed_day_unwritten_plan`）關閉，見 [full_market.md](full_market.md)。掃描必須在 `DELIVERY_MONITOR_TIMEOUT_SECONDS` 內做完所有 dataset，超時時已 commit 的 dataset
-保留、其餘這一輪不掃描，所以 dispatcher log 出現 `scan timed out` 時，open 告警數不代表資料完整。Pilot alerts 已由退役 migration 刪除，
-只因舊 server default 標為 pilot 的 legacy alerts 改標 `full_market`。
+保留、其餘這一輪不掃描，所以 dispatcher log 出現 `scan timed out` 時，open 告警數不代表資料完整。
 
 Registry scope 不足以維持監控：provider／dataset 不在 `backend/configs/provider_catalog.v1.json`
 時，Fetcher 不會為其建立 plan，scan 不建立或刷新告警，即使 scheduler 仍為 running；既有 open
-alerts 保留原 details 並以 `resolution.code=FEED_RETIRED` 關閉，後續掃描不重開。Twelve Data
-港股已從 registry scope 移除，既有 open alerts 由 migration 以同一 code 關閉；歷史紀錄的
+alerts 保留原 details 並以 `resolution.code=FEED_RETIRED` 關閉，後續掃描不重開。歷史紀錄的
 `PROVIDER_RETIRED` 不再新增。
 
 TAIFEX `tw_futures_eod` 在交易日的交付截止後仍沒有 plan、沒有同日 published universe，且已有
@@ -606,7 +499,7 @@ Dashboard 明確提示先審核候選。尚無候選時維持一般
 `FULL_MARKET_INCOMPLETE`；同日 release 發布並建立、完成 plan 後，沿用既有完整性規則結清告警。
 
 Runtime recovery 另外檢查 shared quota reservation、prepared raw checksum、provider-scoped
-checkpoint 與 request identity。五個 provider credentials 保持隔離；不記錄 keys、tokens、
+checkpoint 與 request identity。各 provider credentials 保持隔離；不記錄 keys、tokens、
 presigned URLs 或 provider request secrets。每個 rollout stage 保存 actual exchange
 open day 的準時 complete 證據，包括市場日曆 revision、universe digest、deadline 與 Serve
 查詢結果。這些證據須由實際運行產生，unit tests 與 IaC validation 不取代。

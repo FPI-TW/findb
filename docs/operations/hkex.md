@@ -2,10 +2,10 @@
 
 `hkex / hk_equity_official_eod / exchange_daily_quote.v1` 每天抓 HKEX 的每日報表（主板與 GEM），寫入官方表
 `exchange_daily_quote`，並以官方值逐欄修正 FactSet 的港股日線。HKEX 是公開資料，沒有 provider credential，
-Fetcher 只持有 FinDB 簽發的 HKEX Source key（`fetcher-hkex`），使用 Twelve Data image。兩環境於 2026-11-23 上線。
+Fetcher 只持有 FinDB 簽發的 HKEX Source key（`fetcher-hkex`），使用 Twelve Data image。
 同一個 `hkex` runtime 也讀恒生指數公司的參考文件，見 [Full market](full_market.md#hsil-恒指參考資料)。
 
-部署與 rollback 下限見 [deployment](deployment.md#hkex-provider-加入與-rollback-下限)；contract 與修正規則見
+部署見 [deployment](deployment.md#hkex-provider-加入)；contract 與修正規則見
 [ingress contract](../architecture/ingress_contracts.md#exchange_daily_quotev1)；FactSet 端見
 [FactSet 港股日行情](factset_hk.md)。
 

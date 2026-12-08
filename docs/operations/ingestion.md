@@ -75,11 +75,11 @@ readiness／enrollment／expiry／capacity 條件不再列為啟動 gate。stopp
 ## RabbitMQ runtime credential rotation
 
 此程序只輪替`findb/staging/findb/rabbitmq/runtime`，不輸出secret值，也不以刪除
-`AWSPREVIOUS`取代舊值失效驗證。先停止三個provider stable schedulers，避免rotation期間建立新
+`AWSPREVIOUS`取代舊值失效驗證。先停止所有 provider 的 scheduler controls，避免rotation期間建立新
 delivery；保留RabbitMQ persistent volume、node name、vhost與topology。持久化volume存在時，
 `RABBITMQ_DEFAULT_PASS`環境變數只用於首次bootstrap，**不會**更新既有internal user的password。
 
-1. 記錄目前Secrets Manager version IDs與stages；停止三個provider stable schedulers後，先確認queue／DLQ、
+1. 記錄目前Secrets Manager version IDs與stages；停止所有 scheduler controls 後，先確認queue／DLQ、
    unpublished outbox與active delivery處於安全狀態，並確認既有broker container/node仍在運行、管理context持有
    舊cookie。若任一前提不成立，立即中止，保持schedulers停止，不得刪除或改動persistent volume。
 2. 僅在仍運行、持有舊cookie的既有broker container/node context內，安全地只將新的`AWSCURRENT` password
@@ -97,16 +97,11 @@ delivery；保留RabbitMQ persistent volume、node name、vhost與topology。持
    unpublished outbox均為0，worker heartbeat正常；確認volume、node、vhost及topology存在。
 6. 使用protected `main`的既有accepted image執行一次FinDB manual deployment／health驗收，保存workflow
    SHA、image SHA及上述結果。未通過時保持provider schedulers停止，收集不含secret的診斷後forward fix。
-7. 所有broker驗收通過後才恢復三個provider stable schedulers，記錄running、restart count與image SHA。
+7. 所有broker驗收通過後才由 Owner 恢復 scheduler controls，記錄running、restart count與image SHA。
    scheduler恢復本身不等同於完成原生provider cycle；該時間gate須另有cycle evidence。
 
-2026-08-29的已完成紀錄：舊version `65fbff30-c417-54b5-b582-0b0fc0f89bc4`為`AWSPREVIOUS`，新version
-`1b2a8db6-6c97-44c0-a21f-9cf384c2571d`為`AWSCURRENT`。先以新password對`rabbit@findb-rabbitmq`的
-既有internal user完成in-broker password更新並確認新auth成功，再於05:04Z完成重建及broker／queue驗收。
-official container重建後，在相同image、network、node與probe command下，current cookie兩次結果為
-`[0,0]`，previous cookie兩次結果為`[69,69]`；後者的診斷為cookie authentication rejection，該`69`
-僅為本次歷史結果，不是runbook契約。05:06:47Z三個scheduler恢復running、restart count 0；它們仍使用
-accepted ECR SHA `0e2e28089498237b4261169aa0c6885f215a1d9e`。舊version未刪除，僅保留為`AWSPREVIOUS`。
+Differential probe 的非零 exit code（例如 cookie authentication rejection）只是單次結果，不是runbook契約。
+舊 secret version 不刪除，保留為`AWSPREVIOUS`。
 
 ## Bounded end-to-end acceptance
 
@@ -151,7 +146,7 @@ EOD checkpoint catch-up使用`delivery_mode=backfill`及成對coverage dates。I
 expectation可由同日incremental或明確覆蓋預期日期的backfill補齊；rerun不是新arrival，
 缺少完整coverage的歷史raw也不能推導補齊證據。
 
-Minute feeds使用`sequenced_snapshot`。只有相同`snapshot_id + daily_update_id`、相同
+`market_minute`（已退役的 Shioaji 分 K）使用`sequenced_snapshot`；解讀其保留證據時，只有相同`snapshot_id + daily_update_id`、相同
 資料日與`sequence_count`的非rerun成功runs完整涵蓋`1..sequence_count`，才算fresh並解除
 missing alert。不同snapshot不得拼接；partial、failed或identity缺失都維持未完成。診斷時
 查run保存的sequence identity、job、outbox與terminal state，不依賴有限期raw JSON。
@@ -231,20 +226,9 @@ Feed raw/canonical 更新可能來自 historical 回補或 retained-raw rerun，
 不要對運行中的RabbitMQ message directory做filesystem snapshot restore。Broker短暫中斷時，
 late ack、topology probe、lease與idempotency應讓delivery安全重試。
 
-2026-09-03 live rehearsal使用SSM command `055aee8e-f2a6-4fdb-b43e-6232dfb11d48`：三個scheduler
-先切為desired stopped，FinDB writers與broker全部停止，再把live bind path換成不同inode的空目錄；舊資料
-保留於`/var/lib/findb/rabbitmq.phase6-pre-rebuild-20260903T091531Z`，沒有直接刪除。Compose依版本控制
-重新建立broker與policy（exit 0），兩個durable queues回復且depth均為0，worker heartbeat為3.7秒。
-PostgreSQL前後的normalization job counts、unpublished outbox、expired leases、retry exhausted與missing
-deliveries完全一致。這是無active backlog的control-plane rebuild基線。
-
-2026-09-08另完成active-backlog資料面演練：暫停三個producers與worker後，以retained FinLab raw建立
-contract-only rerun，確認主queue為`ready=1`。短暫撤銷RDS SG中FinDB EC2 SG到TCP/5432的單一規則，
-新啟動worker取得delivery至`unacked=1`後以SIGKILL終止；late ack與
-`task_reject_on_worker_lost=true`使同一message回到`ready=1/unacked=0`。恢復精確SG規則、worker原
-restart policy及producers後，queue與DLQ歸零，run/job為2/2 completed、outbox published、兩筆
-canonical均指向同一rerun，沒有duplicate rows。這是新worker連線的bounded DB reachability outage，
-不宣稱既有連線全部被RDS主動中斷，也不取代完整RDS failover演練。
+Control-plane rebuild 與 active backlog（worker 取得 delivery 後被 SIGKILL）都已在 staging 演練：late ack 與
+`task_reject_on_worker_lost=true` 讓同一 message 回到 ready，恢復後 queue／DLQ 歸零、沒有 duplicate canonical
+rows。演練不取代完整 RDS failover 演練。舊 broker 資料目錄先搬開保留，不直接刪除。
 
 ## Pause與failure recovery
 
@@ -256,8 +240,6 @@ canonical均指向同一rerun，沒有duplicate rows。這是新worker連線的b
 Schema migration後不直接回退到不認得目前Alembic head的image；採forward fix。禁止以
 舊route、舊provider identity、volume deletion或大範圍資料刪除作為recovery。
 
-
-Staging provider onboarding 不再使用 bounded functional pilots，staging pilot catalog 已刪除；staging 與
-production 一樣以 Full daily 驗收。新 provider 必須提供 supported versioned schema、最小 Source credential scope、
+Staging provider onboarding 與 production 一樣以 Full daily 驗收。新 provider 必須提供 supported versioned schema、最小 Source credential scope、
 catalog feed、startup fixture、durable replay 與 Source→raw→terminal canonical→Serve live evidence。TAIFEX
 以獨立 `TAIFEX` 官方 calendar 判定交易日，不啟用 continuous；歷史回補見 [資料維護](data_maintenance.md)。

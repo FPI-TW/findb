@@ -133,14 +133,14 @@ errors、drift warning 皆 0，summary 與完整 reconcile 一致。當版計時
   `<UTC ISO 時間>Z <LEVEL> <logger>: <message>`；worker 沿用 Celery 的 root logging。
   先前 uvicorn 角色只輸出 WARNING 以上，`Canonical ingestion accepted` 不會出現；舊輪次的
   ingest server span 改以 `ingestion_attempt.completed_at - created_at` 近似。
-- **P1 summary 5→1 次完整重算（已實作，待 production 重測）**：非 terminal、非
+- **P1 summary 5→1 次完整重算（已實作，staging 已驗收，見 PR #508）**：非 terminal、非
   `sequenced_snapshot` run 建立時只單調更新 latest run metadata；processing 不刷新；queue
   只在 terminal commit 前重算一次。規則見 [full_market.md](full_market.md) 的持久化完整度摘要。
 - **P3 鎖競爭（已實作，staging 已驗收）**：拿不到 dataset 鎖時先在 PostgreSQL 鎖佇列依序
   等待最多 `NORMALIZATION_LOCK_WAIT_MS`（預設 10 秒），逾時才延後重送；取得鎖後重新讀取
   job／run，不重複處理已結算的重複 delivery。鎖與持有範圍不變。規則見
   [ingestion.md](ingestion.md)。不直接刪鎖或增加 worker 數。
-- **P5 summary 增量計數（已實作，待 staging 驗收）**：`daily_delivery_part` 保存各 part 的
+- **P5 summary 增量計數（已實作，staging 已驗收，見 PR #520）**：`daily_delivery_part` 保存各 part 的
   計數；daily run terminal、outcome 與 historical repair 只在 plan lock 下重新分類受影響的
   part（約 50 個成員）並把差值加到摘要；outcome 回應讀已存計數，不再為回應分類整個
   cohort；完成告警檢查改用摘要加上該 part。完整分類保留給 plan 建立、sequenced snapshot、
@@ -204,8 +204,8 @@ errors、drift warning 皆 0，summary 與完整 reconcile 一致。當版計時
 RPC／member、summary refresh／run、plan lock wait、queue wait p50／p95／max、lock
 deferrals、R2 PUT、provider credits 與錯誤，並分前／中／後段比較，確認耗時不再隨進度上升。
 停止／恢復、partial no-data、crash replay、prepared drain、DQ 與
-`expected = data + no_data + missing + blocked` 必須維持。上表為 P1 前的基線，改善幅度需以
-部署後的代表性完整輪次驗證。
+`expected = data + no_data + missing + blocked + unavailable` 必須維持。上表為 P1 前的基線；部署後的
+代表性完整輪次見上方 production 首輪。
 
 ## 2026-11-24 各 feed 瓶頸與 Backend 上限
 

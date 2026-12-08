@@ -23,7 +23,7 @@ plan 建立後凍結，重試、重啟、補抓及 universe 發布不得改寫�
 沒有本機 enable flag。部署只接受 stopped controls；Owner 操作啟停。同環境 consumers 共用帳號 governor。
 provider-specific scheduler、Twelve Data one-shot、FinLab／Shioaji smoke 與 TAIFEX pilot 等舊 CLI 已移除；
 Shioaji Fetcher runtime 已退役，Backend 已停止新回補申請，
-歷史 scope／credentials 與資源清理仍見 [退役狀態](../docs/dev/backlog.md#full-market-external-acceptance)。`PROVIDER_WORK_REQUIRED` 缺省 true，明確 false 拒絕啟動。
+歷史 scope／credentials 與資源清理仍見 [退役狀態](../docs/operations/production.md#shioaji-backend-退役部署基準)。`PROVIDER_WORK_REQUIRED` 缺省 true，明確 false 拒絕啟動。
 所有新 I/O 與 prepared delivery 須持有 provider-work owner；缺少 attestation 不能 claim。
 現有環境升級前依 [切換程序](../docs/operations/deployment.md#provider-work-切換) 排空與備份。
 原 checkpoint、prepared bytes、receipts、budgets 與 cooldown 不會刪除或重設。
