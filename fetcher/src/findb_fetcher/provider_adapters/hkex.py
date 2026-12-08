@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-import json
-import os
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime, timezone
-from pathlib import Path
+from datetime import date
 from typing import Any
 
 import httpx
@@ -33,11 +30,9 @@ from findb_fetcher.providers.hkex import (
     HkexReportFormatError,
     HkexReportNotPublishedError,
     ParsedReport,
-    compress,
     decompress,
     fetch_report,
     parse_report,
-    report_url,
 )
 from findb_fetcher.providers.hsil import (
     HsilFormatError,
@@ -47,13 +42,6 @@ from findb_fetcher.providers.hsil import (
 from findb_fetcher.raw_storage import RawObject
 
 DATASET = "hk_equity_official_eod"
-# A local copy of downloaded reports, for importing dates HKEX no longer serves:
-# ``reports/`` and ``gem_reports/`` with their ``manifest.json``/``gem_manifest.json``.
-ARCHIVE_ENV = "HKEX_REPORT_ARCHIVE_DIR"
-_ARCHIVE_LAYOUT: dict[Board, tuple[str, str]] = {
-    "main": ("reports", "manifest.json"),
-    "gem": ("gem_reports", "gem_manifest.json"),
-}
 HOLIDAY_EXCERPT = "Hong Kong Public Holiday, NO TRADING."
 # HSIL's index reference documents, read by the same runtime (see ``hsil_reference``).
 REFERENCE_DATASETS = frozenset(hsil_reference.DATASETS)
@@ -75,9 +63,7 @@ class HkexAdapter(ProviderAdapter):
     # Both reports serve the whole cohort: an outage holds the plan, never a member.
     outage_holds_plan = True
 
-    def __init__(self, archive: Path | None = None) -> None:
-        configured = os.getenv(ARCHIVE_ENV)
-        self.archive = archive or (Path(configured) if configured else None)
+    def __init__(self) -> None:
         self.reports: dict[tuple[str, Board], tuple[dict[str, Any], ParsedReport]] = {}
         # One content-addressed raw object per report, cited by every member.
         self.report_objects: dict[tuple[str, Board], RawObject] = {}
@@ -93,30 +79,6 @@ class HkexAdapter(ProviderAdapter):
             return self.reference.pending_shared_fetch(dataset_key, trade_date)
         return (trade_date.isoformat(), "main") not in self.reports
 
-    def _archived(self, board: Board, day: date) -> dict[str, Any]:
-        """A downloaded report, verified against the manifest written when it was fetched."""
-        assert self.archive is not None
-        folder, manifest = _ARCHIVE_LAYOUT[board]
-        name = report_url(board, day).rsplit("/", 1)[1]
-        entries = json.loads((self.archive / manifest).read_text())
-        entry = next((item for item in entries if item.get("file") == name), None)
-        path = self.archive / folder / f"{name}.gz"
-        if entry is None or not path.is_file():
-            raise HkexReportNotPublishedError("HKEX report is not in the archive")
-        original = decompress(path.read_bytes())
-        if hashlib.sha256(original).hexdigest() != entry["sha256"]:
-            raise HkexReportFormatError("archived HKEX report differs from its manifest")
-        modified = datetime.fromisoformat(entry["last_modified_hkt"])
-        return {
-            "board": board,
-            "url": report_url(board, day),
-            "gzip": compress(original),
-            "original_sha256": entry["sha256"],
-            "original_bytes": len(original),
-            "last_modified": modified.astimezone(timezone.utc).isoformat(),
-            "etag": entry["etag"],
-        }
-
     def report(
         self, board: Board, context: AcquisitionContext
     ) -> tuple[dict[str, Any], ParsedReport, RawObject]:
@@ -124,20 +86,17 @@ class HkexAdapter(ProviderAdapter):
         day = context.trade_date
         key = (day.isoformat(), board)
         if key not in self.reports:
-            if self.archive is not None:
-                fetched = self._archived(board, day)
-            else:
-                fetched = fetch_report(
-                    context.http,
-                    board=board,
-                    trade_date=day,
-                    max_response_bytes=context.max_response_bytes,
-                    on_observed_bytes=context.observe_response,
-                    on_bounded_response=lambda size, declared: context.observe_response(
-                        size, declared=declared
-                    ),
-                    on_http_rate_limited=context.rate_limited,
-                )
+            fetched = fetch_report(
+                context.http,
+                board=board,
+                trade_date=day,
+                max_response_bytes=context.max_response_bytes,
+                on_observed_bytes=context.observe_response,
+                on_bounded_response=lambda size, declared: context.observe_response(
+                    size, declared=declared
+                ),
+                on_http_rate_limited=context.rate_limited,
+            )
             stored = context.persist(
                 fetched["gzip"], f"daily_quotation_{board}", payload_format="html_gzip"
             )
