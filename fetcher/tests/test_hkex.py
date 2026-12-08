@@ -5,7 +5,6 @@ from __future__ import annotations
 import gzip
 import hashlib
 import html
-import json
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -383,31 +382,6 @@ def test_the_holiday_page_is_no_trade_evidence_for_the_requested_day() -> None:
     assert result.no_trade["source_excerpt"] == HOLIDAY_EXCERPT
     assert result.no_trade["url"] == MAIN_URL and result.raw_object is not None
     assert len(raw.calls) == 1
-
-
-def test_an_archived_report_is_imported_without_the_exchange(tmp_path, contracts_dir) -> None:
-    (tmp_path / "reports").mkdir()
-    (tmp_path / "reports" / "d261120e.htm.gz").write_bytes(compress(MAIN))
-    entry = {
-        "file": "d261120e.htm",
-        "etag": '"0a7b6aee678dd1:0"',
-        "last_modified_hkt": "2026-11-20T20:00:04+08:00",
-        "sha256": hashlib.sha256(MAIN).hexdigest(),
-    }
-    (tmp_path / "manifest.json").write_text(json.dumps([entry]))
-    exchange = _Exchange(main=[httpx.Response(500)])
-    context, _, _ = _context(exchange)
-
-    result = HkexAdapter(tmp_path).acquire(_member("00700"), context)
-
-    assert exchange.requests == []
-    assert result.request is not None
-    report = _validated(result.request, result.raw_object, contracts_dir)["payload"]["batch"]
-    assert report["report"]["last_modified"] == "2026-11-20T12:00:04+00:00"
-    # A file that is not the one the manifest recorded is refused.
-    (tmp_path / "manifest.json").write_text(json.dumps([{**entry, "sha256": "0" * 64}]))
-    with pytest.raises(HkexReportFormatError, match="differs from its manifest"):
-        HkexAdapter(tmp_path).acquire(_member("00700"), context)
 
 
 def test_the_exchange_list_maps_every_member_to_itself() -> None:

@@ -50,8 +50,8 @@ Fetcher 只持有 FinDB 簽發的 HKEX Source key（`fetcher-hkex`），使用 T
   **沒有開盤價**。代號 10000 以上是權證與牛熊證，不在名單內。
 - 週末與發布前回 404；假日回內容為「NO TRADING」的通用頁面（所有假日相同、沒有日期），作為 no_data 證據時搭配請求的
   網址與交易所日曆。
-- **只保留約兩個月**，更早的日期回 404。官方表最早到 2026-09-29：09-21 至 09-28 只剩本機下載的副本，Owner 於
-  2026-12-08 決定不匯入，這幾天的港股維持 FactSet 原值。
+- **只保留約兩個月**，更早的日期回 404。官方表最早到 2026-09-29：09-21 至 09-28 已被 HKEX 刪除，Owner 於
+  2026-12-08 決定不從本機副本匯入，這幾天的港股維持 FactSet 原值；Fetcher 只從 HKEX 下載報表。
 - 連續 HEAD 請求曾一律回 503；GET 與 `Range` 請求正常。
 - **一般 GET 時 CDN 會在 `</body>` 前插入一段每次不同的 script**（約 155 bytes）。`Range: bytes=0-` 回 206、穩定的 ETag，
   內容就是原檔；Range 回應偶爾也會被插入，只有長度等於 `Content-Range` 總長的回應才是原檔。
@@ -108,8 +108,6 @@ Fetcher 只持有 FinDB 簽發的 HKEX Source key（`fetcher-hkex`），使用 T
   - 名單有、兩份報表都沒有：`no_data/no_trade`（#812）。報表會列出每一檔可交易的證券，通常是合股或供股期間改在
     臨時櫃台交易的原代號；臨時櫃台本身也是名單成員，照常交付。
 - 每檔一個 Source request。耗時主要在每檔的 Source 往返：2,810 檔約 30–50 分鐘，同時段有大量回補時會更久。
-- `HKEX_REPORT_ARCHIVE_DIR` 設定時改讀本機歸檔（`reports/`、`gem_reports/` 與兩份 manifest，以 SHA-256 核對原檔）。
-  部署沒有設定這個變數。
 
 ## 原始報表歸檔
 
