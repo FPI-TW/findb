@@ -32,12 +32,6 @@ Production native 資料與實際 rollback 演練由
 
 - [ ] Slot 契約與 DB 欄位另以 expand／contract PR 退役；保留舊 raw／prepared／checkpoint 證據。
 
-## Full-market external acceptance
-
-- [ ] 以各 provider 的實際帳號確認 US 普通股／ADR、HK 主板／GEM、TW 上市／上櫃普通股與
-  各類 ETF 的 entitlement，並保存完整 official universe mapping、各平台已確認
-  限制的 API 用量證據與治理資料；受限項保持 blocked。
-
 ## Twelve Data 資料品質
 
 現行抓取、價格基準與失敗分類見 [Full market](../operations/full_market.md#twelve-data-日資料與失敗分類)。
