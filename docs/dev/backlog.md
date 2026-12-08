@@ -121,43 +121,13 @@ Production native 資料與實際 rollback 演練由
   評估逐 symbol 隔離與內容識別，避免一檔停牌阻擋 NASDAQ-100 回補。
 - [ ] 以 FIGI／ISIN 保存美股商品永久識別，降低代號更名或重用造成的斷鏈與串錯公司。
 
-## FactSet 港股首次環境啟用
-
-> 2026-11-20 Owner 決定港股個股日線維持 FactSet 供應，並以 HKEX 官方值優先；本節繼續推進。設計與 HKEX 接入見
-> [港股個股日線：FactSet 供應、HKEX 官方值優先](hk-equity-factset-hkex.md)，追蹤 issue
-> [#610](https://github.com/FPI-TW/findb/issues/610)。
-
-實作契約與操作見 [FactSet 港股日行情](../operations/factset_hk.md)；staging ECR、IAM／KMS
-及獨立 Source／RDS credentials 已就緒；backend migration、FactSet Source registry、
-停止中的 scheduler seed、Fetcher host secret loader 與 Source 契約認證已核對。
-10/21 HK 切換時 Backend 為 `fe29ce5`、Fetcher 為 `f7d0d8f`；十五個 consumers 已完成 enforcement。
-59 筆 prepared／receipt 與 DB terminal、一致備份、十五 consumer graceful stop、shared-inode
-attestation、Owner cutover，以及原 plans／first dates 的保留均已核對。部署與備份證據見
-[deployment](../operations/deployment.md#factset-港股版本下限)。
-正常日期的 HKEX 第一份 baseline、RDS TLS／catalogue SELECT、兩 owner 排空、四個相關 controls
-停止、HK provider cutover 及 rollback 前置核對已完成；現行狀態與證據見
-[10/21 切換](../operations/deployment.md#2026-10-21-staging-hk-切換)。
-退役 feed 修正已部署至 staging `dd1dece`，當時 Twelve Data Pilot 恢復 US 新抓取與 canonical 入庫；
-Pilot 退役後改由 Full daily 承接。證據見 [部署重試與 Pilot 恢復](../operations/deployment.md#部署重試與-twelve-data-pilot-恢復)。
-
-- [ ] 保存另一個正常日期的 FactSet maintenance／release，驗證跨日更新與第一份 FactSet daily
-  plan 的成員凍結。既有 20 plans／42 members 的切換前後 fingerprints 已核對不變，不能
-  代替尚未建立的 FactSet daily plan 驗收。證據要求見 [FactSet runbook](../operations/factset_hk.md)。
-- [ ] 驗證 staging FactSet 原生 prices SELECT，以及異常歷史樣本與全名單 Full daily 的真實
-  R2／Source／queue／canonical／Serve 流程，核對 partial／missing／DQ。Daily 排程為
-  香港時間 20:00；本機原生快照重播或歷史回補不能替代 daily 環境驗收。
-  FactSet Full control 於 Pilot 退役切換後由 Owner 檢查再啟動。
-- [ ] Staging 驗收後，套用 production 的新增基礎設施與 secrets，再依既有 production promotion
-  與 Owner control 流程啟用；維持目前上市
-  cohort 回補範圍、20:00 排程與隔天 08:00 期限、明確 partial／missing／DQ 證據，不自動 fallback。
-
 ## VWAP
 
 港股與台股的日 VWAP，Owner 於 2026-11-19 核准、之後一起做；實測與初步設計見
 [FMP provider 導入規劃](fmp-provider.md#vwap)。美股不做。
 
 - [ ] 港股：由 HKEX 每日報表的成交金額 ÷ 成交股數計算。報表的接入與成交金額的保存在
-  [港股個股日線](hk-equity-factset-hkex.md#hkex-每日報表) 完成，這裡只剩計算與 Serve。
+  [HKEX 官方港股日線](../operations/hkex.md) 完成，這裡只剩計算與 Serve。
 - [ ] 台股：由 FinLab `price:成交金額` 與 `price:成交股數` 計算。
 - [ ] 定案儲存表、contract、DQ 與 Serve 回傳欄位。
 

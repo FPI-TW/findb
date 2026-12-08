@@ -1,0 +1,121 @@
+# HKEX 官方港股日線
+
+`hkex / hk_equity_official_eod / exchange_daily_quote.v1` 每天抓 HKEX 的每日報表（主板與 GEM），寫入官方表
+`exchange_daily_quote`，並以官方值逐欄修正 FactSet 的港股日線。HKEX 是公開資料，沒有 provider credential，
+Fetcher 只持有 FinDB 簽發的 HKEX Source key（`fetcher-hkex`），使用 Twelve Data image。兩環境於 2026-11-23 上線。
+同一個 `hkex` runtime 也讀恒生指數公司的參考文件，見 [Full market](full_market.md#hsil-恒指參考資料)。
+
+部署與 rollback 下限見 [deployment](deployment.md#hkex-provider-加入與-rollback-下限)；contract 與修正規則見
+[ingress contract](../architecture/ingress_contracts.md#exchange_daily_quotev1)；FactSet 端見
+[FactSet 港股日行情](factset_hk.md)。
+
+## 已定事項
+
+- **港股個股日線的正式來源是 FactSet**，`hk_equity_eod` 的 Source feed 維持 FactSet（Owner 2026-11-20）。
+  FMP 不承接港股個股；2026-11-19 曾決定改由 FMP 供應，依下方「三方比對」改回。
+- **HKEX 官方值優先**：HKEX 是獨立的 provider 與 dataset，收盤、最高、最低、成交量、成交金額以 HKEX 為準，
+  開盤價保留 FactSet。FactSet 沒有的港股標的只存在 HKEX 的表。
+- 停牌、暫停交易或當天沒有在報表出現的成員記為 plan 的 `no_data`，證據是報表的 Raw R2 位置、SHA-256 與原文那一行；
+  不寫入官方表。
+- HKEX dataset 自己更新名單：下載 `ListOfSecurities`，篩選規則與 FactSet 相同，但不需要 FactSet 對應。
+- Historical 用目前名單回補（`historical_cohort: current_release`）。
+- 原始報表長期歸檔到 Canonical R2。
+- 範圍只到「每日核對與修正港股原始價」。成交金額已一併保存，之後算 VWAP 不必重抓（見 [backlog](../dev/backlog.md#vwap)）。
+
+## 三方比對
+
+2026-09-21 至 11-18 共 41 個交易日，以 HKEX 每日報表（主板加 GEM）為官方值，比對 FactSet
+（`fgp_v1_fgp_global_prices`，查法與 Fetcher 相同）與 FMP（`historical-price-eod/non-split-adjusted`）。只算 FinDB
+港股名單內、HKD、HKEX 當天有成交的列：90,586 列、2,676 檔。HKEX 報表沒有開盤價，開盤價無法比對。
+
+| 項目 | FactSet | FMP |
+| --- | ---: | ---: |
+| 有資料的列 | 99.84% | 99.21% |
+| 收盤、最高、最低、成交量全部與 HKEX 相同（列） | **99.84%** | 36.1% |
+| 承上，以成交金額計 | **99.97%** | 40.7% |
+| HKEX 當天沒成交或停牌，卻有成交量的列 | 2 | 88 |
+| HKEX 有成交，成交量卻是 0 的列 | 0 | 576 |
+
+- 兩邊都有資料的 89,846 列中，FactSet 只有 2 列與 HKEX 不同（0653 在 09-30 的收盤價、1560 在 10-13 的成交量少一位數）。
+- FactSet 缺的 11 檔都不是一般普通股：預託證券、併股期間的臨時平行櫃台、供股權。
+- FactSet 的 `turnover` 單位是千港元，不寫入 canonical 的成交金額；成交金額由 HKEX 提供。
+- FMP 的問題見 [FMP provider 導入規劃](../dev/fmp-provider.md#港股與-hkex-官方值比對)。
+
+## 報表事實
+
+- 主板：`https://www.hkex.com.hk/eng/stat/smstat/dayquot/d<yymmdd>e.htm`；GEM：
+  `https://www.hkex.com.hk/eng/stat/smstat/dayquot/GEM/e_G<yymmdd>.htm`。主板報表不含 GEM，所以每天抓兩份；兩份的段落與
+  每檔兩行的格式相同。
+- 主板每份約 22–26 MB（gzip 後約 3.5 MB），GEM 約 110 KB。涵蓋前收、最高、最低、收盤、買賣價、成交股數、成交金額，
+  **沒有開盤價**。代號 10000 以上是權證與牛熊證，不在名單內。
+- 週末與發布前回 404；假日回內容為「NO TRADING」的通用頁面（所有假日相同、沒有日期），作為 no_data 證據時搭配請求的
+  網址與交易所日曆。
+- **只保留約兩個月**，更早的日期回 404。官方表最早到 2026-09-29：09-21 至 09-28 只剩本機下載的副本，Owner 於
+  2026-12-08 決定不匯入，這幾天的港股維持 FactSet 原值。
+- 連續 HEAD 請求曾一律回 503；GET 與 `Range` 請求正常。
+- **一般 GET 時 CDN 會在 `</body>` 前插入一段每次不同的 script**（約 155 bytes）。`Range: bytes=0-` 回 206、穩定的 ETag，
+  內容就是原檔；Range 回應偶爾也會被插入，只有長度等於 `Content-Range` 總長的回應才是原檔。
+- 解析：QUOTATIONS 段落，每檔兩行；幣別除 HKD 外還有 USD、CNY 等櫃台。代號後緊接 `#` 表示當天起停牌或暫停交易，狀態
+  文字有 `TRADING SUSPENDED` 與 `TRADING HALTED`；前收 `N/A` 多半是新上市、供股權或債券；第二行 `N/A - - -` 表示沒有
+  收盤價；有成交量卻沒有最高、最低的列是只有碎股成交。
+
+### 發布時間
+
+**報表在香港時間 21:00 左右才能下載，不是 CDN 快取造成的。** `Last-Modified` 落在 20:00，但 11-19、11-20 都在 21:00
+整點前後一分鐘內才第一次取得；換網址參數並送 `Cache-Control: no-cache` 也一樣。21:00 前的 404 來自 HKEX 的網站伺服器
+（`Cache-Control: private`），不是 CDN 存下的回應，所以 `Last-Modified` 只代表檔案產生時間。
+
+因此排程為香港時間 21:05、完成期限隔天 09:05（排程加 12 小時）。FactSet 港股是 20:00、隔天 08:00；兩者的合併結果與寫入
+順序無關。
+
+## 合併方式
+
+- `market_data_eod` 一列只來自一個來源，HKEX 沒有開盤價，不能整列取代 FactSet，所以 HKEX 寫自己的表
+  `exchange_daily_quote`（鍵 `(instrument_id, trade_date)`），存報表的全部數值欄位與交易狀態。
+- **欄位層修正**：同一交易日兩邊都有資料時，Backend 以 HKEX 的收盤、最高、最低、成交量、成交金額覆寫 FactSet 的港股列。
+  - 不論誰先寫入結果都相同：HKEX 寫入時修正既有的 FactSet 列；FactSet 重抓或補抓時若已有同日 HKEX 值，寫入後再套用一次。
+    同交易日以 advisory lock 串行。
+  - 被取代的原值記在只增不改的 `eod_field_correction`；列上的 `field_sources` 註明哪些欄位來自 HKEX，Serve `/eod` 原樣
+    回傳，`source` 仍是 `factset`。HKEX 為 null 的欄位保留 FactSet 的值，人工修正過的列不動。
+  - 收盤價不同或成交量差超過 1% 另開 DQ warning，用來監控 FactSet 品質。
+- **HKEX 有、FactSet 沒有的標的**只存在官方表，不在 `market_data_eod` 新增開盤價為空的列。
+- **FactSet 引用 HKEX 證據**：FactSet 缺列的成員若 HKEX 同一天記為停牌或無成交，Backend 引用 HKEX 的證據算成
+  `no_data`（#593、#825），不算缺漏；回補的重新判定見 [Full market](full_market.md#以-historical-回補-full-缺漏twelve-datafinlab)。
+
+## DQ
+
+- 成交股數為 0 時不得有成交金額、最高不得低於最低：error。
+- 成交金額 ÷ 成交股數落在最低與最高之外只記 warning：最高、最低不含碎股與特別買賣，有成交的主板列約 1.3%、GEM 約 3.3%
+  落在範圍外。
+- 不檢查收盤價是否落在最低與最高之間：HKEX 非收市競價股票的收盤價是按盤價中位數，每天約 3.4% 的有成交港股落在範圍外。
+
+## Fetcher
+
+實作在 `fetcher/src/findb_fetcher/providers/hkex.py` 與 `provider_adapters/hkex.py`。
+
+- 每次請求帶 `Range: bytes=0-`、不重複的網址參數與 `Cache-Control: no-cache`。只收「206、`Content-Range` 從 0 開始且
+  總長等於內容長度」的回應，否則同一輪內最多重抓 3 次；伺服器忽略 Range 回 200 時也重抓。回應上限 32 MiB
+  （catalog `platform_limits.max_response_bytes`）。
+- 404 視為尚未發布並重試到期限；408／429／5xx、連線錯誤與持續被改寫的回應是全 plan 共用的 outage；超過回應上限、其他 4xx
+  與格式錯誤讓當天 work 失敗。
+- 解析器很嚴格：每檔兩行的行情、一行的停牌、空行以外的任何一行都讓整份報表被拒絕，並核對標頭的 `DATE:` 等於請求的交易日。
+- 原檔以 gzip（level 9、`mtime=0`，結果可重現）存 Raw R2：每份報表只抓一次、只存一個物件（`daily_quotation_<board>`、
+  格式 `html_gzip`），所有成員共用；journal 也只存 gzip。GEM 成員先查 GEM 報表。
+- 成員結果：
+  - 報表有列：送 `data`。
+  - 停牌或暫停交易：`no_data/halted`，證據是報表網址、Raw R2 物件的 SHA-256 與該行原文。
+  - 假日頁：`no_data/no_trade`。
+  - 名單有、兩份報表都沒有：`no_data/no_trade`（#812）。報表會列出每一檔可交易的證券，通常是合股或供股期間改在
+    臨時櫃台交易的原代號；臨時櫃台本身也是名單成員，照常交付。
+- 每檔一個 Source request。耗時主要在每檔的 Source 往返：2,810 檔約 30–50 分鐘，同時段有大量回補時會更久。
+- `HKEX_REPORT_ARCHIVE_DIR` 設定時改讀本機歸檔（`reports/`、`gem_reports/` 與兩份 manifest，以 SHA-256 核對原檔）。
+  部署沒有設定這個變數。
+
+## 原始報表歸檔
+
+- 放在 Canonical R2，只能由 Worker 寫入：HKEX normalizer 以 `RawObjectReader` 讀 Raw R2 的 gzip、核對 SHA-256，直接複製到
+  Canonical R2，再在同一個 transaction 寫官方表與歸檔索引 `exchange_report_archive`。物件先寫、索引後寫，以 SHA-256 去重，
+  每份報表只歸檔一次。
+- 路徑：`archive/v1/hkex/daily_quotation/board=<main|gem>/year=<YYYY>/<YYYYMMDD>/<gzip SHA-256>.htm.gz`。以內容命名，
+  HKEX 重新發布的報表是另一個物件與索引列。假日頁也歸檔。
+- 每份約 3.5 MB、一年約 1 GB。索引記交易日、object key、ETag、原檔與 gzip 的 SHA-256、HKEX 的 `Last-Modified` 與 ETag。
