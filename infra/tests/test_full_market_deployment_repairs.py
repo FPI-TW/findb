@@ -29,11 +29,11 @@ def test_provider_stop_timeout_covers_bounded_factset_query_and_reap():
     assert "docker stop --time 30" not in helper
 
 
-@pytest.mark.parametrize("bundle_version", [8])
 @pytest.mark.parametrize("provider", ["twelve_data", "finlab"])
 def test_production_container_arguments_bind_full_and_historical_inspection(
-    tmp_path, monkeypatch, provider, bundle_version
+    tmp_path, monkeypatch, provider
 ):
+    bundle_version = CURRENT_BUNDLE
     helper = (REPO_ROOT / "infra/deploy/runtime-secrets/release_fetcher_provider.sh").read_text()
     environment_args = helper[
         helper.index("runtime_env_args=(\n") : helper.index('\nsudo mkdir -p "$state_dir"')
@@ -59,11 +59,7 @@ def test_production_container_arguments_bind_full_and_historical_inspection(
         "images": {provider: image},
     }
     accepted = {**manifest, "state": "accepted", "bundle_sha256": "c" * 64}
-    config = (
-        json.loads((REPO_ROOT / "fetcher/configs/bootstrap.production.v1.json").read_text())
-        if bundle_version >= 4
-        else {"deployment_target": "production", "desired_state": "stopped"}
-    )
+    config = json.loads((REPO_ROOT / "fetcher/configs/bootstrap.production.v1.json").read_text())
     allocation = {
         "provider": provider,
         "environment": "production",
@@ -211,16 +207,13 @@ def test_production_container_arguments_bind_full_and_historical_inspection(
         "FULL_MARKET_ENABLED" in item for row in actual.values() for item in row["Config"]["Env"]
     )
 
-    invalid_configs = [{**config, "deployment_target": "staging"}]
-    if bundle_version >= 4:
-        invalid_configs += [
-            {**config, "desired_state": "stopped"},
-            {**config, "feeds": []},
-            {**config, "version": 2},
-            {**config, "poll_seconds": 0},
-        ]
-    else:
-        invalid_configs.append({**config, "desired_state": "running"})
+    invalid_configs = [
+        {**config, "deployment_target": "staging"},
+        {**config, "desired_state": "stopped"},
+        {**config, "feeds": []},
+        {**config, "version": 2},
+        {**config, "poll_seconds": 0},
+    ]
     for invalid in invalid_configs:
         (tmp_path / "config").write_text(json.dumps(invalid))
         with pytest.raises(ValueError, match="installed (bootstrap )?config"):

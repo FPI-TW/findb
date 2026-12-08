@@ -8,18 +8,15 @@ import hashlib
 import json
 import os
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib import error, parse
 from urllib.request import Request, urlopen
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
 from app.models.base import async_session_maker, engine
-from app.services.calendar_management import published_year
-from app.services.effective_calendar import MARKETS
 from app.utils import utc_now
 
 ACTIVE_FEEDS = (
@@ -323,64 +320,9 @@ def _serve_probe(schema_id: str, run: dict[str, Any] | None) -> dict[str, Any]:
         return {"success": False, "http_status": None, "reason": "probe_failed"}
 
 
-async def _target_calendar_evidence(session: Any, observed_at: datetime) -> dict[str, Any]:
-    """Export only official complete revision metadata and a bounded date window."""
-    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
-        raise ValueError("evidence observation must be timezone-aware")
-    observed_at = observed_at.astimezone(timezone.utc)
-    markets = {}
-    for market in ("US", "TW", "TAIFEX"):
-        timezone_name = MARKETS[market][0]
-        # Availability schedules use Taipei dates, including the US next-day window.
-        today = observed_at.astimezone(ZoneInfo("Asia/Taipei")).date()
-        window = [today - timedelta(days=offset) for offset in range(16)]
-        revisions = []
-        days: list[dict[str, Any]] = []
-        valid = True
-        for year in sorted({day.year for day in window}):
-            published = await published_year(session, market, year)
-            if published is None:
-                valid = False
-                continue
-            revision, config, calendar_days = published
-            valid = valid and revision.timezone == config.timezone == timezone_name
-            revisions.append(
-                {
-                    "year": year,
-                    "revision": revision.revision,
-                    "status": revision.status,
-                    "revision_id": str(revision.id),
-                    "coverage_complete": True,
-                    "source_kind": revision.source_kind,
-                    "source_sha256": revision.source_sha256,
-                    "timezone": revision.timezone,
-                }
-            )
-            days.extend(
-                {
-                    "trade_date": day.trade_date.isoformat(),
-                    "day_status": day.day_status,
-                    "is_open": day.is_open,
-                    "session_close": day.session_close.isoformat() if day.session_close else None,
-                    "revision": revision.revision,
-                    "revision_id": str(day.calendar_revision_id),
-                }
-                for day in calendar_days
-                if day.trade_date in window
-            )
-        markets[market] = {
-            "valid": valid,
-            "timezone": timezone_name,
-            "revisions": revisions,
-            "days": days,
-        }
-    return {"schema_version": 1, "observed_at_utc": observed_at.isoformat(), "markets": markets}
-
-
 async def export(*, observed_at: datetime | None = None) -> dict[str, Any]:
     observed_at = observed_at or utc_now()
     async with async_session_maker() as session:
-        calendar_evidence = await _target_calendar_evidence(session, observed_at)
         rows = (await session.execute(RUNS)).mappings().all()
         sample_rows = [
             *(await session.execute(SAMPLES)).mappings().all(),
@@ -412,7 +354,6 @@ async def export(*, observed_at: datetime | None = None) -> dict[str, Any]:
     return {
         "active_feed_count": len(feeds),
         "feeds": feeds,
-        "target_calendar_evidence": calendar_evidence,
         "evidence_kind": "live_pipeline_observation",
     }
 

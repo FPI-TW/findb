@@ -490,6 +490,54 @@ class TestInstrumentCacheAdmin:
 
         assert response.status_code == 422
 
+    def test_instrument_cache_coverage_matches_serve_instrument_coverage(self):
+        # The generator stores Serve's coverage object as-is, so every domain Serve
+        # returns must be accepted by the cache (#889).
+        from app.schemas.admin import InstrumentCacheCoverage
+        from app.schemas.serve import InstrumentCoverageResponse
+
+        assert set(InstrumentCacheCoverage.model_fields) == set(
+            InstrumentCoverageResponse.model_fields
+        )
+
+    @pytest.mark.asyncio
+    async def test_instrument_cache_accepts_every_serve_coverage_domain(
+        self,
+        cache_path: Path,
+        client: AsyncClient,
+        admin_headers: dict,
+    ):
+        payload = _sample_instrument_cache()
+        payload["data"][1]["coverage"].update(
+            futures=None,
+            intraday_bars=None,
+            intraday_ticks=None,
+            exchange_quotes={"first_date": "2026-09-29", "latest_date": "2026-12-07"},
+            institutional_flows=None,
+        )
+        _write_instrument_cache(cache_path, payload)
+
+        loaded = await client.get("/api/v1/admin/instrument-cache", headers=admin_headers)
+
+        assert loaded.status_code == 200
+        hk = next(
+            item for item in loaded.json()["data"] if item["instrument_id"] == "instrument-hk-0700"
+        )
+        assert hk["coverage"]["exchange_quotes"] == {
+            "first_date": "2026-09-29",
+            "latest_date": "2026-12-07",
+        }
+        assert hk["coverage"]["institutional_flows"] is None
+
+        patched = await client.patch(
+            "/api/v1/admin/instrument-cache/items/instrument-hk-0700",
+            headers=admin_headers,
+            json={"name": "Tencent Holdings"},
+        )
+
+        assert patched.status_code == 200
+        assert patched.json()["data"]["coverage"]["exchange_quotes"]["latest_date"] == "2026-12-07"
+
     @pytest.mark.asyncio
     async def test_patch_instrument_cache_item_updates_json(
         self,

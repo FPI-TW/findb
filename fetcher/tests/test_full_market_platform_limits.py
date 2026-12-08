@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 
 import pytest
 
-from findb_fetcher import account_governor
 from findb_fetcher.full_market_state import FullMarketState, QuotaBlockedError
 from findb_fetcher.platform_limits import account_identity, interval, limits
 from test_full_market import _runtime
@@ -35,12 +34,6 @@ def test_native_full_acquisition_needs_no_evidence(
     monkeypatch.setenv("FETCHER_ACCOUNT_READINESS_FILE", str(path))
     if evidence is not None:
         path.write_text(evidence)
-    probes = []
-    monkeypatch.setattr(
-        account_governor,
-        "authorize",
-        lambda value: probes.append(value) or {"acquisition_allowed": True},
-    )
     runtime, _, _ = _runtime(tmp_path, provider=provider)
     runtime.readiness_file = path
     runtime._ensure_proof()
@@ -54,9 +47,8 @@ def test_native_full_acquisition_needs_no_evidence(
         observed=2,
         allocation_sha256="legacy",
     )
-    # A legacy capacity witness never gates acquisition; no legacy governor probe runs.
+    # A legacy capacity witness never gates acquisition.
     assert runtime._acquisition_allowed()
-    assert probes == []
     with shared.connection() as db:
         assert db.execute("SELECT COUNT(*) FROM full_capacity_violation").fetchone()[0] == 1
     runtime.close()

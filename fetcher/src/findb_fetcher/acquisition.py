@@ -403,16 +403,7 @@ class Acquisition:
                 raise QuotaBlockedError(
                     "historical acquisition requires current item authorization"
                 )
-            scheduler = {
-                "twelve_data": "twelve_data_us_common_stocks_daily_v1",
-                "finlab": "finlab_tw_equity_eod_v1",
-                "taifex": "taifex_tw_futures_pilot_v1",
-            }[self.provider]
-            path = (
-                "full-market/authorization?consumer=" + consumer()
-                if consumer() in {"full_market", "maintenance"}
-                else "scheduler-controls/" + scheduler + "/authorization"
-            )
+            path = "full-market/authorization?consumer=" + consumer()
             with FullMarketSourceClient(FetcherConfig.from_env()) as source:
                 grant = source.authorization("GET", path)
         elif (

@@ -1,4 +1,4 @@
-"""Shared provider-account ledger helpers: Source authorization, retention and repair.
+"""Shared provider-account ledger helpers: consumer role, retention and repair.
 
 Acquisition is paced at the actual invocation boundary (``acquisition.py``);
 this module no longer issues detached permits. Checkpoint databases stay
@@ -15,7 +15,6 @@ import time
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -24,14 +23,19 @@ from findb_fetcher.execution_metadata import provider_ids
 from findb_fetcher.full_market_state import FullMarketState, QuotaBlockedError
 from findb_fetcher.full_market_universe import canonical_bytes, checksum
 
-# Consumers that keep their own control/authorization and skip the Source
-# account authorization below. Entry points that never set
-# FETCHER_CONSUMER_PROFILE (legacy CLIs, manual backfill) are bounded.
-BOUNDED_CONSUMERS = frozenset({"bounded", "historical"})
+# Every entry point sets its role: findb-fetch-runtime (full_market, or maintenance for
+# --sync-universes) and findb-fetch-historical-backfill (historical).  An unset or
+# unknown role fails closed instead of acquiring without Source authorization.
+CONSUMERS = frozenset({"full_market", "maintenance", "historical"})
 
 
 def consumer() -> str:
-    return os.getenv("FETCHER_CONSUMER_PROFILE", "bounded")
+    value = os.getenv("FETCHER_CONSUMER_PROFILE")
+    if value not in CONSUMERS:
+        raise QuotaBlockedError(
+            "FETCHER_CONSUMER_PROFILE must be full_market, maintenance or historical"
+        )
+    return value
 
 
 def runtime_identity_matches(runtime_id: str) -> bool:
@@ -56,28 +60,6 @@ def runtime_identity_matches(runtime_id: str) -> bool:
     return len(hostname) >= 12 and runtime_id.startswith(hostname)
 
 
-def authorize(value: dict[str, Any]) -> dict[str, Any]:
-    from findb_fetcher.config import FetcherConfig
-    from findb_fetcher.full_market_client import FullMarketSourceClient
-
-    if consumer() in BOUNDED_CONSUMERS:
-        return {"acquisition_allowed": True}  # Each bounded runtime retains its own control/auth.
-    with FullMarketSourceClient(FetcherConfig.from_env()) as source:
-        result = source.request(
-            "GET",
-            "full-market/authorization?"
-            + urlencode(
-                {
-                    "consumer": consumer(),
-                    "execution_profile": "full_market",
-                }
-            ),
-        )
-    if result.get("acquisition_allowed") is not True:
-        raise QuotaBlockedError("Source account acquisition authorization denied")
-    return result
-
-
 def prune_ledger() -> dict[str, int] | None:
     """Daily host-wide retention for the shared ledger; never creates one."""
     path = Path(os.getenv("FETCHER_ACCOUNT_STATE_PATH", "/var/lib/findb-account/governor.sqlite3"))
@@ -90,7 +72,6 @@ def source_permit(source_key: str) -> None:
     """Pace every Source request, including cached-table delivery and stopped drain.
 
     Installed allocation is configuration, not Full acquisition authorization.
-    Missing allocation keeps ordinary bounded installations unchanged.
     """
     # The authenticated Source API enforces its DB-backed client rate limit.
     # Its HTTP 429 / Retry-After handling remains in the delivery clients.

@@ -87,8 +87,6 @@ jobs:
           uv run python scripts/export_provider_catalog.py --check
 
       - name: Run tests
-        env:
-          FINDB_TEST_DIAGNOSTICS_DIR: ${{ runner.temp }}/findb-ci-backend/diagnostics
         shell: bash
         run: |
           set -o pipefail

@@ -372,8 +372,6 @@ Fixture tests 與 live pipeline observations 分開；live 門檻是 catalog 中
 eligible 已完成交易日的 frozen Full cohort coverage、同 run lineage 的 Source 202、raw、completed
 queue／canonical 與 Serve proof。兩日期觀測不要求歷史 backfill。
 
-Staging evidence 使用 backend unit-local `published_year` 驗證完整已發布官方年度日曆，輸出
-`target_calendar_evidence` v1 的 UTC 觀測時刻、revision metadata 與最多 16 日的日期／收盤窗口供核對。
 `collect_native_feed_evidence.py` 由操作人員以 `--trade-date` 指定交易日，collector 不依時鐘選日，
 也不從最新成功 run 推導日期。
 同 target 的 missing／blocked／failed 工作不能被舊 completed 遮蔽。每個 run 的 canonical

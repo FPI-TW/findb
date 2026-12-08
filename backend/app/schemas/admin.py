@@ -861,6 +861,8 @@ class InstrumentCacheCoverage(BaseModel):
     futures: Optional[InstrumentCacheEODCoverage] = None
     intraday_bars: Optional[InstrumentCacheDateCoverage] = None
     intraday_ticks: Optional[InstrumentCacheDateCoverage] = None
+    exchange_quotes: Optional[InstrumentCacheDateCoverage] = None
+    institutional_flows: Optional[InstrumentCacheDateCoverage] = None
 
 
 class InstrumentCacheItem(BaseModel):
