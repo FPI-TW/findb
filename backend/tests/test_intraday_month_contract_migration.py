@@ -38,7 +38,7 @@ async def _versions(engine) -> dict[str, list[int]]:
 @pytest.mark.asyncio
 async def test_intraday_datasets_accept_months_and_downgrade_restores_days():
     async with get_active_migration_database_factory().clone(
-        "1587769858c0", "intraday_month_contract"
+        "e0649188f071", "intraday_month_contract"
     ) as (url, engine):
         await run_alembic(url, PREVIOUS)
         async with engine.begin() as db:

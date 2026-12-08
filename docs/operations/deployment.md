@@ -705,8 +705,10 @@ Backend API 以 `exec uvicorn` 接收停止訊號，dispatcher 使用 init 轉�
 各次變更累積的下限中，目前生效的是下列各項（兩環境均已 accepted）；更早的下限已被取代，
 低於這些下限的狀態不再支援，相關相容測試也一併移除：
 
-- Backend：migration `c7e9a1b3d5f8`（[交付計畫 unavailable 計數](#交付計畫-unavailable-計數的-rollback-下限)）。
-  Migration 測試從前一版 `1587769858c0` 開始，container regression 從此 revision 升級。
+- Backend：migration `e28706e77614`（[TWSE 與 TPEx provider 加入](#twse-與-tpex-provider-加入)；兩環境
+  2026-11-28 起 accepted）。下限 Fetcher bundle v10 主機上的 TWSE／TPEx consumers 需要這個 revision 建立的 dataset、
+  control 與 Source credential 範圍，更舊的 Backend 會拒絕它們的 claim。Migration 測試從前一版 `e0649188f071`
+  開始，container regression 從此 revision 升級。
 - Fetcher：`fetcher-v0.1.62` 與 bundle v10（十八個 consumers，見
   [盤中執行線的回補 consumer](#盤中執行線的回補-consumer)；兩環境 2026-12-02 起 accepted，#691 第 3c 步）。CD 只部署
   v10，host preflight 只接受已安裝 v10，部署後的 runtime recovery 也要求十八個 consumers 齊全；manifest 必須帶

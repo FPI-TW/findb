@@ -65,7 +65,7 @@ def test_frozen_inputs_match_the_live_catalog():
 async def test_a_database_at_head_is_compliant_with_the_preflight():
     module = migration_module()
     async with get_active_migration_database_factory().clone(
-        "1587769858c0", "catalog_preflight"
+        "e0649188f071", "catalog_preflight"
     ) as (url, engine):
         await run_alembic(url, "head")
         async with engine.connect() as db:
