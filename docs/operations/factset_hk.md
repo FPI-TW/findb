@@ -1,6 +1,8 @@
 # FactSet 港股日行情
 
-FactSet 負責港股 EOD 抓取；Twelve Data 繼續負責美股。港股不自動 fallback。
+FactSet 負責港股 EOD 抓取，是港股個股日線的正式來源；Twelve Data 繼續負責美股。港股不自動 fallback。
+HKEX 每日報表以官方值逐欄修正 FactSet 的港股列（收盤、最高、最低、成交量、成交金額，開盤價保留 FactSet），
+FactSet 缺列時也引用 HKEX 的停牌或無成交證據；規則、報表行為與三方比對見 [HKEX 官方港股日線](hkex.md)。
 正式抓取需要 provider-work enforcement、已發布的 HKEX baseline，以及 Owner 啟動 Full control，
 與其他 provider 相同。HK provider cutover 閘門已於 2026-11 退役（#616），既有 cutover 紀錄只作歷史證據。
 
@@ -15,7 +17,8 @@ FactSet 負責港股 EOD 抓取；Twelve Data 繼續負責美股。港股不自�
 Daily plan 凍結其 published release；歷史 request 在建立時凍結當下 published release、
 member checksum 及完整成員 mapping，所有日期共用這份快照。清單刷新不會重寫原 request。
 回補對象是申請當時的現行股票，不包含已不在清單中的下市商品，具有存活者偏差，
-不得標示為歷史全市場。Production 最長 366 calendar days，local/staging 最長 31 天。
+不得標示為歷史全市場。Production 可回溯 10200 calendar days（catalog `historical_lookback_days`，#792），
+一筆 request 最多 366 天；local/staging 最長 31 天。
 
 首次 baseline 尚未發布時，使用已部署 FactSet image 的正常
 `findb-fetch-runtime --execution-profile full_market --provider factset --sync-universes`，並帶入該環境
@@ -71,7 +74,8 @@ timeout 必須 terminate／kill／reap 後才能釋放 owner。
 `sym_v1_sym_coverage` 的 HKG／SHARE／listing 記錄。固定 join 順序避免掃描整張 coverage；
 缺少歷史索引候選或當前關聯時保留 mapping gap。
 只接受 listing `*-L`，不以 regional ID 替代。`first_price_date` 與 ticker history 起訖
-不作上市、下市或停復牌證據。Turnover 單位尚未核定，僅保留 native raw，不寫 canonical turnover。
+不作上市、下市或停復牌證據。`turnover` 單位是千港元（與 HKEX 報表比對約為 1/1000），只保留在 native raw，
+不寫 canonical 的成交金額；成交金額由 HKEX 提供。
 
 ## 資料錯誤、結算與修補
 

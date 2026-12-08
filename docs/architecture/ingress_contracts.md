@@ -212,8 +212,8 @@ v1 相同；不把整月放進一個物件，因為熱門標的的逐筆一個�
 ## `exchange_daily_quote.v1`
 
 交易所官方每日報表的逐檔行情，目前只對應 HKEX 的每日報表（主板與 GEM 各一份），由 dataset
-`hk_equity_official_eod`（provider `hkex`）接受；兩環境已於 2026-11-23 上線。設計見
-[港股個股日線](../dev/hk-equity-factset-hkex.md)。
+`hk_equity_official_eod`（provider `hkex`）接受；兩環境已於 2026-11-23 上線。報表行為與合併方式見
+[HKEX 官方港股日線](../operations/hkex.md)。
 
 Batch 的 `source_raw_ref`／`source_raw_sha256` 必填，指向 producer 存進 Raw R2 的報表 gzip；
 `batch.report` 描述報表本身：
