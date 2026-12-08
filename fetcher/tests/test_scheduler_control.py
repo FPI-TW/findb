@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 import pytest
 
-from findb_fetcher.config import ConfigError, FetcherConfig
+from findb_fetcher.config import FetcherConfig
 from findb_fetcher.scheduler_control import (
     SchedulerControlClient,
     SchedulerControlProtocolError,
@@ -25,7 +25,6 @@ def _config(**overrides: object) -> FetcherConfig:
         "source_api_url": "https://source.example.test",
         "source_client_key": "source-key",
         "max_attempts": 1,
-        "scheduler_control_poll_seconds": 0.01,
     }
     values.update(overrides)
     return FetcherConfig(**values)  # type: ignore[arg-type]
@@ -50,20 +49,6 @@ def _definition_response(key: str, desired: str = "running") -> dict[str, object
         "scheduled_local_time": "08:15:00",
         "timezone": "Asia/Taipei",
     }
-
-
-def test_interval_configuration_uses_one_shared_environment_variable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("SOURCE_API_URL", "https://source.example.test")
-    monkeypatch.setenv("SOURCE_CLIENT_KEY", "source-key")
-    assert FetcherConfig.from_env().scheduler_control_poll_seconds == 30.0
-    monkeypatch.setenv("FETCHER_SCHEDULER_CONTROL_POLL_SECONDS", "7.5")
-    assert FetcherConfig.from_env().scheduler_control_poll_seconds == 7.5
-    for value in ("0", "30.1", "NaN"):
-        monkeypatch.setenv("FETCHER_SCHEDULER_CONTROL_POLL_SECONDS", value)
-        with pytest.raises(ConfigError):
-            FetcherConfig.from_env()
 
 
 def test_scheduler_stop_event_translates_signals_and_restores_handlers(

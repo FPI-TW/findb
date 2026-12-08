@@ -99,7 +99,7 @@ cycle 沒有完成或授權拒絕時，保留相應證據再判定原因，不�
 Dashboard「導入與排程」卡片把「Owner 設定」（desired：已啟用／已停止與 revision）和
 「Runtime 實況」分開顯示，實況依下表由 Admin scheduler 回應推導，並附一句白話說明。
 門檻取自回應的 `expected_cycle_interval_seconds`（Backend `SCHEDULER_EXPECTED_CYCLE_INTERVAL_SECONDS`，
-預設 30，須與 Fetcher bootstrap `poll_seconds` 及 `FETCHER_SCHEDULER_CONTROL_POLL_SECONDS` 一致；
+預設 30，須與 Fetcher bootstrap `poll_seconds` 一致；
 欄位缺少時 Dashboard 以 30 秒計），心跳過期與 cycle 停滯門檻皆為 3 × 間隔。
 
 | 條件（依序判定） | Runtime 實況 |
