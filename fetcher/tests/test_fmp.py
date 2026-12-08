@@ -31,6 +31,7 @@ from findb_fetcher.providers.fmp import (
     FMPResponseError,
     FMPRowError,
     FMPRowNotPublishedError,
+    FMPRowProvisionalError,
     contract_row,
     target_row,
 )
@@ -220,6 +221,65 @@ def test_only_the_target_dated_row_of_the_symbol_counts() -> None:
             target_row(malformed, symbol="^GSPC", day=FRIDAY)
 
 
+# FMP's placeholder for ^W5000 hours before the full bar (2026-12-07, #892):
+# the open is the previous close and high, low and close are one price.
+PROVISIONAL = {"open": 73057.8, "high": 72240.2, "low": 72240.2, "close": 72240.2}
+
+
+def test_a_placeholder_bar_is_not_yet_published() -> None:
+    served = json.dumps([_row(**PROVISIONAL)]).encode()
+    with pytest.raises(FMPRowProvisionalError) as raised:
+        target_row(served, symbol="^GSPC", day=FRIDAY)
+    # It waits like an absent row wherever that is handled.
+    assert isinstance(raised.value, FMPRowNotPublishedError)
+    # Only that shape: a flat bar is a quiet day, and other bars are left to Backend DQ.
+    for changes in (
+        {"open": 72240.2, "high": 72240.2, "low": 72240.2, "close": 72240.2},
+        {"open": "72240.2", "high": 72240.20, "low": "72240.2", "close": 72240.2},
+        {**PROVISIONAL, "high": 73057.8},
+        {**PROVISIONAL, "low": 72240.1},
+        {**PROVISIONAL, "close": None},
+        {**PROVISIONAL, "open": "NaN"},
+    ):
+        row = _row(**changes)
+        assert target_row(json.dumps([row]).encode(), symbol="^GSPC", day=FRIDAY) == row
+
+
+def test_a_placeholder_is_kept_as_evidence_and_asked_again(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    from findb_fetcher import provider_work
+
+    provisional, full = _json([_row(**PROVISIONAL)]), _json([_row()])
+    server = _FMP(full=[provisional, full])
+    context, raw, _ = _context(server)
+    with pytest.raises(FMPRowProvisionalError):
+        FMPAdapter().acquire(_member(), context)
+    assert [call[0] for call in raw.calls] == [provisional.content]
+
+    server = _FMP(full=[provisional, full])
+    client = FMPClient(
+        FMPConfig.from_env(), client=httpx.Client(transport=httpx.MockTransport(server))
+    )
+    path = tmp_path / "work.sqlite3"
+
+    def owner() -> SimpleNamespace:
+        journal = provider_work.WorkJournal(path, "work")
+        return SimpleNamespace(journal=journal, provider="fmp", dispatch_observations=0)
+
+    token = provider_work._current.set(owner())
+    try:
+        assert client.index_daily("^GSPC", FRIDAY) == provisional.content
+        # A placeholder authorizes no replay: the next attempt asks FMP again.
+        provider_work._current.set(owner())
+        assert client.index_daily("^GSPC", FRIDAY) == full.content
+        provider_work._current.set(owner())
+        assert client.index_daily("^GSPC", FRIDAY) == full.content
+    finally:
+        provider_work._current.reset(token)
+    assert len(server.requests) == 2
+
+
 def test_index_levels_and_volume_map_to_market_eod_unchanged() -> None:
     row = contract_row(_row(), symbol="^GSPC", currency="USD")
     assert row == {
@@ -285,6 +345,7 @@ def test_an_unpublished_or_invalid_row_still_cites_what_fmp_served() -> None:
     ("exc", "phase", "kind", "wait"),
     [
         (FMPRowNotPublishedError("x"), "member", FailureKind.ROUND_RETRY, "publication"),
+        (FMPRowProvisionalError("x"), "member", FailureKind.ROUND_RETRY, "publication"),
         (FMPPayloadError("x"), "member", FailureKind.ROUND_RETRY, None),
         (FMPResponseError("x", category="rate_limited", status_code=429), "member",
          FailureKind.QUOTA_WAIT, None),
@@ -318,6 +379,11 @@ def test_historical_outcomes_are_deterministic_only_for_the_row() -> None:
     adapter = FMPAdapter()
     # A past date FMP has no row for stays missing; a bad row is invalid.
     assert adapter.member_outcome(FMPRowNotPublishedError("x")) == ("missing", "no_source_row")
+    # A past date's placeholder will not become a bar.
+    assert adapter.member_outcome(FMPRowProvisionalError("x")) == (
+        "invalid",
+        "row_structure_invalid",
+    )
     assert adapter.member_outcome(MemberUnavailableError("fmp_value_invalid")) == (
         "invalid",
         "row_structure_invalid",

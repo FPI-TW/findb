@@ -102,6 +102,15 @@ class FMPRowNotPublishedError(FMPError):
     """The response has no row dated the target date yet."""
 
 
+class FMPRowProvisionalError(FMPRowNotPublishedError):
+    """The target row is FMP's placeholder before the day's bar is computed.
+
+    High, low and close are one price while the open differs: the open sits outside
+    the bar, as served for ``^W5000`` on 2026-12-02 and 2026-12-07 hours before the
+    full bar (#892). It waits like an absent row; a past date never completes.
+    """
+
+
 class FMPBulkNotPublishedError(FMPError):
     """The whole-market file holds no row of the date yet."""
 
@@ -240,7 +249,25 @@ def target_row(raw: bytes, *, symbol: str, day: date) -> dict[str, Any]:
         raise FMPPayloadError("FMP daily response repeats the target date")
     if not rows:
         raise FMPRowNotPublishedError("fmp_row_not_published")
+    if _provisional(rows[0]):
+        raise FMPRowProvisionalError("fmp_row_provisional")
     return rows[0]
+
+
+def _provisional(row: dict[str, Any]) -> bool:
+    """High, low and close one price, the open another: a bar no day can have.
+
+    A flat bar (all four equal) is a real quiet day and stays data.
+    """
+    try:
+        open_, high, low, close = (
+            Decimal(str(row[name])) for name in ("open", "high", "low", "close")
+        )
+    except (KeyError, InvalidOperation):
+        return False
+    if not all(value.is_finite() for value in (open_, high, low, close)):
+        return False
+    return high == low == close != open_
 
 
 def index_list(raw: bytes) -> dict[str, dict[str, Any]]:
