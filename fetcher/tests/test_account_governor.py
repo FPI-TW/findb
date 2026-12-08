@@ -23,7 +23,7 @@ def allocation(tmp_path, monkeypatch):
         "account": {
             "account_id": "shared",
             "governor_identity": str(tmp_path / "account.sqlite3"),
-            "consumers": ["bounded", "full_market", "historical"],
+            "consumers": ["full_market", "historical"],
             "other_requests_per_day": 2,
             "other_bytes_per_day": 200,
         },
@@ -31,7 +31,7 @@ def allocation(tmp_path, monkeypatch):
     path = tmp_path / "twelve_data.account.json"
     path.write_text(json.dumps(value))
     monkeypatch.setenv("APP_ENVIRONMENT", "local")
-    monkeypatch.setenv("FETCHER_CONSUMER_PROFILE", "bounded")
+    monkeypatch.setenv("FETCHER_CONSUMER_PROFILE", "full_market")
     monkeypatch.setenv("FETCHER_ACCOUNT_READINESS_FILE", str(tmp_path / "missing.json"))
     monkeypatch.setenv("FETCHER_ACCOUNT_ALLOCATION_FILE", str(path))
     monkeypatch.setenv("FETCHER_ACCOUNT_STATE_PATH", value["account"]["governor_identity"])
@@ -49,42 +49,21 @@ def legacy_capacity_violation(tmp_path):
     return state, window
 
 
-def test_unset_consumer_is_bounded_and_retains_bounded_runtime(monkeypatch, tmp_path):
-    monkeypatch.delenv("FETCHER_CONSUMER_PROFILE", raising=False)
-    monkeypatch.delenv("FETCHER_ACCOUNT_STATE_PATH", raising=False)
-    monkeypatch.delenv("SOURCE_API_URL", raising=False)
-    assert account_governor.consumer() == "bounded"
-    assert account_governor.consumer() in account_governor.BOUNDED_CONSUMERS
-    # Bounded runtimes keep their own control/authorization and never call Source here.
-    assert account_governor.authorize({}) == {"acquisition_allowed": True}
+@pytest.mark.parametrize("profile", [None, "", "bounded", "pilot"])
+def test_unset_or_unknown_consumer_fails_closed(monkeypatch, profile):
+    # Every entry point sets its role; nothing acquires without Source authorization.
+    if profile is None:
+        monkeypatch.delenv("FETCHER_CONSUMER_PROFILE", raising=False)
+    else:
+        monkeypatch.setenv("FETCHER_CONSUMER_PROFILE", profile)
+    with pytest.raises(QuotaBlockedError, match="FETCHER_CONSUMER_PROFILE"):
+        account_governor.consumer()
 
 
-def test_full_market_authorization_never_sends_a_retired_profile(monkeypatch):
-    from findb_fetcher import full_market_client
-
-    monkeypatch.setenv("FETCHER_CONSUMER_PROFILE", "full_market")
-    paths = []
-
-    class Source:
-        def __init__(self, config):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return None
-
-        def request(self, method, path):
-            paths.append(path)
-            return {"acquisition_allowed": True}
-
-    monkeypatch.setattr(full_market_client, "FullMarketSourceClient", Source)
-    monkeypatch.setattr(
-        "findb_fetcher.config.FetcherConfig.from_env", classmethod(lambda cls: None)
-    )
-    assert account_governor.authorize({}) == {"acquisition_allowed": True}
-    assert paths == ["full-market/authorization?consumer=full_market&execution_profile=full_market"]
+@pytest.mark.parametrize("profile", ["full_market", "maintenance", "historical"])
+def test_supported_consumers_are_returned(monkeypatch, profile):
+    monkeypatch.setenv("FETCHER_CONSUMER_PROFILE", profile)
+    assert account_governor.consumer() == profile
 
 
 def test_all_source_clients_share_pacing_during_expired_drain(tmp_path, monkeypatch):

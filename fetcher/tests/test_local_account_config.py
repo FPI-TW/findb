@@ -20,7 +20,7 @@ from findb_fetcher.full_market_runtime import _governed
 from findb_fetcher.full_market_state import FullMarketState, QuotaBlockedError
 
 FETCHER_DIR = Path(__file__).resolve().parents[1]
-PROFILES = ("bounded", "full_market", "maintenance", "historical")
+PROFILES = ("full_market", "maintenance", "historical")
 
 
 @pytest.fixture
@@ -80,9 +80,10 @@ def test_documented_local_profiles_share_writable_ledger_and_restart_state(local
     assert first["path"] == restarted["path"] == str(expected)
     assert first["snapshot"] == restarted["snapshot"]
     assert first["snapshot"]["pins"]
-    assert sum(row[2] for row in first["snapshot"]["quota"]) == 8  # day + minute, four calls
+    calls = len(PROFILES)
+    assert sum(row[2] for row in first["snapshot"]["quota"]) == 2 * calls  # day + minute
     assert first["snapshot"]["pacing"][0][1] > time.time()
-    assert first["provider_calls"] == first["source_calls"] == 4
+    assert first["provider_calls"] == first["source_calls"] == calls
     assert restarted["provider_calls"] == restarted["source_calls"] == 0
     assert first["profiles"] == restarted["profiles"] == list(PROFILES)
     assert expected.stat().st_uid == os.geteuid()
@@ -127,7 +128,7 @@ def _probe(provider, mode):
 
         def authorization(self, method, path, *_args, **_kwargs):
             assert method == "GET"
-            assert path.startswith(("scheduler-controls/", "full-market/authorization?"))
+            assert path.startswith("full-market/authorization?consumer=")
             events["source_calls"] += 1
             if mode == "denied":
                 raise QuotaBlockedError("Source acquisition denied")
@@ -216,7 +217,7 @@ def _probe(provider, mode):
                 operation.start()
                 pytest.fail("provider started during retained cooldown")
         elif mode == "denied":
-            os.environ["FETCHER_CONSUMER_PROFILE"] = "bounded"
+            os.environ["FETCHER_CONSUMER_PROFILE"] = "full_market"
             with pytest.raises(QuotaBlockedError, match="Source acquisition denied"):
                 acquire()
         else:

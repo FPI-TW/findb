@@ -29,7 +29,6 @@ from findb_fetcher.providers.twelve_data import (
 from findb_fetcher.scheduler_control import (
     SchedulerControlClient,
     SchedulerControlError,
-    SchedulerControlLoop,
     SchedulerControlProtocolError,
     SchedulerControlResponse,
     SchedulerControlResponseError,
@@ -46,7 +45,6 @@ __all__ = [
     "FetcherConfig",
     "SchedulerControlClient",
     "SchedulerControlError",
-    "SchedulerControlLoop",
     "SchedulerControlProtocolError",
     "SchedulerControlResponse",
     "SchedulerControlResponseError",

@@ -1,4 +1,4 @@
-"""Source-backed desired-state control for production scheduler loops.
+"""Source-backed desired-state control polled by every Fetcher consumer.
 
 The scheduler control endpoint is deliberately kept independent from the
 Fetcher-owned SQLite state.  PostgreSQL is the durable source of truth for
@@ -40,13 +40,6 @@ _MAX_RESPONSE_BYTES = 64 * 1024
 _MAX_ERROR_CHARS = 512
 _SCHEDULER_KEY_PATTERN = re.compile(r"^[a-z0-9_]{1,100}$")
 _LANE_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
-_SCHEDULER_KEYS = frozenset(
-    {
-        "twelve_data_us_common_stocks_daily_v1",
-        "finlab_tw_equity_eod_v1",
-        "taifex_tw_futures_pilot_v1",
-    }
-)
 _CONTROL_VALUE = Literal["running", "stopped"]
 _LOGGER = logging.getLogger(__name__)
 
@@ -119,12 +112,6 @@ class SchedulerControlResponse:
     desired_state: _CONTROL_VALUE
     revision: int
     server_time: datetime
-
-
-def scheduler_control_keys() -> frozenset[str]:
-    """Return the scheduler identities supported by the fixed backend API."""
-
-    return _SCHEDULER_KEYS
 
 
 class SchedulerControlClient:
@@ -325,299 +312,6 @@ class SchedulerControlClient:
         return min(float(2 ** (attempt - 1)), self._config.max_retry_after_seconds)
 
 
-class SchedulerControlLoop:
-    """Run a DB-controlled scheduler without cancelling an active cycle."""
-
-    def __init__(
-        self,
-        client: SchedulerControlClient,
-        *,
-        interval_seconds: float | None = None,
-        sleep: Callable[[float], None] = time.sleep,
-        now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
-        definition_validator: Callable[[SchedulerControlResponse], None] | None = None,
-    ) -> None:
-        self.client = client
-        configured_interval = client._config.scheduler_control_poll_seconds
-        self.interval_seconds = _validate_interval(
-            configured_interval if interval_seconds is None else interval_seconds
-        )
-        self._sleep = sleep
-        self._now = now
-        self._definition_validator = definition_validator
-
-    def run(
-        self,
-        cycle: Callable[[], Any],
-        *,
-        stop_event: threading.Event | None = None,
-    ) -> int:
-        """Run until ``stop_event`` is set, keeping control failures bounded.
-
-        ``cycle`` is constructed/invoked only after two successful polls: an
-        idle report whose desired state is ``running`` and a pre-cycle report
-        whose ``observed_state`` is ``running``.  This second report closes the
-        race where an operator stops a scheduler while it is idle.
-        """
-
-        stopper = stop_event or threading.Event()
-        pending_error: str | None = None
-        completed_at: datetime | None = None
-        while not stopper.is_set():
-            try:
-                desired = self.client.poll(
-                    observed_state="stopped",
-                    cycle_completed_at=completed_at,
-                    last_error=pending_error,
-                )
-            except SchedulerControlError as exc:
-                _log_control_failure(self.client.scheduler_key, "idle_poll", exc)
-                self._wait(stopper)
-                continue
-
-            # A successful idle poll is also the point at which a previously
-            # failed completion report has reached the server. Do not repeat
-            # that completion on later idle heartbeats: the backend preserves
-            # the latest cycle timestamps and error until a new successful
-            # completion explicitly clears it.
-            pending_error = None
-            completed_at = None
-            if desired.desired_state != "running":
-                self._wait(stopper)
-                continue
-
-            started_at = _utc_now(self._now())
-            try:
-                preflight = self.client.poll(
-                    observed_state="running",
-                    cycle_started_at=started_at,
-                    cycle_completed_at=None,
-                    last_error=None,
-                )
-            except SchedulerControlError as exc:
-                _log_control_failure(self.client.scheduler_key, "preflight_poll", exc)
-                self._wait(stopper)
-                continue
-            if preflight.desired_state != "running":
-                # No provider/runtime factory has been touched yet.
-                self._wait(stopper)
-                continue
-
-            if self._definition_validator is not None:
-                try:
-                    self._definition_validator(preflight)
-                except Exception as exc:
-                    # A local manifest/provider mapping drift is a safe setup
-                    # failure.  Do not construct a provider or enter a cycle;
-                    # leave a bounded diagnostic for the next control poll.
-                    pending_error = _bound_error(f"definition drift: {type(exc).__name__}: {exc}")
-                    self._wait(stopper)
-                    continue
-
-            # SIGTERM can arrive after the final running acknowledgement. Do
-            # not cross the provider side-effect boundary once shutdown has
-            # been requested; an already-started cycle still finishes below.
-            if stopper.is_set():
-                break
-
-            heartbeat_stop = threading.Event()
-            heartbeat = _Heartbeat(
-                self.client,
-                started_at=started_at,
-                interval_seconds=self.interval_seconds,
-                stop_event=heartbeat_stop,
-                outer_stop_event=stopper,
-            )
-            heartbeat.start()
-            cycle_error: str | None = None
-            try:
-                from findb_fetcher.acquisition import authorization_scope
-                from findb_fetcher.full_market_client import FullMarketSourceClient
-
-                def acquisition_authorization():
-                    if stopper.is_set():
-                        raise SchedulerControlError("scheduler acquisition stopped")
-                    with FullMarketSourceClient(self.client._config) as source:
-                        return source.authorization(
-                            "GET",
-                            f"scheduler-controls/{self.client.scheduler_key}/authorization",
-                            expected={
-                                "scheduler_key": self.client.scheduler_key,
-                                "provider": preflight.provider,
-                                "dataset_keys": list(preflight.dataset_keys),
-                            },
-                        )
-
-                with authorization_scope(acquisition_authorization):
-                    cycle()
-            except Exception as exc:  # provider failures must not kill the loop
-                cycle_error = _bound_error(f"{type(exc).__name__}: {exc}")
-            finally:
-                heartbeat_stop.set()
-                heartbeat.join()
-
-            completed_at = _utc_now(self._now())
-            try:
-                self.client.poll(
-                    observed_state="stopped",
-                    cycle_started_at=started_at,
-                    cycle_completed_at=completed_at,
-                    last_error=cycle_error,
-                )
-            except SchedulerControlError as exc:
-                _log_control_failure(self.client.scheduler_key, "completion_report", exc)
-                # Keep the error for the next bounded report.  A successful
-                # idle poll clears it above; either way the provider cycle is
-                # never started again without a fresh running acknowledgement.
-                pending_error = cycle_error
-                self._wait(stopper)
-                continue
-            pending_error = None
-            completed_at = None
-            self._wait(stopper)
-        return 0
-
-    run_forever = run
-
-    def _wait(self, stopper: threading.Event) -> None:
-        if not stopper.is_set():
-            # Event-aware waiting lets tests and signal handlers stop promptly
-            # while preserving the injectable sleep hook for deterministic
-            # control-loop tests.
-            if self._sleep is time.sleep:
-                stopper.wait(self.interval_seconds)
-            else:
-                self._sleep(self.interval_seconds)
-
-
-class _Heartbeat:
-    def __init__(
-        self,
-        client: SchedulerControlClient,
-        *,
-        started_at: datetime,
-        interval_seconds: float,
-        stop_event: threading.Event,
-        outer_stop_event: threading.Event,
-    ) -> None:
-        self._client = client
-        self._started_at = started_at
-        self._interval_seconds = interval_seconds
-        self._stop_event = stop_event
-        self._outer_stop_event = outer_stop_event
-        self._thread = threading.Thread(
-            target=self._run,
-            name=f"scheduler-control-heartbeat-{client.scheduler_key}",
-            daemon=True,
-        )
-
-    def start(self) -> None:
-        self._thread.start()
-
-    def join(self) -> None:
-        self._thread.join()
-
-    def _run(self) -> None:
-        while not self._stop_event.wait(self._interval_seconds):
-            if self._outer_stop_event.is_set():
-                return
-            try:
-                # A stop response is intentionally only observed.  The
-                # provider cycle is synchronous and must finish gracefully;
-                # the post-cycle stopped report prevents another cycle.
-                self._client.poll(
-                    observed_state="running",
-                    cycle_started_at=self._started_at,
-                    cycle_completed_at=None,
-                    last_error=None,
-                )
-            except SchedulerControlError as exc:
-                _log_control_failure(self._client.scheduler_key, "heartbeat", exc)
-                continue
-
-
-def _log_control_failure(
-    scheduler_key: str,
-    phase: Literal["idle_poll", "preflight_poll", "completion_report", "heartbeat"],
-    error: SchedulerControlError,
-) -> None:
-    """Emit one bounded warning for a failed control-plane operation.
-
-    The exception text is intentionally never included: protocol errors can be
-    raised while parsing an untrusted response, and transport errors may carry
-    request details.  The fixed classification and optional HTTP status are
-    sufficient for operations while keeping secrets, URLs, and response
-    bodies out of logs.
-    """
-
-    if isinstance(error, SchedulerControlResponseError):
-        failure_class = "http_status"
-        status_code: int | None = error.status_code
-        status_class = _http_status_class(error.status_code)
-    elif isinstance(error, SchedulerControlTransportError):
-        failure_class = "transport"
-        status_code = None
-        status_class = "none"
-    elif isinstance(error, SchedulerControlProtocolError):
-        failure_class = "protocol"
-        status_code = None
-        status_class = "none"
-    else:  # pragma: no cover - all current control failures are typed above.
-        failure_class = "control"
-        status_code = None
-        status_class = "none"
-
-    # Keep the values available as structured attributes for JSON log
-    # handlers, while also putting the safe context in the human-readable
-    # message.  No exception object or exception text is passed to logging.
-    _LOGGER.warning(
-        "scheduler control failure scheduler_key=%s phase=%s "
-        "failure_class=%s status_class=%s status_code=%s",
-        scheduler_key,
-        phase,
-        failure_class,
-        status_class,
-        status_code,
-        extra={
-            "scheduler_key": scheduler_key,
-            "phase": phase,
-            "failure_class": failure_class,
-            "failure_classification": failure_class,
-            "status_class": status_class,
-            "status_code": status_code,
-        },
-    )
-
-
-def _http_status_class(status_code: int) -> str:
-    """Return a bounded HTTP status family for structured control logs."""
-
-    if 100 <= status_code < 200:
-        return "1xx"
-    if 200 <= status_code < 300:
-        return "2xx"
-    if 300 <= status_code < 400:
-        return "3xx"
-    if 400 <= status_code < 500:
-        return "4xx"
-    if 500 <= status_code < 600:
-        return "5xx"
-    return "other"
-
-
-def _validate_interval(value: float) -> float:
-    if not isinstance(value, (int, float)) or not isfinite(float(value)):
-        raise ValueError("scheduler control interval must be finite")
-    value = float(value)
-    # Runtime environment parsing applies the stricter one-second floor.  A
-    # small injectable floor here keeps deterministic heartbeat tests practical
-    # without permitting a zero/negative busy loop in production callers that
-    # construct a config object directly.
-    if not 0.01 <= value <= 30.0:
-        raise ValueError("scheduler control interval is outside bounds")
-    return value
-
-
 def _encode_datetime(value: datetime | None) -> str | None:
     if value is None:
         return None
@@ -726,11 +420,9 @@ def _bound_error(value: str | None) -> str | None:
 __all__ = [
     "SchedulerControlClient",
     "SchedulerControlError",
-    "SchedulerControlLoop",
     "SchedulerControlProtocolError",
     "SchedulerControlResponse",
     "SchedulerControlResponseError",
     "SchedulerControlTransportError",
     "scheduler_stop_event",
-    "scheduler_control_keys",
 ]

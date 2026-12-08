@@ -181,11 +181,11 @@ def _normalize_instrument_item(item: Any) -> dict[str, Any]:
 
 def _normalize_coverage(value: Any) -> dict[str, Any]:
     required = {"eod", "minute"}
-    allowed = required | {"futures", *_INTRADAY_DOMAINS}
+    allowed = required | {"futures", *_DATE_DOMAINS}
     if not isinstance(value, dict) or not required.issubset(value) or not set(value) <= allowed:
         raise InstrumentCacheValidationError(
             "Instrument coverage must contain eod and minute, with optional futures, "
-            "intraday_bars and intraday_ticks"
+            + ", ".join(_DATE_DOMAINS)
         )
     return {
         "eod": _normalize_coverage_domain(
@@ -203,14 +203,12 @@ def _normalize_coverage(value: Any) -> dict[str, Any]:
             ("first_date", "latest_date", "latest_close"),
             "futures",
         ),
-        **{
-            domain: _normalize_date_coverage(value.get(domain), domain)
-            for domain in _INTRADAY_DOMAINS
-        },
+        **{domain: _normalize_date_coverage(value.get(domain), domain) for domain in _DATE_DOMAINS},
     }
 
 
-_INTRADAY_DOMAINS = ("intraday_bars", "intraday_ticks")
+# Domains whose coverage is a first/latest date range, matching Serve's instrument coverage.
+_DATE_DOMAINS = ("intraday_bars", "intraday_ticks", "exchange_quotes", "institutional_flows")
 
 
 def _normalize_date_coverage(value: Any, domain: str) -> dict[str, Any] | None:
