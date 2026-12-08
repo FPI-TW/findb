@@ -19,12 +19,11 @@
 | 管理staging原生／custom告警、SNS確認、collector與synthetic通知測試 | [operations/monitoring.md](operations/monitoring.md) |
 | 驗證ingestion、監控queue、診斷delivery或重建RabbitMQ | [operations/ingestion.md](operations/ingestion.md) |
 | 執行partial dump、seed、backfill、cache、reset或raw retention | [operations/data_maintenance.md](operations/data_maintenance.md) |
-| 重跑staging／production效能基線或判斷何時進行效能優化 | [operations/performance.md](operations/performance.md) |
+| 重跑staging／production效能基線、判斷何時進行效能優化，或查 provider 吞吐與序列點 | [operations/performance.md](operations/performance.md) |
 | 查看尚未完成且已核准的工作 | [dev/backlog.md](dev/backlog.md) |
 | 查看待分流的全專案風險與孤兒盤點 | [dev/project-risk-review.md](dev/project-risk-review.md) |
 | 盤中資料（1 分 K、逐筆成交）在 Canonical R2 的物件、索引表、正規化規則與月底合併 | [architecture/intraday_storage.md](architecture/intraday_storage.md) |
 | FinLab 盤中資料導入的設計、已定事項與尚未完成的工作 | [dev/finlab-intraday-batch1.md](dev/finlab-intraday-batch1.md) |
-| 同一 provider 多條執行線、Fetcher 並行與回補效率的擴充設計 | [dev/provider-throughput-scaling.md](dev/provider-throughput-scaling.md) |
 | FMP provider 的需求範圍、已定事項、分階段導入計畫與待決事項 | [dev/fmp-provider.md](dev/fmp-provider.md) |
 | 還原價的調整因子表、各 provider 的調整行為、計算方式與 DQ | [dev/price-adjustment-factors.md](dev/price-adjustment-factors.md) |
 | FactSet 港股 EOD、每日 HKEX 清單與現行名單回補 | [operations/factset_hk.md](operations/factset_hk.md) |
