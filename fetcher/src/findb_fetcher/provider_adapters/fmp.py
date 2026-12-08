@@ -39,6 +39,7 @@ from findb_fetcher.providers.fmp import (
     FMPResponseError,
     FMPRowError,
     FMPRowNotPublishedError,
+    FMPRowProvisionalError,
     bulk_rows,
     contract_row,
     equity_contract_row,
@@ -314,6 +315,11 @@ class FMPAdapter(ProviderAdapter):
         if isinstance(exc, FMPBulkRowMissingError) and phase == "member":
             # A published whole-market file without the listing will not gain it.
             return ProviderFailure(FailureKind.MEMBER, code="fmp_no_source_row")
+        if isinstance(exc, FMPRowProvisionalError) and phase == "member":
+            # FMP's placeholder before the full bar: wait for it like an absent row.
+            return ProviderFailure(
+                FailureKind.ROUND_RETRY, wait="publication", code="fmp_row_provisional"
+            )
         if isinstance(exc, FMPRowNotPublishedError) and phase == "member":
             # FMP serves a date only once it has a row for it; nothing marks it final.
             return ProviderFailure(
@@ -351,6 +357,9 @@ class FMPAdapter(ProviderAdapter):
         )
 
     def member_outcome(self, exc: BaseException) -> tuple[str, str | None] | None:
+        # A past date's placeholder will not become a bar: a row that cannot be data.
+        if isinstance(exc, FMPRowProvisionalError):
+            return ("invalid", "row_structure_invalid")
         # A past date FMP has no row for will not gain one by retrying.
         if isinstance(exc, (FMPRowNotPublishedError, FMPBulkRowMissingError)):
             return ("missing", "no_source_row")
