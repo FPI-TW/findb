@@ -621,15 +621,6 @@ latest 日期不符時使用 TX／MTX／TMF／TE／TF 分產品歷史報表，�
 HTTP、認證、配額、cooldown 與 R2 故障仍中止本輪，不冒充日期略過。
 既有計畫、成員與 terminal work 不受新日期限制影響。
 
-舊版若已用前一交易日 release 凍結 TAIFEX 計畫，不得把已到期且未出現在當日官方報表的契約
-改記 `no_data`，也不得改寫原 plan、成功 run 或 canonical evidence。一次性處置須先停止 TAIFEX control，取得當日官方歷史報表與 SHA-256，確認 provider owner 已釋放、
-provider work 已 terminal 且沒有 prepared delivery，再以 Admin prepare audit 完整封存 Backend 與
-checkpoint 原值。只有在 checkpoint snapshot digest 相符時，才能移除該 plan 的活動 SQLite
-plan/work，將該 dataset/profile 的治理起始日移到 exact-date universe 保護開始的首日，並以
-commit audit 結清舊告警。Backend 原 plan、parts、members、runs、canonical evidence 及 terminal
-provider work 必須保留；恢復 control 後至少跨兩輪自然 heartbeat/monitor 驗證告警未重開、
-checkpoint 無 unresolved plan、active provider work 為空。
-
 一般股票 universe 的自動發布使用 2% 變更門檻，不另設絕對筆數上限；異動比例超過時保留 candidate，
 由 Owner 附 exception approval 發布。Owner 也可以在 Dashboard「Universe 名單」手動更新名單，手動更新
 等同核准：
@@ -981,8 +972,9 @@ uv run --env-file .env findb-fetch-runtime --execution-profile full_market --pro
   --config configs/bootstrap.local.v1.json --state-path .state/full_market/state-finlab.sqlite3 --run-forever
 ```
 
-Consumer 以 `FETCHER_CONSUMER_PROFILE=full_market|maintenance|historical` 標示角色（部署 consumers 只用
-`full_market`／`historical`）；未設定時為 legacy bounded 行為。`FETCHER_EXECUTION_PROFILE` 已退役。Full runtime 一律使用共用 account governor，已無各
+Consumer 角色（`FETCHER_CONSUMER_PROFILE`）由 CLI 設定：`findb-fetch-runtime` 為 `full_market`（`--sync-universes`
+時為 `maintenance`），`findb-fetch-historical-backfill` 為 `historical`；部署 helper 只接受 `full_market`／`historical`，
+未設定或其他值 fail closed。`FETCHER_EXECUTION_PROFILE` 已退役。Full runtime 一律使用共用 account governor，已無各
 checkpoint 自帶的本機 limiter 路徑；各 consumer 共用同一 governor 絕對路徑，不能把 checkpoint 與
 account DB 指向同一檔。既有 governor 的 pins、debt、unknown liability、cooldown 不得刪除或重設。
 維護同步（universe sync）只依 Source credential 綁定授權，不需要 enrollment 或已發布 baseline，
@@ -1046,7 +1038,7 @@ FinLab 的 historical work 只要以相同契約、相同 provider symbol 凍結
 canonical 寫入證據，該成員即算 data，解除 gap 與 missing-delivery 告警；原 Full work 的結算不改寫。
 Plan 凍結時是 mapping gap 的成員沒有 provider symbol 可比對：之後名單補上對應（例如 7869 在 2026-11-26），
 historical work 以 mapped 凍結它並寫入時同樣算 data，不再是 unavailable；成員的 `mapping_status` 與 outcome
-不改寫。這條修正上線前已完成的回補，用下面的 `rebuild_delivery_plan_summaries.py` 重建該 dataset 的摘要。
+不改寫。
 Historical 的 no_data 證據同樣會讓同 dataset／provider／date 的 plan 成員算 no_data（#595），條件是：
 
 - 回補項目（`historical_backfill_item`）以 completed 或 partial 結束；request 之後被取消不影響已完成的項目。
@@ -1058,8 +1050,7 @@ Historical 的 no_data 證據同樣會讓同 dataset／provider／date 的 plan 
 
 這份證據優先於 daily 記下的 blocked（例如舊版的 `blocked / source_error`），但 canonical 寫入仍優先於 no_data。
 成員的 `outcome`、原 Full work 的結算與 receipts 都不改寫，只影響 plan 的統計、lateness 與告警。
-No_data 沒有 run，所以回補項目完成時，Backend 直接重新分類這些成員所在的 part。修正上線前已完成的回補，
-用下面的 `rebuild_delivery_plan_summaries.py` 重建。分鐘資料不在這個範圍。
+No_data 沒有 run，所以回補項目完成時，Backend 直接重新分類這些成員所在的 part。分鐘資料不在這個範圍。
 
 TAIFEX `tw_futures_eod` 的 historical 也會修復同日的 plan（#595），規則不同於逐檔日線：
 
@@ -1242,11 +1233,9 @@ FinLab gateway、identity 與 installed allocation 比對均使用 `credential.s
 只合併可由同一有效 credential 證明關聯的 pins：FinLab 包含明確提供與 SDK 等值 installed
 token 的 raw、舊去空白與新 SDK 等值 fingerprints；未知或不同實際 key 不合併。Request debt
 加總、cooldown 取最大、alias merge 冪等，原 ledger 與 audit 保留；不合併不明身份的 orphan。
-首次升級尚未建立對照時，若舊 allocation 遺失、損壞或沒有可用 account ID，舊 schema 沒有
-provider／credential 關聯可供還原。此例外以 credential fingerprint 建立新 ledger，只依平台
-實際配額；原 ledger 用量與 cooldown 保留供稽核，不猜測、改標籤或合併匿名債務。
-此操作接受舊用量與 cooldown 無法接續的風險；應在首次升級前保留可辨識的 allocation 與
-governor 以維持完整接續。不同環境不設分配或預算，平台累計用量與服務端限流仍包含外部用量。
+Credential 尚無 pin、installed allocation 也沒有可用 account ID 時（新 provider 或換新 credential），以
+credential fingerprint 建立新 ledger，只依平台實際配額；既有 ledger 用量與 cooldown 保留供稽核，不猜測、
+改標籤或合併匿名債務。不同環境不設分配或預算，平台累計用量與服務端限流仍包含外部用量。
 Governor 保留用量、pacing、cooldown；舊 capacity violation/repair 資料保留稽核，正常抓取不再
 以它們作前提，也不刪除既有 debt。HTTP／SDK／IPC／R2 大小、格式與 provenance 驗證仍保留；
 過大或不合法 response 不得變成成功 payload，但不新增永久 account capacity 封鎖。
@@ -1422,9 +1411,10 @@ FMP 提供 76 檔市場指數的日線（港股 3、美股 72、美元指數 1�
   - **成交量 0 不覆蓋**（`index_quality.zero_volume_keeps_stored`）：FMP 指數的 0 不覆蓋同一 source 已存的非 0
     成交量，開高低收照常更新；手動回補拿到成交量是 0 的版本時也一樣。
   - 每天多出港股 3、美股 72 個請求，Dashboard 的回補清單每天多兩筆。
-- **歷史回補**以建立請求時的名單服務每一天（`current_release`），每天的請求數為港股 3、美股 73；本輪不執行。
+- **歷史回補**以建立請求時的名單服務每一天（`current_release`），每天的請求數為港股 3、美股 73；進度見 #800。
   交易所日曆已補到 HK 1987、US 1953 年起（見「有效日曆與每日政策」）。Production 回補窗口依 catalog 可回到
-  2000 年前後（一筆 request 最多 366 天），staging 31 天；早於各指數起始日的日期要等 #754 PR E。
+  2000 年前後（一筆 request 最多 366 天），staging 31 天。早於指數起始日的日期，該指數仍列為成員並呼叫 API，
+  當天記為 partial；資料不受影響（Owner 11-28 決定不依起始日排除成員）。
 
 ## FMP 補 Twelve Data 美股缺口
 

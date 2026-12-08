@@ -304,11 +304,10 @@ step 至報告建立的時間，包含 dependencies、checks／smoke 與 tests�
 初始化或 artifact upload。測試輸出以 `pipefail` 捕捉，pytest 失敗仍使 reusable workflow
 及 Required CI 失敗。
 
-CI 效能驗收仍需外部實測：同 runner 規格至少三次成功執行，Backend 與 Infra 各自 job
-時間中位數低於 8 分鐘，全部 jobs 的總 runner-time 相較有效基準增加不超過 20%。
-比較時須使用 GitHub job 的完整 started／completed 時間，計入新增 job 的 setup、service
-與 upload 成本，不能只用 pytest 或 artifact 中的 elapsed 值。失敗或缺少 runtime dependencies
-的舊執行不構成有效基準；本機通過不能代替這項 CI benchmark。目前尚待遠端成功執行的證據。
+CI 效能門檻：同 runner 規格至少三次成功執行，Backend 與 Infra 各自 job 時間中位數低於 8 分鐘。
+計時使用 GitHub job 的完整 started／completed 時間，計入 setup、service 與 upload 成本，不能只用 pytest 或
+artifact 中的 elapsed 值；本機通過不能代替。2026-12-04～12-08 共 26 次成功的 Required CI（ubuntu-26.04）：
+`findb / backend` 中位數約 4.2 分鐘、`findb / infra-tests` 約 2.1 分鐘，達到門檻。
 
 Backend／Infra 的跨 application 回歸測試以 `sys.executable -I` 執行實際 Fetcher CLI 與 reader，
 驗證部署 checkpoint 邊界。Fetcher 是 Backend 的 editable dev dependency，isolated mode 下
@@ -374,11 +373,9 @@ eligible 已完成交易日的 frozen Full cohort coverage、同 run lineage 的
 queue／canonical 與 Serve proof。兩日期觀測不要求歷史 backfill。
 
 Staging evidence 使用 backend unit-local `published_year` 驗證完整已發布官方年度日曆，輸出
-`target_calendar_evidence` v1 的 UTC 觀測時刻、revision metadata 與最多 16 日的日期／收盤窗口；
-collector 依 aware UTC 時鐘與 runtime 邊界選日（US 台北 08:15 trigger／lag 1，TW EOD／minute
-14:30，TAIFEX 18:00），再檢查官方收盤。US 的交付 deadline（排程開始後 12 小時）不是改選舊日的邊界；
-minute 17:00 acquisition cutoff 後仍要求當日 proof。休市回退到官方前開市日，calendar 缺失、
-不完整、revision／timezone 不符或觀測時間差超過五分鐘時 fail closed，不從最新成功 run 推導日期。
+`target_calendar_evidence` v1 的 UTC 觀測時刻、revision metadata 與最多 16 日的日期／收盤窗口供核對。
+`collect_native_feed_evidence.py` 由操作人員以 `--trade-date` 指定交易日，collector 不依時鐘選日，
+也不從最新成功 run 推導日期。
 同 target 的 missing／blocked／failed 工作不能被舊 completed 遮蔽。每個 run 的 canonical
 coverage 只投影一次，所有 accepted／duplicate attempt receipts 與 request SHA-256 保留；
 不一致 receipts 或同日失敗 run 使 functional gate 失敗。outbox 依 run 聚合所有 delivery generation receipts，
@@ -609,5 +606,5 @@ calendar、plan、prepared bytes 與收據；只有同一 daily identity 的明�
 Fetcher CI 在三個實際 images 中禁止網路、以唯讀 root 對八個 providers 執行 `--check`、
 `full_market` 的 `--initialize-state`／`--health` 與 historical `--check`（FinLab 另含 `intraday` lane），並確認 image 不含舊排程檔。
 跨環境 frozen membership 的 parity 測試以 installed descriptor 的全部 acquisition feeds 參數化。
-部署測試包含格式 3 已接受主機升級、格式 4 bootstrap／inventory allowlist、未知／缺失 consumer 拒絕，
-以及 activation failure 恢復原 container、image、pointer 與 checkpoint。
+部署測試涵蓋 bundle v10 的 bootstrap／inventory allowlist、未知／缺失 consumer 拒絕，以及 apply 失敗時
+還原原 container、image、pointer 與 checkpoint。

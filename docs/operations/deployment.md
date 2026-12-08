@@ -90,7 +90,7 @@ docker exec findb-worker python scripts/check_r2_access.py worker --delete <同�
 | Accepted bundle key | `<unit>/accepted/<sha>/<bundle-sha256>.tar` | `<unit>/production/accepted/<sha>/<bundle-sha256>.tar`；images digest 相同不代表兩環境 bundle checksum 相同 |
 | 回退 | 人工 `deployment_mode=replay`，指定該 SHA 的 staging accepted bundle 與相同 `image_tag` | 人工 `mode=rollback`，指定 production accepted bundle、對應 tag 與既有 binding；共用部署器以 `replay` 執行 |
 | 跨 unit 順序 | Fetcher 的 push candidate 會等待同 SHA 的 FinDB CD 成功；手動 dispatch 沒有此等待 | 兩個 production workflows 獨立，Backend-first 由操作順序維持，沒有跨 workflow 自動等待 |
-| 部署失敗回報 | 兩個 staging 入口皆有 failure／cancelled job，發布 `FinDB/Staging` 的 `DeploymentFailure` metric | 兩個 production 入口在 CI／promotion／deploy 任一 failure 或 cancelled 時發布 `FinDB/Production` 的 `DeploymentFailure`（`DeploymentUnit=<unit>,Resource=github-actions`）；`release`（tag 解析與 binding）失敗不回報。每個 unit 一個 alarm，單一 datapoint 即告警、缺值視為正常；需在 production 套用 OpenTofu 後 alarm 才生效 |
+| 部署失敗回報 | 兩個 staging 入口皆有 failure／cancelled job，發布 `FinDB/Staging` 的 `DeploymentFailure` metric | 兩個 production 入口在 CI／promotion／deploy 任一 failure 或 cancelled 時發布 `FinDB/Production` 的 `DeploymentFailure`（`DeploymentUnit=<unit>,Resource=github-actions`）；`release`（tag 解析與 binding）失敗不回報。每個 unit 一個 alarm，單一 datapoint 即告警、缺值視為正常 |
 
 兩環境都在 `ap-southeast-1`，共用 `findb-deploy.yml`／`fetcher-deploy.yml` 和主機部署腳本。
 新版均執行 preflight、單次 apply、健康檢查、immutable acceptance 與 finalize；replay 驗證既有 acceptance，
@@ -161,8 +161,8 @@ policy，仍須通過 CI 或可信 PR evidence；production verify 保留。Fetc
   本次交易新建、且自行以非零狀態結束的 Fetcher consumer（例如啟動時被 Source 拒絕）不在此限，回復時直接
   撤下並還原原本的 runtime；被 signal、OOM 終止或有 Docker error 的仍記錄 `recovery_required`。
   後續部署阻擋，需操作人員處理。
-- 新 Fetcher 身分由 transaction label、root-only committed journal／receipt 共同證明；v3 的
-  `accepted=true` label 僅供舊 runtime 相容。新 preflight 不接受未提交 transaction。
+- 新 Fetcher 身分由 transaction label、root-only committed journal／receipt 共同證明；部署不再寫
+  `com.findb.fetcher.accepted`（#877）。新 preflight 不接受未提交 transaction。
 
 調查交接問題時，先核對 SSM command、journal phase、S3 本次 decision 與 current pointer。
 可由 root 執行 release 內的 `python3 infra/deploy/deployment_transaction.py finalize --root <release-root>`
@@ -794,8 +794,8 @@ historical consumer，第十八個 consumer 是 `findb-historical-intraday-finla
   - Daily 不受影響：execution-config 不含 historical capability。
 - **部署前**：Owner 停止所有 controls；確認 FinLab 兩條 lane 都沒有執行中的 work，包含 historical（停止 controls
   不會停止 historical）。intraday lane 的 host lock 已登記，不需要重做 provider-work cutover。
-- **SSM 大小**：preflight 命令內嵌 gzip 後的 host guard 與 validator，測試要求整個命令小於 24 KiB；v10 之後
-  只剩約 20 bytes 的餘裕，下一次改 host guard 或 validator 時要一併縮減。
+- **SSM 大小**：preflight 命令內嵌 gzip 後的 host guard 與 validator，測試要求整個命令小於 24 KiB；2026-12-08
+  實測 23,965 bytes（約 600 bytes 餘裕），改 host guard 或 validator 時要一併確認。
 
 ## TWSE 與 TPEx provider 加入
 

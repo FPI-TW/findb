@@ -47,8 +47,7 @@ uv run mypy src
 `fetcher/.state/account/governor.sqlite3`；一般使用者可建立此目錄。所有 providers 的
 daily、maintenance 與 historical 命令均須載入同一份 `.env`、使用此共用 durable
 ledger。Checkpoint 可各自隔離；重啟或更新 credentials 不得清除 account pins、既有用量、
-unknown liability 或 cooldown。未設定 `FETCHER_CONSUMER_PROFILE` 的舊入口視為 bounded consumer，
-保留自身 control／authorization，僅在設定 `FETCHER_ACCOUNT_STATE_PATH` 時共用 ledger。
+unknown liability 或 cooldown。Consumer 角色（`FETCHER_CONSUMER_PROFILE`）由各 CLI 自行設定。
 若從其他工作目錄啟動，將 `FETCHER_ACCOUNT_STATE_PATH` 設為該既有檔案的絕對路徑，
 並一併調整 contracts／schedule／checkpoint 的相對路徑；不要只沿用同一個相對路徑字串。
 
