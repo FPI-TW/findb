@@ -261,100 +261,16 @@ class FetcherHostPreflightTests(unittest.TestCase):
 
     LANE_CONSUMER = "/findb-full-market-intraday-finlab"
     HISTORICAL_LANE_CONSUMER = "/findb-historical-intraday-finlab"
-    # The topology marker each newer bundle adds to the deploy script.
-    MARKERS = {
-        8: "# finlab-intraday-lane-v1:",
-        9: "# twse-tpex-consumers-v1:",
-        10: "# historical-lanes-v1:",
-    }
+    # The topology markers the v8–v10 bundles added to the deploy script; v10 (the floor) has all.
+    MARKERS = (
+        "# finlab-intraday-lane-v1:",
+        "# twse-tpex-consumers-v1:",
+        "# historical-lanes-v1:",
+    )
     TW_OFFICIAL = {
         provider: {f"/findb-full-market-{provider}", f"/findb-historical-{provider}"}
         for provider in ("twse", "tpex")
     }
-
-    def install_version(self, version):
-        """Make the installed release an older bundle: without the newer topology markers."""
-        script = self.root / "infra/deploy/runtime-secrets/deploy_fetcher_aws.sh"
-        newer = tuple(marker for since, marker in self.MARKERS.items() if since > version)
-        script.write_text(
-            "".join(
-                line
-                for line in script.read_text().splitlines(keepends=True)
-                if not line.startswith(newer)
-            )
-        )
-        self.manifest["fetcher_bundle_version"] = version
-        with release.SourceBundleReader(self.root) as source:
-            self.manifest["deployment_source_bundle_sha256"] = (
-                source.deployment_source_bundle_sha256("fetcher", 4, version)
-            )
-        self.write_manifest()
-
-    def install_v7(self):
-        self.install_version(7)
-
-    def without(self, *names):
-        return [row for row in self.rows if row["Name"] not in names]
-
-    def test_a_v7_host_may_lack_the_whole_intraday_lane_group(self):
-        self.install_v7()
-        everything = self.rows
-        # Before this release installs it, the lane consumer is absent...
-        self.rows = [row for row in everything if row["Name"] != self.LANE_CONSUMER]
-        self.assertEqual(self.check(), "drained")
-        # ...or, after a release that installed it but kept the v7 pointer, complete.
-        self.rows = everything
-        self.assertEqual(self.check(), "drained")
-        # A v7 host has none of the TWSE and TPEx consumers either.
-        self.rows = self.without(
-            self.LANE_CONSUMER, *self.TW_OFFICIAL["twse"], *self.TW_OFFICIAL["tpex"]
-        )
-        self.assertEqual(self.check(), "drained")
-        # Every other consumer is still required on a v7 host.
-        self.rows = [
-            row
-            for row in everything
-            if row["Name"] not in (self.LANE_CONSUMER, "/findb-full-market-finlab")
-        ]
-        with self.assertRaisesRegex(ValueError, "unknown consumer"):
-            self.check()
-
-    def test_a_v8_host_may_lack_each_whole_twse_and_tpex_group(self):
-        self.install_version(8)
-        everything = self.rows
-        # Before this release installs them, both providers' consumers are absent...
-        self.rows = self.without(*self.TW_OFFICIAL["twse"], *self.TW_OFFICIAL["tpex"])
-        self.assertEqual(self.check(), "drained")
-        # ...each provider's as a whole, or complete.
-        self.rows = self.without(*self.TW_OFFICIAL["twse"])
-        self.assertEqual(self.check(), "drained")
-        self.rows = everything
-        self.assertEqual(self.check(), "drained")
-        # Never one of a provider's two consumers, and the intraday lane stays required.
-        for missing in (("/findb-historical-tpex",), (self.LANE_CONSUMER,)):
-            with self.subTest(missing=missing):
-                self.rows = [row for row in everything if row["Name"] not in missing]
-                with self.assertRaisesRegex(ValueError, "unknown consumer"):
-                    self.check()
-
-    def test_a_v8_host_requires_the_intraday_lane_consumer(self):
-        self.install_version(8)
-        self.rows = [row for row in self.rows if row["Name"] != self.LANE_CONSUMER]
-        with self.assertRaisesRegex(ValueError, "unknown consumer"):
-            self.check()
-
-    def test_a_v9_host_may_lack_the_lane_historical_consumer(self):
-        self.install_version(9)
-        everything = self.rows
-        # Before this release installs it, only the intraday historical consumer is absent...
-        self.rows = self.without(self.HISTORICAL_LANE_CONSUMER)
-        self.assertEqual(self.check(), "drained")
-        self.rows = everything
-        self.assertEqual(self.check(), "drained")
-        # ...and the intraday Full consumer a v8 release installed stays required.
-        self.rows = self.without(self.HISTORICAL_LANE_CONSUMER, self.LANE_CONSUMER)
-        with self.assertRaisesRegex(ValueError, "unknown consumer"):
-            self.check()
 
     def test_lane_historical_consumer_claims_its_own_lane(self):
         self.assertEqual(
@@ -388,37 +304,26 @@ class FetcherHostPreflightTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unknown consumer"):
                     self.check()
 
-    def test_a_v7_bundle_with_the_v8_topology_marker_is_rejected(self):
-        self.manifest["fetcher_bundle_version"] = 7
-        with release.SourceBundleReader(self.root) as source:
-            self.manifest["deployment_source_bundle_sha256"] = (
-                source.deployment_source_bundle_sha256("fetcher", 4, 7)
-            )
-        self.write_manifest()
-        with self.assertRaisesRegex(Exception, "topology"):
-            self.check()
-
-    def test_a_lane_group_is_absent_or_complete_never_partial(self):
-        # A two-consumer lane group, so a partial installation can be expressed.
-        consumers = (
-            *host.CONSUMERS,
-            ("findb-full-market-intraday-example", "finlab", "full_market", "intraday", "finlab"),
-        )
-        group = {"findb-full-market-intraday-finlab", "findb-full-market-intraday-example"}
-        expected = {row[0] for row in consumers}
-        with (
-            patch.object(host, "CONSUMERS", consumers),
-            patch.object(host, "EXPECTED_RUNTIMES", tuple(sorted(expected))),
-        ):
-            others = expected - group
-            self.assertEqual(host.required_consumers(7, others), others)
-            self.assertEqual(host.required_consumers(7, expected), expected)
-            for present in group:
-                with self.subTest(present=present):
-                    self.assertIsNone(host.required_consumers(7, others | {present}))
-                    self.assertIsNone(host.required_consumers(8, others | {present}))
-            self.assertIsNone(host.required_consumers(8, others))
-            self.assertEqual(host.required_consumers(8, expected), expected)
+    def test_a_v10_bundle_without_a_topology_marker_is_rejected(self):
+        script = self.root / "infra/deploy/runtime-secrets/deploy_fetcher_aws.sh"
+        for marker in self.MARKERS:
+            with self.subTest(marker=marker):
+                original = script.read_text()
+                script.write_text(
+                    "".join(
+                        line
+                        for line in original.splitlines(keepends=True)
+                        if not line.startswith(marker)
+                    )
+                )
+                with release.SourceBundleReader(self.root) as source:
+                    self.manifest["deployment_source_bundle_sha256"] = (
+                        source.deployment_source_bundle_sha256("fetcher", 4, 10)
+                    )
+                self.write_manifest()
+                with self.assertRaisesRegex(Exception, "topology"):
+                    self.check()
+                script.write_text(original)
 
     def test_restarting_runtime_reports_only_trusted_consumer_identity(self):
         self.rows[0]["State"].update(
@@ -573,9 +478,9 @@ class FetcherHostPreflightTests(unittest.TestCase):
                     self.check()
                 self.rows = rows
 
-    def test_pre_v7_hosts_are_below_the_rollback_floor(self):
-        # v7 stays accepted while hosts move to v8; earlier bundles never are.
-        for version in (1, 2, 3, 4, 5, 6):
+    def test_pre_v10_hosts_are_below_the_rollback_floor(self):
+        # v10 (fetcher-v0.1.62) is the rollback floor; every earlier bundle is refused.
+        for version in (1, 2, 3, 4, 5, 6, 7, 8, 9):
             with self.subTest(version=version):
                 self.manifest["fetcher_bundle_version"] = version
                 self.write_manifest()

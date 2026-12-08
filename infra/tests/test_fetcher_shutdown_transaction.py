@@ -929,9 +929,9 @@ def test_apply_installs_every_full_lane_then_every_historical_lane(tmp_path):
 
 
 def test_a_host_without_the_lane_consumer_installs_it_beside_the_others():
-    # A bundle v7 host has no intraday-lane consumer and no checkpoint for it yet:
-    # the checkpoint gate checks installed runtimes only, and the helper bootstraps
-    # the new lane's state like a first install.
+    # A release that adds a lane consumer (as bundle v8 did) meets a host without it
+    # and without its checkpoint: the checkpoint gate checks installed runtimes only,
+    # and the helper bootstraps the new lane's state like a first install.
     before = original_rows()
     before.pop("findb-full-market-intraday-finlab")
     installed = set(before)
