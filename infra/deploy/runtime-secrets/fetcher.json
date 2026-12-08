@@ -12,7 +12,6 @@
           "required_keys": [
             "FETCHER_SOURCE_API_URL",
             "FETCHER_REQUEST_TIMEOUT_SECONDS",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS",
             "FETCHER_MAX_ATTEMPTS",
             "FETCHER_MAX_RETRY_AFTER_SECONDS",
             "TWELVE_DATA_BASE_URL",
@@ -26,7 +25,8 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED"
+            "PROVIDER_WORK_REQUIRED",
+            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
           ]
         },
         {
@@ -60,7 +60,6 @@
           "required_keys": [
             "FETCHER_SOURCE_API_URL",
             "FETCHER_REQUEST_TIMEOUT_SECONDS",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS",
             "FETCHER_MAX_ATTEMPTS",
             "FETCHER_MAX_RETRY_AFTER_SECONDS",
             "CLOUDFLARE_R2_ACCOUNT_ID",
@@ -74,7 +73,8 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED"
+            "PROVIDER_WORK_REQUIRED",
+            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
           ]
         },
         {
@@ -118,7 +118,6 @@
           "required_keys": [
             "FETCHER_SOURCE_API_URL",
             "FETCHER_REQUEST_TIMEOUT_SECONDS",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS",
             "FETCHER_MAX_ATTEMPTS",
             "FETCHER_MAX_RETRY_AFTER_SECONDS",
             "CLOUDFLARE_R2_ACCOUNT_ID",
@@ -132,7 +131,8 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED"
+            "PROVIDER_WORK_REQUIRED",
+            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
           ]
         },
         {
@@ -160,7 +160,6 @@
           "required_keys": [
             "FETCHER_SOURCE_API_URL",
             "FETCHER_REQUEST_TIMEOUT_SECONDS",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS",
             "FETCHER_MAX_ATTEMPTS",
             "FETCHER_MAX_RETRY_AFTER_SECONDS",
             "CLOUDFLARE_R2_ACCOUNT_ID",
@@ -174,7 +173,8 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED"
+            "PROVIDER_WORK_REQUIRED",
+            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
           ]
         },
         {
@@ -214,7 +214,6 @@
           "required_keys": [
             "FETCHER_SOURCE_API_URL",
             "FETCHER_REQUEST_TIMEOUT_SECONDS",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS",
             "FETCHER_MAX_ATTEMPTS",
             "FETCHER_MAX_RETRY_AFTER_SECONDS",
             "CLOUDFLARE_R2_ACCOUNT_ID",
@@ -228,7 +227,8 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED"
+            "PROVIDER_WORK_REQUIRED",
+            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
           ]
         },
         {
@@ -256,7 +256,6 @@
           "required_keys": [
             "FETCHER_SOURCE_API_URL",
             "FETCHER_REQUEST_TIMEOUT_SECONDS",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS",
             "FETCHER_MAX_ATTEMPTS",
             "FETCHER_MAX_RETRY_AFTER_SECONDS",
             "CLOUDFLARE_R2_ACCOUNT_ID",
@@ -270,7 +269,8 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED"
+            "PROVIDER_WORK_REQUIRED",
+            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
           ]
         },
         {
@@ -304,7 +304,6 @@
           "required_keys": [
             "FETCHER_SOURCE_API_URL",
             "FETCHER_REQUEST_TIMEOUT_SECONDS",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS",
             "FETCHER_MAX_ATTEMPTS",
             "FETCHER_MAX_RETRY_AFTER_SECONDS",
             "CLOUDFLARE_R2_ACCOUNT_ID",
@@ -318,7 +317,8 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED"
+            "PROVIDER_WORK_REQUIRED",
+            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
           ]
         },
         {
@@ -346,7 +346,6 @@
           "required_keys": [
             "FETCHER_SOURCE_API_URL",
             "FETCHER_REQUEST_TIMEOUT_SECONDS",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS",
             "FETCHER_MAX_ATTEMPTS",
             "FETCHER_MAX_RETRY_AFTER_SECONDS",
             "CLOUDFLARE_R2_ACCOUNT_ID",
@@ -360,7 +359,8 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED"
+            "PROVIDER_WORK_REQUIRED",
+            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
           ]
         },
         {

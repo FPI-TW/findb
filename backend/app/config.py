@@ -137,8 +137,7 @@ class Settings(BaseSettings):
     # Overdue plans fully reclassified per scan to correct summary drift, in rotation.
     DELIVERY_MONITOR_AUDIT_PLANS: int = Field(default=10, ge=0, le=100)
     # Dashboard heartbeat/cycle thresholds only; Backend never drives Fetcher
-    # polling. Must match Fetcher bootstrap ``poll_seconds`` and
-    # FETCHER_SCHEDULER_CONTROL_POLL_SECONDS (both 30 in every environment).
+    # polling. Must match Fetcher bootstrap ``poll_seconds`` (30 in every environment).
     SCHEDULER_EXPECTED_CYCLE_INTERVAL_SECONDS: int = Field(default=30, ge=1, le=30)
 
     # Serve API access is provided only by DB-backed keys when enabled.
