@@ -707,14 +707,13 @@ Backend API 以 `exec uvicorn` 接收停止訊號，dispatcher 使用 init 轉�
 
 - Backend：migration `c7e9a1b3d5f8`（[交付計畫 unavailable 計數](#交付計畫-unavailable-計數的-rollback-下限)）。
   Migration 測試從前一版 `1587769858c0` 開始，container regression 從此 revision 升級。
-- Fetcher：`fetcher-v0.1.51`（provider-work journal 與 Full checkpoint 分檔，見下節）與 bundle v7
-  （十二個 consumers，見 [FMP provider 加入](#fmp-provider-加入與-rollback-下限)）。CD 只部署 bundle v10
-  （[盤中執行線的回補 consumer](#盤中執行線的回補-consumer)）；host preflight 接受已安裝 v7 到 v10：
-  v7 主機可以整組缺少 FinLab 盤中 lane 的 Full consumer，v7／v8 主機可以整組缺少 TWSE 或 TPEx 的兩個 consumers
-  （每個 provider 各自整組，不能只缺一個），v7 到 v9 主機可以缺少 `findb-historical-intraday-finlab`，v10 主機
-  必須十八個齊全。主機上只能有這些 consumers：
+- Fetcher：`fetcher-v0.1.62` 與 bundle v10（十八個 consumers，見
+  [盤中執行線的回補 consumer](#盤中執行線的回補-consumer)；兩環境 2026-12-02 起 accepted，#691 第 3c 步）。CD 只部署
+  v10，host preflight 只接受已安裝 v10，部署後的 runtime recovery 也要求十八個 consumers 齊全；manifest 必須帶
+  v2–v10 的全部 topology markers。主機上只能有這些 consumers：
   Pilot／Shioaji 殘留與統一版以前的 scheduler 一律以 unknown consumer 拒絕，部署不再自動封存或移除它們。
-  兩環境都 accepted bundle v8 與 migration `e5979e281ba9` 之後，下限前進到這兩項，host preflight 改為只接受 v8。
+  這個版本已包含 provider-work journal 與 Full checkpoint 分檔（`fetcher-v0.1.51`，見下節）、historical 跟著
+  feed 的執行線，且不含舊 historical executor。
 
 下限前進時，同步更新本節、`AGENTS.md`、`backend/tests/migration_database.py` 的 template 與
 `infra/tests/test_backend_runtime_container.py` 的升級基線。
@@ -735,11 +734,11 @@ Backend API 以 `exec uvicorn` 接收停止訊號，dispatcher 使用 init 轉�
 首次切換失敗時保持停止，以成套備份恢復，不能直接讓舊 image 操作新 schema／checkpoint。
 成功後統一版本是 rollback 下限；schema migration 不提供 downgrade，日常 rollback 仍須通過 DB compatibility。
 
-**Provider-work journal 分檔（fetcher-v0.1.51）是 rollback 下限。** 之後新開始的工作只寫入
+**Provider-work journal 分檔（fetcher-v0.1.51）起不能退回更早版本**（現行下限 `fetcher-v0.1.62` 已包含）。之後新開始的工作只寫入
 `provider-work-<provider>.sqlite3`，更早的版本只讀主機共用的 `provider-work.sqlite3`，看不到這些工作的
 manifest、prepared bytes 與 receipts。退回更早版本不受支援：採 forward fix，或在停止狀態下以部署前的成套備份還原。
 
-**Full checkpoint 分檔（#691）也是 rollback 下限。** 分檔後每個 Full consumer 只寫自己的
+**Full checkpoint 分檔（#691）同樣不能退回。** 分檔後每個 Full consumer 只寫自己的
 `state-<provider>.sqlite3`，更早的版本仍讀主機共用的 `state.sqlite3`，看不到分檔後的 plans、prepared
 bytes 與 receipts。退回更早版本同樣不受支援。
 
@@ -779,8 +778,8 @@ promote FinDB（Backend），確認可建立新 request 後，才 promote Fetche
 
 無 cohort 的舊 request 兩環境皆已結束（2026-11-27 唯讀查證），舊 executor、`scheduler_state.py`、
 靜態清單與 catalog 的 `historical_execution` 已移除。現行 Fetcher 遇到沒有凍結 cohort 的 Twelve Data／FinLab
-item 會拒絕，Backend 也不再以單一 Source run 完成 EOD historical item。Rollback 下限（`fetcher-v0.1.51`）
-仍含舊 executor，rollback 後也只會收到有 cohort 的 request。
+item 會拒絕，Backend 也不再以單一 Source run 完成 EOD historical item。現行 rollback 下限（`fetcher-v0.1.62`）
+已不含舊 executor。
 
 ## Pilot profile 退役與 rollback 下限
 
@@ -1215,8 +1214,9 @@ historical consumer，新增第十八個 consumer `findb-historical-intraday-fin
 共用 intraday 的 host lock 與 work journal（一次只有一個在跑），與 `findb-historical-finlab` 共用 historical
 目錄、SDK cache 與 Source key。沒有 migration。
 
-- **Fetcher bundle v10**（marker `# historical-lanes-v1:`）：CD 只接受 v10。Host preflight 與 runtime recovery
-  容許 v7 到 v9 主機缺少這個 consumer（本版安裝）；盤中 Full consumer 與它各自成組判斷。
+- **Fetcher bundle v10**（marker `# historical-lanes-v1:`）：CD 只接受 v10。上線當時 host preflight 與 runtime
+  recovery 容許 v7 到 v9 主機缺少這個 consumer（本版安裝）；兩環境都裝上 v10 後，#691 第 3c 步把下限推進到 v10，
+  只接受十八個齊全的 v10 主機。
 - **依賴**：image 須含 historical CLI 的 `--lane`（#731 第 4 個 PR，與本版同一個 release）。Backend 要先有
   historical 跟著 lane 的 claim（#731 第 1 至 3 個 PR）；較舊的 Backend 從不在 `intraday` 給 historical work，
   這個 consumer 只會閒置。

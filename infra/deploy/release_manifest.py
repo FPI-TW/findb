@@ -24,8 +24,8 @@ from typing import Any
 
 # The Fetcher bundle format this tree builds; each version binds a topology marker.
 FETCHER_BUNDLE_VERSION = 10
-# The oldest Fetcher bundle format still deployable: the rollback floor (fetcher-v0.1.51).
-MIN_FETCHER_BUNDLE_VERSION = 7
+# The oldest Fetcher bundle format still deployable: the rollback floor (fetcher-v0.1.62).
+MIN_FETCHER_BUNDLE_VERSION = 10
 # The only manifest schema still deployable: the single-pass transaction (#744).
 SCHEMA_VERSION = 4
 REGISTRY = "439622209937.dkr.ecr.ap-southeast-1.amazonaws.com"
@@ -673,8 +673,7 @@ def validate_manifest(
         raise ManifestError("deployment source bundle checksum mismatch")
     if source_bundle is not None and unit == "fetcher":
         deployment = source_bundle.read("infra/deploy/runtime-secrets/deploy_fetcher_aws.sh")
-        version = manifest["fetcher_bundle_version"]
-        # Every deployable format (v7 and later) carries the v2–v7 topology markers.
+        # Every deployable format (v10, the floor) carries the v2–v10 topology markers.
         if not all(
             marker in deployment
             for marker in (
@@ -684,11 +683,10 @@ def validate_manifest(
                 b"# pilot-retired-v1:",
                 b"# hkex-consumers-v1:",
                 b"# fmp-consumers-v1:",
+                b"# finlab-intraday-lane-v1:",
+                b"# twse-tpex-consumers-v1:",
+                b"# historical-lanes-v1:",
             )
-        ) or (
-            (b"# finlab-intraday-lane-v1:" in deployment) != (version >= 8)
-            or (b"# twse-tpex-consumers-v1:" in deployment) != (version >= 9)
-            or (b"# historical-lanes-v1:" in deployment) != (version >= 10)
         ):
             raise ManifestError("fetcher bundle version differs from deployment topology")
 

@@ -318,7 +318,7 @@ def main(argv: list[str] | None = None) -> int:
                     if identity_table
                     else None
                 )
-                # Every supported checkpoint (rollback floor fetcher-v0.1.51) is bound.
+                # Every supported checkpoint (rollback floor fetcher-v0.1.62) is bound.
                 if identity is None or identity[0] != args.execution_profile:
                     raise ValueError("checkpoint execution profile mismatch")
         else:

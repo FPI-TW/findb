@@ -37,37 +37,6 @@ CONSUMERS = (
 EXPECTED_RUNTIMES = tuple(row[0] for row in CONSUMERS)
 # END GENERATED PROVIDER INVENTORY
 
-# Consumers of providers a newer bundle first installs, by provider: before that
-# release a provider's are absent as a whole, after it they recover like every other.
-NEWER_PROVIDERS = ("hkex", "fmp", "twse", "tpex")
-# Likewise a provider lane's consumer a newer bundle first installs, by role
-# (v8: FinLab intraday Full; v10: FinLab intraday historical).
-NEWER_LANES = (("finlab", "full_market", "intraday"), ("finlab", "historical", "intraday"))
-NEWER_RUNTIMES = {
-    **{
-        provider: frozenset(row[0] for row in CONSUMERS if row[1] == provider)
-        for provider in NEWER_PROVIDERS
-    },
-    **{
-        f"{provider}:{role}:{lane}": frozenset(
-            row[0] for row in CONSUMERS if (row[1], row[2], row[3]) == (provider, role, lane)
-        )
-        for provider, role, lane in NEWER_LANES
-    },
-}
-
-
-def _installed_runtimes(present: set[str]) -> tuple[str, ...]:
-    """The consumers this host must recover: all, less newer providers not installed yet."""
-    absent: set[str] = set()
-    for group in NEWER_RUNTIMES.values():
-        if present & group and not group <= present:
-            raise ValueError("installed runtime inventory is incomplete")
-        if not present & group:
-            absent |= group
-    return tuple(name for name in EXPECTED_RUNTIMES if name not in absent)
-
-
 RuntimeSnapshot = tuple[tuple[str, str, str, int, str, bool], ...]
 
 
@@ -116,7 +85,7 @@ def _parse_runtime_rows(rows: object) -> RuntimeSnapshot:
         if name in by_name:
             raise ValueError("runtime inventory contains duplicate names")
         by_name[name] = row
-    expected = _installed_runtimes(set(by_name))
+    expected = EXPECTED_RUNTIMES
     if len(rows) != len(expected):
         raise ValueError("runtime inventory is incomplete")
     if set(by_name) != set(expected):
@@ -176,7 +145,8 @@ def read_runtime_snapshot() -> RuntimeSnapshot:
         if current.exists() or current.is_symlink():
             raise ValueError("installed runtime inventory is missing")
         return ()
-    expected = _installed_runtimes(present)
+    # Every consumer of the bundle (v10, the rollback floor) is installed.
+    expected = EXPECTED_RUNTIMES
     if present != set(expected):
         raise ValueError("installed runtime inventory is incomplete")
     result = subprocess.run(

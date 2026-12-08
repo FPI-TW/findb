@@ -163,26 +163,21 @@ def test_runtime_parser_requires_exact_accepted_inventory():
     assert all(row[-1] for row in parsed)
     with pytest.raises(ValueError, match="inventory is incomplete"):
         recovery._parse_runtime_rows(docker_rows()[:-1])
-    # Before the HKEX release a host has none of its consumers, never one of them.
-    without = [row for row in docker_rows() if not row["Name"].endswith("-hkex")]
-    assert len(recovery._parse_runtime_rows(without)) == len(recovery.EXPECTED_RUNTIMES) - 2
-    partial = [row for row in docker_rows() if row["Name"] != "/findb-historical-hkex"]
-    with pytest.raises(ValueError, match="inventory is incomplete"):
-        recovery._parse_runtime_rows(partial)
+    # v10 (the rollback floor) installs every consumer: none may be missing, whole
+    # provider or lane groups included.
+    for missing in (
+        ("/findb-full-market-hkex", "/findb-historical-hkex"),
+        ("/findb-full-market-twse", "/findb-historical-twse"),
+        ("/findb-full-market-intraday-finlab",),
+        ("/findb-historical-intraday-finlab",),
+    ):
+        rows = [row for row in docker_rows() if row["Name"] not in missing]
+        with pytest.raises(ValueError, match="inventory is incomplete"):
+            recovery._parse_runtime_rows(rows)
     unhealthy = recovery._parse_runtime_rows(
         docker_rows(unhealthy_name="findb-full-market-twelve-data")
     )
     assert not next(row for row in unhealthy if row[0] == "findb-full-market-twelve-data")[-1]
-
-
-def test_a_lane_consumer_group_is_absent_or_complete_by_role():
-    full, historical = "/findb-full-market-intraday-finlab", "/findb-historical-intraday-finlab"
-    # A v9 host has the intraday Full consumer but not yet its historical one (#731).
-    before = [row for row in docker_rows() if row["Name"] != historical]
-    assert len(recovery._parse_runtime_rows(before)) == len(recovery.EXPECTED_RUNTIMES) - 1
-    # A v7 host has neither; each is its own group.
-    older = [row for row in docker_rows() if row["Name"] not in (full, historical)]
-    assert len(recovery._parse_runtime_rows(older)) == len(recovery.EXPECTED_RUNTIMES) - 2
 
 
 def test_real_cli_surfaces_only_fixed_failure_reason(tmp_path):
