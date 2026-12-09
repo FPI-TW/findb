@@ -70,6 +70,7 @@ from app.schemas.ingress import (
     MarketEODIngressRequestV2,
     MarketEODRow,
     MarketMinuteRow,
+    PanelTableRow,
     index_reference_member,
 )
 from app.services.effective_calendar import (
@@ -2155,6 +2156,7 @@ async def validate_ingest_part(
                 IntradayPartitionRow,
                 InstitutionalFlowSummaryRow,
                 InstitutionalFlowStockRow,
+                PanelTableRow,
             ),
         ):
             effective_currency = (
@@ -2162,7 +2164,10 @@ async def validate_ingest_part(
             ) or declaration.defaults.currency
             if effective_currency != frozen.currency:
                 raise FullMarketError("Payload currency differs from frozen universe", 409)
-            if row.source_symbol is not None and row.source_symbol != frozen.provider_symbol:
+            source_symbol = row.source_symbol
+            if isinstance(row, PanelTableRow) and source_symbol is None:
+                source_symbol = row.symbol
+            if source_symbol is not None and source_symbol != frozen.provider_symbol:
                 raise FullMarketError("Payload provider symbol differs from frozen universe", 409)
         if isinstance(row, ExchangeDailyQuoteRow) and row.currency != frozen.currency:
             # The exchange's listed code is the member; its counter is the currency.

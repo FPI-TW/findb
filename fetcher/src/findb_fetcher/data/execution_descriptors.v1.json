@@ -209,6 +209,64 @@
       "unlisted_symbols": "none"
     },
     {
+      "asset_class": "equity",
+      "calendar_market": "TW",
+      "capabilities": {
+        "acquisition": true,
+        "historical": "unsupported",
+        "source": true
+      },
+      "contract": {
+        "accepted_versions": [
+          1
+        ],
+        "current_version": 1,
+        "schema_id": "panel_table"
+      },
+      "dataset_key": "tw_market_panel_early",
+      "delivery": {
+        "slot_id": "taiwan_market_window"
+      },
+      "frequency": "daily",
+      "historical_cohort": null,
+      "historical_requests_per_date": null,
+      "lane": "default",
+      "lifecycle": "active",
+      "market": "TW",
+      "provider": "finlab",
+      "universe_mode": "refreshed",
+      "unlisted_symbols": "none"
+    },
+    {
+      "asset_class": "equity",
+      "calendar_market": "TW",
+      "capabilities": {
+        "acquisition": true,
+        "historical": "unsupported",
+        "source": true
+      },
+      "contract": {
+        "accepted_versions": [
+          1
+        ],
+        "current_version": 1,
+        "schema_id": "panel_table"
+      },
+      "dataset_key": "tw_market_panel_late",
+      "delivery": {
+        "slot_id": "taiwan_market_window"
+      },
+      "frequency": "daily",
+      "historical_cohort": null,
+      "historical_requests_per_date": null,
+      "lane": "default",
+      "lifecycle": "active",
+      "market": "TW",
+      "provider": "finlab",
+      "universe_mode": "refreshed",
+      "unlisted_symbols": "none"
+    },
+    {
       "asset_class": "index",
       "calendar_market": "HK",
       "capabilities": {
@@ -644,7 +702,7 @@
       "unlisted_symbols": "none"
     }
   ],
-  "projection_sha256": "42dab7e7a97957b937868b39ac173fd2ca13cee31858393470ba453f4123c054",
+  "projection_sha256": "52c508dd52f934aa1e7a063e482fbdd7ba1104e66238218c6c1be2c6cf3a1e4e",
   "providers": [
     {
       "credential_env_names": [

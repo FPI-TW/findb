@@ -32,7 +32,7 @@ async def credential(db, provider="finlab", datasets=None):
 @pytest.mark.parametrize(
     "provider,count",
     # FMP's credential also covers its historical-only equity feed, never published (#852).
-    [("finlab", 6), ("twelve_data", 1), ("factset", 1), ("taifex", 1), ("fmp", 3)],
+    [("finlab", 8), ("twelve_data", 1), ("factset", 1), ("taifex", 1), ("fmp", 3)],
 )
 async def test_publication_is_credential_scoped_and_independent_of_running(
     client, test_session, monkeypatch, provider, count

@@ -36,6 +36,8 @@ export const DATASET_NAMES: Readonly<Record<string, string>> = {
   tw_etf_minute: "台股 ETF 分鐘 K（已退役）",
   tw_etf_tick: "台股 ETF 逐筆成交",
   tw_futures_eod: "台灣期貨日K",
+  tw_market_panel_early: "台股每日面板表（20:00 前發布）",
+  tw_market_panel_late: "台股每日面板表（20:00 後發布）",
   tw_tpex_index_eod: "櫃買指數日K",
   tw_tpex_institutional_stock: "上櫃三大法人個股買賣超",
   tw_tpex_institutional_summary: "上櫃三大法人買賣金額",

@@ -23,7 +23,7 @@ from app.services.ingress_contracts import (
     panel_table_refusal,
     validate_ingress_request,
 )
-from app.services.source_clients import PROVIDER_DATASET_SCOPE, create_source_client
+from app.services.source_clients import create_source_client
 
 ACCOUNT = "a" * 32
 DIGEST = "b" * 64
@@ -425,11 +425,7 @@ def test_the_dictionary_decides_which_tables_a_dataset_stores() -> None:
     assert "dictionary other than the current one" in panel_table_refusal(stale)
 
 
-async def _seed(test_session, monkeypatch) -> dict:
-    # No catalog feed delivers this dataset yet, so FinLab's scope does not list it.
-    monkeypatch.setitem(
-        PROVIDER_DATASET_SCOPE, "finlab", (*PROVIDER_DATASET_SCOPE["finlab"], DATASET)
-    )
+async def _seed(test_session) -> dict:
     test_session.add(
         DatasetRegistry(
             dataset_key=DATASET,
@@ -459,9 +455,8 @@ async def _seed(test_session, monkeypatch) -> dict:
 async def test_an_accepted_table_is_retained_as_its_description_only(
     owned_client: AsyncClient,
     test_session,
-    monkeypatch,
 ) -> None:
-    headers = await _seed(test_session, monkeypatch)
+    headers = await _seed(test_session)
     request = _request()
 
     response = await owned_client.post("/api/v1/source/ingest", headers=headers, json=request)
@@ -491,10 +486,9 @@ async def test_an_accepted_table_is_retained_as_its_description_only(
 async def test_a_dataset_refuses_a_table_or_mapping_the_dictionary_does_not_give_it(
     owned_client: AsyncClient,
     test_session,
-    monkeypatch,
     change,
 ) -> None:
-    headers = await _seed(test_session, monkeypatch)
+    headers = await _seed(test_session)
 
     response = await owned_client.post(
         "/api/v1/source/ingest", headers=headers, json=_request(**change)
@@ -511,7 +505,7 @@ async def test_an_exact_retry_of_an_accepted_table_survives_a_mapping_change(
     test_session,
     monkeypatch,
 ) -> None:
-    headers = await _seed(test_session, monkeypatch)
+    headers = await _seed(test_session)
     request = _request()
     first = await owned_client.post("/api/v1/source/ingest", headers=headers, json=request)
     assert first.status_code == 202, first.text

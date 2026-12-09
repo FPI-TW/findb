@@ -27,6 +27,8 @@ from tests.test_canonical_ingest_api import _canonical_request
                 "tw_etf_bar_1m",
                 "tw_etf_eod",
                 "tw_etf_tick",
+                "tw_market_panel_early",
+                "tw_market_panel_late",
             ],
         ),
         ("factset", ["hk_equity_eod"]),

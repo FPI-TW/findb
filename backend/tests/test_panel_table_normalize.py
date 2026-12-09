@@ -30,7 +30,7 @@ from app.services.ingestion import CONTRACT_NORMALIZER_MAP, IngestionService
 from app.services.normalization_queue import execute_normalization
 from app.services.normalize import panel
 from app.services.normalize.panel import PanelTableContractNormalizer
-from app.services.source_clients import PROVIDER_DATASET_SCOPE, create_source_client
+from app.services.source_clients import create_source_client
 from tests.intraday_support import ACCOUNT, RAW_BUCKET, Stores, parquet_bytes
 
 DATASET = "tw_market_panel_early"
@@ -559,12 +559,8 @@ def test_integer_text_and_flag_columns_keep_their_types() -> None:
 
 @pytest.mark.asyncio
 async def test_an_accepted_delivery_is_stored_by_the_queue_from_its_reference(
-    owned_client: AsyncClient, test_session, test_engine, stores, dataset, monkeypatch
+    owned_client: AsyncClient, test_session, test_engine, stores, dataset
 ) -> None:
-    # No catalog feed delivers this dataset yet, so FinLab's scope does not list it.
-    monkeypatch.setitem(
-        PROVIDER_DATASET_SCOPE, "finlab", (*PROVIDER_DATASET_SCOPE["finlab"], DATASET)
-    )
     _, api_key = await create_source_client(
         test_session,
         name="panel-source-client",

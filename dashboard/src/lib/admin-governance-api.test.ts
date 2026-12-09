@@ -62,6 +62,8 @@ describe("admin governance wire contracts", () => {
         "tw_etf_bar_1m",
         "tw_etf_eod",
         "tw_etf_tick",
+        "tw_market_panel_early",
+        "tw_market_panel_late",
       ],
       taifex: ["tw_futures_eod"],
       factset: ["hk_equity_eod"],

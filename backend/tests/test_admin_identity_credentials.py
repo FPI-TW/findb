@@ -217,6 +217,8 @@ async def test_rbac_password_change_gate_and_unified_credential_lifecycle(
         "tw_etf_bar_1m",
         "tw_etf_eod",
         "tw_etf_tick",
+        "tw_market_panel_early",
+        "tw_market_panel_late",
     ]
     assert provider_wide_source.json()["data"]["scopes"] == finlab_scope
     assert provider_wide_source.json()["data"]["policies"]["allowed_datasets"] == finlab_scope

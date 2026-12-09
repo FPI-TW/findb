@@ -14,7 +14,7 @@ from app.config import get_settings
 def migration_module():
     path = (
         Path(__file__).resolve().parents[1]
-        / "migrations/versions/21e8f89c680b_hsil_index_reference_feeds.py"
+        / "migrations/versions/e3a5c7d9f1b4_finlab_panel_feeds.py"
     )
     spec = importlib.util.spec_from_file_location("catalog_schedule_migration", path)
     assert spec is not None and spec.loader is not None
