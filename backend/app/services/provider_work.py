@@ -1243,6 +1243,8 @@ async def close(db: AsyncSession, **identity) -> None:
         attempt.state = "closed"
 
 
+# Deferral reasons a round settles with on schedule, not on a failure (#731).
+LANE_YIELD_DEFERRALS = ("month_yield",)
 _DEFERRAL_REASON = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _DEFERRAL_CATEGORY = re.compile(r"^[a-z][a-z0-9_]{0,39}(:[A-Za-z][A-Za-z0-9_]{0,59})?$")
 
@@ -1680,9 +1682,12 @@ async def projection(db: AsyncSession, *, provider: str | None = None) -> list[d
         .scalar_subquery()
     )
     member_failure = ProviderWorkAttempt.proof["scheduling"]["failures"][0]["reason"].as_string()
+    deferral_reason = ProviderWorkAttempt.proof["deferral"]["reason"].as_string()
     failed_attempt = (
         ProviderWorkAttempt.work_id == ProviderWork.work_id,
         or_(ProviderWorkAttempt.failure_code.is_not(None), member_failure.is_not(None)),
+        # A month that yields its lane on schedule settles DEFERRED but did not fail.
+        or_(deferral_reason.is_(None), deferral_reason.not_in(LANE_YIELD_DEFERRALS)),
     )
     last_failure = (
         select(func.coalesce(ProviderWorkAttempt.failure_code, member_failure))

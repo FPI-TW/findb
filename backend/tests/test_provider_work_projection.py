@@ -460,6 +460,54 @@ async def test_a_deferred_retry_shows_its_reason_and_provider_status(test_sessio
 
 
 @pytest.mark.asyncio
+async def test_a_month_yielding_its_lane_is_not_a_failure(test_session):
+    # Production, 2026-12-08: every 200 members a month round yields and settles
+    # DEFERRED; the page showed each one as the latest actual failure.
+    db = test_session
+    work, attempt = await seed_work(db, kind="historical")
+    attempt.attempt_number = 4
+    quota = {"reason": "provider_retry", "category": "finlab_sdk:account_quota"}
+    db.add_all(
+        [
+            ProviderWorkAttempt(
+                work_id=work.work_id,
+                attempt_number=number,
+                state="settled",
+                failure_code="DEFERRED",
+                proof={"deferral": deferral},
+            )
+            for number, deferral in (
+                (1, {"reason": "month_yield"}),
+                (2, quota),
+                (3, {"reason": "month_yield"}),
+            )
+        ]
+    )
+    await db.flush()
+    row = (await queue.projection(db))[0]
+    assert (row["last_failure_code"], row["last_failure_detail"]) == ("DEFERRED", quota)
+
+
+@pytest.mark.asyncio
+async def test_only_yields_leave_no_failure(test_session):
+    db = test_session
+    work, attempt = await seed_work(db, kind="historical")
+    attempt.attempt_number = 2
+    db.add(
+        ProviderWorkAttempt(
+            work_id=work.work_id,
+            attempt_number=1,
+            state="settled",
+            failure_code="DEFERRED",
+            proof={"deferral": {"reason": "month_yield"}},
+        )
+    )
+    await db.flush()
+    row = (await queue.projection(db))[0]
+    assert (row["last_failure_code"], row["last_failure_detail"]) == (None, None)
+
+
+@pytest.mark.asyncio
 async def test_a_failure_without_a_deferral_has_no_detail(test_session):
     db = test_session
     work, attempt = await seed_work(db, kind="historical")
