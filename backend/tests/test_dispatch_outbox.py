@@ -265,6 +265,79 @@ async def test_repair_on_a_half_open_connection_is_isolated_and_ends_with_the_co
 
 
 @pytest.mark.asyncio
+async def test_monitor_scan_on_a_half_open_connection_times_out_instead_of_stopping(
+    test_engine, monkeypatch, caplog
+) -> None:
+    """Under asyncio.timeout the cancelled scan never returned and the monitor stopped (#898)."""
+    url = test_engine.url
+    async with silent_proxy(url.host, url.port) as proxy:
+        engine = create_app_engine(
+            url.set(host="127.0.0.1", port=proxy.port).render_as_string(hide_password=False),
+            application_name="findb-dispatcher-test",
+        )
+        session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+        async def scan_whose_answer_never_arrives(session, **kwargs):
+            await session.execute(text("SELECT 1"))
+            await session.commit()
+            proxy.silence()
+            await session.execute(text("SELECT 1"))
+
+        monkeypatch.setattr(
+            dispatch_outbox, "scan_missing_deliveries", scan_whose_answer_never_arrives
+        )
+        monkeypatch.setattr(dispatch_outbox.settings, "DELIVERY_MONITOR_TIMEOUT_SECONDS", 0.3)
+        try:
+            with caplog.at_level(logging.ERROR):
+                await asyncio.wait_for(
+                    dispatch_outbox.scan_missing_deliveries_safely(session_factory), timeout=5
+                )
+            assert "scan timed out" in caplog.text
+            # The next scan gets a working connection.
+            async with session_factory() as session:
+                assert await asyncio.wait_for(session.scalar(text("SELECT 1")), timeout=5) == 1
+        finally:
+            await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_summary_backfill_round_on_a_half_open_connection_ends(
+    test_engine, monkeypatch, caplog
+) -> None:
+    url = test_engine.url
+    async with silent_proxy(url.host, url.port) as proxy:
+        engine = create_app_engine(
+            url.set(host="127.0.0.1", port=proxy.port).render_as_string(hide_password=False),
+            application_name="findb-dispatcher-test",
+        )
+        session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+        async def backfill_whose_answer_never_arrives(session):
+            await session.execute(text("SELECT 1"))
+            proxy.silence()
+            await session.execute(text("SELECT 1"))
+
+        monkeypatch.setattr(
+            dispatch_outbox, "backfill_missing_summaries", backfill_whose_answer_never_arrives
+        )
+        monkeypatch.setattr(dispatch_outbox, "SUMMARY_BACKFILL_TIMEOUT_SECONDS", 0.3)
+        with caplog.at_level(logging.ERROR):
+            task = asyncio.create_task(dispatch_outbox.summary_backfill_loop(session_factory))
+            try:
+                # The round ends and the loop reaches its wait before the next one.
+                async with asyncio.timeout(5):
+                    while "Failed to initialize delivery plan summaries" not in caplog.text:
+                        await asyncio.sleep(0.01)
+                async with session_factory() as session:
+                    assert await asyncio.wait_for(session.scalar(text("SELECT 1")), timeout=5) == 1
+            finally:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_publish_loop_reports_progress_and_marks_a_failed_publish(monkeypatch) -> None:
     beats = 0
     failures: list[str] = []
