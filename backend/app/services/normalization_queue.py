@@ -11,9 +11,10 @@ from uuid import UUID
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
+from app.db_engine import create_app_engine
 from app.models.raw import RawMarketPayload
 from app.models.registry import (
     DatasetRegistry,
@@ -211,7 +212,12 @@ async def claim_outbox_batch(session: AsyncSession) -> list[NormalizationOutbox]
 
 
 def publish_outbox_event(row: NormalizationOutbox) -> None:
-    """Publish a persistent, confirmed Celery task containing identifiers only."""
+    """Publish a persistent, confirmed Celery task containing identifiers only.
+
+    Sending and the wait for the confirm are both limited. A broker that keeps the
+    connection open but stops answering, as RabbitMQ does to publishers during a
+    resource alarm, would otherwise hold the dispatcher without end.
+    """
     celery_app.send_task(
         "app.workers.tasks.normalize_run",
         args=[str(row.run_id), str(row.delivery_id)],
@@ -220,6 +226,8 @@ def publish_outbox_event(row: NormalizationOutbox) -> None:
         routing_key="normalize",
         delivery_mode=2,
         mandatory=True,
+        timeout=settings.OUTBOX_PUBLISH_TIMEOUT_SECONDS,
+        confirm_timeout=settings.OUTBOX_PUBLISH_TIMEOUT_SECONDS,
     )
 
 
@@ -483,8 +491,9 @@ async def execute_normalization(
 ) -> None:
     """Execute one idempotent normalization delivery in a process-local event loop."""
     worker_id = f"{socket.gethostname()}:{os.getpid()}"
-    engine = create_async_engine(
+    engine = create_app_engine(
         database_url or settings.DATABASE_URL,
+        application_name="findb-worker",
         pool_size=1,
         max_overflow=0,
     )

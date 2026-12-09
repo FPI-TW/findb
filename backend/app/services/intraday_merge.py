@@ -14,9 +14,10 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import exists, extract, select, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
+from app.db_engine import create_app_engine
 from app.models.canonical import IntradayPartition
 from app.models.registry import DatasetRegistry, NormalizationJob
 from app.services.ingress_contracts import parse_dataset_contract_declaration
@@ -85,7 +86,12 @@ async def merge_finished_months(
     now: datetime | None = None,
 ) -> int:
     """Run one pass and return how many symbol-months were merged."""
-    engine = create_async_engine(database_url or settings.DATABASE_URL, pool_size=1, max_overflow=0)
+    engine = create_app_engine(
+        database_url or settings.DATABASE_URL,
+        application_name="findb-worker-intraday-merge",
+        pool_size=1,
+        max_overflow=0,
+    )
     merged = 0
     try:
         # One connection for the whole pass: the dataset lock is session-level.

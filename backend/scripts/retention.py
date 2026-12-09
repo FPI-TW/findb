@@ -20,6 +20,7 @@ from sqlalchemy import and_, case, delete, exists, func, not_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import get_settings
+from app.db_engine import create_app_engine
 from app.models.canonical import CalendarImportBatch
 from app.models.provider_work import (
     ProviderWork,
@@ -218,7 +219,9 @@ async def cleanup(
 async def scheduled_cleanup(*, database_url: str | None = None) -> dict[str, Any]:
     """Apply the configured ages; run daily by the raw-cleanup service."""
     settings = get_settings()
-    engine = create_async_engine(database_url or settings.DATABASE_URL)
+    engine = create_app_engine(
+        database_url or settings.DATABASE_URL, application_name="findb-raw-cleanup"
+    )
     try:
         async with async_sessionmaker(engine, class_=AsyncSession)() as db:
             return await cleanup(

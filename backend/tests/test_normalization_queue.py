@@ -43,6 +43,36 @@ def test_queue_consumer_timeout_exceeds_task_hard_limit():
     )
 
 
+def test_outbox_publish_limits_reach_the_broker_channel(monkeypatch):
+    """Without them a broker that stops answering holds the dispatcher without end (#894).
+
+    Celery and kombu only pass the limits on; this fails if an upgrade drops them.
+    """
+    from types import SimpleNamespace
+
+    from celery import Celery
+    from kombu.transport.memory import Channel
+
+    from app.services import normalization_queue as queue
+
+    seen: dict[str, object] = {}
+    publish = Channel.basic_publish
+
+    def record(self, message, exchange, routing_key, **kwargs):
+        seen.update(kwargs)
+        return publish(self, message, exchange, routing_key, **kwargs)
+
+    monkeypatch.setattr(Channel, "basic_publish", record)
+    monkeypatch.setattr(queue, "celery_app", Celery("publish-limits", broker="memory://"))
+    monkeypatch.setattr(queue.settings, "OUTBOX_PUBLISH_TIMEOUT_SECONDS", 7.5)
+
+    queue.publish_outbox_event(SimpleNamespace(run_id=uuid7(), delivery_id=uuid7()))
+
+    assert seen["timeout"] == 7.5
+    assert seen["confirm_timeout"] == 7.5
+    assert seen["mandatory"] is True
+
+
 def test_worker_infrastructure_failure_uses_delayed_retry():
     with (
         patch(
@@ -803,7 +833,7 @@ async def test_stale_published_delivery_is_recreated(test_session):
 
 @pytest.mark.asyncio
 async def test_raw_cleanup_skips_database_when_disabled():
-    with patch("scripts.cleanup_raw.create_async_engine") as create_engine:
+    with patch("scripts.cleanup_raw.create_app_engine") as create_engine:
         deleted = await cleanup_expired_raw(retention_enabled=False)
 
     assert deleted == 0

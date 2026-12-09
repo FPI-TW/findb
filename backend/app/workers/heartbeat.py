@@ -7,9 +7,10 @@ import socket
 from threading import Event, Thread
 
 from celery.signals import worker_ready, worker_shutdown
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
+from app.db_engine import create_app_engine
 from app.services.normalization_queue import _heartbeat
 
 logger = logging.getLogger(__name__)
@@ -19,7 +20,12 @@ _thread: Thread | None = None
 
 
 async def _write_heartbeat(worker_id: str) -> None:
-    engine = create_async_engine(settings.DATABASE_URL, pool_size=1, max_overflow=0)
+    engine = create_app_engine(
+        settings.DATABASE_URL,
+        application_name="findb-worker-heartbeat",
+        pool_size=1,
+        max_overflow=0,
+    )
     try:
         factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
         async with factory() as session:
