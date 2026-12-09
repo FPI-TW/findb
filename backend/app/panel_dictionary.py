@@ -106,8 +106,30 @@ class PanelTable(_Strict):
             for field in self.fields
         )
 
+    def mapping_sha256(self) -> str:
+        """Identity of everything that decides a delivered value.
+
+        Two producers with the same fingerprint read the same provider keys,
+        parse column labels the same way and write the same columns in the
+        same units.  Names and descriptions shown to readers are not part of it.
+        """
+        mapping = {
+            "provider": self.provider,
+            "column_kind": self.column_kind,
+            "label_format": self.label_format,
+            "non_trading_days": self.non_trading_days,
+            "fields": [
+                [field.field, field.source_key, field.type, field.unit] for field in self.fields
+            ],
+        }
+        return hashlib.sha256(
+            json.dumps(mapping, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode(
+                "utf-8"
+            )
+        ).hexdigest()
+
     def layout_sha256(self) -> str:
-        """Identity of the layout a producer mapped to and the store holds."""
+        """Identity of the columns the store holds, whatever they were mapped from."""
         layout = [[column.name, column.type, column.nullable] for column in self.row_layout()]
         return hashlib.sha256(
             json.dumps(layout, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -143,6 +165,7 @@ class PanelDictionary(_Strict):
             "tables": [
                 {
                     **table.model_dump(mode="json"),
+                    "mapping_sha256": table.mapping_sha256(),
                     "layout_sha256": table.layout_sha256(),
                     "columns": [column._asdict() for column in table.row_layout()],
                 }

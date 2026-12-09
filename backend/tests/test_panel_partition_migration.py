@@ -34,10 +34,12 @@ async def _insert(engine, *, row_count: int, object_key: str | None) -> None:
         await connection.execute(
             text(
                 "INSERT INTO panel_partition (dataset_key, table_name, data_date, row_count, "
-                "source, rows_digest, layout_sha256, source_raw_sha256, source_rows_sha256, "
+                "source, rows_digest, layout_sha256, mapping_sha256, source_raw_sha256, "
+                "source_rows_sha256, "
                 "source_fetched_at, source_published_at, object_layout, object_key, object_etag, "
                 "created_at, updated_at) VALUES ('tw_market_panel_late', 'margin_transactions', "
-                ":data_date, :row_count, 'finlab', :digest, :digest, :digest, :digest, :now, :now, "
+                ":data_date, :row_count, 'finlab', :digest, :digest, :digest, :digest, :digest, "
+                ":now, :now, "
                 ":layout, :object_key, :etag, :now, :now)"
             ),
             {

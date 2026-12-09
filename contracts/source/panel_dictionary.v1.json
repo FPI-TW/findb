@@ -119,8 +119,9 @@
       ],
       "label_format": "code",
       "layout_sha256": "601331323bb775af12f45095318f56f2ff1a7d8e6e44db3823fc88d0a1861b10",
-      "name_en": "Listed and OTC daily trading statistics",
-      "name_zh": "上市櫃市場成交資訊",
+      "mapping_sha256": "812e4506fef5b540e8f54525cb7b7b4474ac604d3cd3c48a2192e2d05fffb2d8",
+      "name_en": "Listed and OTC per-security daily trading and last displayed quotes",
+      "name_zh": "上市櫃證券每日成交與最後揭示報價",
       "non_trading_days": false,
       "provider": "finlab",
       "table": "price"
@@ -197,6 +198,7 @@
       ],
       "label_format": "code_name",
       "layout_sha256": "8257a144c16e2d73d7e85dc480396d3bc01090e4949b0a3bbf22f14e17dc6d6a",
+      "mapping_sha256": "705ecceaa34673be7b555ec6c2c948a3b351065719adff3dac94c2494bbe69a5",
       "name_en": "Price-to-earnings ratio, dividend yield and price-to-book ratio",
       "name_zh": "本益比、殖利率及股價淨值比",
       "non_trading_days": false,
@@ -255,8 +257,8 @@
           "type": "int64"
         },
         {
-          "description": "Margin purchase quota for the next business day, in lots (張; 1 lot = 1,000 shares).",
-          "name": "margin_quota",
+          "description": "Margin purchase quota that applies on the next business day, not on data_date, in lots (張; 1 lot = 1,000 shares).",
+          "name": "next_session_margin_quota",
           "nullable": true,
           "type": "int64"
         },
@@ -291,8 +293,8 @@
           "type": "int64"
         },
         {
-          "description": "Short sale quota for the next business day, in lots (張; 1 lot = 1,000 shares).",
-          "name": "short_quota",
+          "description": "Margin short sale quota that applies on the next business day, not on data_date, in lots (張; 1 lot = 1,000 shares); it is not the securities-lending short sale quota.",
+          "name": "next_session_margin_short_quota",
           "nullable": true,
           "type": "int64"
         },
@@ -309,7 +311,7 @@
           "type": "string"
         },
         {
-          "description": "Margin balance divided by the margin quota, in percent.",
+          "description": "Margin balance divided by the margin quota, in percent, as published.",
           "name": "margin_utilization_pct",
           "nullable": true,
           "type": "double"
@@ -369,10 +371,10 @@
           "unit": "lot"
         },
         {
-          "description_en": "Margin purchase quota for the next business day, in lots (張; 1 lot = 1,000 shares).",
-          "description_zh": "次一營業日融資限額，單位：張（1 張 = 1,000 股）。",
+          "description_en": "Margin purchase quota that applies on the next business day, not on data_date, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "次一營業日適用的融資限額（不是 data_date 當日），單位：張（1 張 = 1,000 股）。",
           "differential": "recent",
-          "field": "margin_quota",
+          "field": "next_session_margin_quota",
           "source_key": "margin_transactions:融資限額",
           "type": "int64",
           "unit": "lot"
@@ -423,10 +425,10 @@
           "unit": "lot"
         },
         {
-          "description_en": "Short sale quota for the next business day, in lots (張; 1 lot = 1,000 shares).",
-          "description_zh": "次一營業日融券限額，單位：張（1 張 = 1,000 股）。",
+          "description_en": "Margin short sale quota that applies on the next business day, not on data_date, in lots (張; 1 lot = 1,000 shares); it is not the securities-lending short sale quota.",
+          "description_zh": "次一營業日適用的融券限額（不是 data_date 當日），單位：張（1 張 = 1,000 股）；不是借券賣出的限額。",
           "differential": "recent",
-          "field": "short_quota",
+          "field": "next_session_margin_short_quota",
           "source_key": "margin_transactions:融券限額",
           "type": "int64",
           "unit": "lot"
@@ -450,7 +452,7 @@
           "unit": "text"
         },
         {
-          "description_en": "Margin balance divided by the margin quota, in percent.",
+          "description_en": "Margin balance divided by the margin quota, in percent, as published.",
           "description_zh": "融資今日餘額 ÷ 融資限額，單位：%。",
           "differential": "recent",
           "field": "margin_utilization_pct",
@@ -469,7 +471,8 @@
         }
       ],
       "label_format": "code_name",
-      "layout_sha256": "c763af6e3c855122d9df3449a66707a51998f12f9133ad3f884997ec4eed1e85",
+      "layout_sha256": "aa8c719ffcc322846e1a9d538776b7e4080216e3491229438dff98ebc694e4b1",
+      "mapping_sha256": "f0157ebe0193f38b45d52f5d57170754e82e4a4ca47fe4bf63f4595926265d07",
       "name_en": "Margin purchases and short sales by security",
       "name_zh": "融資融券",
       "non_trading_days": false,
@@ -505,37 +508,37 @@
         },
         {
           "description": "Shares foreign and mainland-China investors may still acquire.",
-          "name": "foreign_available_shares",
+          "name": "foreign_and_mainland_available_shares",
           "nullable": true,
           "type": "int64"
         },
         {
           "description": "Shares held by all foreign and mainland-China investors.",
-          "name": "foreign_held_shares",
+          "name": "foreign_and_mainland_held_shares",
           "nullable": true,
           "type": "int64"
         },
         {
           "description": "Share of issued shares foreign and mainland-China investors may still acquire, in percent.",
-          "name": "foreign_available_pct",
+          "name": "foreign_and_mainland_available_pct",
           "nullable": true,
           "type": "double"
         },
         {
           "description": "Share of issued shares held by all foreign and mainland-China investors, in percent.",
-          "name": "foreign_held_pct",
+          "name": "foreign_and_mainland_held_pct",
           "nullable": true,
           "type": "double"
         },
         {
-          "description": "Statutory ownership ceiling shared by foreign and mainland-China investors, in percent.",
-          "name": "foreign_limit_pct",
+          "description": "Statutory ownership ceiling that foreign and mainland-China investors share (one combined ceiling, not a foreign-only one), in percent.",
+          "name": "foreign_and_mainland_ownership_limit_pct",
           "nullable": true,
           "type": "double"
         },
         {
           "description": "Statutory ownership ceiling for mainland-China investors, in percent.",
-          "name": "mainland_limit_pct",
+          "name": "mainland_ownership_limit_pct",
           "nullable": true,
           "type": "double"
         }
@@ -555,7 +558,7 @@
           "description_en": "Shares foreign and mainland-China investors may still acquire.",
           "description_zh": "外資及陸資尚可投資股數，單位：股。",
           "differential": "recent",
-          "field": "foreign_available_shares",
+          "field": "foreign_and_mainland_available_shares",
           "source_key": "foreign_investors_shareholding:外資及陸資尚可投資股數",
           "type": "int64",
           "unit": "share"
@@ -564,7 +567,7 @@
           "description_en": "Shares held by all foreign and mainland-China investors.",
           "description_zh": "全體外資及陸資持有股數，單位：股。",
           "differential": "recent",
-          "field": "foreign_held_shares",
+          "field": "foreign_and_mainland_held_shares",
           "source_key": "foreign_investors_shareholding:全體外資及陸資持有股數",
           "type": "int64",
           "unit": "share"
@@ -573,7 +576,7 @@
           "description_en": "Share of issued shares foreign and mainland-China investors may still acquire, in percent.",
           "description_zh": "外資及陸資尚可投資比率，單位：%。",
           "differential": "recent",
-          "field": "foreign_available_pct",
+          "field": "foreign_and_mainland_available_pct",
           "source_key": "foreign_investors_shareholding:外資及陸資尚可投資比率",
           "type": "double",
           "unit": "percent"
@@ -582,16 +585,16 @@
           "description_en": "Share of issued shares held by all foreign and mainland-China investors, in percent.",
           "description_zh": "全體外資及陸資持股比率，單位：%。",
           "differential": "recent",
-          "field": "foreign_held_pct",
+          "field": "foreign_and_mainland_held_pct",
           "source_key": "foreign_investors_shareholding:全體外資及陸資持股比率",
           "type": "double",
           "unit": "percent"
         },
         {
-          "description_en": "Statutory ownership ceiling shared by foreign and mainland-China investors, in percent.",
-          "description_zh": "外資及陸資共用法令投資上限比率，單位：%。",
+          "description_en": "Statutory ownership ceiling that foreign and mainland-China investors share (one combined ceiling, not a foreign-only one), in percent.",
+          "description_zh": "外資及陸資共用的法令投資上限比率（兩者合計適用同一個上限，不是外資專屬），單位：%。",
           "differential": "recent",
-          "field": "foreign_limit_pct",
+          "field": "foreign_and_mainland_ownership_limit_pct",
           "source_key": "foreign_investors_shareholding:外資及陸資共用法令投資上限比率",
           "type": "double",
           "unit": "percent"
@@ -600,14 +603,15 @@
           "description_en": "Statutory ownership ceiling for mainland-China investors, in percent.",
           "description_zh": "陸資法令投資上限比率，單位：%。",
           "differential": "recent",
-          "field": "mainland_limit_pct",
+          "field": "mainland_ownership_limit_pct",
           "source_key": "foreign_investors_shareholding:陸資法令投資上限比率",
           "type": "double",
           "unit": "percent"
         }
       ],
       "label_format": "code",
-      "layout_sha256": "741bf39cd8f0eb73c86c07338902c7ec68c3488b2e577120d8efab80d5cbb2d2",
+      "layout_sha256": "c28c4093e9a3b0662e03b3991646f431d25a345626d84ec257ddc85f8a4c453c",
+      "mapping_sha256": "c8f9db457e9e7ebcd7b90c3e15720967dca03a0db98d925976d3852579ca8696",
       "name_en": "Foreign and mainland-China investors' shareholding",
       "name_zh": "外資及陸資持股",
       "non_trading_days": false,
@@ -716,6 +720,7 @@
       ],
       "label_format": "code_name",
       "layout_sha256": "af26f495fe1f76e29c370c02643398858a912fc4238f47d13933505e55f1f2dc",
+      "mapping_sha256": "23e026449dec75c236e23e1816a1184f3b36a2e6c09fb3fad93cdbe7b1759101",
       "name_en": "Securities lending by security",
       "name_zh": "借券",
       "non_trading_days": false,

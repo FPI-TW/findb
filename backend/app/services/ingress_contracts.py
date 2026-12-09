@@ -236,9 +236,9 @@ _PANEL_TABLE_RULES: tuple[dict[str, Any], ...] = (
     {
         "id": "panel.table.dataset_declared",
         "scope": "payload.data[0]",
-        "description": "symbol is a table the panel dictionary assigns to the dataset, and layout_sha256 is that table's current layout",
+        "description": "symbol is a table the panel dictionary assigns to the dataset, and mapping_sha256 is that table's current mapping; enforced for a delivery not accepted before, so an exact retry of an accepted one still returns it",
         "parameters": {
-            "row_fields": ["symbol", "layout_sha256"],
+            "row_fields": ["symbol", "mapping_sha256"],
             "dictionary": "source/panel_dictionary.v1.json",
             "operator": "equal",
         },
@@ -973,7 +973,7 @@ def get_contract_json_schema(schema_id: str, schema_version: int) -> dict[str, A
         "panel_table": [
             "payload.data[*].symbol",
             "payload.data[*].source_symbol",
-            "payload.data[*].layout_sha256",
+            "payload.data[*].mapping_sha256",
             "payload.data[*].rows_ref",
             "payload.data[*].rows_sha256",
         ],
@@ -1202,7 +1202,7 @@ def get_contract_json_schema(schema_id: str, schema_version: int) -> dict[str, A
                     "format": "parquet",
                     "leading_columns": [column._asdict() for column in LEADING_COLUMNS],
                     "fields": "source/panel_dictionary.v1.json: tables[symbol].columns",
-                    "layout_identity": "source/panel_dictionary.v1.json: tables[symbol].layout_sha256",
+                    "mapping_identity": "source/panel_dictionary.v1.json: tables[symbol].mapping_sha256",
                 }
             }
             if schema_id == "panel_table"
@@ -1284,7 +1284,8 @@ def panel_table_refusal(request: IngressRequest) -> str | None:
     """Why the panel dictionary refuses this request's table, or ``None``.
 
     The dictionary, not the dataset registry, says which tables a panel dataset
-    stores and in which layout, so both are checked against it.
+    stores and how their values are mapped, so both are checked against it.
+    Callers apply this to deliveries they have not accepted before.
     """
     if not isinstance(request, PanelTableIngressRequest):
         return None
@@ -1292,6 +1293,8 @@ def panel_table_refusal(request: IngressRequest) -> str | None:
     table = load_panel_dictionary().table(delivered.symbol)
     if table is None or table.dataset_key != request.dataset_key:
         return f"Dataset {request.dataset_key} does not store panel table {delivered.symbol}"
-    if table.layout_sha256() != delivered.layout_sha256:
-        return f"Panel table {delivered.symbol} was mapped to a layout other than the current one"
+    if table.mapping_sha256() != delivered.mapping_sha256:
+        return (
+            f"Panel table {delivered.symbol} was mapped by a dictionary other than the current one"
+        )
     return None

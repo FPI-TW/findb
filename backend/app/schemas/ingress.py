@@ -723,11 +723,15 @@ PANEL_MAX_ROWS = 5_000_000
 PANEL_MAX_DAYS = 120
 
 
+# JSON ``true`` is not a count: the published schema refuses it, so the model does too.
+PanelRowCount = Annotated[int, Field(strict=True, ge=0, le=PANEL_MAX_ROWS)]
+
+
 class PanelTableDay(_IngressRow):
     """One date of the delivered window and how many rows the object holds for it."""
 
     data_date: date
-    row_count: int = Field(ge=0, le=PANEL_MAX_ROWS)
+    row_count: PanelRowCount
 
 
 class PanelTableRow(_IngressRow):
@@ -742,13 +746,14 @@ class PanelTableRow(_IngressRow):
     symbol: str = Field(pattern=PANEL_TABLE_PATTERN)
     source_symbol: Optional[str] = Field(default=None, min_length=1, max_length=100)
     trade_date: date
-    # The dictionary layout the producer mapped to; a different one is refused.
-    layout_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    # The dictionary mapping the producer applied (provider keys, label parsing,
+    # columns, types and units); a new delivery mapped any other way is refused.
+    mapping_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     days: list[PanelTableDay] = Field(min_length=1, max_length=PANEL_MAX_DAYS)
-    row_count: int = Field(ge=0, le=PANEL_MAX_ROWS)
+    row_count: PanelRowCount
     rows_ref: str = Field(max_length=2048, pattern=RAW_OBJECT_REF_PATTERN)
     rows_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    rows_bytes: int = Field(ge=1, le=PANEL_MAX_ROWS_BYTES)
+    rows_bytes: int = Field(strict=True, ge=1, le=PANEL_MAX_ROWS_BYTES)
     rows_format: Literal["parquet"]
     # When the provider published the newest of the table's keys.
     source_published_at: datetime
@@ -771,6 +776,14 @@ class PanelTableBatch(IngressBatch):
     source_raw_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     sequence: None = None
     sequence_count: None = None
+
+    @field_validator("declared_record_count", mode="before")
+    @classmethod
+    def require_integer_record_count(cls, value: object) -> object:
+        # ``True == 1`` would satisfy the literal; the published schema refuses it.
+        if type(value) is not int:
+            raise ValueError("declared_record_count must be an integer")
+        return value
 
 
 class PanelTablePayload(BaseModel):

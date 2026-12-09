@@ -17,6 +17,7 @@ from app.models.raw import RawMarketPayload
 from app.models.registry import DatasetRegistry, IngestionAttempt, IngestionRun
 from app.panel_dictionary import LEADING_COLUMNS, load_panel_dictionary, parse_panel_dictionary
 from app.schemas.ingress import PanelTableIngressRequest
+from app.services import ingress_contracts
 from app.services.ingress_contracts import (
     get_contract_json_schema,
     panel_table_refusal,
@@ -32,7 +33,7 @@ REF = f"{PREFIX}/{DIGEST}.json"
 ROWS_REF = f"{PREFIX}/{ROWS_DIGEST}.rows.parquet"
 DATASET = "tw_market_panel_late"
 TABLE = "margin_transactions"
-LAYOUT = load_panel_dictionary().table(TABLE).layout_sha256()
+MAPPING = load_panel_dictionary().table(TABLE).mapping_sha256()
 
 
 def _request(**table) -> dict:
@@ -57,7 +58,7 @@ def _request(**table) -> dict:
                     "symbol": TABLE,
                     "source_symbol": TABLE,
                     "trade_date": "2026-12-08",
-                    "layout_sha256": LAYOUT,
+                    "mapping_sha256": MAPPING,
                     "days": [
                         {"data_date": "2026-12-04", "row_count": 2240},
                         {"data_date": "2026-12-07", "row_count": 2241},
@@ -155,8 +156,13 @@ def test_a_date_published_without_rows_is_listed_with_a_zero_count() -> None:
         # The table becomes one segment of the canonical object key.
         ("payload.data.0.symbol", "margin/../price"),
         ("payload.data.0.symbol", "Margin_Transactions"),
-        ("payload.data.0.layout_sha256", ...),
-        ("payload.data.0.layout_sha256", "D" * 64),
+        ("payload.data.0.mapping_sha256", ...),
+        ("payload.data.0.mapping_sha256", "D" * 64),
+        # JSON true is not a count, in the model as in the published schema.
+        ("payload.batch.declared_record_count", True),
+        ("payload.data.0.row_count", True),
+        ("payload.data.0.rows_bytes", True),
+        ("payload.data.0.days.0.row_count", True),
         ("payload.data.0.days", []),
         ("payload.data.0.days.0.row_count", -1),
         ("payload.data.0.rows_bytes", 0),
@@ -292,7 +298,10 @@ def test_the_published_dictionary_carries_what_a_producer_needs() -> None:
     )
     price = next(table for table in artifact["tables"] if table["table"] == "price")
     assert price["layout_sha256"] == load_panel_dictionary().table("price").layout_sha256()
+    assert price["mapping_sha256"] == load_panel_dictionary().table("price").mapping_sha256()
     assert (price["label_format"], price["column_kind"]) == ("code", "security")
+    # The display name says the rows are per security, unlike the market summary table.
+    assert "per-security" in price["name_en"] and "證券" in price["name_zh"]
     assert [column["name"] for column in price["columns"]][:4] == [
         "data_date",
         "symbol",
@@ -355,6 +364,51 @@ def test_a_layout_changes_identity_when_a_field_is_added_or_retyped() -> None:
     assert parse_panel_dictionary(described).table("price").layout_sha256() == before
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda table: table["fields"][0].update(source_key="price:成交筆數_v2"),
+        lambda table: table["fields"][0].update(unit="lot"),
+        lambda table: table.update(label_format="code_name"),
+        lambda table: table.update(non_trading_days=True),
+        lambda table: table["fields"][0].update(type="double"),
+    ],
+)
+def test_a_mapping_changes_identity_when_a_delivered_value_would_change(change) -> None:
+    document = _dictionary_document()
+    before = parse_panel_dictionary(document).table("price")
+    change(document["tables"][0])
+    after = parse_panel_dictionary(document).table("price")
+
+    # A producer still on the old dictionary is told apart even when the stored
+    # columns are the same.
+    assert after.mapping_sha256() != before.mapping_sha256()
+
+
+def test_text_shown_to_readers_does_not_change_the_mapping_identity() -> None:
+    document = _dictionary_document()
+    before = parse_panel_dictionary(document).table("price").mapping_sha256()
+    document["tables"][0]["name_zh"] = "改寫的名稱"
+    document["tables"][0]["fields"][0]["description_en"] = "Reworded."
+
+    assert parse_panel_dictionary(document).table("price").mapping_sha256() == before
+
+
+def test_field_names_state_whose_holdings_and_which_day_a_quota_is_for() -> None:
+    dictionary = load_panel_dictionary()
+    foreign = [field.field for field in dictionary.table("foreign_investors_shareholding").fields]
+    margin = [field.field for field in dictionary.table("margin_transactions").fields]
+
+    # One combined ceiling for foreign and mainland-China investors, and a
+    # separate one for mainland-China investors alone.
+    assert "foreign_and_mainland_ownership_limit_pct" in foreign
+    assert "mainland_ownership_limit_pct" in foreign
+    assert not [name for name in foreign if name.startswith("foreign_") and "mainland" not in name]
+    # The quotas published with a date apply on the next business day.
+    assert {"next_session_margin_quota", "next_session_margin_short_quota"} <= set(margin)
+    assert not {"margin_quota", "short_quota"} & set(margin)
+
+
 def test_the_dictionary_decides_which_tables_a_dataset_stores() -> None:
     assert panel_table_refusal(validate_ingress_request(_request())) is None
 
@@ -367,8 +421,8 @@ def test_the_dictionary_decides_which_tables_a_dataset_stores() -> None:
         validate_ingress_request(other_dataset)
     )
 
-    stale = validate_ingress_request(_request(layout_sha256="e" * 64))
-    assert "layout other than the current one" in panel_table_refusal(stale)
+    stale = validate_ingress_request(_request(mapping_sha256="e" * 64))
+    assert "dictionary other than the current one" in panel_table_refusal(stale)
 
 
 async def _seed(test_session, monkeypatch) -> dict:
@@ -430,11 +484,11 @@ async def test_an_accepted_table_is_retained_as_its_description_only(
     [
         {"symbol": "price"},
         {"symbol": "after_market_fixed_price"},
-        {"layout_sha256": "e" * 64},
+        {"mapping_sha256": "e" * 64},
     ],
 )
 @pytest.mark.asyncio
-async def test_a_dataset_refuses_a_table_or_layout_the_dictionary_does_not_give_it(
+async def test_a_dataset_refuses_a_table_or_mapping_the_dictionary_does_not_give_it(
     owned_client: AsyncClient,
     test_session,
     monkeypatch,
@@ -449,3 +503,35 @@ async def test_a_dataset_refuses_a_table_or_layout_the_dictionary_does_not_give_
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "INGRESS_SCHEMA_NOT_ALLOWED"
     assert await test_session.scalar(select(func.count()).select_from(RawMarketPayload)) == 0
+
+
+@pytest.mark.asyncio
+async def test_an_exact_retry_of_an_accepted_table_survives_a_mapping_change(
+    owned_client: AsyncClient,
+    test_session,
+    monkeypatch,
+) -> None:
+    headers = await _seed(test_session, monkeypatch)
+    request = _request()
+    first = await owned_client.post("/api/v1/source/ingest", headers=headers, json=request)
+    assert first.status_code == 202, first.text
+
+    # The dictionary moves on before the producer learns its delivery was accepted.
+    document = _dictionary_document()
+    margin = next(table for table in document["tables"] if table["table"] == TABLE)
+    margin["fields"][0]["source_key"] = "margin_transactions:融資買進_v2"
+    changed = parse_panel_dictionary(document)
+    monkeypatch.setattr(ingress_contracts, "load_panel_dictionary", lambda: changed)
+    assert changed.table(TABLE).mapping_sha256() != MAPPING
+
+    retry = await owned_client.post("/api/v1/source/ingest", headers=headers, json=request)
+    assert retry.status_code in (200, 202), retry.text
+    assert retry.json()["run_id"] == first.json()["run_id"]
+
+    # A delivery not accepted before must use the current mapping.
+    fresh = _request()
+    fresh["idempotency_key"] += ":again"
+    refused = await owned_client.post("/api/v1/source/ingest", headers=headers, json=fresh)
+    assert refused.status_code == 422
+    assert refused.json()["error"]["code"] == "INGRESS_SCHEMA_NOT_ALLOWED"
+    assert await test_session.scalar(select(func.count()).select_from(RawMarketPayload)) == 1

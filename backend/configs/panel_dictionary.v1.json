@@ -8,8 +8,8 @@
       "column_kind": "security",
       "label_format": "code",
       "non_trading_days": false,
-      "name_en": "Listed and OTC daily trading statistics",
-      "name_zh": "上市櫃市場成交資訊",
+      "name_en": "Listed and OTC per-security daily trading and last displayed quotes",
+      "name_zh": "上市櫃證券每日成交與最後揭示報價",
       "fields": [
         {
           "field": "trade_count",
@@ -162,13 +162,13 @@
           "description_zh": "當日融資餘額，單位：張（1 張 = 1,000 股）。"
         },
         {
-          "field": "margin_quota",
+          "field": "next_session_margin_quota",
           "source_key": "margin_transactions:融資限額",
           "type": "int64",
           "unit": "lot",
           "differential": "recent",
-          "description_en": "Margin purchase quota for the next business day, in lots (張; 1 lot = 1,000 shares).",
-          "description_zh": "次一營業日融資限額，單位：張（1 張 = 1,000 股）。"
+          "description_en": "Margin purchase quota that applies on the next business day, not on data_date, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "次一營業日適用的融資限額（不是 data_date 當日），單位：張（1 張 = 1,000 股）。"
         },
         {
           "field": "short_cover",
@@ -216,13 +216,13 @@
           "description_zh": "當日融券餘額，單位：張（1 張 = 1,000 股）。"
         },
         {
-          "field": "short_quota",
+          "field": "next_session_margin_short_quota",
           "source_key": "margin_transactions:融券限額",
           "type": "int64",
           "unit": "lot",
           "differential": "recent",
-          "description_en": "Short sale quota for the next business day, in lots (張; 1 lot = 1,000 shares).",
-          "description_zh": "次一營業日融券限額，單位：張（1 張 = 1,000 股）。"
+          "description_en": "Margin short sale quota that applies on the next business day, not on data_date, in lots (張; 1 lot = 1,000 shares); it is not the securities-lending short sale quota.",
+          "description_zh": "次一營業日適用的融券限額（不是 data_date 當日），單位：張（1 張 = 1,000 股）；不是借券賣出的限額。"
         },
         {
           "field": "margin_short_offset",
@@ -248,7 +248,7 @@
           "type": "double",
           "unit": "percent",
           "differential": "recent",
-          "description_en": "Margin balance divided by the margin quota, in percent.",
+          "description_en": "Margin balance divided by the margin quota, in percent, as published.",
           "description_zh": "融資今日餘額 ÷ 融資限額，單位：%。"
         },
         {
@@ -282,7 +282,7 @@
           "description_zh": "發行股數，單位：股。"
         },
         {
-          "field": "foreign_available_shares",
+          "field": "foreign_and_mainland_available_shares",
           "source_key": "foreign_investors_shareholding:外資及陸資尚可投資股數",
           "type": "int64",
           "unit": "share",
@@ -291,7 +291,7 @@
           "description_zh": "外資及陸資尚可投資股數，單位：股。"
         },
         {
-          "field": "foreign_held_shares",
+          "field": "foreign_and_mainland_held_shares",
           "source_key": "foreign_investors_shareholding:全體外資及陸資持有股數",
           "type": "int64",
           "unit": "share",
@@ -300,7 +300,7 @@
           "description_zh": "全體外資及陸資持有股數，單位：股。"
         },
         {
-          "field": "foreign_available_pct",
+          "field": "foreign_and_mainland_available_pct",
           "source_key": "foreign_investors_shareholding:外資及陸資尚可投資比率",
           "type": "double",
           "unit": "percent",
@@ -309,7 +309,7 @@
           "description_zh": "外資及陸資尚可投資比率，單位：%。"
         },
         {
-          "field": "foreign_held_pct",
+          "field": "foreign_and_mainland_held_pct",
           "source_key": "foreign_investors_shareholding:全體外資及陸資持股比率",
           "type": "double",
           "unit": "percent",
@@ -318,16 +318,16 @@
           "description_zh": "全體外資及陸資持股比率，單位：%。"
         },
         {
-          "field": "foreign_limit_pct",
+          "field": "foreign_and_mainland_ownership_limit_pct",
           "source_key": "foreign_investors_shareholding:外資及陸資共用法令投資上限比率",
           "type": "double",
           "unit": "percent",
           "differential": "recent",
-          "description_en": "Statutory ownership ceiling shared by foreign and mainland-China investors, in percent.",
-          "description_zh": "外資及陸資共用法令投資上限比率，單位：%。"
+          "description_en": "Statutory ownership ceiling that foreign and mainland-China investors share (one combined ceiling, not a foreign-only one), in percent.",
+          "description_zh": "外資及陸資共用的法令投資上限比率（兩者合計適用同一個上限，不是外資專屬），單位：%。"
         },
         {
-          "field": "mainland_limit_pct",
+          "field": "mainland_ownership_limit_pct",
           "source_key": "foreign_investors_shareholding:陸資法令投資上限比率",
           "type": "double",
           "unit": "percent",

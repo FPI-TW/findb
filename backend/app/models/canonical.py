@@ -727,7 +727,8 @@ class PanelPartition(Base):
         CheckConstraint("row_count >= 0", name="panel_partition_row_count_non_negative"),
         CheckConstraint(
             "rows_digest ~ '^[0-9a-f]{64}$' AND source_rows_sha256 ~ '^[0-9a-f]{64}$' "
-            "AND source_raw_sha256 ~ '^[0-9a-f]{64}$' AND layout_sha256 ~ '^[0-9a-f]{64}$'",
+            "AND source_raw_sha256 ~ '^[0-9a-f]{64}$' AND layout_sha256 ~ '^[0-9a-f]{64}$' "
+            "AND mapping_sha256 ~ '^[0-9a-f]{64}$'",
             name="panel_partition_sha256",
         ),
         CheckConstraint(
@@ -752,6 +753,8 @@ class PanelPartition(Base):
     source: Mapped[str] = mapped_column(String(50), nullable=False)
     rows_digest: Mapped[str] = mapped_column(String(64), nullable=False)
     layout_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The dictionary mapping the producer applied to build this date's rows.
+    mapping_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     # What this date was built from: the list of provider files, the delivered
     # rows object mapped from them, when it was fetched and when the provider
     # published it.  An older fetch never replaces a newer one.

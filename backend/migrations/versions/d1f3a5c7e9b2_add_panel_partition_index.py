@@ -36,6 +36,7 @@ def upgrade() -> None:
         sa.Column("source", sa.String(50), nullable=False),
         sa.Column("rows_digest", sa.String(64), nullable=False),
         sa.Column("layout_sha256", sa.String(64), nullable=False),
+        sa.Column("mapping_sha256", sa.String(64), nullable=False),
         sa.Column("source_raw_sha256", sa.String(64), nullable=False),
         sa.Column("source_rows_sha256", sa.String(64), nullable=False),
         sa.Column("source_fetched_at", sa.DateTime(timezone=True), nullable=False),
@@ -58,7 +59,8 @@ def upgrade() -> None:
         sa.CheckConstraint("row_count >= 0", name="panel_partition_row_count_non_negative"),
         sa.CheckConstraint(
             "rows_digest ~ '^[0-9a-f]{64}$' AND source_rows_sha256 ~ '^[0-9a-f]{64}$' "
-            "AND source_raw_sha256 ~ '^[0-9a-f]{64}$' AND layout_sha256 ~ '^[0-9a-f]{64}$'",
+            "AND source_raw_sha256 ~ '^[0-9a-f]{64}$' AND layout_sha256 ~ '^[0-9a-f]{64}$' "
+            "AND mapping_sha256 ~ '^[0-9a-f]{64}$'",
             name="panel_partition_sha256",
         ),
         sa.CheckConstraint(

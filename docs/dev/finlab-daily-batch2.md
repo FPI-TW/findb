@@ -293,8 +293,9 @@ Fetcher 的轉換規則、Backend 的檢查依據與 Serve 說明的來源。新
 
 一個請求是一張表的一個資料日，以物件參照交付，形狀比照 `intraday_partition` 與三大法人個股表。
 
-- **`data` 固定一筆**：`symbol` 是表名（plan 成員）、`trade_date` 等於 `batch.data_date`、`layout_sha256`
-  （producer 依據的欄位配置，必須是字典目前的配置），以及下面的 `days[]`。
+- **`data` 固定一筆**：`symbol` 是表名（plan 成員）、`trade_date` 等於 `batch.data_date`、`mapping_sha256`
+  （producer 依據的字典映射，涵蓋 provider key、欄位名稱的解析方式、欄位、型別與單位；尚未收件的交付必須用字典目前的映射），
+  以及下面的 `days[]`。
 - **`days[]` 涵蓋差異檔的整個範圍**（最近 40 個索引日），列出每一天的 `data_date` 與 `row_count`；
   全部的資料列放在同一個 Parquet 物件（`rows_ref`、`rows_sha256`、`rows_bytes`，上限 16 MiB）。
   Backend 讀出物件後逐日計算內容雜湊，與索引比對，只改寫有變動的日期；這就是「差異檔範圍內的更正隨每日更新寫入」的做法。
@@ -331,7 +332,7 @@ panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/day=<DD>/part.parquet 
 panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/part.parquet            # 月檔
 ```
 
-- 索引表 `panel_partition`：每個（dataset、表、資料日）一列，記列數、該日資料列的雜湊、來源的發布時間、欄位配置的雜湊、
+- 索引表 `panel_partition`：每個（dataset、表、資料日）一列，記列數、該日資料列的雜湊、來源的發布時間、欄位配置與字典映射的雜湊、
   物件位置與版本、寫入的 run。已發布但沒有列的日期也有一列，不指向任何物件。讀取一律先查索引。
 - 月檔依（代號、資料日）排序並分成固定大小的 row group，寫入代號的統計；查單一證券時只讀含該代號的 row group。
 - 已合併月份的某一天被更正時，照盤中資料的做法先寫日檔、索引改指向它，下一輪再併回月檔。

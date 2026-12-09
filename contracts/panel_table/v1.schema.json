@@ -180,9 +180,9 @@
           "title": "Days",
           "type": "array"
         },
-        "layout_sha256": {
+        "mapping_sha256": {
           "pattern": "^[0-9a-f]{64}$",
-          "title": "Layout Sha256",
+          "title": "Mapping Sha256",
           "type": "string"
         },
         "row_count": {
@@ -246,7 +246,7 @@
       "required": [
         "symbol",
         "trade_date",
-        "layout_sha256",
+        "mapping_sha256",
         "days",
         "row_count",
         "rows_ref",
@@ -532,7 +532,6 @@
   "x-findb-panel-layout": {
     "fields": "source/panel_dictionary.v1.json: tables[symbol].columns",
     "format": "parquet",
-    "layout_identity": "source/panel_dictionary.v1.json: tables[symbol].layout_sha256",
     "leading_columns": [
       {
         "description": "date the values are for, exchange-local",
@@ -552,7 +551,8 @@
         "nullable": false,
         "type": "string"
       }
-    ]
+    ],
+    "mapping_identity": "source/panel_dictionary.v1.json: tables[symbol].mapping_sha256"
   },
   "x-findb-semantic-rules": [
     {
@@ -712,7 +712,7 @@
           "path": "source/panel_dictionary.v1.json"
         }
       ],
-      "description": "symbol is a table the panel dictionary assigns to the dataset, and layout_sha256 is that table's current layout",
+      "description": "symbol is a table the panel dictionary assigns to the dataset, and mapping_sha256 is that table's current mapping; enforced for a delivery not accepted before, so an exact retry of an accepted one still returns it",
       "error_code": "INGRESS_SCHEMA_NOT_ALLOWED",
       "id": "panel.table.dataset_declared",
       "parameters": {
@@ -720,7 +720,7 @@
         "operator": "equal",
         "row_fields": [
           "symbol",
-          "layout_sha256"
+          "mapping_sha256"
         ]
       },
       "scope": "payload.data[0]"
@@ -740,7 +740,7 @@
         "payload.batch.source_raw_sha256",
         "payload.data[*].symbol",
         "payload.data[*].source_symbol",
-        "payload.data[*].layout_sha256",
+        "payload.data[*].mapping_sha256",
         "payload.data[*].rows_ref",
         "payload.data[*].rows_sha256"
       ],

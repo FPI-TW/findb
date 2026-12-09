@@ -807,9 +807,6 @@ class IngestionService:
                 f"{declaration.defaults.record_kind} partitions only"
             )
 
-        if (refusal := panel_table_refusal(request)) is not None:
-            raise IngressSchemaNotAllowedError(refusal)
-
         delivery_part_id = await validate_ingest_part(self.db, request, dataset)
 
         canonical_payload = request.payload.model_dump(mode="json")
@@ -849,6 +846,11 @@ class IngestionService:
                 attempt_id,
                 delivery_part_id,
             )
+
+        # Only a delivery not accepted before must use the current mapping: an
+        # exact retry of an accepted one returned above, whatever changed since.
+        if (refusal := panel_table_refusal(request)) is not None:
+            raise IngressSchemaNotAllowedError(refusal)
 
         await lock_delivery_policy_scope(self.db, request)
 
