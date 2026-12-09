@@ -323,6 +323,26 @@ Backend 的檢查只看結構：欄位與型別符合字典、列數相符、（
 
 下載用到 SDK 的內部函式（索取簽章、下載並驗證雜湊）與公開索引的網址，要加進現有的 SDK 契約檢查。
 
+實作（`fetcher/src/findb_fetcher/providers/finlab_panel.py`）與這一節的差別與補充：
+
+- 轉換規則讀自 `contracts/source/panel_dictionary.v1.json`，程式裡沒有任何表名；image 沒有字典時，日 K 與盤中 dataset 不受影響。
+- 一張表是一個子行程作業（`finlab.panel`），每個 key 各自取得一次授權；帳號 governor 以 key 數計次。
+- 字典標為 `recent` 的 key 若沒有差異檔，自動改讀整張，只保留最近 40 個日期。
+- 每個 key 都必須涵蓋到目標資料日，否則整張表視為尚未發布；該日每個 key 都沒有值時，以 0 列列出。
+- 範圍的起點是各差異檔都涵蓋的第一天，終點是目標資料日，之後的日期不送。
+- 尚未發布的表只讓自己等待（以成員的重試次數計），其他表照常進行；公開索引讀不到時視為 provider 中斷，整輪稍後重試。
+- 原始差異檔以新的 raw 格式 `feather` 原樣保存；`source_raw_ref` 指向列出這些檔案的清單。
+- 名單（universe）的成員是字典裡該 dataset 的表，證據是公開發布索引；索引沒有列出某張表全部的 key 時，該成員是 mapping gap。
+
+2026-12-09 以正式帳號實跑子行程函式，並把輸出交給 Backend 的 `read_window` 檢查，兩張表都通過：
+
+| 表 | 資料日 | 日期數 | 列數 | 資料列物件 | 原始檔合計 | 耗時 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `price_earning_ratio`（3 個 key） | 12-09 | 41 | 81,152 | 502 KB | 4.2 MB | 3.9 秒 |
+| `margin_transactions`（16 個 key） | 12-08 | 40 | 89,148 | 1.4 MB | 23.9 MB | 18.4 秒 |
+
+子行程的記憶體峰值約 340 MB。融資券有 233 個代號出現在多個欄位名稱下，沒有任何一天出現互相衝突的值。
+
 ### 儲存
 
 沿用盤中資料的寫入與月底合併，分區單位由「標的 × 交易日」改為「表 × 資料日」。
@@ -357,7 +377,7 @@ panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/part.parquet          
 | 1a | Backend：字典格式與第一批 5 張表、`panel_table.v1`、索引表 migration | 沒有 dataset 接受，不生效 |
 | 1b | Backend：寫日檔的 normalizer、交付證據（規則見 [契約文件](../architecture/ingress_contracts.md#panel_tablev1)） | 沒有 dataset 接受，不生效 |
 | 2 | Backend：兩個 Serve 端點 | 沒有資料 |
-| 3 | Fetcher：讀發布索引、下載差異檔、欄位轉換、資料列物件 | 沒有 feed，不執行 |
+| 3 | Fetcher：讀發布索引、下載差異檔、欄位轉換、資料列物件、名單 | 沒有 feed，不執行 |
 | 4 | 開關：catalog 的兩條 feed、dataset、FinLab 憑證範圍的 migration、排程 | 部署順序為停 FinLab control、Backend、Fetcher、啟動 |
 | 5 | 月底合併擴及面板、文件整併 | — |
 

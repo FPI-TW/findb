@@ -34,6 +34,7 @@ RawPayloadFormat = Literal[
     "csv_cp950",
     "csv_gzip",
     "parquet",
+    "feather",
     "html_gzip",
     "pdf_gzip",
     "xlsx_gzip",
@@ -200,6 +201,9 @@ class R2RawPayloadStore:
             extension, content_type = "csv.gz", "application/gzip"
         elif payload_format == "parquet":
             extension, content_type = "parquet", "application/vnd.apache.parquet"
+        elif payload_format == "feather":
+            # A provider's own Arrow IPC file, kept exactly as served.
+            extension, content_type = "feather", "application/vnd.apache.arrow.file"
         elif payload_format == "html_gzip":
             # The exchange's HTML file, gzip compressed by the producer; not a
             # Content-Encoding, so the object's bytes are the gzip itself.
