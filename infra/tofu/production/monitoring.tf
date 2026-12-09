@@ -84,6 +84,15 @@ locals {
       eod_default_partition     = { unit = "findb", metric = "EODDefaultPartitionRows", resource = "market_data_eod_default", op = "GreaterThanOrEqualToThreshold", threshold = 1, periods = 1, datapoints = 1, missing = "breaching" }
       credential_usage_mismatch = { unit = "findb", metric = "CredentialUsageAggregateMismatches", resource = "api-credentials", op = "GreaterThanOrEqualToThreshold", threshold = 1, periods = 1, datapoints = 1, missing = "breaching" }
     },
+    # A dispatcher that stopped publishing (#894). The oldest unpublished outbox
+    # row keeps ageing while the container stays healthy; a failed queue-health
+    # query clears CollectorSuccess instead. The dispatcher also exits on purpose
+    # when its publish loop stalls, so one restart is reported, where the general
+    # restart rule waits for a restart loop.
+    {
+      outbox_age         = { unit = "findb", metric = "OutboxOldestUnpublishedAgeSeconds", resource = "normalization-outbox", op = "GreaterThanOrEqualToThreshold", threshold = 600, periods = 2, datapoints = 2, missing = "notBreaching" }
+      dispatcher_restart = { unit = "findb", metric = "DockerRestartCount", resource = "findb-dispatcher", op = "GreaterThanOrEqualToThreshold", threshold = 1, periods = 1, datapoints = 1, missing = "notBreaching" }
+    },
     # Local SQLite files of the Fetcher host (#691): the largest file and the
     # member diagnostics for a lock past its wait or another SQLite failure.
     {

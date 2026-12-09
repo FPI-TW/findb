@@ -52,6 +52,9 @@ CONTRACT: dict[tuple[str, str], Rule] = {
     # scheduler query clears CollectorSuccess, so a missing datum does not breach.
     ("FinDB", "SchedulerHeartbeatAgeSeconds"): Rule(GTE, 180, 2, 2, "notBreaching"),
     ("FinDB", "FeedFreshnessHealthy"): Rule(LT, 1, 2, 2, "notBreaching"),
+    # A dispatcher that stopped publishing (#894). A failed queue-health query
+    # clears CollectorSuccess, so a missing datum does not breach here either.
+    ("FinDB", "OutboxOldestUnpublishedAgeSeconds"): Rule(GTE, 600, 2, 2, "notBreaching"),
     # Event counters: the collector alarm covers a missing datum.
     ("FinDB", "DockerRestartCount"): Rule(GTE, 3, 1, 1, "notBreaching"),
     ("FinDB", "InvalidCredentialEvents"): Rule(GTE, 1, 1, 1, "notBreaching"),
@@ -61,6 +64,13 @@ CONTRACT: dict[tuple[str, str], Rule] = {
     ("FinDB", "LocalStateBusyDiagnostics"): Rule(GTE, 1, 1, 1, "notBreaching"),
     ("FinDB", "LocalStateErrorDiagnostics"): Rule(GTE, 1, 1, 1, "notBreaching"),
     ("FinDB", "DeploymentFailure"): Rule(GTE, 1, 1, 1, "notBreaching"),
+}
+
+# A second rule both stacks declare for one resource of the same metric.
+RESOURCE_RULES: dict[tuple[str, str], Rule] = {
+    # findb-dispatcher: it exits on purpose when its publish loop stalls (#894),
+    # so one restart is reported where other containers wait for a restart loop.
+    ("FinDB", "DockerRestartCount"): Rule(GTE, 1, 1, 1, "notBreaching"),
 }
 
 # Reviewed differences; every other field must match production.
@@ -224,11 +234,15 @@ def _production_rules() -> dict[tuple[str, str], set[Rule]]:
 def _expected(
     differences: dict[tuple[str, str], dict[str, object]],
 ) -> dict[tuple[str, str], set[Rule]]:
-    return {key: {rule._replace(**differences.get(key, {}))} for key, rule in CONTRACT.items()}
+    expected = {key: {rule._replace(**differences.get(key, {}))} for key, rule in CONTRACT.items()}
+    for key, rule in RESOURCE_RULES.items():
+        expected[key].add(rule)
+    return expected
 
 
 def test_both_environments_follow_the_alarm_contract() -> None:
     assert set(STAGING_DIFFERENCES) <= set(CONTRACT)
+    assert set(RESOURCE_RULES) <= set(CONTRACT)
 
     assert _production_rules() == _expected({})
     assert _staging_rules() == _expected(STAGING_DIFFERENCES)

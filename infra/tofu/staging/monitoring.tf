@@ -281,6 +281,36 @@ locals {
         treat_missing_data  = "breaching"
         description         = "RabbitMQ reports a local memory alarm or the metric is missing."
       }
+      # The dispatcher can stop publishing while its container stays healthy
+      # (#894). A failed queue-health query clears CollectorSuccess instead.
+      outbox_age = {
+        alarm_name          = "findb-staging-outbox-age"
+        metric_name         = "OutboxOldestUnpublishedAgeSeconds"
+        comparison_operator = "GreaterThanOrEqualToThreshold"
+        threshold           = 600
+        unit                = "Seconds"
+        deployment_unit     = "findb"
+        resource            = "normalization-outbox"
+        evaluation_periods  = 2
+        datapoints_to_alarm = 2
+        treat_missing_data  = "notBreaching"
+        description         = "The oldest unpublished normalization outbox row has waited at least ten minutes; the dispatcher is not publishing."
+      }
+      # The dispatcher exits on purpose when its publish loop stalls, so one
+      # restart is reported; the general rule above waits for a restart loop.
+      dispatcher_restart = {
+        alarm_name          = "findb-staging-dispatcher-restart"
+        metric_name         = "DockerRestartCount"
+        comparison_operator = "GreaterThanOrEqualToThreshold"
+        threshold           = 1
+        unit                = "Count"
+        deployment_unit     = "findb"
+        resource            = "findb-dispatcher"
+        evaluation_periods  = 1
+        datapoints_to_alarm = 1
+        treat_missing_data  = "notBreaching"
+        description         = "findb-dispatcher restarted at least once in its current container lifetime; its stall watchdog or a database error ended the process."
+      }
       rds_backup_lag = {
         alarm_name          = "findb-staging-rds-backup-lag"
         metric_name         = "RDSBackupLagSeconds"

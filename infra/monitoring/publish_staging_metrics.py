@@ -479,6 +479,41 @@ def _scheduler_metrics() -> tuple[list[dict[str, Any]], list[str]]:
     return metrics, []
 
 
+def _outbox_metrics() -> tuple[list[dict[str, Any]], list[str]]:
+    """Publish how long the oldest unpublished normalization outbox row has waited.
+
+    A dispatcher can stop publishing without exiting or logging, and its container
+    still reports healthy (#894). The age is the queue-health figure the Dashboard
+    shows, read with the credential the scheduler metrics already use. An empty
+    outbox publishes zero, so the alarm always has a datum to return to OK on.
+    """
+    script = (
+        "import json,os; from urllib.request import Request,urlopen; "
+        "r=Request('http://127.0.0.1:8080/api/v1/admin/queue/health',"
+        "headers={'X-API-Key':os.environ['FINDB_QUEUE_HEALTH_ADMIN_API_KEY']}); "
+        "print(json.dumps(json.load(urlopen(r,timeout=15))"
+        "['oldest_unpublished_outbox_age_seconds']))"
+    )
+    result = _run(["docker", "exec", "findb-ingest", "python", "-c", script])
+    if result.returncode != 0:
+        return [], ["outbox age query failed"]
+    try:
+        age = json.loads(result.stdout)
+        if age is not None and (isinstance(age, bool) or not isinstance(age, int | float)):
+            raise TypeError
+    except (TypeError, json.JSONDecodeError):
+        return [], ["outbox age response was invalid"]
+    return [
+        _metric(
+            "OutboxOldestUnpublishedAgeSeconds",
+            float(age or 0),
+            "Seconds",
+            "findb",
+            "normalization-outbox",
+        )
+    ], []
+
+
 def _active_feed_ingestion_metrics() -> tuple[list[dict[str, Any]], list[str]]:
     """Publish recent, bounded failure signals for every active catalog feed.
 
@@ -841,6 +876,7 @@ def collect_metrics(
         for collector in (
             _rabbitmq_metrics,
             _scheduler_metrics,
+            _outbox_metrics,
             _active_feed_ingestion_metrics,
             _database_governance_metrics,
             _lineage_orphan_metrics,
