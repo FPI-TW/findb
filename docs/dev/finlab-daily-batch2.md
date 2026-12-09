@@ -228,3 +228,140 @@ Owner 於 2026-12-09 確認：
 - 港、日、韓、英四個市場不在公開目錄，但公開發布索引有它們的檔：每個市場 14 張表、295 個檔，
   需求表的 48 個海外群組都對得上。海外資料先不處理，權限、歷史與形狀沒有再查。
 - FinLab 自 2026-09-19 起保留財報的歷次版本（`financial_statement_vintage_*`），這是第三波修訂版本設計的輸入。
+
+## 2A 細部設計
+
+> 狀態：草案，待 Owner 核准；核准前不實作。待決定的事列在本節最後。
+
+### 範圍與逐表取樣
+
+2A 是台股每個交易日更新的面板與序列：42 張表、256 個 key。2026-12-09 對每張表各取一個 key 的差異檔
+（約 89 MB），加上公開目錄的型別資訊：
+
+- **欄位（column）有三種**：證券代號（32 張表）、具名序列（例如 `上市`、`上櫃`、`10Y`；8 張表），以及兩者混在一起的 2 張
+  （`qfii_top_and_industry` 有 47 個代號與 64 個類股名稱，`market_transaction_info` 同理）。
+- **值的型別不只有數字**：256 個 key 中有整數、浮點數、字串、布林與日期時間。
+- **6 張表的欄位名稱是「代號 名稱」**，同一個代號因改名而出現多欄：`margin_transactions`（233 個重複）、
+  `security_lending`（272）、`security_lending_sell`（229）、`after_market_odd_lot_trade`（404）、
+  `price_earning_ratio`（127）、`after_market_fixed_price`（57,785）。
+- **有 3 個取樣的 key 沒有差異檔**：`etl:broker_transactions:top15_buy`、`change_transaction:變更交易`、
+  `etl:lending_fee_volume`。沒取樣到的 key 可能還有，Fetcher 要能改用整張下載。
+- **部分表含非交易日的列**：`company_issued_share_history` 的 50 列中有 9 列在週末，市值（`etl:market_value`）45 列中有 3 列。
+- **有些表不是每個交易日都有列**：`esb_attention_disposal` 41 個交易日只有 37 列。
+- **每日差異檔的下載量**：`after_market_fixed_price` 一個 key 就是 64.6 MB（107,711 欄，含權證），8 個 key 每天約 530 MB；
+  其餘 41 張表合計每天約 135 MB。
+
+### Dataset 與排程
+
+Catalog 規定完成期限固定是排程開始後 12 小時，所以「依完成期限分組」實際上是依排程開始時間分組：
+
+| dataset | 排程（台北） | 完成期限 | 成員 |
+| --- | --- | --- | --- |
+| `tw_market_panel_evening` | 交易日 19:00 | 隔日 07:00 | 傍晚前發布的表，初步 21 張：`price`、`price_earning_ratio`、`rotc_price`、`cb_price`、零股兩張、ETF 淨值、期貨三大法人兩張、漲跌家數、注意與處置旗標等 |
+| `tw_market_panel_night` | 交易日 22:00 | 隔日 10:00 | 深夜到凌晨發布的表，初步 21 張：融資券、借券、外資持股、當沖、ETF 申贖清單、信用交易、上櫃漲跌停未成交等 |
+
+- 分組依據是 2026-12-09 傍晚（台北 18:20 前後）的公開目錄快照：當時已有 12-09 資料的歸傍晚組，還沒有的歸深夜組。上線前先用公開發布索引
+  記錄一週各表的實際發布時間，再定案。
+- `sellable_lending_quota`（當日可借券賣出股數）在開盤前就發布當天的資料，歸傍晚組。
+- 兩個 dataset 都是 FinLab 的 `daily` feed，走現有的 `default` 執行線，排在 18:00 的日 K 之後；
+  日曆市場是 TW。歷史回補先宣告為不支援，上線後再決定。
+- 成員是固定名單（表的清單），做法比照三大法人表與 HSIL 參考資料的固定成員，不需要 maintenance 刷新。
+
+### 欄位字典
+
+`backend/configs/` 放一份版本化的字典，與契約一起匯出到 `contracts/` 供 Fetcher 讀取。它同時是成員名單、
+Fetcher 的轉換規則、Backend 的檢查依據與 Serve 說明的來源。新增一張表是改字典並發布，不需要 migration。
+
+每張表：
+
+| 欄位 | 內容 |
+| --- | --- |
+| `table`、`dataset_key` | FinLab 的表名（也是 plan 的成員）與所屬 dataset |
+| `column_kind` | `security`（代號）或 `series`（具名序列；混合的表也用這個） |
+| `label_format` | `code` 或 `code_name` |
+| `non_trading_days` | 是否會有非交易日的列 |
+| `fields[]` | `field`（英文 snake_case 名稱）、`source_key`（FinLab 的 key）、`type`、`unit`、`differential`（`recent` 或 `full`）、中英文說明與空值的意思 |
+
+單位照 FinLab 的原值寫明（張、股、元、%）。FinLab 算出來的欄位照已定事項：旗標、彙總與市值收，還原價不收。
+
+### 契約 `panel_table.v1`
+
+一個請求是一張表的一個資料日，以物件參照交付，形狀比照 `intraday_partition` 與三大法人個股表。
+
+- **`data` 固定一筆**：`symbol` 是表名（plan 成員）、`trade_date` 等於 `batch.data_date`、字典版本，以及下面的 `days[]`。
+- **`days[]` 涵蓋差異檔的整個範圍**（最近 40 個索引日）。每一天有 `data_date`、`row_count`、`rows_sha256`，
+  全部的資料列放在同一個 Parquet 物件（`rows_ref`、`rows_bytes`，上限 16 MiB）。
+  Backend 逐日比對雜湊，只改寫有變動的日期；這就是「差異檔範圍內的更正隨每日更新寫入」的做法。
+- **資料列的欄位**：`data_date`、`symbol`（代號或序列名稱）、`source_label`（FinLab 原本的欄位名稱），
+  之後依字典的順序一個欄位一欄，型別照字典。整列都是空值的不送。
+- **發布版本**：每個 key 在 FinLab 的內容雜湊與發布時間。同一張表同一資料日以發布時間較新的為準。
+- **已發布但當天沒有列**（事件型的表）：`row_count` 為 0 仍然交付，算有資料；證據是 FinLab 的發布版本。
+- **原始檔**：`source_raw_ref` 指向一份清單，列出每個 key 的差異檔在 Raw R2 的位置、大小與雜湊。
+
+Backend 的檢查只看結構：欄位與型別符合字典、列數相符、（資料日、代號）不重複、數值有限。
+不符時整張表不寫入，記 `PANEL_TABLE_REJECTED`，該成員以 invalid 結算。數值之間的業務關係不檢查。
+
+### Fetcher 的抓取與轉換
+
+1. 每輪先讀 FinLab 的公開發布索引（一個不需 token 的請求），找出目標資料日已發布的表。尚未發布的表留到下一輪，
+   沿用現有的發布重試窗口。
+2. 對已發布的表逐 key 下載差異檔；字典標為 `full` 的 key 下載整張。每次下載都經過帳號 governor 並記錄用量。
+3. 轉換欄位名稱：
+   - `code`：欄位名稱就是代號。
+   - `code_name`：取第一個空白之前的部分當代號。同一代號有多欄時，取該日有值的那一欄；
+     多欄同時有值且不相等，整張表不交付，該成員記為 invalid。
+   - `series`：欄位名稱原樣當成序列名稱。
+4. 把範圍內每一天攤平成資料列，寫成 Parquet 存進 Raw R2，送出請求。不在本機保留差異檔。
+
+下載用到 SDK 的內部函式（索取簽章、下載並驗證雜湊）與公開索引的網址，要加進現有的 SDK 契約檢查。
+
+### 儲存
+
+沿用盤中資料的寫入與月底合併，分區單位由「標的 × 交易日」改為「表 × 資料日」。
+
+```text
+panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/day=<DD>/part.parquet   # 日檔
+panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/part.parquet            # 月檔
+```
+
+- 索引表 `panel_partition`：每個（dataset、表、資料日）一列，記列數、資料列雜湊、來源的發布時間、字典版本、
+  物件位置與版本、寫入的 run。讀取一律先查索引。
+- 月檔依（代號、資料日）排序並分成固定大小的 row group，寫入代號的統計；查單一證券時只讀含該代號的 row group。
+- 已合併月份的某一天被更正時，照盤中資料的做法先寫日檔、索引改指向它，下一輪再併回月檔。
+- 一張 2,700 檔、16 個欄位的表，一個月的月檔估計 2–3 MB。
+
+### 查詢
+
+| 端點 | 用途 |
+| --- | --- |
+| `GET /serve/panels` | 列出可查的表、每個欄位的名稱、型別、單位、說明與資料涵蓋的日期 |
+| `GET /serve/panels/{table}` | 帶 `symbol` 與日期範圍查時間序列，或帶單一 `date` 查橫斷面；`fields` 可只取部分欄位 |
+
+- 時間序列是主要讀法：一年讀 12 個月檔的部分 row group。橫斷面讀一個日檔，或掃一個月檔後過濾。
+- 游標分頁、一律需要 Serve API key、回應帶各欄位的單位，與盤中查詢一致。
+- `symbol` 對得上既有的台股 instrument 時回傳 `instrument_id`，對不上或有歧義時為空；不替權證、興櫃、可轉債建立 instrument。
+- 說明文字由字典產生，英文在前、繁體中文在後。
+
+### PR 切分
+
+| PR | 內容 | 上線後的狀態 |
+| --- | --- | --- |
+| 1 | Backend：字典格式與第一批表、`panel_table.v1`、索引表 migration、寫日檔的 normalizer、交付證據 | 沒有 dataset 接受，不生效 |
+| 2 | Backend：兩個 Serve 端點 | 沒有資料 |
+| 3 | Fetcher：讀發布索引、下載差異檔、欄位轉換、資料列物件 | 沒有 feed，不執行 |
+| 4 | 開關：catalog 的兩條 feed、dataset、FinLab 憑證範圍的 migration、排程 | 部署順序為停 FinLab control、Backend、Fetcher、啟動 |
+| 5 | 月底合併擴及面板、文件整併 | — |
+
+之後在 staging 驗收，再上 production。第 4 個 PR 沿用盤中資料上線時的順序與限制。
+
+### 待 Owner 決定
+
+1. **`after_market_fixed_price`（盤後定價，8 個 key）要不要放進 2A。** 它的欄位含權證，每日差異檔約 530 MB，
+   是其餘 41 張表合計的 4 倍。建議先不納入、列為待決定，2A 成為 41 張表、248 個 key。
+2. **dataset 的命名與分組**是否如上表。
+3. **原始差異檔要不要存進 Raw R2。** 存的話每天約 135 MB，保留 90 天約 12 GB；不存則只留每個 key 的雜湊與發布時間。
+   建議存，與其他 feed 保留 provider 原始檔的做法一致。
+4. **欄位的英文名稱**由我起草，隨第一個 PR 的字典一起審。
+5. **第一次上線的表數。** 建議先上 5 張（`price` 其餘欄位、`margin_transactions`、`foreign_investors_shareholding`、
+   `security_lending`、`price_earning_ratio`），涵蓋兩種欄位名稱格式與兩個 dataset；staging 驗收通過後，
+   其餘的表以字典 PR 分批加入。
