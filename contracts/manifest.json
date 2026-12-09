@@ -65,6 +65,12 @@
       "schema_id": "market_minute",
       "schema_version": 1,
       "sha256": "abee4f125335c2ed0391cabee184d50ff454ad5fd54f57556e9609f12b2a9929"
+    },
+    {
+      "path": "panel_table/v1.schema.json",
+      "schema_id": "panel_table",
+      "schema_version": 1,
+      "sha256": "b742f40bed94f6ed47e7caa35c76b566aff8e074dff0eac9be0951023047158b"
     }
   ],
   "manifest_version": 1

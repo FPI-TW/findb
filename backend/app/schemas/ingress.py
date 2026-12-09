@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
+from app.panel_dictionary import PANEL_TABLE_PATTERN
 from app.schemas.payload_limits import (
     ensure_data_items_count_within_limit,
     ensure_payload_size_within_limit,
@@ -715,6 +716,91 @@ def month_end(first: date) -> date:
     return following - timedelta(days=1)
 
 
+# Worker memory bound for one table's differential window.
+PANEL_MAX_ROWS_BYTES = 16 * 1024 * 1024
+PANEL_MAX_ROWS = 5_000_000
+# A provider differential holds about forty index dates; calendar-day tables more.
+PANEL_MAX_DAYS = 120
+
+
+class PanelTableDay(_IngressRow):
+    """One date of the delivered window and how many rows the object holds for it."""
+
+    data_date: date
+    row_count: int = Field(ge=0, le=PANEL_MAX_ROWS)
+
+
+class PanelTableRow(_IngressRow):
+    """One panel table's recent dates, described but not carried.
+
+    ``symbol`` is the table (the daily plan's member), not a security.  The
+    rows of every listed date are in one stored object the producer already
+    mapped to the table's dictionary layout; a date the provider published
+    without rows is listed with a zero count.
+    """
+
+    symbol: str = Field(pattern=PANEL_TABLE_PATTERN)
+    source_symbol: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    trade_date: date
+    # The dictionary layout the producer mapped to; a different one is refused.
+    layout_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    days: list[PanelTableDay] = Field(min_length=1, max_length=PANEL_MAX_DAYS)
+    row_count: int = Field(ge=0, le=PANEL_MAX_ROWS)
+    rows_ref: str = Field(max_length=2048, pattern=RAW_OBJECT_REF_PATTERN)
+    rows_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    rows_bytes: int = Field(ge=1, le=PANEL_MAX_ROWS_BYTES)
+    rows_format: Literal["parquet"]
+    # When the provider published the newest of the table's keys.
+    source_published_at: datetime
+
+    @field_validator("source_published_at")
+    @classmethod
+    def require_utc_aware_publication(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("source_published_at must include a timezone")
+        return value.astimezone(timezone.utc)
+
+
+class PanelTableBatch(IngressBatch):
+    """A by-reference delivery: provider evidence is mandatory, sequencing is absent."""
+
+    delivery_mode: Literal["incremental", "backfill"]  # type: ignore[assignment]
+    declared_record_count: Literal[1]  # type: ignore[assignment]
+    # A list of the provider files the rows were mapped from, kept as evidence.
+    source_raw_ref: str = Field(max_length=2048, pattern=RAW_OBJECT_REF_PATTERN)
+    source_raw_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sequence: None = None
+    sequence_count: None = None
+
+
+class PanelTablePayload(BaseModel):
+    """Payload body for ``panel_table.v1``: one table as of one data date."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    batch: PanelTableBatch
+    data: list[PanelTableRow] = Field(min_length=1, max_length=1)
+
+    @model_validator(mode="after")
+    def validate_window(self) -> "PanelTablePayload":
+        table = self.data[0]
+        if table.trade_date != self.batch.data_date:
+            raise ValueError("table trade_date must equal batch data_date")
+        dates = [day.data_date for day in table.days]
+        if dates != sorted(set(dates)):
+            raise ValueError("days must be in data_date order without repeats")
+        if dates[-1] != table.trade_date:
+            raise ValueError("the last day must be the table trade_date")
+        if sum(day.row_count for day in table.days) != table.row_count:
+            raise ValueError("row_count must equal the sum of the days")
+        if self.batch.coverage_start_date not in (None, dates[0]) or (
+            self.batch.coverage_end_date not in (None, self.batch.data_date)
+        ):
+            raise ValueError("coverage must run from the first day to the batch data_date")
+        ensure_payload_size_within_limit(self.model_dump(mode="json"))
+        return self
+
+
 # An exchange report the producer stored gzip-compressed; FinDB keeps it as evidence.
 EXCHANGE_REPORT_MAX_BYTES = 64 * 1024 * 1024
 EXCHANGE_REPORT_GZIP_MAX_BYTES = 16 * 1024 * 1024
@@ -1347,6 +1433,14 @@ class IntradayMonthIngressRequest(_IngressRequest):
     payload: IntradayMonthPayload
 
 
+class PanelTableIngressRequest(_IngressRequest):
+    """Complete ``panel_table.v1`` request."""
+
+    schema_id: Literal["panel_table"]
+    schema_version: Literal[1]
+    payload: PanelTablePayload
+
+
 class ExchangeDailyQuoteIngressRequest(_IngressRequest):
     """Complete ``exchange_daily_quote.v1`` request."""
 
@@ -1476,5 +1570,6 @@ IngressRequestV1 = (
     | IndexChangesIngressRequest
     | InstitutionalFlowSummaryIngressRequest
     | InstitutionalFlowStockIngressRequest
+    | PanelTableIngressRequest
 )
 IngressRequest = IngressRequestV1 | MarketEODIngressRequestV2 | IntradayMonthIngressRequest

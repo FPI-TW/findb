@@ -141,6 +141,8 @@ TARGET_TABLES = (
     "public.normalization_job",
     "public.normalization_outbox",
     "public.normalization_worker_heartbeat",
+    # Index only: the canonical objects it names live in R2 and are not removed here.
+    "public.panel_partition",
     "public.provider_work",
     "public.provider_work_attempt",
     "public.provider_work_prepared",

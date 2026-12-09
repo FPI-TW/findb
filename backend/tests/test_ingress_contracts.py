@@ -377,6 +377,7 @@ def test_registry_dispatches_explicit_contract_version():
         ("market_eod", 1),
         ("market_eod", 2),
         ("market_minute", 1),
+        ("panel_table", 1),
     )
 
 

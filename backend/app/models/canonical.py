@@ -708,6 +708,71 @@ class EODFieldCorrection(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
+class PanelPartition(Base):
+    """Index of canonical panel objects: one table's data date per row.
+
+    The values themselves are Parquet objects in the canonical bucket, laid
+    out by the panel dictionary.  A row exists for every date a delivery
+    covered, including a date the provider published without rows; such a
+    date names no object.  ``rows_digest`` identifies the date's stored rows,
+    so a redelivered window rewrites only the dates whose content changed.
+    """
+
+    __tablename__ = "panel_partition"
+    __table_args__ = (
+        CheckConstraint(
+            "table_name ~ '^[a-z][a-z0-9_]{0,63}$'",
+            name="panel_partition_table_key_safe",
+        ),
+        CheckConstraint("row_count >= 0", name="panel_partition_row_count_non_negative"),
+        CheckConstraint(
+            "rows_digest ~ '^[0-9a-f]{64}$' AND source_rows_sha256 ~ '^[0-9a-f]{64}$' "
+            "AND source_raw_sha256 ~ '^[0-9a-f]{64}$' AND layout_sha256 ~ '^[0-9a-f]{64}$'",
+            name="panel_partition_sha256",
+        ),
+        CheckConstraint(
+            "(row_count = 0 AND object_layout IS NULL AND object_key IS NULL "
+            "AND object_etag IS NULL) OR (row_count >= 1 AND object_layout IS NOT NULL "
+            "AND object_layout IN ('day', 'month') AND object_key IS NOT NULL "
+            "AND object_key <> '' AND object_etag IS NOT NULL AND object_etag <> '')",
+            name="panel_partition_object_matches_rows",
+        ),
+        Index("idx_panel_partition_dataset_date", "dataset_key", "data_date"),
+    )
+
+    dataset_key: Mapped[str] = mapped_column(
+        String(50),
+        ForeignKey("dataset_registry.dataset_key", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    table_name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # Exchange-local date the values are for.
+    data_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    source: Mapped[str] = mapped_column(String(50), nullable=False)
+    rows_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    layout_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    # What this date was built from: the list of provider files, the delivered
+    # rows object mapped from them, when it was fetched and when the provider
+    # published it.  An older fetch never replaces a newer one.
+    source_raw_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_rows_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source_published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    object_layout: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    object_key: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+    object_etag: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    run_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ingestion_run.run_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
 class CorporateAction(Base):
     """
     Corporate actions such as splits and dividends.

@@ -1,0 +1,451 @@
+"""``panel_table.v1``: one panel table's recent dates delivered as a stored object."""
+
+from __future__ import annotations
+
+import copy
+from uuid import UUID
+
+import pytest
+from httpx import AsyncClient
+from jsonschema import Draft202012Validator, FormatChecker
+from pydantic import ValidationError
+from sqlalchemy import func, select
+
+from app.config import get_settings
+from app.models.canonical import PanelPartition
+from app.models.raw import RawMarketPayload
+from app.models.registry import DatasetRegistry, IngestionAttempt, IngestionRun
+from app.panel_dictionary import LEADING_COLUMNS, load_panel_dictionary, parse_panel_dictionary
+from app.schemas.ingress import PanelTableIngressRequest
+from app.services.ingress_contracts import (
+    get_contract_json_schema,
+    panel_table_refusal,
+    validate_ingress_request,
+)
+from app.services.source_clients import PROVIDER_DATASET_SCOPE, create_source_client
+
+ACCOUNT = "a" * 32
+DIGEST = "b" * 64
+ROWS_DIGEST = "c" * 64
+PREFIX = f"r2://{ACCOUNT}/findb-test-raw/finlab/tw_market_panel_late/0123456789abcdef"
+REF = f"{PREFIX}/{DIGEST}.json"
+ROWS_REF = f"{PREFIX}/{ROWS_DIGEST}.rows.parquet"
+DATASET = "tw_market_panel_late"
+TABLE = "margin_transactions"
+LAYOUT = load_panel_dictionary().table(TABLE).layout_sha256()
+
+
+def _request(**table) -> dict:
+    return {
+        "dataset_key": DATASET,
+        "schema_id": "panel_table",
+        "schema_version": 1,
+        "source": "finlab",
+        "request_key": f"finlab:{DATASET}:{TABLE}:2026-12-08",
+        "idempotency_key": f"finlab:{DATASET}:{TABLE}:2026-12-08:{ROWS_DIGEST[:16]}",
+        "fetched_at": "2026-12-08T14:10:00Z",
+        "payload": {
+            "batch": {
+                "data_date": "2026-12-08",
+                "delivery_mode": "incremental",
+                "declared_record_count": 1,
+                "source_raw_ref": REF,
+                "source_raw_sha256": DIGEST,
+            },
+            "data": [
+                {
+                    "symbol": TABLE,
+                    "source_symbol": TABLE,
+                    "trade_date": "2026-12-08",
+                    "layout_sha256": LAYOUT,
+                    "days": [
+                        {"data_date": "2026-12-04", "row_count": 2240},
+                        {"data_date": "2026-12-07", "row_count": 2241},
+                        {"data_date": "2026-12-08", "row_count": 2243},
+                    ],
+                    "row_count": 6724,
+                    "rows_ref": ROWS_REF,
+                    "rows_sha256": ROWS_DIGEST,
+                    "rows_bytes": 1_534_000,
+                    "rows_format": "parquet",
+                    "source_published_at": "2026-12-08T13:29:00Z",
+                    **table,
+                }
+            ],
+        },
+    }
+
+
+def _changed(path: str, value) -> dict:
+    """The valid request with one value replaced; ``...`` removes the field."""
+    request = _request()
+    target = request
+    *parents, leaf = path.split(".")
+    for name in parents:
+        target = target[int(name)] if name.isdigit() else target[name]
+    if value is ...:
+        del target[leaf]
+    else:
+        target[leaf] = value
+    return request
+
+
+def _dataset_config() -> dict:
+    return {
+        "schema_id": "panel_table",
+        "accepted_schema_versions": [1],
+        "current_schema_version": 1,
+        "schema_enforcement": "enforce",
+        "allowed_sources": ["finlab"],
+        "defaults": {"market": "TW", "asset_class": "equity"},
+    }
+
+
+def _published_schema_errors(request: dict) -> list:
+    """What a producer sees: the published artifact, as the Fetcher validates it."""
+    validator = Draft202012Validator(
+        get_contract_json_schema("panel_table", 1), format_checker=FormatChecker()
+    )
+    return list(validator.iter_errors(request))
+
+
+def test_a_table_is_described_by_reference_and_carries_no_rows() -> None:
+    request = validate_ingress_request(_request())
+
+    assert isinstance(request, PanelTableIngressRequest)
+    assert request.payload.batch.source_raw_ref == REF
+    (table,) = request.payload.data
+    assert (table.symbol, table.row_count, len(table.days)) == (TABLE, 6724, 3)
+    assert (table.rows_ref, table.rows_sha256) == (ROWS_REF, ROWS_DIGEST)
+    assert table.source_published_at.isoformat() == "2026-12-08T13:29:00+00:00"
+    assert _published_schema_errors(_request()) == []
+
+
+def test_a_date_published_without_rows_is_listed_with_a_zero_count() -> None:
+    days = [
+        {"data_date": "2026-12-07", "row_count": 3},
+        {"data_date": "2026-12-08", "row_count": 0},
+    ]
+
+    table = validate_ingress_request(_request(days=days, row_count=3)).payload.data[0]
+
+    assert [day.row_count for day in table.days] == [3, 0]
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        # The provider files and the mapped rows are both mandatory, checksummed,
+        # credential-free and inside a plain R2 path.
+        ("payload.batch.source_raw_ref", ...),
+        ("payload.batch.source_raw_sha256", ...),
+        ("payload.batch.source_raw_sha256", "B" * 64),
+        ("payload.batch.source_raw_ref", REF.replace("r2://", "https://")),
+        ("payload.data.0.rows_ref", ...),
+        ("payload.data.0.rows_sha256", ...),
+        ("payload.data.0.rows_ref", ROWS_REF.replace(ACCOUNT, f"key:secret@{ACCOUNT}")),
+        ("payload.data.0.rows_ref", ROWS_REF + "?versionId=1"),
+        ("payload.data.0.rows_ref", ROWS_REF.replace("/finlab/", "/finlab/../")),
+        # One table as of one date: never a full snapshot, a sequence or a row list.
+        ("payload.batch.delivery_mode", "full_snapshot"),
+        ("payload.batch.declared_record_count", 3),
+        ("payload.batch.sequence", 1),
+        ("payload.data", []),
+        ("payload.data.0.margin_buy", 12),
+        # The table becomes one segment of the canonical object key.
+        ("payload.data.0.symbol", "margin/../price"),
+        ("payload.data.0.symbol", "Margin_Transactions"),
+        ("payload.data.0.layout_sha256", ...),
+        ("payload.data.0.layout_sha256", "D" * 64),
+        ("payload.data.0.days", []),
+        ("payload.data.0.days.0.row_count", -1),
+        ("payload.data.0.rows_bytes", 0),
+        ("payload.data.0.rows_bytes", 16 * 1024 * 1024 + 1),
+        ("payload.data.0.rows_format", "json"),
+        ("payload.data.0.source_published_at", ...),
+    ],
+)
+def test_the_model_and_the_published_schema_refuse_the_same_shapes(path, value) -> None:
+    request = _changed(path, value)
+
+    with pytest.raises(ValidationError):
+        validate_ingress_request(request)
+    assert _published_schema_errors(request)
+
+
+def test_two_tables_cannot_share_a_request() -> None:
+    request = _request()
+    request["payload"]["data"].append(copy.deepcopy(request["payload"]["data"][0]))
+    request["payload"]["batch"]["declared_record_count"] = 2
+
+    with pytest.raises(ValidationError):
+        validate_ingress_request(request)
+    assert _published_schema_errors(request)
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "message"),
+    [
+        ("payload.data.0.trade_date", "2026-12-07", "trade_date must equal batch data_date"),
+        ("payload.data.0.days.0.data_date", "2026-12-07", "order without repeats"),
+        ("payload.data.0.days.2.data_date", "2026-12-09", "last day must be the table trade_date"),
+        ("payload.data.0.row_count", 6725, "sum of the days"),
+        ("payload.batch.coverage_start_date", "2026-12-01", "coverage"),
+        ("payload.data.0.source_published_at", "2026-12-08T21:29:00", "timezone"),
+    ],
+)
+def test_rules_the_schema_cannot_express_are_published_and_enforced(path, value, message) -> None:
+    request = _changed(path, value)
+    if "coverage" in path:
+        request["payload"]["batch"]["coverage_end_date"] = "2026-12-08"
+
+    with pytest.raises(ValidationError, match=message):
+        validate_ingress_request(request)
+
+
+def test_a_backfill_states_the_window_it_covers() -> None:
+    request = _request()
+    request["payload"]["batch"].update(
+        delivery_mode="backfill",
+        coverage_start_date="2026-12-04",
+        coverage_end_date="2026-12-08",
+    )
+
+    assert validate_ingress_request(request).payload.batch.delivery_mode == "backfill"
+
+
+def test_the_published_contract_lists_only_rules_that_apply_to_a_table() -> None:
+    schema = get_contract_json_schema("panel_table", 1)
+    rules = {rule["id"] for rule in schema["x-findb-semantic-rules"]}
+
+    assert {
+        "panel.single_data_date",
+        "panel.days.ordered_window",
+        "panel.row_count.sum",
+        "panel.rows.layout",
+        "panel.table.dataset_declared",
+        "payload.serialized.max_bytes",
+    } <= rules
+    assert not [name for name in rules if name.startswith(("row.ohlc.", "batch.sequence."))]
+    assert "payload.delivery_key.unique" not in rules
+    batch = schema["$defs"]["PanelTableBatch"]
+    assert {"source_raw_ref", "source_raw_sha256"} <= set(batch["required"])
+    assert schema["$defs"]["PanelTablePayload"]["properties"]["data"]["maxItems"] == 1
+    # The layout of a table comes from the dictionary, not from this contract.
+    layout = schema["x-findb-panel-layout"]
+    assert layout["format"] == "parquet"
+    assert [column["name"] for column in layout["leading_columns"]] == [
+        "data_date",
+        "symbol",
+        "source_label",
+    ]
+    assert "x-findb-panel-layout" not in get_contract_json_schema("intraday_partition", 1)
+
+
+def test_the_dictionary_defines_each_table_and_its_layout() -> None:
+    dictionary = load_panel_dictionary()
+
+    assert {table.table for table in dictionary.tables} == {
+        "price",
+        "price_earning_ratio",
+        "margin_transactions",
+        "foreign_investors_shareholding",
+        "security_lending",
+    }
+    # A dataset's tables are the members of its daily plan.
+    assert [table.table for table in dictionary.tables_for("tw_market_panel_early")] == [
+        "price",
+        "price_earning_ratio",
+    ]
+    assert len(dictionary.tables_for("tw_market_panel_late")) == 3
+    margin = dictionary.table(TABLE)
+    columns = margin.row_layout()
+    assert columns[:3] == LEADING_COLUMNS
+    assert [column.name for column in columns[3:6]] == [
+        "margin_buy",
+        "margin_sell",
+        "margin_cash_repayment",
+    ]
+    # Every value may be missing for a security on a date; the key columns may not.
+    assert [column.nullable for column in columns] == [False] * 3 + [True] * 16
+    by_name = {field.field: field for field in margin.fields}
+    assert (by_name["margin_buy"].type, by_name["margin_buy"].unit) == ("int64", "lot")
+    assert (by_name["note"].type, by_name["margin_utilization_pct"].unit) == ("string", "percent")
+    assert by_name["margin_buy"].source_key == "margin_transactions:融資買進"
+    # FinLab's adjusted prices are not imported; FinDB derives its own.
+    assert not [
+        field.source_key
+        for table in dictionary.tables
+        for field in table.fields
+        if field.source_key.startswith("etl:adj_")
+    ]
+    assert len({table.layout_sha256() for table in dictionary.tables}) == 5
+
+
+def test_the_published_dictionary_carries_what_a_producer_needs() -> None:
+    artifact = load_panel_dictionary().artifact()
+
+    assert (artifact["artifact"], artifact["version"], artifact["rows_format"]) == (
+        "panel_dictionary",
+        1,
+        "parquet",
+    )
+    price = next(table for table in artifact["tables"] if table["table"] == "price")
+    assert price["layout_sha256"] == load_panel_dictionary().table("price").layout_sha256()
+    assert (price["label_format"], price["column_kind"]) == ("code", "security")
+    assert [column["name"] for column in price["columns"]][:4] == [
+        "data_date",
+        "symbol",
+        "source_label",
+        "trade_count",
+    ]
+    assert price["fields"][0]["source_key"] == "price:成交筆數"
+
+
+def _dictionary_document() -> dict:
+    return copy.deepcopy(load_panel_dictionary().model_dump(mode="json"))
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda d: d["tables"].append(copy.deepcopy(d["tables"][0])), "table names must be unique"),
+        (
+            lambda d: d["tables"][0]["fields"].append(copy.deepcopy(d["tables"][0]["fields"][0])),
+            "field names must be unique",
+        ),
+        (
+            lambda d: d["tables"][0]["fields"][0].update(field="symbol"),
+            "leading column name",
+        ),
+        (
+            lambda d: d["tables"][0]["fields"][1].update(
+                source_key=d["tables"][0]["fields"][0]["source_key"]
+            ),
+            "source keys must be unique",
+        ),
+        (lambda d: d["tables"][0]["fields"][0].update(type="decimal"), "type"),
+        (lambda d: d["tables"][0].update(table="Price"), "table"),
+        (lambda d: d["tables"][0].update(unknown=1), "unknown"),
+        (
+            lambda d: d["tables"][0].update(column_kind="series", label_format="code_name"),
+            "series table keeps its labels",
+        ),
+    ],
+)
+def test_a_malformed_dictionary_fails_closed(change, message) -> None:
+    document = _dictionary_document()
+    change(document)
+
+    with pytest.raises(ValidationError, match=message):
+        parse_panel_dictionary(document)
+
+
+def test_a_layout_changes_identity_when_a_field_is_added_or_retyped() -> None:
+    document = _dictionary_document()
+    before = parse_panel_dictionary(document).table("price").layout_sha256()
+
+    retyped = copy.deepcopy(document)
+    retyped["tables"][0]["fields"][0]["type"] = "double"
+    described = copy.deepcopy(document)
+    described["tables"][0]["fields"][0]["description_zh"] = "改寫的說明"
+
+    assert parse_panel_dictionary(retyped).table("price").layout_sha256() != before
+    # Text does not change what the stored columns are.
+    assert parse_panel_dictionary(described).table("price").layout_sha256() == before
+
+
+def test_the_dictionary_decides_which_tables_a_dataset_stores() -> None:
+    assert panel_table_refusal(validate_ingress_request(_request())) is None
+
+    unknown = validate_ingress_request(_request(symbol="after_market_fixed_price"))
+    assert "does not store panel table" in panel_table_refusal(unknown)
+
+    other_dataset = _request()
+    other_dataset["dataset_key"] = "tw_market_panel_early"
+    assert "does not store panel table" in panel_table_refusal(
+        validate_ingress_request(other_dataset)
+    )
+
+    stale = validate_ingress_request(_request(layout_sha256="e" * 64))
+    assert "layout other than the current one" in panel_table_refusal(stale)
+
+
+async def _seed(test_session, monkeypatch) -> dict:
+    # No catalog feed delivers this dataset yet, so FinLab's scope does not list it.
+    monkeypatch.setitem(
+        PROVIDER_DATASET_SCOPE, "finlab", (*PROVIDER_DATASET_SCOPE["finlab"], DATASET)
+    )
+    test_session.add(
+        DatasetRegistry(
+            dataset_key=DATASET,
+            name="TW market panels (late)",
+            asset_class="equity",
+            market="TW",
+            frequency="daily",
+            is_active=True,
+            config=_dataset_config(),
+        )
+    )
+    _, api_key = await create_source_client(
+        test_session,
+        name="panel-source-client",
+        owner="tests",
+        source_name="finlab",
+        allowed_datasets=[DATASET],
+        rate_limit_requests=100,
+        rate_limit_window=60,
+        commit=False,
+    )
+    await test_session.commit()
+    return {get_settings().API_KEY_HEADER: api_key}
+
+
+@pytest.mark.asyncio
+async def test_an_accepted_table_is_retained_as_its_description_only(
+    owned_client: AsyncClient,
+    test_session,
+    monkeypatch,
+) -> None:
+    headers = await _seed(test_session, monkeypatch)
+    request = _request()
+
+    response = await owned_client.post("/api/v1/source/ingest", headers=headers, json=request)
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    attempt = await test_session.get(IngestionAttempt, UUID(body["attempt_id"]))
+    run = await test_session.get(IngestionRun, UUID(body["run_id"]))
+    raw = await test_session.get(RawMarketPayload, run.raw_payload_id)
+    assert attempt.status == "accepted"
+    assert (run.schema_id, run.schema_version, run.raw_records) == ("panel_table", 1, 1)
+    # The rows stay in the bucket; nothing is indexed until a normalizer proves them.
+    assert raw.payload["data"][0]["rows_ref"] == ROWS_REF
+    assert raw.payload["data"][0]["days"] == request["payload"]["data"][0]["days"]
+    assert await test_session.scalar(select(func.count()).select_from(PanelPartition)) == 0
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"symbol": "price"},
+        {"symbol": "after_market_fixed_price"},
+        {"layout_sha256": "e" * 64},
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_dataset_refuses_a_table_or_layout_the_dictionary_does_not_give_it(
+    owned_client: AsyncClient,
+    test_session,
+    monkeypatch,
+    change,
+) -> None:
+    headers = await _seed(test_session, monkeypatch)
+
+    response = await owned_client.post(
+        "/api/v1/source/ingest", headers=headers, json=_request(**change)
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "INGRESS_SCHEMA_NOT_ALLOWED"
+    assert await test_session.scalar(select(func.count()).select_from(RawMarketPayload)) == 0

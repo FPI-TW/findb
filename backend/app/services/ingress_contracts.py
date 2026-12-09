@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
+from app.panel_dictionary import LEADING_COLUMNS, load_panel_dictionary
 from app.schemas.ingress import (
     INDEX_REFERENCE_SCHEMAS,
     INSTITUTIONAL_FLOW_SCHEMAS,
@@ -26,6 +27,7 @@ from app.schemas.ingress import (
     MarketEODIngressRequest,
     MarketEODIngressRequestV2,
     MarketMinuteIngressRequest,
+    PanelTableIngressRequest,
 )
 from app.services.delivery_policy import DeliveryExpectation
 from app.vocabulary import SOURCE_NAME_PATTERN, normalize_asset_class, normalize_market
@@ -43,6 +45,7 @@ ContractModel = (
     | type[IndexChangesIngressRequest]
     | type[InstitutionalFlowSummaryIngressRequest]
     | type[InstitutionalFlowStockIngressRequest]
+    | type[PanelTableIngressRequest]
 )
 PositiveStrictInt = Annotated[StrictInt, Field(ge=1)]
 
@@ -59,6 +62,7 @@ _CONTRACT_MODELS: Mapping[ContractKey, ContractModel] = MappingProxyType(
         ("index_constituent_changes", 1): IndexChangesIngressRequest,
         ("institutional_flow_summary", 1): InstitutionalFlowSummaryIngressRequest,
         ("institutional_flow_stock", 1): InstitutionalFlowStockIngressRequest,
+        ("panel_table", 1): PanelTableIngressRequest,
     }
 )
 
@@ -180,6 +184,70 @@ def get_contract_model(schema_id: str, schema_version: int) -> ContractModel:
         raise UnsupportedIngressContractError(
             f"Unsupported ingress contract: {schema_id}.v{schema_version}"
         ) from exc
+
+
+# ``panel_table.v1``: one table's recent dates in one stored object.
+_PANEL_TABLE_RULES: tuple[dict[str, Any], ...] = (
+    {
+        "id": "panel.single_data_date",
+        "scope": "payload",
+        "description": "the table trade_date equals batch.data_date; coverage dates, when present, run from the first listed day to it",
+        "parameters": {
+            "left": "data[0].trade_date",
+            "operator": "equal",
+            "right": "batch.data_date",
+            "coverage": ["batch.coverage_start_date", "batch.coverage_end_date"],
+        },
+        "context_dependencies": [],
+        "error_code": "INGRESS_SCHEMA_INVALID",
+    },
+    {
+        "id": "panel.days.ordered_window",
+        "scope": "payload.data[0].days",
+        "description": "days are in data_date order without repeats and end at the table trade_date; a date published without rows is listed with row_count 0",
+        "parameters": {
+            "operator": "strictly_increasing",
+            "field": "data_date",
+            "last": "data[0].trade_date",
+        },
+        "context_dependencies": [],
+        "error_code": "INGRESS_SCHEMA_INVALID",
+    },
+    {
+        "id": "panel.row_count.sum",
+        "scope": "payload.data[0]",
+        "description": "row_count equals the sum of days[*].row_count",
+        "parameters": {"left": "row_count", "operator": "equal", "right": "sum(days[*].row_count)"},
+        "context_dependencies": [],
+        "error_code": "INGRESS_SCHEMA_INVALID",
+    },
+    {
+        "id": "panel.rows.layout",
+        "scope": "payload.data[0]",
+        "description": "the object at rows_ref holds exactly the columns x-findb-panel-layout defines for the table, in order, with one row per (data_date, symbol) of the listed days only; the producer maps provider keys and column labels before delivery; its sha256 and byte size are rows_sha256 and rows_bytes",
+        "parameters": {
+            "layout": "x-findb-panel-layout",
+            "data_date": "exchange_local",
+            "enforcement_stage": "normalization",
+        },
+        "context_dependencies": [],
+        "error_code": None,
+    },
+    {
+        "id": "panel.table.dataset_declared",
+        "scope": "payload.data[0]",
+        "description": "symbol is a table the panel dictionary assigns to the dataset, and layout_sha256 is that table's current layout",
+        "parameters": {
+            "row_fields": ["symbol", "layout_sha256"],
+            "dictionary": "source/panel_dictionary.v1.json",
+            "operator": "equal",
+        },
+        "context_dependencies": [
+            {"kind": "published_artifact", "path": "source/panel_dictionary.v1.json"}
+        ],
+        "error_code": "INGRESS_SCHEMA_NOT_ALLOWED",
+    },
+)
 
 
 # ``intraday_partition.v2``: one symbol's trading days of one month, each day a
@@ -515,6 +583,18 @@ def get_contract_json_schema(schema_id: str, schema_version: int) -> dict[str, A
                 },
             ]
         )
+    if schema_id == "panel_table":
+        # One described object per request: no rows to bound, order or deduplicate here.
+        row_rules = (
+            "row.ohlc.",
+            "batch.sequence.",
+            "payload.coverage.",
+            "payload.declared_record_count.",
+            "payload.delivery_key.",
+            "payload.data.max_items",
+        )
+        semantic_rules = [rule for rule in semantic_rules if not rule["id"].startswith(row_rules)]
+        semantic_rules.extend([dict(rule) for rule in _PANEL_TABLE_RULES])
     if schema_id in INSTITUTIONAL_FLOW_SCHEMAS:
         # One whole exchange table per request: no rows to bound, order or deduplicate.
         table_rules = (
@@ -890,6 +970,13 @@ def get_contract_json_schema(schema_id: str, schema_version: int) -> dict[str, A
             "payload.data[*].rows_ref",
             "payload.data[*].rows_sha256",
         ],
+        "panel_table": [
+            "payload.data[*].symbol",
+            "payload.data[*].source_symbol",
+            "payload.data[*].layout_sha256",
+            "payload.data[*].rows_ref",
+            "payload.data[*].rows_sha256",
+        ],
         "market_eod": [
             "payload.data[*].symbol",
             "payload.data[*].source_symbol",
@@ -1109,6 +1196,18 @@ def get_contract_json_schema(schema_id: str, schema_version: int) -> dict[str, A
             if schema_id == "institutional_flow_stock"
             else {}
         ),
+        **(
+            {
+                "x-findb-panel-layout": {
+                    "format": "parquet",
+                    "leading_columns": [column._asdict() for column in LEADING_COLUMNS],
+                    "fields": "source/panel_dictionary.v1.json: tables[symbol].columns",
+                    "layout_identity": "source/panel_dictionary.v1.json: tables[symbol].layout_sha256",
+                }
+            }
+            if schema_id == "panel_table"
+            else {}
+        ),
         **schema,
     }
 
@@ -1179,3 +1278,20 @@ def request_record_kind_allowed(
     return not isinstance(
         request, (IntradayPartitionIngressRequest, IntradayMonthIngressRequest)
     ) or all(row.record_kind == declaration.defaults.record_kind for row in request.payload.data)
+
+
+def panel_table_refusal(request: IngressRequest) -> str | None:
+    """Why the panel dictionary refuses this request's table, or ``None``.
+
+    The dictionary, not the dataset registry, says which tables a panel dataset
+    stores and in which layout, so both are checked against it.
+    """
+    if not isinstance(request, PanelTableIngressRequest):
+        return None
+    delivered = request.payload.data[0]
+    table = load_panel_dictionary().table(delivered.symbol)
+    if table is None or table.dataset_key != request.dataset_key:
+        return f"Dataset {request.dataset_key} does not store panel table {delivered.symbol}"
+    if table.layout_sha256() != delivered.layout_sha256:
+        return f"Panel table {delivered.symbol} was mapped to a layout other than the current one"
+    return None

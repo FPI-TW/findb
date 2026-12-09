@@ -37,6 +37,7 @@ from app.services.delivery_policy import (
 from app.services.full_market import validate_ingest_part
 from app.services.ingestion_attempts import IngestionAttemptService
 from app.services.ingress_contracts import (
+    panel_table_refusal,
     parse_dataset_contract_declaration,
     request_record_kind_allowed,
     validate_dataset_contract_scope,
@@ -645,6 +646,8 @@ class IngestionService:
                 raise ValueError("retained schema is not accepted by the dataset")
             if not request_record_kind_allowed(declaration, retained_request):
                 raise ValueError("retained partition kind is not stored by the dataset")
+            if (refusal := panel_table_refusal(retained_request)) is not None:
+                raise ValueError(refusal)
             if raw_payload.source.strip().lower() not in declaration.provider_scope():
                 raise ValueError("retained source is not allowed for the dataset")
         except ValueError as exc:
@@ -803,6 +806,9 @@ class IngestionService:
                 f"Dataset {request.dataset_key} stores "
                 f"{declaration.defaults.record_kind} partitions only"
             )
+
+        if (refusal := panel_table_refusal(request)) is not None:
+            raise IngressSchemaNotAllowedError(refusal)
 
         delivery_part_id = await validate_ingest_part(self.db, request, dataset)
 
