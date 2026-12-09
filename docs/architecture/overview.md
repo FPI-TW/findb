@@ -50,6 +50,7 @@ backend-first expand/migrate/contract，不能假設兩個EC2同步更新。
 | `tpex` | `tw_tpex_institutional_summary`、`tw_tpex_institutional_stock` | `institutional_flow_summary.v1`、`institutional_flow_stock.v1` |
 | `finlab` | `tw_equity_eod`、`tw_etf_eod` | `market_eod.v1` |
 | `finlab` | `tw_equity_bar_1m`、`tw_etf_bar_1m`、`tw_equity_tick`、`tw_etf_tick` | `intraday_partition.v1` |
+| `finlab` | `tw_market_panel_early`、`tw_market_panel_late` | `panel_table.v1` |
 | `taifex` | `tw_futures_eod` | `futures_eod.v1` |
 
 Daily 只有 Full market 一種 execution profile（Pilot 已退役），使用單一 CLI、provider adapter、

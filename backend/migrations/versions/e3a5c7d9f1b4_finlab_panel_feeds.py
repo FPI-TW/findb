@@ -13,9 +13,9 @@ Each dataset's members are the tables the panel dictionary assigns to it, and
 one request carries a table's recent dates.  Both datasets are created here and
 bound to the existing control ``full_market_finlab_v1``, whose clock stays its
 earliest feed's (the daily bars, 19:30 Taipei).  The FinLab Fetcher's Source
-credential is widened to them only while it still holds exactly the six daily
-and intraday datasets; any other scope is an operator's and is kept.  Nothing
-is acquired until an operator publishes each first universe baseline.
+credential is widened only for the deployment-owned fetcher-finlab key with
+exactly the six daily and intraday datasets. Acquisition starts after an
+operator publishes the first universe baseline and starts the control.
 
 Frozen migration inputs: never import the live catalog or seed. This revision
 replaces 21e8f89c680b as the schedule inspection used by the deploy preflight
@@ -217,17 +217,23 @@ def _require_compliant(connection) -> None:
         raise RuntimeError("Catalog schedule preflight unknown differences: " + ", ".join(unknown))
 
 
-def _set_scope(bind, provider: str, current: list[str], target: list[str]) -> None:
-    """Move a Fetcher Source credential between scopes, only from exactly ``current``."""
+def _expand_fetcher_scope(bind) -> None:
+    """Match the non-expiring identity managed by Fetcher credential reconciliation."""
     bind.execute(
         sa.text(
             "UPDATE source_client SET allowed_datasets = CAST(:target AS jsonb), updated_at = now() "
-            "WHERE lower(trim(source_name)) = :provider AND revoked_at IS NULL "
-            "AND jsonb_typeof(allowed_datasets) = 'array' "
-            "AND allowed_datasets @> CAST(:current AS jsonb) "
-            "AND allowed_datasets <@ CAST(:current AS jsonb)"
+            "WHERE source_name = :provider AND name = 'fetcher-finlab' AND owner = 'deployment' "
+            "AND revoked_at IS NULL AND expires_at IS NULL "
+            "AND CASE WHEN jsonb_typeof(allowed_datasets) = 'array' "
+            "THEN jsonb_array_length(allowed_datasets) END = :size "
+            "AND allowed_datasets @> CAST(:current AS jsonb)"
         ),
-        {"provider": provider, "target": json.dumps(target), "current": json.dumps(current)},
+        {
+            "provider": PROVIDER,
+            "size": len(PREVIOUS_SCOPE),
+            "current": json.dumps(PREVIOUS_SCOPE),
+            "target": json.dumps(STAGED_SCOPE),
+        },
     )
 
 
@@ -255,7 +261,7 @@ def upgrade() -> None:
             ),
             {"scheduler": SCHEDULER_KEY, "key": key},
         )
-    _set_scope(bind, PROVIDER, PREVIOUS_SCOPE, STAGED_SCOPE)
+    _expand_fetcher_scope(bind)
     # A row this revision did not write (ON CONFLICT) must still meet the targets.
     _require_compliant(bind)
 
@@ -271,7 +277,22 @@ def downgrade() -> None:
                 raise RuntimeError(
                     f"Panel dataset {key} has been used; downgrade is blocked (rows in {table})"
                 )
-    _set_scope(bind, PROVIDER, STAGED_SCOPE, PREVIOUS_SCOPE)
+    # Operators may have issued narrower keys since upgrade. The older Backend
+    # rejects the entire credential if even one retired dataset remains in scope.
+    bind.execute(
+        sa.text(
+            """
+            UPDATE source_client
+            SET allowed_datasets = allowed_datasets - CAST(:keys AS text[]),
+                revoked_at = CASE WHEN allowed_datasets - CAST(:keys AS text[]) = '[]'::jsonb
+                                  THEN now() END,
+                updated_at = now()
+            WHERE revoked_at IS NULL AND jsonb_typeof(allowed_datasets) = 'array'
+              AND allowed_datasets ?| CAST(:keys AS text[])
+            """
+        ),
+        {"keys": sorted(NEW_FEEDS)},
+    )
     for statement in (
         "DELETE FROM scheduler_dataset WHERE dataset_key IN :keys",
         "DELETE FROM dataset_registry WHERE dataset_key IN :keys",

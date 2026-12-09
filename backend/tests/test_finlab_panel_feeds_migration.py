@@ -22,19 +22,26 @@ FINLAB = [
     "tw_etf_eod",
     "tw_etf_tick",
 ]
-CLIENT = (
-    "INSERT INTO source_client(client_id,name,source_name,key_hash,allowed_datasets,"
-    "rate_limit_requests,rate_limit_window,usage_count,created_at,updated_at,revoked_at) "
-    "VALUES(gen_random_uuid(),:name,'finlab',:hash,CAST(:scope AS jsonb),100,60,0,now(),now(),"
-    "CASE WHEN :revoked THEN now() END)"
-)
 IN_ADDED = "('tw_market_panel_early', 'tw_market_panel_late')"
+
+
+async def _client(db, label, scope, *, name="fetcher-finlab", owner="deployment", revoked=False):
+    # Key hashes distinguish credentials even when operators reuse the Fetcher's name.
+    await db.execute(
+        text(
+            "INSERT INTO source_client(client_id,name,owner,source_name,key_hash,allowed_datasets,"
+            "rate_limit_requests,rate_limit_window,usage_count,created_at,updated_at,revoked_at) "
+            "VALUES(gen_random_uuid(),:name,:owner,'finlab',:hash,CAST(:scope AS jsonb),"
+            "100,60,0,now(),now(),CASE WHEN :revoked THEN now() END)"
+        ),
+        dict(name=name, owner=owner, hash=label, scope=json.dumps(scope), revoked=revoked),
+    )
 
 
 async def _scopes(engine) -> dict[str, list[str]]:
     async with engine.connect() as db:
-        rows = await db.execute(text("SELECT name, allowed_datasets FROM source_client"))
-        return {name: scope for name, scope in rows.all()}
+        rows = await db.execute(text("SELECT key_hash, allowed_datasets FROM source_client"))
+        return dict(rows.all())
 
 
 async def _report(engine) -> dict[str, str]:
@@ -60,17 +67,18 @@ async def test_the_feeds_join_the_finlab_control_with_the_config_seed_declares()
     ):
         await run_alembic(url, BEFORE)
         async with engine.begin() as db:
-            for name, scope, revoked in (
-                ("fetcher-finlab", FINLAB, False),
-                # In another order: the scope is a set.
-                ("fetcher-finlab-reordered", list(reversed(FINLAB)), False),
-                ("operator-finlab", ["tw_equity_eod", "tw_etf_eod"], False),
-                ("retired-finlab", FINLAB, True),
-            ):
-                await db.execute(
-                    text(CLIENT),
-                    {"name": name, "hash": name, "scope": json.dumps(scope), "revoked": revoked},
+            await _client(db, "managed", list(reversed(FINLAB)))
+            await _client(db, "different-name", FINLAB, name="operator-finlab")
+            await _client(db, "different-owner", FINLAB, owner="operator")
+            await _client(db, "narrow", ["tw_equity_eod", "tw_etf_eod"])
+            await _client(db, "retired", FINLAB, revoked=True)
+            await _client(db, "duplicate", [*FINLAB, FINLAB[0]])
+            await _client(db, "expiring", FINLAB)
+            await db.execute(
+                text(
+                    "UPDATE source_client SET expires_at = now() + interval '1 day' WHERE key_hash = 'expiring'"
                 )
+            )
             clock_before = (
                 await db.execute(
                     text(
@@ -133,10 +141,12 @@ async def test_the_feeds_join_the_finlab_control_with_the_config_seed_declares()
         assert tuple(control) == tuple(clock_before)
         # Only a Fetcher scope of exactly the six datasets is widened; others stay.
         scopes = await _scopes(engine)
-        assert scopes["fetcher-finlab"] == sorted([*FINLAB, *DATASETS_ADDED])
-        assert scopes["fetcher-finlab-reordered"] == sorted([*FINLAB, *DATASETS_ADDED])
-        assert scopes["operator-finlab"] == ["tw_equity_eod", "tw_etf_eod"]
-        assert scopes["retired-finlab"] == FINLAB
+        assert scopes["managed"] == sorted([*FINLAB, *DATASETS_ADDED])
+        assert scopes["different-name"] == scopes["different-owner"] == FINLAB
+        assert scopes["narrow"] == ["tw_equity_eod", "tw_etf_eod"]
+        assert scopes["retired"] == FINLAB
+        assert scopes["duplicate"] == [*FINLAB, FINLAB[0]]
+        assert scopes["expiring"] == FINLAB
         report = await _report(engine)
         assert all(report[f"dataset:{key}"] == "already_compliant" for key in DATASETS_ADDED)
         assert all(status == "already_compliant" for status in report.values())
@@ -182,6 +192,9 @@ async def test_the_feeds_join_the_finlab_control_with_the_config_seed_declares()
         assert "downgrade is blocked" in blocked.value.stderr
         async with engine.begin() as db:
             await db.execute(text("DELETE FROM ingestion_run"))
+            await _client(db, "mixed", ["tw_equity_eod", DATASETS_ADDED[0]], owner="operator")
+            await _client(db, "panels", list(DATASETS_ADDED), owner="operator")
+            await _client(db, "history", [DATASETS_ADDED[1]], revoked=True)
 
         await run_alembic(url, BEFORE, command="downgrade")
         async with engine.connect() as db:
@@ -191,5 +204,16 @@ async def test_the_feeds_join_the_finlab_control_with_the_config_seed_declares()
                     f" + (SELECT count(*) FROM scheduler_dataset WHERE dataset_key IN {IN_ADDED})"
                 )
             )
+            revoked = set(
+                await db.scalars(
+                    text("SELECT key_hash FROM source_client WHERE revoked_at IS NOT NULL")
+                )
+            )
         assert remaining == 0
-        assert (await _scopes(engine))["fetcher-finlab"] == FINLAB
+        scopes = await _scopes(engine)
+        assert scopes["managed"] == FINLAB
+        assert scopes["mixed"] == ["tw_equity_eod"]
+        assert scopes["panels"] == []
+        assert scopes["history"] == [DATASETS_ADDED[1]]
+        assert "panels" in revoked
+        assert "mixed" not in revoked and "managed" not in revoked

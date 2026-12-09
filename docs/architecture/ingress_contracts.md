@@ -211,15 +211,15 @@ v1 相同；不把整月放進一個物件，因為熱門標的的逐筆一個�
 
 ## `panel_table.v1`
 
-每日更新的面板表（FinLab 第二波，#904）以物件參照交付：一個 request 代表一張表在一個資料日的狀態，資料列不在
-request 內，而在 producer 已存進 Raw R2 的 Parquet 物件裡。目前還沒有 dataset 接受它；
-設計見 [FinLab 每日更新資料導入](../dev/finlab-daily-batch2.md)。
+FinLab 的 `tw_market_panel_early` 與 `tw_market_panel_late` 使用此契約。每個 request 代表一張表在一個資料日的狀態，
+以物件參照指向 producer 存進 Raw R2 的 Parquet 資料列。排程與啟用步驟見 [FinLab 每日面板表 feeds](../operations/deployment.md#finlab-每日面板表-feeds)。
 
 `data` 固定只有一筆：
 
 | 欄位 | 規則 |
 | --- | --- |
 | `symbol`、`trade_date` | `symbol` 是表名（daily plan 的成員），不是證券代號；`trade_date` 必須等於 `batch.data_date` |
+| `source_symbol` | 選填。省略或為 `null` 時以 `symbol` 為準。交付 daily plan 時，這個值必須符合凍結名單的 `provider_symbol`，否則回 409 |
 | `mapping_sha256` | producer 轉換時依據的字典映射（provider key、欄位名稱的解析方式、欄位、型別與單位）；必須是欄位字典中該表目前的映射 |
 | `days[]` | 物件涵蓋的每個日期與該日的列數，1–120 筆，依 `data_date` 排序、不重複，最後一筆必須是 `trade_date`；已發布但沒有列的日期以 `row_count` 0 列出 |
 | `row_count` | 物件的總列數，必須等於 `days[*].row_count` 的總和 |

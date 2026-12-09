@@ -53,7 +53,8 @@ from scripts.seed_data import DATASETS
 from tests.full_market_fixtures import historical_admission
 from tests.intraday_support import ACCOUNT, DAY, RAW_BUCKET, Stores
 from tests.test_canonical_ingest_api import _execute_run
-from tests.test_full_market import EVIDENCE, _calendar
+from tests.test_full_market import EVIDENCE, _calendar, _dataset
+from tests.test_panel_table_contract import _request as panel_request
 
 DATASET = "tw_market_panel_early"
 EARLIER = DAY - timedelta(days=1)
@@ -104,6 +105,100 @@ def worker_rows(payload: dict, labels: dict[str, str], values: dict[str, dict[da
     sink = io.BytesIO()
     pq.write_table(table, sink, compression="zstd")
     return sink.getvalue()
+
+
+async def _panel_plan(db, dataset, day: date, symbols: dict[str, str]):
+    """Publish the table-to-provider mapping and freeze it in a daily plan."""
+    await _calendar(db, "TW", [day])
+    release = await submit_universe(
+        db,
+        UniverseSubmitRequest(
+            version=1,
+            dataset_key=dataset.dataset_key,
+            provider="finlab",
+            effective_date=day,
+            observed_at=utc_now(),
+            source_timezone="Asia/Taipei",
+            evidence=[EVIDENCE],
+            members=[
+                {
+                    "symbol": symbol,
+                    "provider_symbol": provider_symbol,
+                    "exchange": "TW",
+                    "currency": "TWD",
+                    "asset_class": "equity",
+                }
+                for symbol, provider_symbol in symbols.items()
+            ],
+        ),
+        allowed_datasets=[dataset.dataset_key],
+    )
+    await publish_universe(
+        db,
+        release.release_id,
+        UniversePublishRequest(
+            evidence_note="Verified official first baseline.", first_baseline_approved=True
+        ),
+        actor="test-owner",
+    )
+    await db.commit()
+    revision = await db.scalar(
+        select(CalendarYearRevision).where(CalendarYearRevision.market == "TW")
+    )
+    await historical_admission(db, dataset, release, day, revision.id)
+    return await create_plan(
+        db,
+        DeliveryPlanCreateRequest(
+            version=1,
+            dataset_key=dataset.dataset_key,
+            provider="finlab",
+            trade_date=day,
+            release_id=release.release_id,
+        ),
+        allowed_datasets=[dataset.dataset_key],
+    )
+
+
+@pytest.mark.parametrize(
+    ("provider_symbol", "source_symbol", "expected"),
+    [
+        ("margin_transactions", None, 202),
+        ("other_table", None, 409),
+        ("other_table", "other_table", 202),
+        ("margin_transactions", "other_table", 409),
+    ],
+)
+async def test_panel_ingest_checks_the_frozen_provider_symbol(
+    owned_client, test_session, provider_symbol, source_symbol, expected
+):
+    body = panel_request(source_symbol=source_symbol)
+    row = body["payload"]["data"][0]
+    if source_symbol is None:
+        del row["source_symbol"]
+    dataset = await _dataset(test_session, body["dataset_key"])
+    day = date.fromisoformat(row["trade_date"])
+    plan = await _panel_plan(test_session, dataset, day, {row["symbol"]: provider_symbol})
+    body["delivery"] = {
+        "slot_id": "taiwan_market_window",
+        "scheduled_for": body["fetched_at"],
+        "target_data_date": day.isoformat(),
+        "work_item_id": plan.parts[0].work_item_id,
+    }
+    _, secret = await create_source_client(
+        test_session,
+        name="panel-source",
+        source_name="finlab",
+        allowed_datasets=[dataset.dataset_key],
+        rate_limit_requests=100,
+        rate_limit_window=60,
+    )
+    response = await owned_client.post(
+        "/api/v1/source/ingest", headers={get_settings().API_KEY_HEADER: secret}, json=body
+    )
+    assert response.status_code == expected, response.text
+    if expected == 409:
+        assert "provider symbol differs" in response.text
+        assert await test_session.scalar(select(RawMarketPayload)) is None
 
 
 @pytest.mark.asyncio
@@ -159,56 +254,10 @@ async def test_the_daily_loop_stores_each_table_once_finlab_publishes_it(
             test_session.add(DatasetRegistry(**deepcopy(item)))
     await test_session.commit()
     dataset = await test_session.get(DatasetRegistry, DATASET)
-    await _calendar(test_session, "TW", [DAY])
-    # The universe the Fetcher's maintenance submits: one member per dictionary table.
     tables = load_panel_dictionary().tables_for(DATASET)
     assert sorted(table.table for table in tables) == ["price", "price_earning_ratio"]
-    release = await submit_universe(
-        test_session,
-        UniverseSubmitRequest(
-            version=1,
-            dataset_key=DATASET,
-            provider="finlab",
-            effective_date=DAY,
-            observed_at=utc_now(),
-            source_timezone="Asia/Taipei",
-            evidence=[EVIDENCE],
-            members=[
-                {
-                    "symbol": table.table,
-                    "provider_symbol": table.table,
-                    "exchange": "TW",
-                    "currency": "TWD",
-                    "asset_class": "equity",
-                }
-                for table in tables
-            ],
-        ),
-        allowed_datasets=[DATASET],
-    )
-    await publish_universe(
-        test_session,
-        release.release_id,
-        UniversePublishRequest(
-            evidence_note="Verified official first baseline.", first_baseline_approved=True
-        ),
-        actor="test-owner",
-    )
-    await test_session.commit()
-    revision = await test_session.scalar(
-        select(CalendarYearRevision).where(CalendarYearRevision.market == "TW")
-    )
-    await historical_admission(test_session, dataset, release, DAY, revision.id)
-    plan = await create_plan(
-        test_session,
-        DeliveryPlanCreateRequest(
-            version=1,
-            dataset_key=DATASET,
-            provider="finlab",
-            trade_date=DAY,
-            release_id=release.release_id,
-        ),
-        allowed_datasets=[DATASET],
+    plan = await _panel_plan(
+        test_session, dataset, DAY, {table.table: table.table for table in tables}
     )
     key = "full_market_finlab_v1"
     control = await test_session.get(SchedulerControl, key)

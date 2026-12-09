@@ -868,11 +868,13 @@ Migration `e3a5c7d9f1b4` 新增兩個 dataset，由既有的 FinLab runtime 抓�
 - 成員是欄位字典（`backend/configs/panel_dictionary.v1.json`）指派給該 dataset 的表，一個 request 交付一張表最近
   幾個資料日。FinLab 還沒發布到當天的表不下載、不計配額，留給 no-data 重試輪（每輪結算後依序等待 30、60、60、
   120 分鐘，最後一輪在期限前 30 分鐘；見 [成員診斷狀態](full_market.md#成員診斷狀態)），其他表照常交付。兩條 feed 在 `default` 執行線，historical 為 `unsupported`。
-- **Backend**：兩個 dataset 綁定既有的 `full_market_finlab_v1`（control 時鐘仍是最早的 feed，19:30）；`fetcher-finlab`
-  的 Source credential 範圍正好是原本六個 dataset 時擴為八個，其他範圍保留不動。這個 revision 是目前的部署前
-  schedule inspection（見[部署前排程檢查](#部署前排程檢查)）。Dataset 已有使用紀錄（含 `panel_partition`）時拒絕
-  downgrade；downgrade 會把 credential 範圍改回六個 dataset。與所有 migration 相同，回退到舊 Backend image 前必須
-  先 downgrade 到 `d1f3a5c7e9b2`。
+- 兩個 dataset 綁定既有的 `full_market_finlab_v1`（control 時鐘仍是最早的 feed，19:30）。這個 revision 也負責
+  [部署前排程檢查](#部署前排程檢查)。
+- 升版只擴充部署管理的 FinLab Source 金鑰。名稱須為 `fetcher-finlab`、`owner=deployment`、未撤銷、無到期日，
+  且授權範圍恰為原本六個 dataset。部署後確認該金鑰已涵蓋八個 dataset，必要時執行 Fetcher 憑證對帳。
+- 回退到上一版 Backend image 前須先 downgrade 到 `d1f3a5c7e9b2`。任一面板 dataset 已有使用紀錄
+  （含 `panel_partition`）就會阻擋回退。回退會從所有尚未撤銷的 Source 金鑰移除兩項面板授權，
+  保留其餘授權。若範圍因此清空，該金鑰會一併撤銷。
 - **Fetcher**：沒有新的 consumer、secret 或 bundle 版號；需要含面板抓取（#908）的 image。FinLab 的公開發布索引
   （`r2.finlab.finance`）不帶 token、不計配額；差異檔的下載與日 K 共用同一個帳號配額。
 - **儲存**：資料列物件與 FinLab 的原始差異檔在 Raw R2，canonical 是 Canonical R2 的日檔，索引在 `panel_partition`；

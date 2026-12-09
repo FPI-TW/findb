@@ -477,7 +477,7 @@ FinLab 的台股與 ETF 1 分 K、逐筆成交存在 Canonical R2 的 Parquet �
 
 FinLab 每日更新的面板表（#904）存在 Canonical R2 的 Parquet 物件，一張表一個資料日一個物件，索引在
 `panel_partition`；契約與正規化見 [`panel_table.v1`](../architecture/ingress_contracts.md#panel_tablev1)。
-目前還沒有 dataset 接受這個契約，兩個端點在 dataset 啟用前回傳空清單或 404。
+兩個 dataset 為 `tw_market_panel_early` 與 `tw_market_panel_late`。已啟用的表在首次交付前會列在清單中，`coverage` 為 `null`。
 
 - **`GET /serve/panels`**：列出 active 面板 dataset 的表，以及每張表的欄位（名稱、型別、單位、中英文說明）
   與已儲存的日期（`coverage`；已發布但沒有資料列的日期也算）。認證規則同 `/serve/datasets`。
