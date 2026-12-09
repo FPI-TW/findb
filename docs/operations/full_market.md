@@ -574,6 +574,8 @@ Historical 日期延後重試（failure code `DEFERRED`）時，Fetcher 把同�
 或回應內容；Backend settle 驗證格式，不符時回 `PROVIDER_WORK_INVALID_PROOF`。Admin
 `/provider-work` 的 `last_failure_detail` 回傳與 `last_failure_code` 同一次 attempt 的
 `proof.deferral`，Dashboard 顯示為「最近實際失敗：DEFERRED（provider_retry · blocked · HTTP 403）」。
+整月盤中回補每 200 檔讓出執行線時也記成 `DEFERRED`（`reason: "month_yield"`），這是排程輪替而不是失敗，
+不列為最近實際失敗；之前有真正失敗時仍顯示那一次。
 `--health` 輸出的 `source_error_diagnostics` 為未完成成員最新分類的計數。歷史紀錄只會新增，
 不改寫 `full_work`、prepared bytes、receipts 或 failure budget。
 

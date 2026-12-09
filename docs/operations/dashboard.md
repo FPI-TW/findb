@@ -182,7 +182,7 @@ API 回傳的其他供應商仍可動態補入；同一清單也供 Source 憑�
 資料來自唯讀 Admin `/provider-work`，不包含 lease token；
 初次回應前顯示 loading，使用既有 operations query refresh 註冊與 session query scope。
 
-每列另顯示最近已結算批次成員數與耗時、完成／待處理／人工處理數，以及最近實際失敗原因；有每日抓取窗口時
+每列另顯示最近已結算批次成員數與耗時、完成／待處理／人工處理數，以及最近實際失敗原因（整月回補按時讓出執行線不算失敗）；有每日抓取窗口時
 另顯示下次開窗時間（現役供應商都沒有 provider-wide 每日窗口）；historical 延後重試另附延後原因、供應商錯誤類別與 HTTP status
 （見 [Full market](full_market.md) 的診斷段落）。`第 N 次執行` 是 provider work 的 queue attempt 序號（FIFO 輪替），停止／恢復、Source 錯誤或批次讓出
 都會開始新的一次；它不是成員失敗重試，也不是 no-data 重試輪數（後者含首輪最多 5 輪，記在 Fetcher）。
