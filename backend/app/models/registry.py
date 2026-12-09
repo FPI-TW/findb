@@ -1546,6 +1546,8 @@ class NormalizationOutbox(Base):
     __table_args__ = (
         Index("idx_normalization_outbox_pending", "status", "available_at"),
         Index("idx_normalization_outbox_run", "run_id"),
+        # The dispatcher's repair reads each queued job's latest publication (#894).
+        Index("idx_normalization_outbox_job_delivery", "job_id", "delivery_id"),
         Index(
             "uq_normalization_outbox_active_job",
             "job_id",

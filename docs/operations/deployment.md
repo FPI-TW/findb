@@ -724,6 +724,16 @@ Migration `b3d9f1a7c2e4` 只新增兩個部分索引：
 後執行 migration 的部署程序即可。Downgrade 只移除索引、不改資料；回退到舊 Backend image 前必須先 downgrade 到
 `6c4672ffadf3`。
 
+## normalization outbox 的工作索引
+
+Migration `c4e8a2d6f1b3` 只新增索引 `idx_normalization_outbox_job_delivery`（`normalization_outbox` 的
+`job_id, delivery_id`）。Dispatcher 啟動時與每 `OUTBOX_RECONCILE_SECONDS` 執行一次 `reconcile_stale_jobs`，要讀每筆
+排隊工作在這次 delivery 的最後發布時間；原本 `job_id` 只有涵蓋 pending／publishing 的部分唯一索引，所以每筆排隊
+工作都整表掃描一次 outbox。2026-12-09 production 約 248 萬列、每次約 0.45 秒，一次進來 1,248 筆工作時，一輪修復
+超過 10 分鐘，期間 dispatcher 完全不發布（#894）。Outbox 列建立後只更新 `status`、`published_at` 與 claim 欄位，
+都不在這個索引內，寫入成本不變。沿用停止 writers 後執行 migration 的部署程序即可。Downgrade 只移除索引、不改資料；
+回退到舊 Backend image 前必須先 downgrade 到 `ff42ba86adc0`。
+
 ## 期貨到期日欄位退役
 
 FinDB 不記錄期貨的到期日與最後結算日（Owner 2026-12-02 決定，#733）。`futures_contract.expiry_date` 從來沒有
