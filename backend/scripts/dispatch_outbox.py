@@ -7,7 +7,7 @@ import time
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
-from app.db_engine import create_app_engine
+from app.db_engine import create_app_engine, deadline_session
 from app.services.delivery_monitor import scan_missing_deliveries
 from app.services.delivery_plan_summary import backfill_missing_summaries
 from app.services.ingestion_attempts import reconcile_stale_ingestion_attempts
@@ -24,6 +24,7 @@ from app.task_queue import declare_topology
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 settings = get_settings()
+SUMMARY_BACKFILL_TIMEOUT_SECONDS = 30
 
 
 async def reconcile_stale_attempts_safely(
@@ -51,13 +52,10 @@ async def scan_missing_deliveries_safely(
     """Keep delivery-monitor failures isolated from durable outbox dispatch."""
     started = time.monotonic()
     try:
-        async with session_factory() as session:
-            try:
-                async with asyncio.timeout(settings.DELIVERY_MONITOR_TIMEOUT_SECONDS):
-                    result = await scan_missing_deliveries(session)
-            except BaseException:
-                await asyncio.shield(session.rollback())
-                raise
+        async with deadline_session(
+            session_factory, settings.DELIVERY_MONITOR_TIMEOUT_SECONDS
+        ) as session:
+            result = await scan_missing_deliveries(session)
     except TimeoutError:
         logger.error(
             "Missing dataset delivery scan timed out after %s seconds",
@@ -132,9 +130,8 @@ async def stale_delivery_repair_loop(
 
     Repair used to run inside the publish loop. When its statement never returned,
     nothing was published for 10.5 hours (#894). Here a slow or failed round costs
-    only that round. No client timeout wraps the statement: cancelling a statement
-    on a dead connection makes asyncpg wait for an answer that never comes. The
-    connection's TCP keepalive and the server-side statement timeout end it instead.
+    only that round. The connection's TCP keepalive and the server-side statement
+    timeout end a statement that does not return.
     """
     while True:
         await repair_stale_deliveries_safely(session_factory, broker_unavailable)
@@ -228,9 +225,10 @@ async def summary_backfill_loop(
     while True:
         count = 0
         try:
-            async with session_factory() as session:
-                async with asyncio.timeout(30):
-                    count = await backfill_missing_summaries(session)
+            async with deadline_session(
+                session_factory, SUMMARY_BACKFILL_TIMEOUT_SECONDS
+            ) as session:
+                count = await backfill_missing_summaries(session)
             if count:
                 logger.info("Initialized %s delivery plan summaries", count)
         except Exception:

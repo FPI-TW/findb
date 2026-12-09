@@ -236,10 +236,13 @@ Dispatcher 的每個等待都有上限。2026-12-08 一條對端已消失的資�
   dispatcher 與 raw-cleanup 都使用。`pg_stat_activity.application_name` 是 `findb-serve`、`findb-ingest`、
   `findb-worker`、`findb-dispatcher` 等，可以分辨連線屬於哪個程序。一次性的維運 script 沒有套用。
 - 不要用 `asyncio.timeout` 或取消 task 來限制資料庫 statement。連線已斷時，取消會讓 SQLAlchemy 嘗試正常關閉
-  連線，asyncpg 則無限期等伺服器回覆被取消的 statement；之後連線被重置也不會返回。所以修復與發布的
-  statement 沒有 client 端逾時，上限來自上表前兩項。
-- Delivery monitor 與 summary backfill 仍以 `asyncio.timeout` 限制整輪時間。連線在那一輪剛好斷掉時，該 task
-  會停住，發布不受影響。
+  連線，asyncpg 則無限期等伺服器回覆被取消的 statement；之後連線被重置也不會返回。修復與發布的 statement
+  沒有 client 端逾時，上限來自上表前兩項。
+- 需要 client 端上限時用 `app/db_engine.py` 的 `deadline_session`：到期先中止連線，再取消工作，所以連線
+  已斷也會結束。它整輪固定用同一條連線，commit 之後也不換，中止時不會波及其他 task 正在用的連線。
+- Delivery monitor（`DELIVERY_MONITOR_TIMEOUT_SECONDS`，30 秒）與 summary backfill（30 秒）用
+  `deadline_session` 限制整輪時間。逾時會丟棄那條連線，下一輪重新連線。連線還活著時，資料庫不會收到取消，
+  被放棄的 statement 會跑到 `DISPATCHER_STATEMENT_TIMEOUT_SECONDS` 為止（#898）。
 
 ## RabbitMQ volume全毀
 

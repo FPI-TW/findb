@@ -59,7 +59,7 @@ Dashboard 每 60 秒輪詢的 Admin 讀取，成本會乘上輪詢次數，曾�
 | 任務 | 位置 | 邊界 |
 | --- | --- | --- |
 | Engine／session | `app/models/base.py` | Async engine、sessionmaker與revision／table驗證 |
-| Engine 建立 | `app/db_engine.py` | `create_app_engine`：TCP keepalive、`application_name`與選用的`statement_timeout` |
+| Engine 建立 | `app/db_engine.py` | `create_app_engine`：TCP keepalive、`application_name`與選用的`statement_timeout`；`deadline_session`：有client端上限的session |
 | Canonical tables | `app/models/canonical.py` | Instrument、calendar、EOD、minute、盤中分區索引、交易所官方行情、corporate action、macro與futures |
 | 其他 canonical tables | `app/models/index_reference.py`、`institutional_flow.py`、`correction.py` | 恒指成分股文件、三大法人表、Admin 修正紀錄 |
 | Registry tables | `app/models/registry.py` | Dataset、universe、daily plan、scheduler、run、job、outbox與DQ state |
@@ -80,8 +80,9 @@ Dashboard 每 60 秒輪詢的 Admin 讀取，成本會乘上輪詢次數，曾�
 - 長時間執行的程序以`create_app_engine`建立engine，不直接呼叫`create_async_engine`；asyncpg
   預設沒有TCP keepalive，對端消失時statement不會失敗也不會返回（#894）。
 - 不用`asyncio.timeout`或取消task限制資料庫statement：連線已斷時，取消會讓asyncpg無限期等
-  伺服器回覆。上限交給keepalive與資料庫端`statement_timeout`，見
-  `docs/operations/ingestion.md`的「Dispatcher 的等待上限」。
+  伺服器回覆。上限交給keepalive與資料庫端`statement_timeout`；需要client端上限時用
+  `app/db_engine.py`的`deadline_session`。見`docs/operations/ingestion.md`的
+  「Dispatcher 的等待上限」。
 - 重大schema變更需在相關plan／runbook記錄migration、rollout與compatibility影響。
 
 ## Normalize
