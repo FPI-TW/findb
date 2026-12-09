@@ -1,6 +1,6 @@
-# FinLab 盤中資料導入（#564 第 1 批）設計
+# FinLab 盤中資料導入（#564 第一波）設計
 
-> 狀態：第 1 批已上線，production 自 2026-11-18 起每日執行四條盤中 feed。追蹤 issue：
+> 狀態：已上線（#564 的第一波；2026-12-09 以前稱為第 1 批），production 自 2026-11-18 起每日執行四條盤中 feed。追蹤 issue：
 > [#564](https://github.com/FPI-TW/findb/issues/564)。現行行為以下列文件為準：
 > [FinLab 盤中 feed](../operations/full_market.md#finlab-盤中-feed)（排程、名單、成員結果與回補）、
 > [盤中資料的儲存](../architecture/intraday_storage.md)、[`intraday_partition` 契約](../architecture/ingress_contracts.md#intraday_partitionv1)
@@ -9,7 +9,7 @@
 
 ## 範圍
 
-第 1 批導入三項台股盤中資料，來源都是 FinLab：
+這裡導入三項台股盤中資料，來源都是 FinLab：
 
 | 項目 | FinLab 名稱 | 處理方式 |
 | --- | --- | --- |

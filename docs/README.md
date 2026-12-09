@@ -24,6 +24,7 @@
 | 查看尚未完成且已核准的工作 | [dev/backlog.md](dev/backlog.md) |
 | 盤中資料（1 分 K、逐筆成交）在 Canonical R2 的物件、索引表、正規化規則與月底合併 | [architecture/intraday_storage.md](architecture/intraday_storage.md) |
 | FinLab 盤中資料的實測事實、設計理由與尚未整併的項目 | [dev/finlab-intraday-batch1.md](dev/finlab-intraday-batch1.md) |
+| FinLab 每日更新資料（第二波，#904）的三波劃分、盤點、已核准的設計方向與子批次 | [dev/finlab-daily-batch2.md](dev/finlab-daily-batch2.md) |
 | FMP provider 的需求範圍、實測、指數選取依據、後續階段與待決事項 | [dev/fmp-provider.md](dev/fmp-provider.md) |
 | 還原價的調整因子表、各 provider 的調整行為、計算方式與 DQ | [dev/price-adjustment-factors.md](dev/price-adjustment-factors.md) |
 | FactSet 港股 EOD、每日 HKEX 清單與現行名單回補 | [operations/factset_hk.md](operations/factset_hk.md) |
