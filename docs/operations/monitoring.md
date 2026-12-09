@@ -221,7 +221,7 @@ observation window to hide the signal; let the next datum return it to `OK`.
 
 `infra/acceptance/collect_native_feed_evidence.py` 以明確的 environment 與 trade date 收集共用 catalog 中有
 acquisition 且有 table-backed 讀取模型的 feeds（`native_feed_evidence.sampled_feed()`，目前十條日線 feeds）；
-FinLab 的四條盤中 feed（Canonical R2 物件）、HKEX 官方行情、三大法人表與 HSIL 參考資料尚未涵蓋。
+FinLab 的四條盤中 feed 與兩條每日面板表 feed（Canonical R2 物件）、HKEX 官方行情、三大法人表與 HSIL 參考資料尚未涵蓋。
 
 ```bash
 AWS_PROFILE=staging python3 infra/acceptance/collect_native_feed_evidence.py \

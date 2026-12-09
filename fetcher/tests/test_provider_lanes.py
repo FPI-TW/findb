@@ -26,7 +26,8 @@ from findb_fetcher.scheduler_control import SchedulerControlClient
 from test_full_market import _runtime
 
 INTRADAY = ("tw_equity_bar_1m", "tw_etf_bar_1m", "tw_equity_tick", "tw_etf_tick")
-EOD = ("tw_equity_eod", "tw_etf_eod")
+# FinLab's default-lane feeds: the daily bars and the daily panel tables.
+DEFAULT = ("tw_equity_eod", "tw_etf_eod", "tw_market_panel_early", "tw_market_panel_late")
 NOW = datetime(2026, 11, 20, tzinfo=timezone.utc).timestamp()
 OLD = "2026-11-12T00:00:00+00:00"
 DEFAULT_WORK = "019a0000-0000-7000-8000-000000000021"
@@ -36,7 +37,7 @@ LANE_WORK = "019a0000-0000-7000-8000-000000000022"
 @pytest.fixture
 def intraday_lane():
     """The packaged descriptors, where FinLab's intraday feeds run in their own lane."""
-    assert full_market_cli._LANES["finlab"] == {"default": set(EOD), "intraday": set(INTRADAY)}
+    assert full_market_cli._LANES["finlab"] == {"default": set(DEFAULT), "intraday": set(INTRADAY)}
 
 
 def test_packaged_descriptors_run_only_finlab_intraday_outside_the_default_lane():
@@ -55,7 +56,7 @@ def test_packaged_descriptors_run_only_finlab_intraday_outside_the_default_lane(
 
 def test_lane_feeds_split_one_provider(intraday_lane):
     assert metadata.provider_lanes("finlab") == ("default", "intraday")
-    assert {f["dataset_key"] for f in metadata.lane_feeds("finlab")} == set(EOD)
+    assert {f["dataset_key"] for f in metadata.lane_feeds("finlab")} == set(DEFAULT)
     assert {f["dataset_key"] for f in metadata.lane_feeds("finlab", "intraday")} == set(INTRADAY)
     assert metadata.provider_lanes("twelve_data") == ("default",)
     with pytest.raises(metadata.ExecutionMetadataError):
@@ -319,7 +320,7 @@ def test_execution_config_exposes_only_the_lanes_feeds(intraday_lane):
     lane = resolve_execution_config(
         value, provider="finlab", environment="local", profile="full_market", lane="intraday"
     )
-    assert {feed["dataset_key"] for feed in default.feeds} == set(EOD)
+    assert {feed["dataset_key"] for feed in default.feeds} == set(DEFAULT)
     assert {feed["dataset_key"] for feed in lane.feeds} == set(INTRADAY)
     assert default.digest == lane.digest
 
@@ -341,7 +342,7 @@ def test_runtime_installs_only_its_lanes_feeds(intraday_lane, tmp_path, monkeypa
     from findb_fetcher.full_market_state import FullMarketState
 
     monkeypatch.setenv("APP_ENVIRONMENT", "local")
-    for lane, own, other in (("default", EOD, INTRADAY), ("intraday", INTRADAY, EOD)):
+    for lane, own, other in (("default", DEFAULT, INTRADAY), ("intraday", INTRADAY, DEFAULT)):
         runtime = FullMarketRuntime(
             provider="finlab",
             config={},

@@ -325,6 +325,96 @@
       "unlisted_symbols": "none"
     },
     {
+      "asset_class": "equity",
+      "bounded_monitor": {
+        "deadline": null,
+        "enabled": false
+      },
+      "calendar_market": "TW",
+      "calendar_required": false,
+      "capabilities": {
+        "acquisition": true,
+        "historical": "unsupported",
+        "source": true
+      },
+      "completion_deadline": {
+        "local_time": "08:00",
+        "timezone": "Asia/Taipei",
+        "trade_date_day_offset": 1
+      },
+      "contract": {
+        "accepted_versions": [
+          1
+        ],
+        "current_version": 1,
+        "schema_id": "panel_table"
+      },
+      "dataset_key": "tw_market_panel_early",
+      "delivery": {
+        "slot_id": "taiwan_market_window"
+      },
+      "frequency": "daily",
+      "historical_cohort": null,
+      "historical_lookback_days": null,
+      "historical_requests_per_date": null,
+      "lane": "default",
+      "lifecycle": "active",
+      "market": "TW",
+      "provider": "finlab",
+      "schedule": {
+        "local_time": "20:00",
+        "target_date_lag_days": 0,
+        "timezone": "Asia/Taipei"
+      },
+      "universe_mode": "refreshed",
+      "unlisted_symbols": "none"
+    },
+    {
+      "asset_class": "equity",
+      "bounded_monitor": {
+        "deadline": null,
+        "enabled": false
+      },
+      "calendar_market": "TW",
+      "calendar_required": false,
+      "capabilities": {
+        "acquisition": true,
+        "historical": "unsupported",
+        "source": true
+      },
+      "completion_deadline": {
+        "local_time": "10:00",
+        "timezone": "Asia/Taipei",
+        "trade_date_day_offset": 1
+      },
+      "contract": {
+        "accepted_versions": [
+          1
+        ],
+        "current_version": 1,
+        "schema_id": "panel_table"
+      },
+      "dataset_key": "tw_market_panel_late",
+      "delivery": {
+        "slot_id": "taiwan_market_window"
+      },
+      "frequency": "daily",
+      "historical_cohort": null,
+      "historical_lookback_days": null,
+      "historical_requests_per_date": null,
+      "lane": "default",
+      "lifecycle": "active",
+      "market": "TW",
+      "provider": "finlab",
+      "schedule": {
+        "local_time": "22:00",
+        "target_date_lag_days": 0,
+        "timezone": "Asia/Taipei"
+      },
+      "universe_mode": "refreshed",
+      "unlisted_symbols": "none"
+    },
+    {
       "asset_class": "index",
       "bounded_monitor": {
         "deadline": null,
@@ -1204,7 +1294,9 @@
       "tw_equity_tick",
       "tw_etf_bar_1m",
       "tw_etf_eod",
-      "tw_etf_tick"
+      "tw_etf_tick",
+      "tw_market_panel_early",
+      "tw_market_panel_late"
     ],
     "fmp": [
       "hk_index_eod",
@@ -1234,5 +1326,5 @@
       "tw_twse_institutional_summary"
     ]
   },
-  "source_sha256": "e05dbfbc9123c2b87680e661e09931fb539f61868de3f173d3e5eec0726523c3"
+  "source_sha256": "67ee97eec9b82e41d4f34fff8ecb051924f7f9968ad805e00d338f11000c3ae9"
 }

@@ -623,7 +623,7 @@ historical 未結證據；不重新 attestation、不改寫保留的 work graph�
 first dates、既有 plan／work／receipts，retired rows 不動。既有 frozen deadline 是監控權威，不遷移或重建；
 新 plan 使用 catalog。
 
-最新一個改排程的 migration 同時是部署前的 schedule inspection，目前是 `21e8f89c680b`。部署時 Schema-v4
+最新一個改排程的 migration 同時是部署前的 schedule inspection，目前是 `e3a5c7d9f1b4`。部署時 Schema-v4
 coordinator 在 candidate one-shot migration block 以既有 migration credential wrapper 執行
 `python /app/scripts/preflight_catalog_schedule.py`（唯讀 transaction，逐列分類為 `known_old_default`、
 `already_compliant` 或 `unknown_difference`），成功才執行 Alembic、exact revision check、privilege／credential／registry
@@ -853,3 +853,33 @@ Migration `54a916bdb18f` 新增四個 dataset，每個交易所的每張表各�
 - 沒有新 provider：bundle 版號、secrets 與 consumers 都不變。部署時兩個 control 必須是 stopped
   （Fetcher 部署前檢查）；FinDB 先、Fetcher 後，落差期間舊 Fetcher 會略過還沒安裝的 feed。
 - Native feed evidence 不抽樣這兩個契約（它們寫入自己的發布表，不是 EOD canonical）。
+
+## FinLab 每日面板表 feeds
+
+Migration `e3a5c7d9f1b4` 新增兩個 dataset，由既有的 FinLab runtime 抓取（設計與剩餘工作見
+[設計文件](../dev/finlab-daily-batch2.md)，契約見 [panel_table.v1](../architecture/ingress_contracts.md#panel_tablev1)，
+查詢見 [API 使用說明](../api/api_usage_guide.md#每日面板表)）：
+
+| Dataset | 契約 | 排程（台北，當天） | 期限 |
+| --- | --- | --- | --- |
+| `tw_market_panel_early` | `panel_table.v1` | 20:00 | 隔日 08:00 |
+| `tw_market_panel_late` | `panel_table.v1` | 22:00 | 隔日 10:00 |
+
+- 成員是欄位字典（`backend/configs/panel_dictionary.v1.json`）指派給該 dataset 的表，一個 request 交付一張表最近
+  幾個資料日。FinLab 還沒發布到當天的表不下載、不計配額，留給 no-data 重試輪（每輪結算後依序等待 30、60、60、
+  120 分鐘，最後一輪在期限前 30 分鐘；見 [成員診斷狀態](full_market.md#成員診斷狀態)），其他表照常交付。兩條 feed 在 `default` 執行線，historical 為 `unsupported`。
+- **Backend**：兩個 dataset 綁定既有的 `full_market_finlab_v1`（control 時鐘仍是最早的 feed，19:30）；`fetcher-finlab`
+  的 Source credential 範圍正好是原本六個 dataset 時擴為八個，其他範圍保留不動。這個 revision 是目前的部署前
+  schedule inspection（見[部署前排程檢查](#部署前排程檢查)）。Dataset 已有使用紀錄（含 `panel_partition`）時拒絕
+  downgrade；downgrade 會把 credential 範圍改回六個 dataset。與所有 migration 相同，回退到舊 Backend image 前必須
+  先 downgrade 到 `d1f3a5c7e9b2`。
+- **Fetcher**：沒有新的 consumer、secret 或 bundle 版號；需要含面板抓取（#908）的 image。FinLab 的公開發布索引
+  （`r2.finlab.finance`）不帶 token、不計配額；差異檔的下載與日 K 共用同一個帳號配額。
+- **儲存**：資料列物件與 FinLab 的原始差異檔在 Raw R2，canonical 是 Canonical R2 的日檔，索引在 `panel_partition`；
+  兩個 bucket 沿用盤中資料的設定，不需要新的 bucket 或金鑰。原始差異檔預定保留 90 天，刪除機制尚未實作
+  （目前不會刪除；2A 的 41 張表全部上線後每天約 135 MB），列在 #904。
+- **部署順序**：替既有 provider 加 feed，見[Backend 與 Fetcher 的 feed 目錄版本落差](#backend-與-fetcher-的-feed-目錄版本落差)：
+  停止 FinLab control、部署 FinDB、部署 Fetcher。之後兩個 dataset 各由 Owner 在 Dashboard 的名單頁手動更新一次，
+  產生第一份 baseline（成員是字典的表，證據是 FinLab 的公開發布索引；字典裡有 key 不在索引的表記為 mapping gap），
+  把首日設成單一日期，再由 Owner start。沒有 baseline 的 dataset 不會被納入，既有六個 dataset 不受影響。
+- Native feed evidence 不抽樣這個契約（資料在 Canonical R2 的物件，不是 EOD canonical）。

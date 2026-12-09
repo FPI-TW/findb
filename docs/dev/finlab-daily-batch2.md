@@ -378,7 +378,7 @@ panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/part.parquet          
 | 1b | Backend：寫日檔的 normalizer、交付證據（規則見 [契約文件](../architecture/ingress_contracts.md#panel_tablev1)） | 沒有 dataset 接受，不生效 |
 | 2 | Backend：兩個 Serve 端點（說明見 [API 使用說明](../api/api_usage_guide.md#每日面板表)）；單一代號的查詢在月檔完成前上限 31 天 | 沒有資料 |
 | 3 | Fetcher：讀發布索引、下載差異檔、欄位轉換、資料列物件、名單 | 沒有 feed，不執行 |
-| 4 | 開關：catalog 的兩條 feed、dataset、FinLab 憑證範圍的 migration、排程 | 部署順序為停 FinLab control、Backend、Fetcher、啟動 |
+| 4 | 開關：catalog 的兩條 feed、dataset、FinLab 憑證範圍的 migration `e3a5c7d9f1b4`、排程（上線步驟見 [部署文件](../operations/deployment.md#finlab-每日面板表-feeds)） | 部署順序為停 FinLab control、Backend、Fetcher；兩個 dataset 各手動更新名單一次、設首日後啟動 |
 | 5 | 月底合併擴及面板、文件整併 | — |
 
 之後在 staging 驗收，再上 production。第 4 個 PR 沿用盤中資料上線時的順序與限制。
@@ -391,6 +391,6 @@ Owner 於 2026-12-09 確認：
 | --- | --- |
 | `after_market_fixed_price`（盤後定價） | 不納入 2A，列為待決定；2A 是 41 張表、248 個 key |
 | dataset | `tw_market_panel_early`（交易日 20:00）與 `tw_market_panel_late`（交易日 22:00） |
-| 原始差異檔 | 存進 Raw R2，保留 90 天；每天約 135 MB，穩定後約 12 GB |
+| 原始差異檔 | 存進 Raw R2，保留 90 天；每天約 135 MB，穩定後約 12 GB（刪除機制尚未實作，與第 5 個 PR 的清理一起處理） |
 | 欄位的英文名稱 | 隨第一個 PR 的字典起草，由 Owner 在 PR 審閱 |
 | 第一次上線的表 | 先上 5 張：`price` 其餘欄位、`margin_transactions`、`foreign_investors_shareholding`、`security_lending`、`price_earning_ratio`；staging 驗收通過後，其餘的表以字典 PR 分批加入 |

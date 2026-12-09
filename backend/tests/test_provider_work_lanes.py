@@ -17,6 +17,8 @@ from app.services import provider_work as queue
 from app.utils import utc_now
 
 INTRADAY = ("tw_equity_bar_1m", "tw_etf_bar_1m", "tw_equity_tick", "tw_etf_tick")
+# FinLab's default-lane feeds: the daily bars and the daily panel tables.
+DEFAULT_LANE = ("tw_equity_eod", "tw_etf_eod", "tw_market_panel_early", "tw_market_panel_late")
 
 
 def _catalog_data(**lanes: str) -> dict:
@@ -82,7 +84,7 @@ def test_only_finlab_intraday_feeds_run_outside_the_default_lane():
     [
         # Nothing would be left in the default lane to run retired maintenance.
         (
-            {"tw_equity_eod": "tables", "tw_etf_eod": "tables", **dict.fromkeys(INTRADAY, "x")},
+            {**dict.fromkeys(DEFAULT_LANE, "tables"), **dict.fromkeys(INTRADAY, "x")},
             "acquiring default-lane feed",
         ),
         ({"tw_equity_bar_1m": "Intraday"}, "String should match pattern"),

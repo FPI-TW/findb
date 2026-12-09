@@ -19,12 +19,12 @@ FINLAB_FEEDS = {
     "tw_etf_bar_1m",
     "tw_equity_tick",
     "tw_etf_tick",
+    "tw_market_panel_early",
+    "tw_market_panel_late",
 }
-# FinLab's daily EOD runs in the default lane, its intraday feeds in their own.
-LANE_FEEDS = {
-    "default": {"tw_equity_eod", "tw_etf_eod"},
-    "intraday": FINLAB_FEEDS - {"tw_equity_eod", "tw_etf_eod"},
-}
+# FinLab's daily EOD and panel tables run in the default lane, its intraday feeds in their own.
+DEFAULT_LANE = {"tw_equity_eod", "tw_etf_eod", "tw_market_panel_early", "tw_market_panel_late"}
+LANE_FEEDS = {"default": DEFAULT_LANE, "intraday": FINLAB_FEEDS - DEFAULT_LANE}
 
 
 def resolve(value, lane="default"):
@@ -306,7 +306,8 @@ def test_a_date_queues_its_earlier_scheduled_feeds_first(tmp_path, monkeypatch, 
     class Clock(datetime):
         @classmethod
         def now(cls, tz=None):
-            # 19:00 in Taipei: every FinLab feed of the day is due in the same round.
+            # 19:00 in Taipei: the day's bars and intraday feeds are due in the same round;
+            # the panel tables (20:00 and 22:00) are due only for the day before.
             return datetime.fromisoformat("2026-11-13T11:00:00+00:00").astimezone(tz)
 
     monkeypatch.setattr(module, "datetime", Clock)
@@ -340,7 +341,12 @@ def test_a_date_queues_its_earlier_scheduled_feeds_first(tmp_path, monkeypatch, 
         "default": ["tw_equity_eod", "tw_etf_eod"],
         "intraday": ["tw_equity_bar_1m", "tw_equity_tick", "tw_etf_bar_1m", "tw_etf_tick"],
     }[lane]
-    assert daily == [(day, key) for day in ("2026-11-12", "2026-11-13") for key in one_date]
+    # Each feed keeps its own clock: a panel dataset is queued once its own time has come.
+    panels = ["tw_market_panel_early", "tw_market_panel_late"] if lane == "default" else []
+    assert daily == [
+        *(("2026-11-12", key) for key in (*one_date, *panels)),
+        *(("2026-11-13", key) for key in one_date),
+    ]
 
 
 @pytest.mark.parametrize("fault", [None, "http", "cache", "bytes", "object"])

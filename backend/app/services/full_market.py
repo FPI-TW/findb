@@ -70,6 +70,7 @@ from app.schemas.ingress import (
     MarketEODIngressRequestV2,
     MarketEODRow,
     MarketMinuteRow,
+    PanelTableRow,
     index_reference_member,
 )
 from app.services.effective_calendar import (
@@ -2155,6 +2156,7 @@ async def validate_ingest_part(
                 IntradayPartitionRow,
                 InstitutionalFlowSummaryRow,
                 InstitutionalFlowStockRow,
+                PanelTableRow,
             ),
         ):
             effective_currency = (

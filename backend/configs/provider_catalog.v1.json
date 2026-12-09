@@ -572,6 +572,96 @@
       "calendar_required": false
     },
     {
+      "provider": "finlab",
+      "dataset_key": "tw_market_panel_early",
+      "lane": "default",
+      "market": "TW",
+      "calendar_market": "TW",
+      "asset_class": "equity",
+      "frequency": "daily",
+      "contract": {
+        "schema_id": "panel_table",
+        "current_version": 1,
+        "accepted_versions": [
+          1
+        ]
+      },
+      "lifecycle": "active",
+      "capabilities": {
+        "source": true,
+        "acquisition": true,
+        "historical": "unsupported"
+      },
+      "schedule": {
+        "timezone": "Asia/Taipei",
+        "local_time": "20:00",
+        "target_date_lag_days": 0
+      },
+      "completion_deadline": {
+        "timezone": "Asia/Taipei",
+        "local_time": "08:00",
+        "trade_date_day_offset": 1
+      },
+      "bounded_monitor": {
+        "enabled": false,
+        "deadline": null
+      },
+      "delivery": {
+        "slot_id": "taiwan_market_window"
+      },
+      "historical_cohort": null,
+      "historical_requests_per_date": null,
+      "historical_lookback_days": null,
+      "universe_mode": "refreshed",
+      "unlisted_symbols": "none",
+      "calendar_required": false
+    },
+    {
+      "provider": "finlab",
+      "dataset_key": "tw_market_panel_late",
+      "lane": "default",
+      "market": "TW",
+      "calendar_market": "TW",
+      "asset_class": "equity",
+      "frequency": "daily",
+      "contract": {
+        "schema_id": "panel_table",
+        "current_version": 1,
+        "accepted_versions": [
+          1
+        ]
+      },
+      "lifecycle": "active",
+      "capabilities": {
+        "source": true,
+        "acquisition": true,
+        "historical": "unsupported"
+      },
+      "schedule": {
+        "timezone": "Asia/Taipei",
+        "local_time": "22:00",
+        "target_date_lag_days": 0
+      },
+      "completion_deadline": {
+        "timezone": "Asia/Taipei",
+        "local_time": "10:00",
+        "trade_date_day_offset": 1
+      },
+      "bounded_monitor": {
+        "enabled": false,
+        "deadline": null
+      },
+      "delivery": {
+        "slot_id": "taiwan_market_window"
+      },
+      "historical_cohort": null,
+      "historical_requests_per_date": null,
+      "historical_lookback_days": null,
+      "universe_mode": "refreshed",
+      "unlisted_symbols": "none",
+      "calendar_required": false
+    },
+    {
       "provider": "taifex",
       "dataset_key": "tw_futures_eod",
       "lane": "default",

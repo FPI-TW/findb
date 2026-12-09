@@ -54,6 +54,8 @@ SUPPORTED_DATASETS = (
     "tw_etf_bar_1m",
     "tw_equity_tick",
     "tw_etf_tick",
+    "tw_market_panel_early",
+    "tw_market_panel_late",
 )
 
 
@@ -521,6 +523,46 @@ def _staged_flow_dataset(dataset_key: str, name: str) -> dict[str, Any]:
     )
 
 
+def _staged_panel_dataset(dataset_key: str, name: str) -> dict[str, Any]:
+    """Daily panel tables of one publication-time group: one fixed member per table.
+
+    The panel dictionary names the dataset's tables. One request carries a
+    table's recent dates, so completeness is the frozen plan's; a row count or
+    a bounded monitor would measure nothing.
+    """
+    feed = _catalog_feed(dataset_key)
+    assert feed.schedule is not None
+    expectation = _eod_delivery_expectation(
+        mode="incremental",
+        market=feed.calendar_market,
+        source=feed.provider,
+        minimum_count=0,
+        slot_id=feed.delivery.slot_id,
+        local_time=time.fromisoformat(feed.schedule.local_time).isoformat(),
+    )
+    expectation["baseline"]["enabled"] = False
+    expectation["record_count"]["action"] = "disabled"
+    expectation["schedule"]["enabled"] = False
+    expectation["missing_delivery"] = {"action": "disabled", "expected_sources": []}
+    config = _catalog_contract_config(dataset_key, currency="TWD", delivery_expectation=expectation)
+    config["full_market"] = {
+        "enabled": False,
+        "required": True,
+        "activation_date": None,
+        "calendar_market": feed.calendar_market,
+    }
+    config["source_precedence"] = [feed.provider]
+    return _catalog_dataset(
+        dataset_key,
+        name=name,
+        description=(
+            f"Staged {feed.provider} {_contract_label(feed)} daily panel tables; "
+            "one fixed member per table of the panel dictionary"
+        ),
+        config=config,
+    )
+
+
 def _staged_reference_dataset(dataset_key: str, name: str, description: str) -> dict[str, Any]:
     """A publisher's index reference documents: one whole document part per plan member.
 
@@ -637,6 +679,9 @@ DATASETS.extend(
         _staged_flow_dataset("tw_twse_institutional_stock", "上市三大法人個股買賣超"),
         _staged_flow_dataset("tw_tpex_institutional_summary", "上櫃三大法人買賣金額"),
         _staged_flow_dataset("tw_tpex_institutional_stock", "上櫃三大法人個股買賣超"),
+        # FinLab daily panel tables, one dataset per publication-time group (#904).
+        _staged_panel_dataset("tw_market_panel_early", "台股每日面板表（20:00 前發布）"),
+        _staged_panel_dataset("tw_market_panel_late", "台股每日面板表（20:00 後發布）"),
     ]
 )
 
@@ -822,6 +867,8 @@ async def seed_datasets(session: AsyncSession) -> None:
             "tw_twse_institutional_stock",
             "tw_tpex_institutional_summary",
             "tw_tpex_institutional_stock",
+            "tw_market_panel_early",
+            "tw_market_panel_late",
             "tw_etf_eod",
             "tw_futures_eod",
         }:

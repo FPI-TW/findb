@@ -63,6 +63,8 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         ("finlab", "tw_etf_bar_1m"),
         ("finlab", "tw_equity_tick"),
         ("finlab", "tw_etf_tick"),
+        ("finlab", "tw_market_panel_early"),
+        ("finlab", "tw_market_panel_late"),
         ("taifex", "tw_futures_eod"),
         ("fmp", "hk_index_eod"),
         ("fmp", "us_index_eod"),
@@ -120,6 +122,9 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         "tw_etf_bar_1m": ("Asia/Taipei", "19:35", "Asia/Taipei", "07:35", 1),
         "tw_equity_tick": ("Asia/Taipei", "19:35", "Asia/Taipei", "07:35", 1),
         "tw_etf_tick": ("Asia/Taipei", "19:35", "Asia/Taipei", "07:35", 1),
+        # Daily panel tables, one dataset per publication-time group (#904).
+        "tw_market_panel_early": ("Asia/Taipei", "20:00", "Asia/Taipei", "08:00", 1),
+        "tw_market_panel_late": ("Asia/Taipei", "22:00", "Asia/Taipei", "10:00", 1),
         "tw_futures_eod": ("Asia/Taipei", "17:00", "Asia/Taipei", "05:00", 1),
         # Index groups by publication time; New York's is fetched the next Taipei morning.
         "hk_index_eod": ("Asia/Hong_Kong", "20:00", "Asia/Hong_Kong", "08:00", 1),

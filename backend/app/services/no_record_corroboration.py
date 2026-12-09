@@ -32,7 +32,7 @@ BOARD_LOT_PRICED_MARKETS = frozenset({"TW"})
 
 
 def _daily_feed(dataset_key: str, provider: str) -> FeedDefinition | None:
-    """The same provider's daily feed of the same market and asset class, if exactly one."""
+    """The same provider's daily bar feed of the same market and asset class, if exactly one."""
     feeds = {feed.dataset_key: feed for feed in acquisition_feeds()}
     intraday = feeds.get(dataset_key)
     if (
@@ -46,6 +46,7 @@ def _daily_feed(dataset_key: str, provider: str) -> FeedDefinition | None:
         for feed in feeds.values()
         if feed.provider == provider
         and feed.frequency == "daily"
+        and feed.contract.schema_id == "market_eod"
         and feed.market == intraday.market
         and feed.calendar_market == intraday.calendar_market
         and feed.asset_class == intraday.asset_class

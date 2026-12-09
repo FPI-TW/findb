@@ -219,6 +219,62 @@
           "enabled": false,
           "deadline": null
         }
+      },
+      {
+        "provider": "finlab",
+        "dataset_key": "tw_market_panel_early",
+        "market": "TW",
+        "calendar_market": "TW",
+        "asset_class": "equity",
+        "frequency": "daily",
+        "contract": {
+          "schema_id": "panel_table",
+          "current_version": 1,
+          "accepted_versions": [
+            1
+          ]
+        },
+        "scheduled_time": "20:00",
+        "source_timezone": "Asia/Taipei",
+        "target_date_lag_days": 0,
+        "publication_retry_window_seconds": 41400,
+        "completion_deadline": {
+          "timezone": "Asia/Taipei",
+          "local_time": "08:00",
+          "trade_date_day_offset": 1
+        },
+        "bounded_monitor": {
+          "enabled": false,
+          "deadline": null
+        }
+      },
+      {
+        "provider": "finlab",
+        "dataset_key": "tw_market_panel_late",
+        "market": "TW",
+        "calendar_market": "TW",
+        "asset_class": "equity",
+        "frequency": "daily",
+        "contract": {
+          "schema_id": "panel_table",
+          "current_version": 1,
+          "accepted_versions": [
+            1
+          ]
+        },
+        "scheduled_time": "22:00",
+        "source_timezone": "Asia/Taipei",
+        "target_date_lag_days": 0,
+        "publication_retry_window_seconds": 41400,
+        "completion_deadline": {
+          "timezone": "Asia/Taipei",
+          "local_time": "10:00",
+          "trade_date_day_offset": 1
+        },
+        "bounded_monitor": {
+          "enabled": false,
+          "deadline": null
+        }
       }
     ]
   },

@@ -81,7 +81,8 @@ async def export(spec):
     # Intraday feeds store objects, not table rows; an exchange's quotes are served
     # only as corrections of the provider's EOD rows; the exchanges' institutional
     # tables are their own publication tables; index reference documents are
-    # archived whole, with no member rows. This sampler covers none of them yet.
+    # archived whole, with no member rows; daily panel tables are objects of their
+    # own layout. This sampler covers none of them yet.
     unsampled = {
         "intraday_partition",
         "exchange_daily_quote",
@@ -89,6 +90,7 @@ async def export(spec):
         "institutional_flow_stock",
         "index_constituents",
         "index_constituent_changes",
+        "panel_table",
     }
     catalog = [
         feed.model_dump()

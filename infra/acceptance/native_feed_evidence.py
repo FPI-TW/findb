@@ -16,8 +16,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # The Backend export samples table-backed rows of a feed's own read model; intraday
 # objects, exchange quotes (served as corrections of provider rows), the exchanges'
-# institutional tables (their own publication tables) and index reference
-# documents (archived whole, no member rows) have none yet.
+# institutional tables (their own publication tables), index reference
+# documents (archived whole, no member rows) and daily panel tables (objects
+# of their own layout) have none yet.
 UNSAMPLED_SCHEMAS = frozenset(
     {
         "intraday_partition",
@@ -26,6 +27,7 @@ UNSAMPLED_SCHEMAS = frozenset(
         "institutional_flow_stock",
         "index_constituents",
         "index_constituent_changes",
+        "panel_table",
     }
 )
 
