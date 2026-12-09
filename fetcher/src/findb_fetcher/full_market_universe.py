@@ -61,6 +61,9 @@ _TW_ISIN_CLASS_COLUMNS = (
     "備註",
 )
 TAIFEX_URL = "https://openapi.taifex.com.tw/v1/DailyMarketReportFut"
+# FinLab's public index of what it has published; evidence of the panel tables' keys.
+FINLAB_REVISION_INDEX_URL = "https://r2.finlab.finance/data-revisions/v1/finlab_tw_stock_item.json"
+FINLAB_PANEL_DATASETS = ("tw_market_panel_early", "tw_market_panel_late")
 TAIFEX_HISTORY_URL = "https://www.taifex.com.tw/cht/3/futDataDown"
 # Official reports that answer HTTP 200 with an empty body before publication.
 EMPTY_OFFICIAL_SNAPSHOT_URLS = frozenset({TAIFEX_URL})
@@ -107,6 +110,9 @@ def official_snapshot_dataset(url: str, datasets: Collection[str] = ()) -> str:
         return "hk_equity_official_eod" if "hk_equity_official_eod" in datasets else "hk_equity_eod"
     if url == TAIFEX_URL:
         return "tw_futures_eod"
+    if url == FINLAB_REVISION_INDEX_URL:
+        installed = [dataset for dataset in FINLAB_PANEL_DATASETS if dataset in datasets]
+        return installed[0] if installed else FINLAB_PANEL_DATASETS[0]
     return "tw_etf_eod" if url in TW_ISIN_ETF_URLS else "tw_equity_eod"
 
 

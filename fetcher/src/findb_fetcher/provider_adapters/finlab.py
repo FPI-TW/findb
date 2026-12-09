@@ -70,6 +70,18 @@ from findb_fetcher.providers.finlab_intraday import (
     fetch_partitions,
     manifest_bytes,
 )
+from findb_fetcher.providers.finlab_panel import (
+    REVISION_INDEX_URL,
+    FinLabPanelMappingError,
+    FinLabPanelNotPublishedError,
+    PanelTable,
+    blob_name,
+    evidence_bytes,
+    fetch_revision_index,
+    fetch_table,
+    load_panel_tables,
+    publication,
+)
 from findb_fetcher.raw_storage import RawObject
 
 # Shared FinLab evidence URL; the bundle checksum identifies the exact observation.
@@ -85,6 +97,9 @@ INTRADAY_DATASETS: Mapping[str, tuple[str, str]] = {
     "tw_etf_tick": ("tick", "tw_etf_eod"),
 }
 FINLAB_PRICE_FIELDS = ("open", "high", "low", "close")
+# One read of FinLab's public publication index serves the panel tables asked
+# about within this long; a later round reads it again.
+FINLAB_REVISION_INDEX_TTL_SECONDS = 120
 # A table that cannot be fetched fails for every member alike. The plan retries it
 # as a whole after this delay until its completion deadline; no member is charged.
 FINLAB_OUTAGE_DELAY_SECONDS = 5 * 60
@@ -266,11 +281,33 @@ class FinLabAdapter(ProviderAdapter):
         # (dataset, provider symbol, month) -> the days of a month backfill already
         # answered, kept until the symbol's month is delivered (#731).
         self.month_days: dict[tuple[str, str, date], dict[date, IntradayPartition]] = {}
+        # The installed panel dictionary, read once; ``{}`` when the image has none.
+        self.panel: dict[str, PanelTable] | None = None
+        # (read monotonic, FinLab's publication index).
+        self.revision_index: tuple[float, Mapping[str, Any]] | None = None
 
     def reset(self) -> None:
         self.bundles.clear()
         self.paired.clear()
         self.month_days.clear()
+        self.revision_index = None
+
+    def panel_tables(self, dataset_key: str | None = None) -> dict[str, PanelTable]:
+        """The dictionary's tables, of one dataset when given.
+
+        A dataset is a panel dataset when the dictionary assigns it a table, so
+        the daily and intraday datasets never depend on the dictionary.
+        """
+        if self.panel is None:
+            try:
+                self.panel = load_panel_tables()
+            except FinLabConfigError:
+                self.panel = {}
+        if dataset_key is None:
+            return self.panel
+        return {
+            name: table for name, table in self.panel.items() if table.dataset_key == dataset_key
+        }
 
     def account_usage(self, dataset_key: str) -> dict[str, float] | None:
         """The account's daily usage, with the seconds until FinLab resets it.
@@ -507,6 +544,13 @@ class FinLabAdapter(ProviderAdapter):
         # Each dataset downloads only its own lists; a refresh covers one dataset.
         cohorts: dict[str, list[dict[str, Any]]] = {}
         official: dict[str, dict[str, bytes]] = {}
+        panel = [dataset for dataset in context.zones if self.panel_tables(dataset)]
+        if panel:
+            groups = self._panel_universe(panel, context)
+            if len(panel) == len(context.zones):
+                return groups
+            rest = {key: zone for key, zone in context.zones.items() if key not in groups}
+            return groups | self.build_universe(feeds, replace(context, zones=rest))
         intraday = [dataset for dataset in INTRADAY_DATASETS if dataset in context.zones]
         if intraday:
             groups = self._intraday_universe(intraday, context)
@@ -583,6 +627,129 @@ class FinLabAdapter(ProviderAdapter):
         for dataset, evidence in catalogue_snapshots.items():
             groups[dataset].evidence.update(evidence)
         return groups
+
+    def _panel_universe(
+        self, datasets: Sequence[str], context: UniverseContext
+    ) -> dict[str, UniverseSnapshot]:
+        """Each dataset's tables from the installed dictionary, one member per table.
+
+        The evidence is FinLab's public publication index: a table whose keys it
+        all lists is mapped, any other is a gap until FinLab publishes them.
+        """
+        raw = context.snapshot(REVISION_INDEX_URL)
+        try:
+            published = json.loads(raw)["datasets"]
+            if not isinstance(published, Mapping):
+                raise ValueError("unsupported index")
+        except (ValueError, KeyError, TypeError):
+            raise FinLabOperationalError(
+                "FinLab publication index is malformed", "bad_response"
+            ) from None
+        return {
+            dataset: UniverseSnapshot(
+                context.observed_at.astimezone(context.zones[dataset]).date(),
+                [
+                    {
+                        "symbol": table.table,
+                        "provider_symbol": table.table,
+                        # A table spans both boards; the market is its only venue.
+                        "exchange": "TW",
+                        "currency": "TWD",
+                        "asset_class": "equity",
+                        "mapping_status": (
+                            "mapped"
+                            if all(
+                                blob_name(field.source_key) in published for field in table.fields
+                            )
+                            else "gap"
+                        ),
+                    }
+                    for table in self.panel_tables(dataset).values()
+                ],
+                {REVISION_INDEX_URL: raw},
+            )
+            for dataset in datasets
+        }
+
+    def _acquire_panel(
+        self, member: Mapping[str, Any], context: AcquisitionContext
+    ) -> AcquisitionResult:
+        dataset, day = context.dataset_key, context.trade_date
+        table = self.panel_tables(dataset).get(str(member["symbol"]))
+        contract = context.contract or {}
+        if table is None or contract.get("schema_id") != "panel_table":
+            raise FinLabConfigError("FinLab panel dataset has no such table")
+        gateway = self.gateway(context.observe_response)
+        now = time.monotonic()
+        if (
+            self.revision_index is None
+            or now - self.revision_index[0] > FINLAB_REVISION_INDEX_TTL_SECONDS
+        ):
+            index, _ = fetch_revision_index(
+                gateway, context.http, on_observed_bytes=context.observe_response
+            )
+            self.revision_index = (now, index)
+        ready, published_at = publication(self.revision_index[1], table, day)
+        if ready is False:
+            # Asked before any download: an unpublished table costs no quota.
+            raise FinLabPanelNotPublishedError("FinLab has not published the panel table")
+        window = fetch_table(gateway, table, day, published_at=published_at)
+        stored = _persist_all(
+            context, table.table, [(body, "feather") for _, body in window.originals]
+        )
+        evidence = context.persist(
+            evidence_bytes(
+                table,
+                day,
+                [
+                    (name, item.ref, item.sha256, item.size_bytes)
+                    for (name, _), item in zip(window.originals, stored, strict=True)
+                ],
+            ),
+            table.table,
+        )
+        rows = context.persist(window.rows, table.table, payload_format="parquet")
+        request = {
+            "dataset_key": dataset,
+            "schema_id": contract["schema_id"],
+            "schema_version": contract["current_version"],
+            "source": "finlab",
+            "request_key": f"finlab:{dataset}:{table.table}:{day.isoformat()}",
+            "idempotency_key": f"finlab:{dataset}:{table.table}:{day.isoformat()}",
+            "fetched_at": context.fetched_at.astimezone(timezone.utc)
+            .isoformat()
+            .replace("+00:00", "Z"),
+            "payload": {
+                "batch": {
+                    "data_date": day.isoformat(),
+                    "delivery_mode": "incremental",
+                    "declared_record_count": 1,
+                },
+                "data": [
+                    {
+                        "symbol": table.table,
+                        "source_symbol": table.table,
+                        "trade_date": day.isoformat(),
+                        "mapping_sha256": table.mapping_sha256,
+                        "days": [
+                            {"data_date": data_date, "row_count": count}
+                            for data_date, count in window.days
+                        ],
+                        "row_count": window.row_count,
+                        "rows_ref": rows.ref,
+                        "rows_sha256": rows.sha256,
+                        "rows_bytes": rows.size_bytes,
+                        "rows_format": "parquet",
+                        "source_published_at": window.published_at.astimezone(timezone.utc)
+                        .isoformat()
+                        .replace("+00:00", "Z"),
+                    }
+                ],
+            },
+        }
+        if context.delivery is not None:
+            request["delivery"] = dict(context.delivery)
+        return AcquisitionResult.data(request, evidence)
 
     def _intraday_universe(
         self, datasets: Sequence[str], context: UniverseContext
@@ -879,6 +1046,8 @@ class FinLabAdapter(ProviderAdapter):
     def acquire(self, member: Mapping[str, Any], context: AcquisitionContext) -> AcquisitionResult:
         if context.dataset_key in INTRADAY_DATASETS:
             return self._acquire_intraday(member, context)
+        if self.panel_tables(context.dataset_key):
+            return self._acquire_panel(member, context)
         return self._member_result(member, context, *self._bundle(context))
 
     def unlisted_requests(self, context: AcquisitionContext) -> list[tuple[str, AcquisitionResult]]:
@@ -1074,6 +1243,18 @@ class FinLabAdapter(ProviderAdapter):
                 no_data=True,
                 code="finlab_partition_not_ready",
             )
+        if phase == "member" and isinstance(exc, FinLabPanelNotPublishedError):
+            # Each table is published on its own: this one waits for its bounded
+            # retries while the round goes on with the others.
+            return ProviderFailure(
+                FailureKind.MEMBER,
+                reason="empty_response",
+                no_data=True,
+                code="finlab_panel_not_published",
+            )
+        if phase == "member" and isinstance(exc, FinLabPanelMappingError):
+            # The published values do not fit the dictionary: only this table fails.
+            return ProviderFailure(FailureKind.MEMBER, code="finlab_panel_" + exc.code)
         if phase == "member" and isinstance(exc, FinLabTargetNotReadyError):
             return ProviderFailure(
                 FailureKind.ROUND_RETRY,
@@ -1121,12 +1302,14 @@ class FinLabAdapter(ProviderAdapter):
         return PASSTHROUGH
 
     def pending_shared_fetch(self, dataset_key: str, trade_date: date) -> bool:
-        if dataset_key in INTRADAY_DATASETS:
+        if dataset_key in INTRADAY_DATASETS or self.panel_tables(dataset_key):
             return False
         return (dataset_key, trade_date) not in self.bundles
 
     def member_outcome(self, exc: BaseException) -> tuple[str, str | None] | None:
         # One symbol's values failing the mapper never reject the shared tables.
+        if isinstance(exc, FinLabPanelMappingError):
+            return ("invalid", "row_structure_invalid")
         if isinstance(exc, FinLabPayloadError) and not isinstance(exc, FinLabTargetNotReadyError):
             return ("invalid", "row_structure_invalid")
         return super().member_outcome(exc)

@@ -21,6 +21,7 @@ OPERATIONS = {
     "finlab.usage": ("findb_fetcher.providers.finlab", "native_usage"),
     "finlab.security_table": ("findb_fetcher.providers.finlab", "native_security_table"),
     "finlab.intraday": ("findb_fetcher.providers.finlab_intraday", "native_intraday"),
+    "finlab.panel": ("findb_fetcher.providers.finlab_panel", "native_panel"),
     "factset.query": ("findb_fetcher.providers.factset", "native_query"),
 }
 

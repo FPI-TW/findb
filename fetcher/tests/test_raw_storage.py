@@ -583,6 +583,25 @@ def test_r2_store_keeps_a_parquet_object_under_its_own_type_and_extension() -> N
     assert stored.sha256 == hashlib.sha256(raw).hexdigest()
 
 
+def test_r2_store_keeps_a_provider_arrow_file_exactly_as_served() -> None:
+    client = FakeR2()
+    raw = b"ARROW1 provider differential ARROW1"
+
+    stored = R2RawPayloadStore(_config(), client=client).persist(
+        raw,
+        dataset_key="tw_market_panel_late",
+        source_symbol="margin_transactions",
+        provider="finlab",
+        payload_format="feather",
+    )
+
+    assert client.calls[0]["Body"] == raw
+    assert client.calls[0]["ContentType"] == "application/vnd.apache.arrow.file"
+    assert client.calls[0]["Key"].startswith("finlab/tw_market_panel_late/")
+    assert client.calls[0]["Key"].endswith(f"/{hashlib.sha256(raw).hexdigest()}.feather")
+    assert stored.sha256 == hashlib.sha256(raw).hexdigest()
+
+
 def test_r2_store_reports_its_object_size_limit() -> None:
     assert R2RawPayloadStore(_config(), client=FakeR2()).max_object_bytes == (
         _config().max_object_bytes

@@ -747,6 +747,9 @@ def verify_sdk_contract() -> None:
     from findb_fetcher.providers.finlab_intraday import verify_intraday_contract
 
     verify_intraday_contract()
+    from findb_fetcher.providers.finlab_panel import verify_panel_contract
+
+    verify_panel_contract()
 
 
 def _refused_login(*args: object, **kwargs: object) -> None:

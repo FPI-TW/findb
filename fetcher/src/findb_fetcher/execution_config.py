@@ -24,6 +24,8 @@ _IMPLEMENTED_ADAPTERS = frozenset(
         ("finlab", "tw_etf_bar_1m"),
         ("finlab", "tw_equity_tick"),
         ("finlab", "tw_etf_tick"),
+        ("finlab", "tw_market_panel_early"),
+        ("finlab", "tw_market_panel_late"),
         ("taifex", "tw_futures_eod"),
         ("hkex", "hk_equity_official_eod"),
         ("hkex", "hk_index_constituents"),
