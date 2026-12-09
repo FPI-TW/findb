@@ -23,6 +23,7 @@ from app.models.canonical import (
     MacroSeries,
     MarketDataEOD,
     MarketDataMinute,
+    PanelPartition,
     RollRule,
     TradingCalendar,
 )
@@ -129,6 +130,7 @@ __all__ = [
     "CalendarImportBatch",
     "MarketDataEOD",
     "MarketDataMinute",
+    "PanelPartition",
     "CorporateAction",
     "ETFDetails",
     "BondDetails",

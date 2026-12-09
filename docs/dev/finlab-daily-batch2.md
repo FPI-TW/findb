@@ -293,10 +293,13 @@ Fetcher 的轉換規則、Backend 的檢查依據與 Serve 說明的來源。新
 
 一個請求是一張表的一個資料日，以物件參照交付，形狀比照 `intraday_partition` 與三大法人個股表。
 
-- **`data` 固定一筆**：`symbol` 是表名（plan 成員）、`trade_date` 等於 `batch.data_date`、字典版本，以及下面的 `days[]`。
-- **`days[]` 涵蓋差異檔的整個範圍**（最近 40 個索引日）。每一天有 `data_date`、`row_count`、`rows_sha256`，
-  全部的資料列放在同一個 Parquet 物件（`rows_ref`、`rows_bytes`，上限 16 MiB）。
-  Backend 逐日比對雜湊，只改寫有變動的日期；這就是「差異檔範圍內的更正隨每日更新寫入」的做法。
+- **`data` 固定一筆**：`symbol` 是表名（plan 成員）、`trade_date` 等於 `batch.data_date`、`mapping_sha256`
+  （producer 依據的字典映射，涵蓋 provider key、欄位名稱的解析方式、欄位、型別與單位；尚未收件的交付必須用字典目前的映射），
+  以及下面的 `days[]`。
+- **`days[]` 涵蓋差異檔的整個範圍**（最近 40 個索引日），列出每一天的 `data_date` 與 `row_count`；
+  全部的資料列放在同一個 Parquet 物件（`rows_ref`、`rows_sha256`、`rows_bytes`，上限 16 MiB）。
+  Backend 讀出物件後逐日計算內容雜湊，與索引比對，只改寫有變動的日期；這就是「差異檔範圍內的更正隨每日更新寫入」的做法。
+  每日的雜湊由 Backend 自己算，不由 producer 提供，兩邊就不必約定同一種序列化方式。
 - **資料列的欄位**：`data_date`、`symbol`（代號或序列名稱）、`source_label`（FinLab 原本的欄位名稱），
   之後依字典的順序一個欄位一欄，型別照字典。整列都是空值的不送。
 - **發布版本**：每個 key 在 FinLab 的內容雜湊與發布時間。同一張表同一資料日以發布時間較新的為準。
@@ -329,8 +332,8 @@ panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/day=<DD>/part.parquet 
 panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/part.parquet            # 月檔
 ```
 
-- 索引表 `panel_partition`：每個（dataset、表、資料日）一列，記列數、資料列雜湊、來源的發布時間、字典版本、
-  物件位置與版本、寫入的 run。讀取一律先查索引。
+- 索引表 `panel_partition`：每個（dataset、表、資料日）一列，記列數、該日資料列的雜湊、來源的發布時間、欄位配置與字典映射的雜湊、
+  物件位置與版本、寫入的 run。已發布但沒有列的日期也有一列，不指向任何物件。讀取一律先查索引。
 - 月檔依（代號、資料日）排序並分成固定大小的 row group，寫入代號的統計；查單一證券時只讀含該代號的 row group。
 - 已合併月份的某一天被更正時，照盤中資料的做法先寫日檔、索引改指向它，下一輪再併回月檔。
 - 一張 2,700 檔、16 個欄位的表，一個月的月檔估計 2–3 MB。
@@ -351,7 +354,8 @@ panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/part.parquet          
 
 | PR | 內容 | 上線後的狀態 |
 | --- | --- | --- |
-| 1 | Backend：字典格式與第一批表、`panel_table.v1`、索引表 migration、寫日檔的 normalizer、交付證據 | 沒有 dataset 接受，不生效 |
+| 1a | Backend：字典格式與第一批 5 張表、`panel_table.v1`、索引表 migration | 沒有 dataset 接受，不生效 |
+| 1b | Backend：寫日檔的 normalizer、交付證據 | 沒有 dataset 接受，不生效 |
 | 2 | Backend：兩個 Serve 端點 | 沒有資料 |
 | 3 | Fetcher：讀發布索引、下載差異檔、欄位轉換、資料列物件 | 沒有 feed，不執行 |
 | 4 | 開關：catalog 的兩條 feed、dataset、FinLab 憑證範圍的 migration、排程 | 部署順序為停 FinLab control、Backend、Fetcher、啟動 |

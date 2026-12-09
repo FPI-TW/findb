@@ -60,11 +60,11 @@ Scheduler delivery可額外帶完整`delivery` object：`slot_id`、`scheduled_f
 | 欄位 | 規則 |
 | --- | --- |
 | `data_date` | 主要業務日期 |
-| `delivery_mode` | EOD使用`full_snapshot`、`incremental`或`backfill`；minute固定`sequenced_snapshot`；`intraday_partition`與`exchange_daily_quote`只接受`incremental`或`backfill` |
+| `delivery_mode` | EOD使用`full_snapshot`、`incremental`或`backfill`；minute固定`sequenced_snapshot`；`intraday_partition`、`panel_table`與`exchange_daily_quote`只接受`incremental`或`backfill` |
 | `declared_record_count` | 必須等於`len(data)` |
 | `coverage_start_date/end_date` | 跨日期時成對提供，`data_date`等於coverage end |
-| `source_raw_ref` | 選填的credential-free provider raw reference；`intraday_partition`與`exchange_daily_quote`必填 |
-| `source_raw_sha256` | 選填的lowercase SHA-256；`intraday_partition`與`exchange_daily_quote`必填 |
+| `source_raw_ref` | 選填的credential-free provider raw reference；`intraday_partition`、`panel_table`與`exchange_daily_quote`必填 |
+| `source_raw_sha256` | 選填的lowercase SHA-256；`intraday_partition`、`panel_table`與`exchange_daily_quote`必填 |
 | `sequence/sequence_count` | 分批delivery時成對提供 |
 
 `full_snapshot`代表該資料日完整dataset universe；部分symbol使用`incremental`。
@@ -208,6 +208,41 @@ v1 相同；不把整月放進一個物件，因為熱門標的的逐筆一個�
 
 公開的語意規則是 `month.*` 系列；資料列物件的欄位同樣是 `x-findb-row-layouts[record_kind]`。daily 的收件流程
 一律拒絕 v2（409），只有整月回補的 work 能送。
+
+## `panel_table.v1`
+
+每日更新的面板表（FinLab 第二波，#904）以物件參照交付：一個 request 代表一張表在一個資料日的狀態，資料列不在
+request 內，而在 producer 已存進 Raw R2 的 Parquet 物件裡。目前還沒有 dataset 接受它，也還沒有 normalizer；
+設計見 [FinLab 每日更新資料導入](../dev/finlab-daily-batch2.md)。
+
+`data` 固定只有一筆：
+
+| 欄位 | 規則 |
+| --- | --- |
+| `symbol`、`trade_date` | `symbol` 是表名（daily plan 的成員），不是證券代號；`trade_date` 必須等於 `batch.data_date` |
+| `mapping_sha256` | producer 轉換時依據的字典映射（provider key、欄位名稱的解析方式、欄位、型別與單位）；必須是欄位字典中該表目前的映射 |
+| `days[]` | 物件涵蓋的每個日期與該日的列數，1–120 筆，依 `data_date` 排序、不重複，最後一筆必須是 `trade_date`；已發布但沒有列的日期以 `row_count` 0 列出 |
+| `row_count` | 物件的總列數，必須等於 `days[*].row_count` 的總和 |
+| `rows_ref`、`rows_sha256`、`rows_bytes` | 資料列物件的 `r2://` 參照、SHA-256 與大小（上限 16 MiB） |
+| `rows_format` | 固定 `parquet` |
+| `source_published_at` | provider 發布這張表最新一個 key 的時間，須含時區 |
+
+- Batch 的 `source_raw_ref`／`source_raw_sha256` 必填，指向一份列出 provider 原始檔的清單，只作為證據保存。
+  `declared_record_count` 固定為 1，不使用 `sequence`；coverage 若提供，必須是 `days[0]` 到 `data_date`。
+- 一個物件帶最近數十個日期，是因為 provider 的差異檔就是這個範圍；Backend 逐日比對內容，只改寫有變動的日期，
+  範圍內的更正因此隨每日更新寫入。
+- **欄位字典**是 `backend/configs/panel_dictionary.v1.json`，發布為 `contracts/source/panel_dictionary.v1.json`。
+  它列出每張表所屬的 dataset、欄位名稱的格式，以及每個欄位對應的 provider key、Arrow 型別、單位與中英文說明；
+  發布的版本另附每張表的 `columns`、`mapping_sha256` 與 `layout_sha256`。新增一張表是改字典，不需要 migration。
+- `mapping_sha256` 涵蓋會影響交付值的設定；只改顯示名稱或說明文字不會改變它。`layout_sha256` 只識別儲存的欄位結構。
+  兩者分開，是為了讓 provider key、單位或代號解析方式改了、但欄位結構沒變的舊 producer 也被辨認出來。
+- 資料列物件的欄位：`data_date`、`symbol`（證券代號，序列型的表則是序列名稱）、`source_label`（provider 原本的欄位名稱），
+  之後依字典的順序一個欄位一欄；值欄位都可以是空值。規則發布在 JSON Schema 的 `x-findb-panel-layout`。
+- 表不在字典裡、不屬於該 dataset，或 `mapping_sha256` 不是目前的映射時，回 422 `INGRESS_SCHEMA_NOT_ALLOWED`，
+  不保存 payload。這項檢查只套用在尚未收件的交付：已收件的交付以相同內容與 idempotency key 重送時，
+  即使字典之後改了，仍回既有的 run。
+- 筆數與大小（`declared_record_count`、`row_count`、`rows_bytes`）必須是整數，JSON 的 `true` 不接受，與發布的 JSON Schema 一致。
+- 索引表是 `panel_partition`：每個（dataset、表、資料日）一列，沒有列的日期不指向任何物件。
 
 ## `exchange_daily_quote.v1`
 

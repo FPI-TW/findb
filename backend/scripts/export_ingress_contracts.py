@@ -16,6 +16,7 @@ DEFAULT_OUTPUT_DIR = REPO_ROOT / "contracts"
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+from app.panel_dictionary import load_panel_dictionary  # noqa: E402
 from app.schemas.source import RunFailureCode  # noqa: E402
 from app.services.ingress_contracts import (  # noqa: E402
     get_contract_json_schema,
@@ -24,6 +25,7 @@ from app.services.ingress_contracts import (  # noqa: E402
 
 MANIFEST_VERSION = 1
 SOURCE_RUN_FAILURE_CODES_PATH = Path("source") / "run_failure_codes.v1.json"
+SOURCE_PANEL_DICTIONARY_PATH = Path("source") / "panel_dictionary.v1.json"
 
 
 def _json_bytes(value: Any) -> bytes:
@@ -71,6 +73,7 @@ def build_artifacts() -> dict[Path, bytes]:
             "version": 1,
         }
     )
+    artifacts[SOURCE_PANEL_DICTIONARY_PATH] = _json_bytes(load_panel_dictionary().artifact())
     return artifacts
 
 

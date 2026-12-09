@@ -1,0 +1,398 @@
+{
+  "schema_version": 1,
+  "tables": [
+    {
+      "table": "price",
+      "dataset_key": "tw_market_panel_early",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code",
+      "non_trading_days": false,
+      "name_en": "Listed and OTC per-security daily trading and last displayed quotes",
+      "name_zh": "上市櫃證券每日成交與最後揭示報價",
+      "fields": [
+        {
+          "field": "trade_count",
+          "source_key": "price:成交筆數",
+          "type": "int64",
+          "unit": "count",
+          "differential": "recent",
+          "description_en": "Number of trades on the day.",
+          "description_zh": "當日成交筆數。"
+        },
+        {
+          "field": "turnover",
+          "source_key": "price:成交金額",
+          "type": "int64",
+          "unit": "twd",
+          "differential": "recent",
+          "description_en": "Traded value on the day, in New Taiwan dollars.",
+          "description_zh": "當日成交金額，單位：新台幣元。"
+        },
+        {
+          "field": "last_bid_price",
+          "source_key": "price:最後揭示買價",
+          "type": "double",
+          "unit": "twd",
+          "differential": "recent",
+          "description_en": "Last displayed best bid price, unadjusted.",
+          "description_zh": "最後揭示買價，未還原。"
+        },
+        {
+          "field": "last_ask_price",
+          "source_key": "price:最後揭示賣價",
+          "type": "double",
+          "unit": "twd",
+          "differential": "recent",
+          "description_en": "Last displayed best ask price, unadjusted.",
+          "description_zh": "最後揭示賣價，未還原。"
+        },
+        {
+          "field": "last_bid_volume",
+          "source_key": "price:最後揭示買量",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Size at the last displayed best bid, in lots (張; 1 lot = 1,000 shares); the daily traded volume is in shares.",
+          "description_zh": "最後揭示買價的委買量，單位：張（1 張 = 1,000 股）；日 K 的成交量單位是股。"
+        },
+        {
+          "field": "last_ask_volume",
+          "source_key": "price:最後揭示賣量",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Size at the last displayed best ask, in lots (張; 1 lot = 1,000 shares); the daily traded volume is in shares.",
+          "description_zh": "最後揭示賣價的委賣量，單位：張（1 張 = 1,000 股）；日 K 的成交量單位是股。"
+        }
+      ]
+    },
+    {
+      "table": "price_earning_ratio",
+      "dataset_key": "tw_market_panel_early",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code_name",
+      "non_trading_days": false,
+      "name_en": "Price-to-earnings ratio, dividend yield and price-to-book ratio",
+      "name_zh": "本益比、殖利率及股價淨值比",
+      "fields": [
+        {
+          "field": "dividend_yield_pct",
+          "source_key": "price_earning_ratio:殖利率(%)",
+          "type": "double",
+          "unit": "percent",
+          "differential": "recent",
+          "description_en": "Dividend yield in percent, as published by the exchange.",
+          "description_zh": "殖利率，單位：%，交易所公布值。"
+        },
+        {
+          "field": "pe_ratio",
+          "source_key": "price_earning_ratio:本益比",
+          "type": "double",
+          "unit": "ratio",
+          "differential": "recent",
+          "description_en": "Price-to-earnings ratio, as published by the exchange.",
+          "description_zh": "本益比，交易所公布值。"
+        },
+        {
+          "field": "pb_ratio",
+          "source_key": "price_earning_ratio:股價淨值比",
+          "type": "double",
+          "unit": "ratio",
+          "differential": "recent",
+          "description_en": "Price-to-book ratio, as published by the exchange.",
+          "description_zh": "股價淨值比，交易所公布值。"
+        }
+      ]
+    },
+    {
+      "table": "margin_transactions",
+      "dataset_key": "tw_market_panel_late",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code_name",
+      "non_trading_days": false,
+      "name_en": "Margin purchases and short sales by security",
+      "name_zh": "融資融券",
+      "fields": [
+        {
+          "field": "margin_buy",
+          "source_key": "margin_transactions:融資買進",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Margin purchases on the day, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "當日融資買進，單位：張（1 張 = 1,000 股）。"
+        },
+        {
+          "field": "margin_sell",
+          "source_key": "margin_transactions:融資賣出",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Margin sales on the day, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "當日融資賣出，單位：張（1 張 = 1,000 股）。"
+        },
+        {
+          "field": "margin_cash_repayment",
+          "source_key": "margin_transactions:融資現金償還",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Margin loans repaid in cash on the day, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "當日融資現金償還，單位：張（1 張 = 1,000 股）。"
+        },
+        {
+          "field": "margin_balance_previous",
+          "source_key": "margin_transactions:融資前日餘額",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Margin balance at the previous trading day's close, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "前一交易日融資餘額，單位：張（1 張 = 1,000 股）。"
+        },
+        {
+          "field": "margin_balance",
+          "source_key": "margin_transactions:融資今日餘額",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Margin balance at the day's close, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "當日融資餘額，單位：張（1 張 = 1,000 股）。"
+        },
+        {
+          "field": "next_session_margin_quota",
+          "source_key": "margin_transactions:融資限額",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Margin purchase quota that applies on the next business day, not on data_date, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "次一營業日適用的融資限額（不是 data_date 當日），單位：張（1 張 = 1,000 股）。"
+        },
+        {
+          "field": "short_cover",
+          "source_key": "margin_transactions:融券買進",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Short covering purchases on the day, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "當日融券買進（回補），單位：張（1 張 = 1,000 股）。"
+        },
+        {
+          "field": "short_sell",
+          "source_key": "margin_transactions:融券賣出",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Short sales on the day, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "當日融券賣出，單位：張（1 張 = 1,000 股）。"
+        },
+        {
+          "field": "short_stock_repayment",
+          "source_key": "margin_transactions:融券現券償還",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Short positions repaid with stock on the day, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "當日融券現券償還，單位：張（1 張 = 1,000 股）。"
+        },
+        {
+          "field": "short_balance_previous",
+          "source_key": "margin_transactions:融券前日餘額",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Short balance at the previous trading day's close, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "前一交易日融券餘額，單位：張（1 張 = 1,000 股）。"
+        },
+        {
+          "field": "short_balance",
+          "source_key": "margin_transactions:融券今日餘額",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Short balance at the day's close, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "當日融券餘額，單位：張（1 張 = 1,000 股）。"
+        },
+        {
+          "field": "next_session_margin_short_quota",
+          "source_key": "margin_transactions:融券限額",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Margin short sale quota that applies on the next business day, not on data_date, in lots (張; 1 lot = 1,000 shares); it is not the securities-lending short sale quota.",
+          "description_zh": "次一營業日適用的融券限額（不是 data_date 當日），單位：張（1 張 = 1,000 股）；不是借券賣出的限額。"
+        },
+        {
+          "field": "margin_short_offset",
+          "source_key": "margin_transactions:資券互抵",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "recent",
+          "description_en": "Margin and short positions offset on the day, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "當日資券互抵，單位：張（1 張 = 1,000 股）。"
+        },
+        {
+          "field": "note",
+          "source_key": "margin_transactions:註記",
+          "type": "string",
+          "unit": "text",
+          "differential": "recent",
+          "description_en": "Exchange remark, for example a suspension of margin purchases or short sales; null when there is none.",
+          "description_zh": "交易所註記，例如停止融資、停止融券；沒有註記時為 null。"
+        },
+        {
+          "field": "margin_utilization_pct",
+          "source_key": "margin_transactions:融資使用率",
+          "type": "double",
+          "unit": "percent",
+          "differential": "recent",
+          "description_en": "Margin balance divided by the margin quota, in percent, as published.",
+          "description_zh": "融資今日餘額 ÷ 融資限額，單位：%。"
+        },
+        {
+          "field": "short_utilization_pct",
+          "source_key": "margin_transactions:融券使用率",
+          "type": "double",
+          "unit": "percent",
+          "differential": "recent",
+          "description_en": "Short balance divided by the short quota, in percent.",
+          "description_zh": "融券今日餘額 ÷ 融券限額，單位：%。"
+        }
+      ]
+    },
+    {
+      "table": "foreign_investors_shareholding",
+      "dataset_key": "tw_market_panel_late",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code",
+      "non_trading_days": false,
+      "name_en": "Foreign and mainland-China investors' shareholding",
+      "name_zh": "外資及陸資持股",
+      "fields": [
+        {
+          "field": "issued_shares",
+          "source_key": "foreign_investors_shareholding:發行股數",
+          "type": "int64",
+          "unit": "share",
+          "differential": "recent",
+          "description_en": "Issued shares.",
+          "description_zh": "發行股數，單位：股。"
+        },
+        {
+          "field": "foreign_and_mainland_available_shares",
+          "source_key": "foreign_investors_shareholding:外資及陸資尚可投資股數",
+          "type": "int64",
+          "unit": "share",
+          "differential": "recent",
+          "description_en": "Shares foreign and mainland-China investors may still acquire.",
+          "description_zh": "外資及陸資尚可投資股數，單位：股。"
+        },
+        {
+          "field": "foreign_and_mainland_held_shares",
+          "source_key": "foreign_investors_shareholding:全體外資及陸資持有股數",
+          "type": "int64",
+          "unit": "share",
+          "differential": "recent",
+          "description_en": "Shares held by all foreign and mainland-China investors.",
+          "description_zh": "全體外資及陸資持有股數，單位：股。"
+        },
+        {
+          "field": "foreign_and_mainland_available_pct",
+          "source_key": "foreign_investors_shareholding:外資及陸資尚可投資比率",
+          "type": "double",
+          "unit": "percent",
+          "differential": "recent",
+          "description_en": "Share of issued shares foreign and mainland-China investors may still acquire, in percent.",
+          "description_zh": "外資及陸資尚可投資比率，單位：%。"
+        },
+        {
+          "field": "foreign_and_mainland_held_pct",
+          "source_key": "foreign_investors_shareholding:全體外資及陸資持股比率",
+          "type": "double",
+          "unit": "percent",
+          "differential": "recent",
+          "description_en": "Share of issued shares held by all foreign and mainland-China investors, in percent.",
+          "description_zh": "全體外資及陸資持股比率，單位：%。"
+        },
+        {
+          "field": "foreign_and_mainland_ownership_limit_pct",
+          "source_key": "foreign_investors_shareholding:外資及陸資共用法令投資上限比率",
+          "type": "double",
+          "unit": "percent",
+          "differential": "recent",
+          "description_en": "Statutory ownership ceiling that foreign and mainland-China investors share (one combined ceiling, not a foreign-only one), in percent.",
+          "description_zh": "外資及陸資共用的法令投資上限比率（兩者合計適用同一個上限，不是外資專屬），單位：%。"
+        },
+        {
+          "field": "mainland_ownership_limit_pct",
+          "source_key": "foreign_investors_shareholding:陸資法令投資上限比率",
+          "type": "double",
+          "unit": "percent",
+          "differential": "recent",
+          "description_en": "Statutory ownership ceiling for mainland-China investors, in percent.",
+          "description_zh": "陸資法令投資上限比率，單位：%。"
+        }
+      ]
+    },
+    {
+      "table": "security_lending",
+      "dataset_key": "tw_market_panel_late",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code_name",
+      "non_trading_days": false,
+      "name_en": "Securities lending by security",
+      "name_zh": "借券",
+      "fields": [
+        {
+          "field": "lending_balance_previous",
+          "source_key": "security_lending:前日借券餘額",
+          "type": "int64",
+          "unit": "share",
+          "differential": "recent",
+          "description_en": "Securities lending balance at the previous trading day's close, in shares.",
+          "description_zh": "前一交易日借券餘額，單位：股。"
+        },
+        {
+          "field": "lent",
+          "source_key": "security_lending:借券",
+          "type": "int64",
+          "unit": "share",
+          "differential": "recent",
+          "description_en": "Shares lent on the day.",
+          "description_zh": "當日借出，單位：股。"
+        },
+        {
+          "field": "returned",
+          "source_key": "security_lending:借券還券",
+          "type": "int64",
+          "unit": "share",
+          "differential": "recent",
+          "description_en": "Shares returned on the day.",
+          "description_zh": "當日還券，單位：股。"
+        },
+        {
+          "field": "net_change",
+          "source_key": "security_lending:借券增減",
+          "type": "int64",
+          "unit": "share",
+          "differential": "recent",
+          "description_en": "Shares lent minus shares returned on the day.",
+          "description_zh": "借券 − 借券還券，單位：股。"
+        },
+        {
+          "field": "lending_balance",
+          "source_key": "security_lending:借券餘額",
+          "type": "int64",
+          "unit": "share",
+          "differential": "recent",
+          "description_en": "Securities lending balance at the day's close, in shares.",
+          "description_zh": "當日借券餘額，單位：股。"
+        }
+      ]
+    }
+  ]
+}
