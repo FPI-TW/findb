@@ -167,6 +167,7 @@ normal metrics can be seeded before the breaching-on-missing alarms are created.
 | --- | --- |
 | Both hosts | Root `DiskUsedPercent >= 85%`, `InodeUsedPercent >= 90%`, collector success `< 1` for 2 × 5 minutes |
 | Required containers | Health `< 1` for 2 × 5 minutes; current-container restart count `>= 3` |
+| Dispatcher | `OutboxOldestUnpublishedAgeSeconds`, the age of the oldest unpublished normalization outbox row, `>= 600` seconds for 2 × 5 minutes; and a `findb-dispatcher` restart count `>= 1`. The dispatcher can stop publishing while its container stays healthy (#894), and it exits on purpose when its publish loop stalls, so one restart is reported where the other containers wait for three. An empty outbox publishes zero; a failed queue-health query publishes no datum and is not breaching, because the collector-success alarm covers it |
 | RabbitMQ | Local disk or memory alarm flag `>= 1`; collected from `rabbitmq-diagnostics`, without credentials |
 | Active Fetcher schedulers | Persisted heartbeat age `>= 180` seconds, or feed freshness `< 1` (a feed is overdue: late, failed or never received, or still partial at its completion deadline; a daily still delivering before the deadline is partial without being overdue), for 2 × 5 minutes for each running `full_market_<provider>_v1` control from the generated inventory; a stopped control publishes no datum and is not breaching |
 | RDS recovery | `LatestRestorableTime` lag `>= 1800` seconds, providing a continuous PITR/backup-lag signal |
@@ -184,11 +185,12 @@ normal metrics can be seeded before the breaching-on-missing alarms are created.
 | Fetcher local SQLite locks and errors | Member diagnostics in the Full and historical checkpoints within the overlapping ten-minute window: `LocalStateBusyDiagnostics` (`local_state_busy`, a file locked past its 30-second wait) `>= 1`, and `LocalStateErrorDiagnostics` (`exception:OperationalError` or `exception:DatabaseError`) `>= 1` |
 | Staging CD | A failed or cancelled protected-`main` build/deploy publishes one sparse `DeploymentFailure` datum |
 
-The collector reads scheduler heartbeat ages through the local authenticated
-FinDB Admin endpoint from inside `findb-ingest`; the credential never crosses
+The collector reads scheduler heartbeat ages and the outbox age through the local
+authenticated FinDB Admin endpoints from inside `findb-ingest`; the credential never crosses
 the container boundary or enters metric dimensions/output. It reads only
 Docker state, root filesystem counters, RabbitMQ local alarm flags, scheduler
-keys/ages, bounded active-feed aggregate counts, aggregate DB integrity counts,
+keys/ages, the oldest unpublished outbox age, bounded active-feed aggregate counts,
+aggregate DB integrity counts,
 the stable invalid-credential log message, RDS `LatestRestorableTime`, and on the
 Fetcher host the sizes of the local SQLite files and the category counts of the
 newest 5,000 member diagnostics of each checkpoint, opened read-only. It

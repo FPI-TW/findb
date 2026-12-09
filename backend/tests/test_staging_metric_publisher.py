@@ -426,6 +426,54 @@ def test_feed_freshness_is_unhealthy_only_when_overdue(
     ]
 
 
+@pytest.mark.parametrize("reported,published", [(1234.5, 1234.5), (0, 0.0), (None, 0.0)])
+def test_outbox_age_is_published_and_an_empty_outbox_is_zero(
+    monkeypatch: pytest.MonkeyPatch, reported: float | None, published: float
+) -> None:
+    module = _load_module()
+    monkeypatch.setattr(
+        module, "_run", Mock(return_value=Mock(returncode=0, stdout=json.dumps(reported)))
+    )
+
+    metrics, errors = module._outbox_metrics()
+
+    assert errors == []
+    # Zero for an empty outbox, so a recovered alarm has a datum to return to OK on.
+    assert metrics == [
+        module._metric(
+            "OutboxOldestUnpublishedAgeSeconds",
+            published,
+            "Seconds",
+            "findb",
+            "normalization-outbox",
+        )
+    ]
+    command = module._run.call_args.args[0]
+    assert command[:4] == ["docker", "exec", "findb-ingest", "python"]
+    assert "/api/v1/admin/queue/health" in command[-1]
+    # The credential stays inside the container: read from its environment, never passed in.
+    assert "os.environ['FINDB_QUEUE_HEALTH_ADMIN_API_KEY']" in command[-1]
+
+
+@pytest.mark.parametrize(
+    "result,error",
+    [
+        (Mock(returncode=1, stdout=""), "outbox age query failed"),
+        (Mock(returncode=0, stdout="not json"), "outbox age response was invalid"),
+        (Mock(returncode=0, stdout='"600"'), "outbox age response was invalid"),
+        (Mock(returncode=0, stdout="true"), "outbox age response was invalid"),
+    ],
+)
+def test_a_failed_outbox_age_query_publishes_nothing(
+    monkeypatch: pytest.MonkeyPatch, result: Mock, error: str
+) -> None:
+    module = _load_module()
+    monkeypatch.setattr(module, "_run", Mock(return_value=result))
+
+    # No datum: the collector alarm reports the failure, not a false zero age.
+    assert module._outbox_metrics() == ([], [error])
+
+
 def test_active_feed_ingestion_metrics_are_bounded_and_low_cardinality(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -622,6 +670,7 @@ def test_collector_failure_is_published_as_zero(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(module, "_container_metrics", Mock(return_value=([], [])))
     monkeypatch.setattr(module, "_rabbitmq_metrics", Mock(return_value=([], ["rabbit failed"])))
     monkeypatch.setattr(module, "_scheduler_metrics", Mock(return_value=([], [])))
+    monkeypatch.setattr(module, "_outbox_metrics", Mock(return_value=([], [])))
     monkeypatch.setattr(module, "_active_feed_ingestion_metrics", Mock(return_value=([], [])))
     monkeypatch.setattr(module, "_database_governance_metrics", Mock(return_value=([], [])))
     monkeypatch.setattr(module, "_lineage_orphan_metrics", Mock(return_value=([], [])))

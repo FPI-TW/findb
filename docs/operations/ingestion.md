@@ -228,8 +228,10 @@ Dispatcher 的每個等待都有上限。2026-12-08 一條對端已消失的資�
 | 發布迴圈沒有進展 | `DISPATCHER_STALL_EXIT_SECONDS`（180） | 印出每個 task 與 thread 等在哪裡，以 exit code 1 結束 |
 
 - 發布迴圈遇到資料庫錯誤或 watchdog 到期都會結束程序，由 Docker 的 `restart: unless-stopped` 重啟。
-  單次重啟只留在 container log；`DockerRestartCount` 告警在同一個 container 累計重啟 3 次時才通知。
-  Watchdog 是最後一層，涵蓋前三項沒有擋住的情況。
+  Dispatcher 重啟 1 次就有告警（其他 container 是累計 3 次）。Watchdog 是最後一層，涵蓋前三項沒有擋住的情況。
+- 最舊未發布 outbox 列的年齡達 600 秒、連續兩個 5 分鐘週期時告警；有列在等待發布而 dispatcher 沒有發布時，
+  約 15–20 分鐘內通知。正常時這個年齡不到 2 分鐘。以目前的重試設定，重試的列最多延後 5 分鐘才到期，
+  不會觸發。兩個告警見 [monitoring.md](monitoring.md#custom-alarms)。
 - Stale delivery 修復（`reconcile_stale_jobs`）是獨立 task：啟動時立即跑一輪，之後每
   `OUTBOX_RECONCILE_SECONDS` 一輪。它變慢或失敗只影響那一輪，不影響發布。
 - Keepalive 與 `application_name` 由 `app/db_engine.py` 的 `create_app_engine` 設定，serve、ingest、worker、
