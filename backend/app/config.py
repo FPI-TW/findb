@@ -130,6 +130,14 @@ class Settings(BaseSettings):
     OUTBOX_BATCH_SIZE: int = 100
     OUTBOX_CLAIM_SECONDS: int = 60
     OUTBOX_RECONCILE_SECONDS: int = 30
+    # The dispatcher never waits without a limit (#894). RabbitMQ gets this long to
+    # accept and to confirm one publish.
+    OUTBOX_PUBLISH_TIMEOUT_SECONDS: float = Field(default=10, gt=0)
+    # PostgreSQL cancels any dispatcher statement that runs longer than this.
+    DISPATCHER_STATEMENT_TIMEOUT_SECONDS: float = Field(default=60, gt=0)
+    # Without publish-loop progress for this long the dispatcher exits and is
+    # restarted. Keep it above the statement, publish and TCP keepalive limits.
+    DISPATCHER_STALL_EXIT_SECONDS: float = Field(default=180, gt=0)
     INGESTION_ATTEMPT_STALE_SECONDS: int = Field(default=300, gt=0)
     INGESTION_ATTEMPT_RECONCILE_BATCH_SIZE: int = Field(default=100, gt=0, le=1_000)
     DELIVERY_MONITOR_SECONDS: float = Field(default=60, gt=0)

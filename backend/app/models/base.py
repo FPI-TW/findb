@@ -10,10 +10,11 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import MetaData, text
 from sqlalchemy.engine import Connection
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
 
 from app.config import get_settings
+from app.db_engine import create_app_engine
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -40,8 +41,9 @@ class Base(DeclarativeBase):
 
 
 # Create async engine
-engine = create_async_engine(
+engine = create_app_engine(
     settings.DATABASE_URL,
+    application_name=f"findb-{settings.APP_ROLE}",
     echo=settings.DEBUG,
     pool_size=settings.DATABASE_POOL_SIZE,
     max_overflow=settings.DATABASE_MAX_OVERFLOW,

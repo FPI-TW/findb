@@ -8,7 +8,9 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.db_engine import create_app_engine
 from scripts import dispatch_outbox
+from tests.silent_proxy import silent_proxy
 
 
 @pytest.mark.asyncio
@@ -80,64 +82,234 @@ async def test_delivery_monitor_timeout_rolls_back_and_is_isolated(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("blocked_loop", ["delivery_monitor_loop", "summary_backfill_loop"])
+@pytest.mark.parametrize(
+    "blocked_loop",
+    ["stale_delivery_repair_loop", "delivery_monitor_loop", "summary_backfill_loop"],
+)
 async def test_blocked_background_maintenance_does_not_block_outbox_publish(
     monkeypatch, blocked_loop
 ) -> None:
-    monitor_started = asyncio.Event()
+    maintenance_started = asyncio.Event()
     maintenance_stopped = asyncio.Event()
     published = asyncio.Event()
     claimed = 0
-    stale_reconciliations = 0
 
     class StopDispatcherError(RuntimeError):
         pass
 
-    async def blocked_scan(session, **kwargs):
-        monitor_started.set()
+    async def blocked(*args):
+        maintenance_started.set()
         try:
             await asyncio.Event().wait()
         finally:
             maintenance_stopped.set()
 
-    async def idle_loop(session_factory):
+    async def idle_loop(*args):
         await asyncio.Event().wait()
 
     async def claim(session):
         nonlocal claimed
         claimed += 1
         if claimed == 1:
-            await asyncio.wait_for(monitor_started.wait(), timeout=1)
+            await asyncio.wait_for(maintenance_started.wait(), timeout=1)
             return [SimpleNamespace(outbox_id="outbox-1")]
         raise StopDispatcherError
-
-    async def repair_stale(*args, **kwargs):
-        nonlocal stale_reconciliations
-        stale_reconciliations += 1
-        return 0
-
-    async def no_reconciliation(*args, **kwargs):
-        return 0
 
     async def mark_published(session, outbox_id):
         published.set()
 
     monkeypatch.setattr(dispatch_outbox, "declare_topology", lambda: None)
-    monkeypatch.setattr(dispatch_outbox, "reconcile_stale_jobs", repair_stale)
-    monkeypatch.setattr(dispatch_outbox, "reconcile_stale_attempts_safely", no_reconciliation)
+    monkeypatch.setattr(dispatch_outbox, "stale_delivery_repair_loop", idle_loop)
     monkeypatch.setattr(dispatch_outbox, "delivery_monitor_loop", idle_loop)
     monkeypatch.setattr(dispatch_outbox, "summary_backfill_loop", idle_loop)
-    monkeypatch.setattr(dispatch_outbox, blocked_loop, blocked_scan)
+    monkeypatch.setattr(dispatch_outbox, blocked_loop, blocked)
     monkeypatch.setattr(dispatch_outbox, "claim_outbox_batch", claim)
     monkeypatch.setattr(dispatch_outbox, "publish_outbox_event", lambda row: None)
     monkeypatch.setattr(dispatch_outbox, "mark_outbox_published", mark_published)
-    monkeypatch.setattr(dispatch_outbox.settings, "DELIVERY_MONITOR_TIMEOUT_SECONDS", 60)
 
     with pytest.raises(StopDispatcherError):
         await asyncio.wait_for(dispatch_outbox.run_dispatcher(), timeout=2)
     assert published.is_set()
     assert maintenance_stopped.is_set()
-    assert stale_reconciliations >= 1
+
+
+@pytest.mark.asyncio
+async def test_repair_loop_runs_at_startup_and_continues_after_a_failed_round(
+    monkeypatch, caplog
+) -> None:
+    rounds = 0
+    two_rounds = asyncio.Event()
+
+    async def repair(session):
+        nonlocal rounds
+        rounds += 1
+        if rounds == 1:
+            raise RuntimeError("statement failed")
+        two_rounds.set()
+        return 3
+
+    async def no_attempts(session_factory):
+        return 0
+
+    monkeypatch.setattr(dispatch_outbox, "declare_topology", lambda: None)
+    monkeypatch.setattr(dispatch_outbox, "reconcile_stale_jobs", repair)
+    monkeypatch.setattr(dispatch_outbox, "reconcile_stale_attempts_safely", no_attempts)
+    monkeypatch.setattr(dispatch_outbox.settings, "OUTBOX_RECONCILE_SECONDS", 0.01)
+
+    with caplog.at_level(logging.WARNING):
+        task = asyncio.create_task(
+            dispatch_outbox.stale_delivery_repair_loop(lambda: _NoSession(), asyncio.Event())
+        )
+        try:
+            await asyncio.wait_for(two_rounds.wait(), timeout=2)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    assert "Failed to repair stale normalization deliveries" in caplog.text
+    assert "Repaired 3 stale normalization deliveries" in caplog.text
+
+
+class _NoSession:
+    """Stands in for a session whose repair function is replaced."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc_info):
+        return False
+
+
+@pytest.mark.asyncio
+async def test_repair_skips_while_the_broker_is_down_and_reports_recovery(
+    monkeypatch, caplog
+) -> None:
+    broker_up = False
+    repaired_rounds = 0
+
+    def probe():
+        if not broker_up:
+            raise ConnectionError("broker down")
+
+    async def repair(session):
+        nonlocal repaired_rounds
+        repaired_rounds += 1
+        return 0
+
+    monkeypatch.setattr(dispatch_outbox, "declare_topology", probe)
+    monkeypatch.setattr(dispatch_outbox, "reconcile_stale_jobs", repair)
+    broker_unavailable = asyncio.Event()
+
+    with caplog.at_level(logging.WARNING):
+        await dispatch_outbox.repair_stale_deliveries_safely(
+            lambda: _NoSession(), broker_unavailable
+        )
+        assert broker_unavailable.is_set()
+        assert repaired_rounds == 0
+        assert "RabbitMQ topology probe failed" in caplog.text
+
+        broker_up = True
+        await dispatch_outbox.repair_stale_deliveries_safely(
+            lambda: _NoSession(), broker_unavailable
+        )
+    assert not broker_unavailable.is_set()
+    assert repaired_rounds == 1
+    assert "RabbitMQ recovered; repaired 0 stale deliveries" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_repair_on_a_half_open_connection_is_isolated_and_ends_with_the_connection(
+    test_engine, monkeypatch, caplog
+) -> None:
+    """The #894 stall: the server's answer to the repair statement never arrives."""
+    url = test_engine.url
+    async with silent_proxy(url.host, url.port) as proxy:
+        engine = create_app_engine(
+            url.set(host="127.0.0.1", port=proxy.port).render_as_string(hide_password=False),
+            application_name="findb-dispatcher-test",
+        )
+        session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        waiting = asyncio.Event()
+
+        async def repair_whose_answer_never_arrives(session):
+            await session.execute(text("SELECT 1"))
+            proxy.silence()
+            waiting.set()
+            await session.execute(text("SELECT 1"))
+            return 0
+
+        monkeypatch.setattr(dispatch_outbox, "declare_topology", lambda: None)
+        monkeypatch.setattr(
+            dispatch_outbox, "reconcile_stale_jobs", repair_whose_answer_never_arrives
+        )
+        try:
+            with caplog.at_level(logging.ERROR):
+                repair = asyncio.create_task(
+                    dispatch_outbox.repair_stale_deliveries_safely(session_factory, asyncio.Event())
+                )
+                await asyncio.wait_for(waiting.wait(), timeout=5)
+                # Publishing claims rows on its own connection while repair waits.
+                async with session_factory() as session:
+                    assert await asyncio.wait_for(session.scalar(text("SELECT 1")), timeout=5) == 1
+                assert not repair.done()
+
+                # TCP keepalive ends the wait: the kernel resets a connection whose
+                # probes go unanswered, and the round fails instead of waiting on.
+                proxy.reset_silent()
+                await asyncio.wait_for(repair, timeout=5)
+            assert "Failed to repair stale normalization deliveries" in caplog.text
+            async with session_factory() as session:
+                assert await asyncio.wait_for(session.scalar(text("SELECT 1")), timeout=5) == 1
+        finally:
+            await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_publish_loop_reports_progress_and_marks_a_failed_publish(monkeypatch) -> None:
+    beats = 0
+    failures: list[str] = []
+    claimed = 0
+
+    class StopLoopError(RuntimeError):
+        pass
+
+    class Watchdog:
+        def beat(self) -> None:
+            nonlocal beats
+            beats += 1
+
+    async def claim(session):
+        nonlocal claimed
+        claimed += 1
+        if claimed == 1:
+            return []
+        if claimed == 2:
+            return [SimpleNamespace(outbox_id="outbox-1")]
+        raise StopLoopError
+
+    def publish_times_out(row):
+        raise TimeoutError("confirm not received")
+
+    async def mark_failure(session, outbox_id, exc):
+        failures.append(f"{outbox_id}: {type(exc).__name__}")
+
+    monkeypatch.setattr(dispatch_outbox, "claim_outbox_batch", claim)
+    monkeypatch.setattr(dispatch_outbox, "publish_outbox_event", publish_times_out)
+    monkeypatch.setattr(dispatch_outbox, "mark_outbox_publish_failure", mark_failure)
+    monkeypatch.setattr(dispatch_outbox.settings, "OUTBOX_POLL_SECONDS", 0.01)
+    broker_unavailable = asyncio.Event()
+
+    with pytest.raises(StopLoopError):
+        await asyncio.wait_for(
+            dispatch_outbox.publish_outbox_loop(
+                lambda: _NoSession(), broker_unavailable, Watchdog()
+            ),
+            timeout=2,
+        )
+    assert failures == ["outbox-1: TimeoutError"]
+    assert broker_unavailable.is_set()
+    # Once per claim and once per row.
+    assert beats == 4
 
 
 @pytest.mark.asyncio

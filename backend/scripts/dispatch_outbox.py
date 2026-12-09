@@ -3,11 +3,11 @@
 import asyncio
 import logging
 import time
-from contextlib import suppress
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
+from app.db_engine import create_app_engine
 from app.services.delivery_monitor import scan_missing_deliveries
 from app.services.delivery_plan_summary import backfill_missing_summaries
 from app.services.ingestion_attempts import reconcile_stale_ingestion_attempts
@@ -18,6 +18,7 @@ from app.services.normalization_queue import (
     publish_outbox_event,
     reconcile_stale_jobs,
 )
+from app.stall_watchdog import StallWatchdog
 from app.task_queue import declare_topology
 
 logging.basicConfig(level=logging.INFO)
@@ -98,90 +99,125 @@ async def delivery_monitor_loop(
         await asyncio.sleep(settings.DELIVERY_MONITOR_SECONDS)
 
 
+async def repair_stale_deliveries_safely(
+    session_factory: async_sessionmaker[AsyncSession],
+    broker_unavailable: asyncio.Event,
+) -> None:
+    """Probe the broker, then queue again the deliveries it lost; never raises."""
+    try:
+        await asyncio.to_thread(declare_topology)
+    except Exception:
+        broker_unavailable.set()
+        logger.exception("RabbitMQ topology probe failed")
+        return
+    recovered = broker_unavailable.is_set()
+    broker_unavailable.clear()
+    try:
+        async with session_factory() as session:
+            repaired = await reconcile_stale_jobs(session)
+    except Exception:
+        logger.exception("Failed to repair stale normalization deliveries")
+        return
+    if recovered:
+        logger.warning("RabbitMQ recovered; repaired %s stale deliveries", repaired)
+    elif repaired:
+        logger.warning("Repaired %s stale normalization deliveries", repaired)
+
+
+async def stale_delivery_repair_loop(
+    session_factory: async_sessionmaker[AsyncSession],
+    broker_unavailable: asyncio.Event,
+) -> None:
+    """Run repair apart from publishing, with one immediate startup round.
+
+    Repair used to run inside the publish loop. When its statement never returned,
+    nothing was published for 10.5 hours (#894). Here a slow or failed round costs
+    only that round. No client timeout wraps the statement: cancelling a statement
+    on a dead connection makes asyncpg wait for an answer that never comes. The
+    connection's TCP keepalive and the server-side statement timeout end it instead.
+    """
+    while True:
+        await repair_stale_deliveries_safely(session_factory, broker_unavailable)
+        await reconcile_stale_attempts_safely(session_factory)
+        await asyncio.sleep(settings.OUTBOX_RECONCILE_SECONDS)
+
+
+async def publish_outbox_loop(
+    session_factory: async_sessionmaker[AsyncSession],
+    broker_unavailable: asyncio.Event,
+    watchdog: StallWatchdog,
+) -> None:
+    """Claim and publish outbox rows; every wait in here is bounded.
+
+    A database error ends the process and the supervisor restarts it.
+    """
+    while True:
+        watchdog.beat()
+        async with session_factory() as session:
+            rows = await claim_outbox_batch(session)
+        if not rows:
+            await asyncio.sleep(settings.OUTBOX_POLL_SECONDS)
+            continue
+        for row in rows:
+            watchdog.beat()
+            try:
+                await asyncio.to_thread(publish_outbox_event, row)
+            except Exception as exc:
+                broker_unavailable.set()
+                logger.exception("Outbox publish failed (outbox_id=%s)", row.outbox_id)
+                async with session_factory() as session:
+                    await mark_outbox_publish_failure(session, row.outbox_id, exc)
+            else:
+                async with session_factory() as session:
+                    await mark_outbox_published(session, row.outbox_id)
+
+
 async def run_dispatcher() -> None:
-    engine = create_async_engine(settings.DATABASE_URL)
+    watchdog = StallWatchdog(
+        "Outbox dispatcher",
+        settings.DISPATCHER_STALL_EXIT_SECONDS,
+        loop=asyncio.get_running_loop(),
+    )
+    watchdog.start()
+    try:
+        await _dispatch(watchdog)
+    finally:
+        # Reached once shutdown has finished. A shutdown that hangs, for example on
+        # cancelling a statement on a dead connection, is still ended by the watchdog.
+        watchdog.stop()
+
+
+async def _dispatch(watchdog: StallWatchdog) -> None:
+    engine = create_app_engine(
+        settings.DATABASE_URL,
+        application_name="findb-dispatcher",
+        statement_timeout_seconds=settings.DISPATCHER_STATEMENT_TIMEOUT_SECONDS,
+    )
     session_factory = async_sessionmaker(
         engine,
         class_=AsyncSession,
         expire_on_commit=False,
     )
-    monitor_task: asyncio.Task[None] | None = None
-    summary_task: asyncio.Task[None] | None = None
+    broker_unavailable = asyncio.Event()
+    background: list[asyncio.Task[None]] = []
     try:
         await asyncio.to_thread(declare_topology)
-        async with session_factory() as session:
-            repaired = await reconcile_stale_jobs(session)
-            logger.info("Repaired %s stale normalization deliveries", repaired)
-        await reconcile_stale_attempts_safely(session_factory)
-        monitor_task = asyncio.create_task(
-            delivery_monitor_loop(session_factory),
-            name="delivery-monitor",
-        )
-        summary_task = asyncio.create_task(
-            summary_backfill_loop(session_factory), name="delivery-summary-backfill"
-        )
-
-        broker_was_unavailable = False
-        last_reconciliation = time.monotonic()
-        while True:
-            if time.monotonic() - last_reconciliation >= settings.OUTBOX_RECONCILE_SECONDS:
-                try:
-                    await asyncio.to_thread(declare_topology)
-                except Exception:
-                    broker_was_unavailable = True
-                    logger.exception("RabbitMQ topology probe failed")
-                else:
-                    async with session_factory() as session:
-                        if broker_was_unavailable:
-                            repaired = await reconcile_stale_jobs(session)
-                            logger.warning(
-                                "RabbitMQ recovered; repaired %s stale deliveries",
-                                repaired,
-                            )
-                            broker_was_unavailable = False
-                        else:
-                            repaired = await reconcile_stale_jobs(session)
-                            if repaired:
-                                logger.warning(
-                                    "Repaired %s stale normalization deliveries",
-                                    repaired,
-                                )
-                await reconcile_stale_attempts_safely(session_factory)
-                last_reconciliation = time.monotonic()
-
-            async with session_factory() as session:
-                rows = await claim_outbox_batch(session)
-            if not rows:
-                await asyncio.sleep(settings.OUTBOX_POLL_SECONDS)
-                continue
-            for row in rows:
-                try:
-                    await asyncio.to_thread(publish_outbox_event, row)
-                except Exception as exc:
-                    broker_was_unavailable = True
-                    logger.exception("Outbox publish failed (outbox_id=%s)", row.outbox_id)
-                    async with session_factory() as session:
-                        await mark_outbox_publish_failure(session, row.outbox_id, exc)
-                else:
-                    async with session_factory() as session:
-                        await mark_outbox_published(session, row.outbox_id)
-                    if broker_was_unavailable:
-                        async with session_factory() as session:
-                            repaired = await reconcile_stale_jobs(session)
-                        logger.warning(
-                            "RabbitMQ recovered during publish; repaired %s stale deliveries",
-                            repaired,
-                        )
-                        broker_was_unavailable = False
+        background = [
+            asyncio.create_task(
+                stale_delivery_repair_loop(session_factory, broker_unavailable),
+                name="stale-delivery-repair",
+            ),
+            asyncio.create_task(delivery_monitor_loop(session_factory), name="delivery-monitor"),
+            asyncio.create_task(
+                summary_backfill_loop(session_factory), name="delivery-summary-backfill"
+            ),
+        ]
+        logger.info("Outbox dispatcher started")
+        await publish_outbox_loop(session_factory, broker_unavailable, watchdog)
     finally:
-        if summary_task is not None:
-            summary_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await summary_task
-        if monitor_task is not None:
-            monitor_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await monitor_task
+        for task in background:
+            task.cancel()
+        await asyncio.gather(*background, return_exceptions=True)
         await engine.dispose()
 
 

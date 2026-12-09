@@ -210,9 +210,36 @@ Feed raw/canonical 更新可能來自 historical 回補或 retained-raw rerun，
 | Canonical缺資料 | Terminal state、DQ error、source precedence |
 | Missing delivery | Scheduler definition、calendar、provider fetch與expected date |
 | Raw存在但無canonical | Job state、DQ、normalizer transaction |
+| Outbox 停止發布 | Dispatcher log 的 `made no progress`（watchdog 傾印各 task 等在哪裡）、container `RestartCount`、RabbitMQ 是否回應 |
 | `full_market_no_enabled_datasets` | `full_market` control desired state、dataset `full_market.enabled`、readiness／activation、runtime profile；`is_active` 單獨不足以證明已啟用 |
 
 不要只看HTTP`202`或單一Dashboard card判斷完成。
+
+## Dispatcher 的等待上限
+
+Dispatcher 的每個等待都有上限。2026-12-08 一條對端已消失的資料庫連線讓發布停了 10.5 小時，程序沒有
+結束、也沒有寫任何 log（#894）。
+
+| 等待 | 上限 | 到期後 |
+| --- | --- | --- |
+| 資料庫連線的對端消失 | TCP keepalive：閒置 60 秒後每 10 秒探測一次，3 次沒有回應就中斷，約 90 秒 | 等待中的 statement 失敗 |
+| 單一 statement | `DISPATCHER_STATEMENT_TIMEOUT_SECONDS`（60），由 PostgreSQL 執行 | 資料庫取消該 statement 並回報錯誤 |
+| 發布到 RabbitMQ | `OUTBOX_PUBLISH_TIMEOUT_SECONDS`（10），送出與等待 confirm 各自計算 | 換新連線重試；仍失敗就把該列退回 pending 並延後 |
+| 發布迴圈沒有進展 | `DISPATCHER_STALL_EXIT_SECONDS`（180） | 印出每個 task 與 thread 等在哪裡，以 exit code 1 結束 |
+
+- 發布迴圈遇到資料庫錯誤或 watchdog 到期都會結束程序，由 Docker 的 `restart: unless-stopped` 重啟。
+  單次重啟只留在 container log；`DockerRestartCount` 告警在同一個 container 累計重啟 3 次時才通知。
+  Watchdog 是最後一層，涵蓋前三項沒有擋住的情況。
+- Stale delivery 修復（`reconcile_stale_jobs`）是獨立 task：啟動時立即跑一輪，之後每
+  `OUTBOX_RECONCILE_SECONDS` 一輪。它變慢或失敗只影響那一輪，不影響發布。
+- Keepalive 與 `application_name` 由 `app/db_engine.py` 的 `create_app_engine` 設定，serve、ingest、worker、
+  dispatcher 與 raw-cleanup 都使用。`pg_stat_activity.application_name` 是 `findb-serve`、`findb-ingest`、
+  `findb-worker`、`findb-dispatcher` 等，可以分辨連線屬於哪個程序。一次性的維運 script 沒有套用。
+- 不要用 `asyncio.timeout` 或取消 task 來限制資料庫 statement。連線已斷時，取消會讓 SQLAlchemy 嘗試正常關閉
+  連線，asyncpg 則無限期等伺服器回覆被取消的 statement；之後連線被重置也不會返回。所以修復與發布的
+  statement 沒有 client 端逾時，上限來自上表前兩項。
+- Delivery monitor 與 summary backfill 仍以 `asyncio.timeout` 限制整輪時間。連線在那一輪剛好斷掉時，該 task
+  會停住，發布不受影響。
 
 ## RabbitMQ volume全毀
 

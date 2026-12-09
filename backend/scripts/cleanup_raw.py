@@ -12,9 +12,10 @@ import signal
 from datetime import timedelta
 
 from sqlalchemy import delete, exists, func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
+from app.db_engine import create_app_engine
 from app.models.raw import RawMarketPayload
 from app.models.registry import IngestionRun, NormalizationJob, NormalizationOutbox
 from app.utils import utc_now
@@ -37,7 +38,9 @@ async def cleanup_expired_raw(
         logger.info("Raw data retention cleanup is disabled; skipping delete pass.")
         return 0
 
-    engine = create_async_engine(database_url or settings.DATABASE_URL)
+    engine = create_app_engine(
+        database_url or settings.DATABASE_URL, application_name="findb-raw-cleanup"
+    )
     async_session = async_sessionmaker(engine, class_=AsyncSession)
 
     async with async_session() as session:
