@@ -384,6 +384,11 @@ Backend API 以 `exec uvicorn` 接收停止訊號，dispatcher 使用 init 轉�
   Pilot／Shioaji 殘留與統一版以前的 scheduler 一律以 unknown consumer 拒絕，部署不再自動封存或移除它們。
   這個版本已包含 provider-work journal 與 Full checkpoint 分檔（`fetcher-v0.1.51`，見下節）、historical 跟著
   feed 的執行線，且不含舊 historical executor。
+- Runtime configuration：#891 以前的 Fetcher 版本（production 為 `fetcher-v0.1.67` 以前，包含下限
+  `fetcher-v0.1.62`）把 `FETCHER_SCHEDULER_CONTROL_POLL_SECONDS` 列為必填鍵；兩環境已於 2026-12-09 從
+  `findb/<environment>/fetcher/runtime/configuration` 刪除這個鍵（#889）。Rollback 到這些版本前，要先在該 secret
+  加回這個鍵（1～30 秒，原預設 30），否則部署前檢查以 `secret_required_key_missing` 失敗；之後再部署
+  #891 以後的版本前要再刪掉，現行 catalog 不接受這個鍵（`secret_schema_invalid`）。
 
 下限前進時，同步更新本節、`AGENTS.md`、`backend/tests/migration_database.py` 的 template 與
 `infra/tests/test_backend_runtime_container.py` 的升級基線。
