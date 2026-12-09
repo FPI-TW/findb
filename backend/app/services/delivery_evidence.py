@@ -14,6 +14,7 @@ from app.models.canonical import (
     IntradayPartition,
     MarketDataEOD,
     MarketDataMinute,
+    PanelPartition,
 )
 from app.models.institutional_flow import InstitutionalFlowPublication
 from app.models.raw import RawMarketPayload
@@ -85,6 +86,22 @@ async def record_delivery_evidence(db: AsyncSession, run: IngestionRun) -> None:
             await db.scalars(
                 select(IntradayPartition.symbol).where(IntradayPartition.run_id == run.run_id)
             )
+        )
+    elif run.schema_id == "panel_table":
+        # The table is the plan member.  A delivery covers many dates; only the
+        # index row of its own data date makes it that date's delivery, whether
+        # this run wrote the date or found the same rows already stored.
+        written = (
+            set(
+                await db.scalars(
+                    select(PanelPartition.table_name).where(
+                        PanelPartition.run_id == run.run_id,
+                        PanelPartition.data_date == run.batch_data_date,
+                    )
+                )
+            )
+            if run.batch_data_date is not None
+            else set()
         )
     elif run.schema_id in INSTITUTIONAL_FLOW_SCHEMAS:
         # A stored table's version names its run; the board is the plan member.

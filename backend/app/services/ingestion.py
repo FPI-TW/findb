@@ -57,6 +57,7 @@ from app.services.normalize import (
     MarketEODContractNormalizer,
     MarketEODV2ContractNormalizer,
     MarketMinuteContractNormalizer,
+    PanelTableContractNormalizer,
 )
 from app.utils import utc_now, uuid7
 from app.utils.datetime_utils import ensure_utc
@@ -85,6 +86,7 @@ CONTRACT_NORMALIZER_MAP: dict[tuple[str, int], NormalizerFactory] = {
     ("institutional_flow_stock", 1): InstitutionalFlowStockNormalizer,
     ("index_constituents", 1): IndexConstituentsNormalizer,
     ("index_constituent_changes", 1): IndexChangesNormalizer,
+    ("panel_table", 1): PanelTableContractNormalizer,
 }
 
 

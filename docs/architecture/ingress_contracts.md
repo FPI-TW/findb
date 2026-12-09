@@ -212,7 +212,7 @@ v1 相同；不把整月放進一個物件，因為熱門標的的逐筆一個�
 ## `panel_table.v1`
 
 每日更新的面板表（FinLab 第二波，#904）以物件參照交付：一個 request 代表一張表在一個資料日的狀態，資料列不在
-request 內，而在 producer 已存進 Raw R2 的 Parquet 物件裡。目前還沒有 dataset 接受它，也還沒有 normalizer；
+request 內，而在 producer 已存進 Raw R2 的 Parquet 物件裡。目前還沒有 dataset 接受它；
 設計見 [FinLab 每日更新資料導入](../dev/finlab-daily-batch2.md)。
 
 `data` 固定只有一筆：
@@ -243,6 +243,25 @@ request 內，而在 producer 已存進 Raw R2 的 Parquet 物件裡。目前還
   即使字典之後改了，仍回既有的 run。
 - 筆數與大小（`declared_record_count`、`row_count`、`rows_bytes`）必須是整數，JSON 的 `true` 不接受，與發布的 JSON Schema 一致。
 - 索引表是 `panel_partition`：每個（dataset、表、資料日）一列，沒有列的日期不指向任何物件。
+
+`PanelTableContractNormalizer` 處理一個 request：
+
+1. 依 `rows_ref` 讀 Raw R2 的資料列物件，核對大小上限與 SHA-256。
+2. 核對內容：欄位名稱、順序與型別與字典相同；總列數與每個日期的列數等於 `days[]`；`data_date`、`symbol`、
+   `source_label` 沒有空值；同一日期的 `symbol` 不重複；浮點數不是無限大或 NaN；每一列至少有一個值。
+3. 逐日計算資料列的內容雜湊（依 `symbol` 排序後的值，與檔案的編碼無關），與索引比對，只寫入有變動的日期：
+   一個日期一個物件 `panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/day=<DD>/part.parquet`，
+   與索引、交付證據在同一個 transaction。
+
+| 情況 | 結果 |
+| --- | --- |
+| 任何一列不合規則、資料列物件不存在或與 SHA-256 不符、表不屬於該 dataset，或 `mapping_sha256` 不是目前的映射 | 整個 request 不寫入，已有的物件與索引不變；run 為 `completed_with_errors`，DQ 記錄 `PANEL_TABLE_REJECTED` 與違反的規則 |
+| 某個日期的內容與已保存的相同 | 不寫物件。該日期若是這次的 `data_date`，索引改記這次的 run，仍算有資料；其他日期不動 |
+| 某個日期已保存的版本來自較新的發布或抓取 | 該日期不寫入。若它是這次的 `data_date`，run 為 `completed`，DQ 記錄警告 `PANEL_TABLE_STALE`，不產生交付證據 |
+| 某個日期這次沒有列 | 索引記列數 0、不指向物件；先前的物件不再被讀取 |
+| R2 暫時無法讀寫 | 不算資料錯誤；由佇列重試 |
+
+交付證據以表為成員：只有 `data_date` 那一天的索引列指向這次的 run 時，這次交付才算該日的資料。
 
 ## `exchange_daily_quote.v1`
 

@@ -20,6 +20,7 @@ from app.services.normalize.intraday import (
     IntradayMonthContractNormalizer,
     IntradayPartitionContractNormalizer,
 )
+from app.services.normalize.panel import PanelTableContractNormalizer
 from app.services.normalize.types import MappedRecord, MarketMinuteRecord
 
 __all__ = [
@@ -33,6 +34,7 @@ __all__ = [
     "FuturesEODContractNormalizer",
     "IntradayMonthContractNormalizer",
     "IntradayPartitionContractNormalizer",
+    "PanelTableContractNormalizer",
     "ExchangeDailyQuoteNormalizer",
     "InstitutionalFlowSummaryNormalizer",
     "InstitutionalFlowStockNormalizer",
