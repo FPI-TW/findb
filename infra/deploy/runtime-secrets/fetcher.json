@@ -25,8 +25,7 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
+            "PROVIDER_WORK_REQUIRED"
           ]
         },
         {
@@ -73,8 +72,7 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
+            "PROVIDER_WORK_REQUIRED"
           ]
         },
         {
@@ -131,8 +129,7 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
+            "PROVIDER_WORK_REQUIRED"
           ]
         },
         {
@@ -173,8 +170,7 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
+            "PROVIDER_WORK_REQUIRED"
           ]
         },
         {
@@ -227,8 +223,7 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
+            "PROVIDER_WORK_REQUIRED"
           ]
         },
         {
@@ -269,8 +264,7 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
+            "PROVIDER_WORK_REQUIRED"
           ]
         },
         {
@@ -317,8 +311,7 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
+            "PROVIDER_WORK_REQUIRED"
           ]
         },
         {
@@ -359,8 +352,7 @@
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
-            "PROVIDER_WORK_REQUIRED",
-            "FETCHER_SCHEDULER_CONTROL_POLL_SECONDS"
+            "PROVIDER_WORK_REQUIRED"
           ]
         },
         {
