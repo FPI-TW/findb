@@ -376,7 +376,7 @@ panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/part.parquet          
 | --- | --- | --- |
 | 1a | Backend：字典格式與第一批 5 張表、`panel_table.v1`、索引表 migration | 沒有 dataset 接受，不生效 |
 | 1b | Backend：寫日檔的 normalizer、交付證據（規則見 [契約文件](../architecture/ingress_contracts.md#panel_tablev1)） | 沒有 dataset 接受，不生效 |
-| 2 | Backend：兩個 Serve 端點 | 沒有資料 |
+| 2 | Backend：兩個 Serve 端點（說明見 [API 使用說明](../api/api_usage_guide.md#每日面板表)）；單一代號的查詢在月檔完成前上限 31 天 | 沒有資料 |
 | 3 | Fetcher：讀發布索引、下載差異檔、欄位轉換、資料列物件、名單 | 沒有 feed，不執行 |
 | 4 | 開關：catalog 的兩條 feed、dataset、FinLab 憑證範圍的 migration、排程 | 部署順序為停 FinLab control、Backend、Fetcher、啟動 |
 | 5 | 月底合併擴及面板、文件整併 | — |
