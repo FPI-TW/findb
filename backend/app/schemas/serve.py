@@ -1968,3 +1968,147 @@ class HsicsClassificationListResponse(BaseModel):
             "HSCI constituents with their industry, by symbol.\n\nHSCI 成分股及其行業，依代號排序。"
         )
     )
+
+
+class PanelFieldResponse(BaseModel):
+    """One value column of a panel table.
+
+    面板表的一個數值欄位。
+    """
+
+    field: str = Field(
+        description=(
+            "Field name; a key of each row's `values`.\n\n欄位名稱；每一列 `values` 裡的鍵。"
+        )
+    )
+    type: Literal["int64", "double", "string", "bool", "date32[day]", "timestamp[us, tz=UTC]"] = (
+        Field(description="Value type.\n\n值的型別。")
+    )
+    unit: str = Field(
+        description=(
+            "Unit of the value: `lot` (1,000 shares), `share`, `twd`, `percent`, `ratio`, "
+            "`count`, `text`, `flag` or `time`."
+            "\n\n值的單位：`lot`（張，1,000 股）、`share`（股）、`twd`（新台幣元）、`percent`（%）、"
+            "`ratio`（倍數）、`count`（筆數）、`text`（文字）、`flag`（旗標）或 `time`（時間）。"
+        )
+    )
+    description_en: str = Field(
+        description="What the field means, in English.\n\n欄位意義的英文說明。"
+    )
+    description_zh: str = Field(
+        description=("What the field means, in Traditional Chinese.\n\n欄位意義的繁體中文說明。")
+    )
+
+
+class PanelCoverageResponse(BaseModel):
+    """Dates a panel table holds.
+
+    面板表已儲存的日期範圍。
+    """
+
+    first_date: date = Field(description="Earliest stored data date.\n\n最早的已儲存資料日。")
+    latest_date: date = Field(description="Latest stored data date.\n\n最新的已儲存資料日。")
+    dates: int = Field(
+        description=(
+            "Stored data dates, including dates published without rows."
+            "\n\n已儲存的資料日數，包含已發布但沒有資料列的日期。"
+        )
+    )
+
+
+class PanelTableResponse(BaseModel):
+    """A daily panel table: one row per security (or named series) and data date.
+
+    每日面板表：每個證券（或具名序列）每個資料日一列。
+    """
+
+    table: str = Field(
+        description=(
+            "Table name; pass it to `list_panel_rows`.\n\n表名；查詢 `list_panel_rows` 時帶入。"
+        )
+    )
+    dataset_key: str = Field(description="Dataset the table belongs to.\n\n表所屬的資料集。")
+    name_en: str = Field(description="English name of the table.\n\n表的英文名稱。")
+    name_zh: str = Field(description="Traditional Chinese name of the table.\n\n表的繁體中文名稱。")
+    column_kind: Literal["security", "series"] = Field(
+        description=(
+            "`security`: each row's `symbol` is a security code. `series`: it is the name of a "
+            "market-level series."
+            "\n\n`security`：每一列的 `symbol` 是證券代號。`series`：是市場層級序列的名稱。"
+        )
+    )
+    fields: list[PanelFieldResponse] = Field(
+        description="Value fields of the table, in order.\n\n表的數值欄位，依序排列。"
+    )
+    coverage: PanelCoverageResponse | None = Field(
+        default=None,
+        description=(
+            "Stored dates; null while the table has no data yet."
+            "\n\n已儲存的日期；尚無資料時為 null。"
+        ),
+    )
+
+
+class PanelTableListResponse(BaseModel):
+    success: Literal[True] = Field(default=True, description=SUCCESS)
+    data: list[PanelTableResponse] = Field(
+        description="Panel tables that can be queried.\n\n可查詢的面板表。"
+    )
+
+
+class PanelRowResponse(BaseModel):
+    data_date: date = Field(
+        description=("Exchange-local date the values are for.\n\n這些值所屬的交易所當地日期。")
+    )
+    symbol: str = Field(
+        description=(
+            "Security code, or the series name for a `series` table."
+            "\n\n證券代號；`series` 型的表則是序列名稱。"
+        )
+    )
+    source_label: str = Field(
+        description=(
+            "The provider's own label for this security or series."
+            "\n\n來源對這個證券或序列的原始標示。"
+        )
+    )
+    instrument_id: UUID | None = Field(
+        default=None,
+        description=(
+            "The FinDB instrument with this symbol, when exactly one TW equity or ETF has it; "
+            "null for warrants, emerging-board stocks, series and ambiguous symbols."
+            "\n\n此代號對應的 FinDB 標的（恰有一檔台股股票或 ETF 時）；權證、興櫃、序列與"
+            "有歧義的代號為 null。"
+        ),
+    )
+    values: dict[str, int | float | str | bool | datetime | None] = Field(
+        description=(
+            "Field name to value, in the units given by `units`; null where the provider "
+            "published no value."
+            "\n\n欄位名稱對應的值，單位見 `units`；來源沒有發布值時為 null。"
+        )
+    )
+    source: str = Field(description=SOURCE)
+    source_fetched_at: datetime = Field(description=SOURCE_FETCHED_AT)
+
+
+class PanelRowListResponse(BaseModel):
+    success: Literal[True] = Field(default=True, description=SUCCESS)
+    table: PanelTableResponse = Field(description="The table queried.\n\n查詢的表。")
+    units: dict[str, str] = Field(
+        description=(
+            "Unit of each returned field; quantities are in the provider's own unit, so check "
+            "it before combining tables (lots here, shares there)."
+            "\n\n每個回傳欄位的單位；數量維持來源的單位，跨表合併前請先確認（有的是張、有的是股）。"
+        )
+    )
+    data: list[PanelRowResponse] = Field(
+        description=(
+            "Rows: oldest first for one symbol, by symbol for one date."
+            "\n\n資料列：查單一代號時最舊在前，查單一日期時依代號排序。"
+        )
+    )
+    pagination: CursorPaginationInfo = Field(description=CURSOR_PAGINATION)
+    range: ResolvedDateRangeResponse = Field(
+        description="Dates the query actually covers.\n\n查詢實際涵蓋的日期。"
+    )

@@ -1020,6 +1020,8 @@ SERVE_ROUTE_URLS = {
         "/api/v1/serve/intraday/downloads?instrument_id=11111111-1111-1111-1111-111111111111"
         "&month=2026-07"
     ),
+    "/api/v1/serve/panels": "/api/v1/serve/panels",
+    "/api/v1/serve/panels/{table}": "/api/v1/serve/panels/margin_transactions?symbol=2330",
     "/api/v1/serve/calendar": "/api/v1/serve/calendar?market=TW",
     "/api/v1/serve/calendar/years/{market}/{year}": "/api/v1/serve/calendar/years/TW/2026",
     "/api/v1/serve/market-freshness": "/api/v1/serve/market-freshness",

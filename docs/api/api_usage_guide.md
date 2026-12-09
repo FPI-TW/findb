@@ -333,6 +333,8 @@ Serve只讀canonical tables，且只公開active registry可解析的EOD／minut
 - `GET /serve/intraday/bars`、`GET /serve/intraday/ticks`：盤中 1 分 K 與逐筆成交，見下方
   [盤中資料](#盤中資料)。
 - `GET /serve/intraday/downloads`：研究用的 Parquet 下載清單，見 [盤中資料的大量下載](#盤中資料的大量下載)。
+- `GET /serve/panels`、`GET /serve/panels/{table}`：每日面板表（融資融券、借券、外資持股、本益比等逐證券的每日統計），
+  見下方 [每日面板表](#每日面板表)。
 - `GET /serve/calendar`、`GET /serve/calendar/years/{market}/{year}`與
   `GET /serve/market-freshness`。
 
@@ -358,14 +360,14 @@ Serve只讀canonical tables，且只公開active registry可解析的EOD／minut
 | 401 | `API_KEY_REQUIRED` | 需要 key 卻沒有帶 `X-API-Key` |
 | 401 | `API_KEY_INVALID` | key 不存在、已撤銷、已過期，或不是 Serve key |
 | 403 | `SCOPE_REQUIRED` | key 缺少 `details.scope`（`serve` 或 `intraday_download`） |
-| 404 | `INSTRUMENT_NOT_FOUND`、`NOT_FOUND` | 找不到商品；`NOT_FOUND` 是路徑不存在 |
+| 404 | `INSTRUMENT_NOT_FOUND`、`PANEL_TABLE_NOT_FOUND`、`NOT_FOUND` | 找不到商品或面板表；`NOT_FOUND` 是路徑不存在 |
 | 422 | `INVALID_PARAMETER` | 參數格式或值不合法；`details.errors` 逐一列出參數與原因 |
 | 422 | `QUERY_SCOPE_REQUIRED`、`INVALID_SYMBOLS`、`INVALID_DATE_RANGE`、`INVALID_CURSOR` | 查詢組合、代號、日期範圍或 cursor 不合法 |
 | 422 | `AMBIGUOUS_INSTRUMENT` | `MARKET:SYMBOL` 對到多種資產類別；改用 `details.matches` 裡的 `instrument_id` |
 | 422 | `DATASET_NOT_AVAILABLE` | 商品或市場存在，但不屬於 active 資料域 |
 | 429 | `RATE_LIMITED` | 超過 key 的限流；依 `Retry-After`（同 `details.retry_after_seconds`）重試；`details.bucket` 為 `serve` 或 `intraday` |
 | 429 | `DOWNLOAD_QUOTA_EXCEEDED` | 下載清單的每日額度用完，`Retry-After` 為到下一個 UTC 日的秒數 |
-| 503 | `SERVE_CONFIGURATION_INVALID`、`INTRADAY_READS_BUSY`、`INTRADAY_DATA_CHANGING`、`INTRADAY_STORAGE_UNAVAILABLE` | 暫時無法服務，可稍後重試 |
+| 503 | `SERVE_CONFIGURATION_INVALID`、`INTRADAY_READS_BUSY`、`INTRADAY_DATA_CHANGING`、`INTRADAY_STORAGE_UNAVAILABLE`、`PANEL_READS_BUSY`、`PANEL_DATA_CHANGING`、`PANEL_STORAGE_UNAVAILABLE` | 暫時無法服務，可稍後重試 |
 
 只要請求帶了 key，即使 `SERVE_REQUIRE_AUTH=false` 也會驗證，並套用該 key 的 page-size 與限流；
 無效的 key 一律回 401 `API_KEY_INVALID`。
@@ -470,6 +472,28 @@ FinLab 的台股與 ETF 1 分 K、逐筆成交存在 Canonical R2 的 Parquet �
 `/serve/datasets` 列出四條盤中 dataset（`data_kind` 為 `intraday_bars`／`intraday_ticks`，`interval` 為
 `1m`／`tick`），coverage 取自索引表。商品的 `coverage.intraday_bars`／`coverage.intraday_ticks` 是最早與最新
 有資料的交易日。
+
+### 每日面板表
+
+FinLab 每日更新的面板表（#904）存在 Canonical R2 的 Parquet 物件，一張表一個資料日一個物件，索引在
+`panel_partition`；契約與正規化見 [`panel_table.v1`](../architecture/ingress_contracts.md#panel_tablev1)。
+目前還沒有 dataset 接受這個契約，兩個端點在 dataset 啟用前回傳空清單或 404。
+
+- **`GET /serve/panels`**：列出 active 面板 dataset 的表，以及每張表的欄位（名稱、型別、單位、中英文說明）
+  與已儲存的日期（`coverage`；已發布但沒有資料列的日期也算）。認證規則同 `/serve/datasets`。
+- **`GET /serve/panels/{table}`**：一張表的資料列，`symbol` 與 `date` 擇一：
+  - `symbol=2330`：該證券各日期的資料列，最舊在前。`start_date` 與 `end_date` 須一起給，最多 31 個日曆日；
+    不給時回傳最新已儲存日期（`range.anchor=latest_available`）。
+  - `date=2026-12-08`：該日期所有代號，依代號排序。
+  - `fields` 可重複帶入，只取部分欄位；回傳的 `units` 只列這些欄位。
+- **一律需要 Serve API key**，與盤中查詢共用同一組限流額度（`details.bucket=intraday`）。
+- **單位**：數量維持發布者的單位，各表不同（融資融券是張、借券與外資持股是股）。每個回應帶 `units`，
+  跨表計算前先看單位。比率欄位名稱以 `_pct` 結尾的是百分比。
+- **有值才有列**：發布者對某代號當天有值才有資料列；某欄沒有值時為 null。
+- **`instrument_id`**：代號恰好對應一檔台股股票或 ETF 時才有；權證、興櫃、序列型的表與有歧義的代號為 null。
+- **欄位新增**：字典新增欄位後，先前寫入的日期在重新交付前沒有該欄，回傳 null。
+- 讀取先查索引：沒有索引列的日期不讀檔。物件與索引不一致時回 503 `PANEL_DATA_CHANGING`，稍後重試。
+- 月底合併成月檔之前，單一代號的查詢每個日期讀一個物件，所以範圍上限是 31 天。
 
 ### 盤中資料的大量下載
 

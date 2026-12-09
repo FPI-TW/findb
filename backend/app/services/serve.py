@@ -39,6 +39,7 @@ from app.models.registry import (
     UniverseMember,
     UniverseRelease,
 )
+from app.panel_dictionary import load_panel_dictionary
 from app.schemas.common import PaginationInfo
 from app.schemas.ingress import INDEX_REFERENCE_SCHEMAS
 from app.schemas.serve import (
@@ -163,6 +164,14 @@ FLOW_SCHEMA_KINDS: dict[str, Literal["summary", "stock"]] = {
 
 
 @dataclass(frozen=True)
+class PanelDatasetScope:
+    """An active dataset whose rows are canonical panel objects, and its tables."""
+
+    dataset_key: str
+    tables: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class IntradayDatasetScope:
     """An active dataset whose rows are canonical intraday objects."""
 
@@ -194,6 +203,10 @@ async def active_reference_schemas(db: AsyncSession) -> frozenset[str]:
     return (await _active_registry_scopes(db))[4]
 
 
+async def active_panel_datasets(db: AsyncSession) -> tuple[PanelDatasetScope, ...]:
+    return (await _active_registry_scopes(db))[5]
+
+
 async def _active_registry_scopes(
     db: AsyncSession,
 ) -> tuple[
@@ -202,6 +215,7 @@ async def _active_registry_scopes(
     tuple[ExchangeQuoteScope, ...],
     tuple[FlowScope, ...],
     frozenset[str],
+    tuple[PanelDatasetScope, ...],
 ]:
     """Every active dataset's read model; any inconsistent declaration fails closed."""
     rows = (
@@ -216,6 +230,7 @@ async def _active_registry_scopes(
     quotes: list[ExchangeQuoteScope] = []
     flows: list[FlowScope] = []
     references: set[str] = set()
+    panels: list[PanelDatasetScope] = []
     for row in rows:
         try:
             declaration = DatasetContractDeclaration.model_validate(row.config)
@@ -253,6 +268,23 @@ async def _active_registry_scopes(
                             Literal["bar_1m", "tick"], declaration.defaults.record_kind
                         ),
                     )
+                )
+                continue
+            if schema_id == "panel_table":
+                # Panel rows live in canonical objects and are read by the panel
+                # endpoints; the dictionary says which tables the dataset stores.
+                tables = load_panel_dictionary().tables_for(row.dataset_key)
+                if (
+                    set(declaration.accepted_schema_versions) != {1}
+                    or declaration.defaults.market != market
+                    or declaration.defaults.asset_class != asset_class
+                    or market != "TW"
+                    or frequency != "daily"
+                    or not tables
+                ):
+                    raise ValueError("active panel dataset declaration is invalid")
+                panels.append(
+                    PanelDatasetScope(row.dataset_key, tuple(table.table for table in tables))
                 )
                 continue
             if schema_id in INDEX_REFERENCE_SCHEMAS:
@@ -340,7 +372,14 @@ async def _active_registry_scopes(
             )
         except (AttributeError, TypeError, ValueError):
             raise configuration_error() from None
-    return tuple(scopes), tuple(intraday), tuple(quotes), tuple(flows), frozenset(references)
+    return (
+        tuple(scopes),
+        tuple(intraday),
+        tuple(quotes),
+        tuple(flows),
+        frozenset(references),
+        tuple(panels),
+    )
 
 
 def _pairs(
@@ -458,7 +497,7 @@ def _instrument_response(
 async def list_datasets(db: AsyncSession) -> DatasetListResponse:
     from app.services.serve_intraday import intraday_dataset_coverage
 
-    scopes, intraday_scopes, quote_scopes, flow_scopes, _ = await _active_registry_scopes(db)
+    scopes, intraday_scopes, quote_scopes, flow_scopes, _, _ = await _active_registry_scopes(db)
     items: list[DatasetResponse] = []
     for intraday_scope in intraday_scopes:
         first, latest, symbols = await intraday_dataset_coverage(db, intraday_scope.dataset_key)
@@ -1017,7 +1056,7 @@ async def _daily_table_coverage(
     """
     if not instruments:
         return {}
-    _, _, quote_scopes, flow_scopes, _ = await _active_registry_scopes(db)
+    _, _, quote_scopes, flow_scopes, _, _ = await _active_registry_scopes(db)
     result: dict[tuple[UUID, str], TradeDateCoverageResponse] = {}
     quote_pairs = {(scope.market, scope.asset_class) for scope in quote_scopes}
     quoted = sorted(

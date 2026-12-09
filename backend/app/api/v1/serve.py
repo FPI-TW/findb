@@ -51,13 +51,21 @@ from app.schemas.serve import (
     MarketFreshnessSummaryListResponse,
     MarketFreshnessSummaryResponse,
     MinuteListResponse,
+    PanelRowListResponse,
+    PanelTableListResponse,
     PublishedCalendarYearEnvelope,
     PublishedCalendarYearResponse,
     ServeErrorResponse,
     SortDirection,
 )
 from app.services import serve as serve_queries
-from app.services import serve_downloads, serve_flows, serve_indexes, serve_intraday
+from app.services import (
+    serve_downloads,
+    serve_flows,
+    serve_indexes,
+    serve_intraday,
+    serve_panels,
+)
 from app.services.effective_calendar import published_calendar_year
 from app.services.index_quality import CLOSE_ONLY_INDICES
 from app.services.market_freshness import list_market_freshness
@@ -165,6 +173,16 @@ INTRADAY_UNAVAILABLE = Text(
     "temporary; retry later (honour `Retry-After` when present).",
     "`INTRADAY_READS_BUSY`、`INTRADAY_DATA_CHANGING` 或 `INTRADAY_STORAGE_UNAVAILABLE`："
     "暫時性錯誤；請稍後重試（有 `Retry-After` 時依其等待）。",
+)
+PANEL_UNAVAILABLE = Text(
+    "`PANEL_READS_BUSY`, `PANEL_DATA_CHANGING` or `PANEL_STORAGE_UNAVAILABLE`: temporary; "
+    "retry later (honour `Retry-After` when present).",
+    "`PANEL_READS_BUSY`、`PANEL_DATA_CHANGING` 或 `PANEL_STORAGE_UNAVAILABLE`：暫時性錯誤；"
+    "請稍後重試（有 `Retry-After` 時依其等待）。",
+)
+PANEL_TABLE_NOT_FOUND = Text(
+    "`PANEL_TABLE_NOT_FOUND`: no panel table has this name; see `list_panel_tables`.",
+    "`PANEL_TABLE_NOT_FOUND`：沒有這個名稱的面板表；見 `list_panel_tables`。",
 )
 CONFIGURATION_INVALID = Text(
     "`SERVE_CONFIGURATION_INVALID`: the dataset catalog is misconfigured; retry later.",
@@ -1590,6 +1608,133 @@ async def list_hsics_classifications(
 ) -> HsicsClassificationListResponse:
     return await serve_indexes.list_hsics_classifications(
         db, as_of=as_of, industry=industry, symbols=symbols
+    )
+
+
+@router.get(
+    "/panels",
+    response_model=PanelTableListResponse,
+    operation_id="list_panel_tables",
+    summary="Daily panel tables / 每日面板表清單",
+    description=(
+        "Lists the daily panel tables (margin trading, securities lending, foreign "
+        "shareholding, valuation ratios and similar per-security daily statistics of the TW "
+        "market) with each table's fields, units and stored dates. Call this first, then "
+        "`list_panel_rows` with a table name. Quantities keep the publisher's unit, which "
+        "differs between tables (lots in one, shares in another); read each field's `unit`."
+        "\n\n列出每日面板表（台股的融資融券、借券、外資持股、本益比等逐證券的每日統計），"
+        "以及每張表的欄位、單位與已儲存的日期。先呼叫這個端點，再以表名呼叫 `list_panel_rows`。"
+        "數量維持發布者的單位，各表不同（有的是張、有的是股）；請看每個欄位的 `unit`。"
+    ),
+    responses=_errors({503: CONFIGURATION_INVALID}),
+)
+async def get_panel_tables(
+    _: str | None = Depends(verify_serve_api_key),
+    db: AsyncSession = Depends(get_db),
+) -> PanelTableListResponse:
+    return await serve_panels.list_panel_tables(db)
+
+
+@router.get(
+    "/panels/{table}",
+    response_model=PanelRowListResponse,
+    operation_id="list_panel_rows",
+    summary="Rows of a daily panel table / 每日面板表的資料列",
+    description=(
+        "Rows of one panel table from `list_panel_tables`. Give exactly one of: `symbol`, for "
+        "that security's rows over dates, oldest first (`start_date` and `end_date` go "
+        "together, at most 31 calendar days; without them the latest stored date is returned, "
+        "see `range`); or `date`, for every symbol of that date, ordered by symbol. `fields` "
+        "limits the returned values. A date has a row for a symbol only when the publisher "
+        "gave it a value. Always needs an API key; follow `pagination.next_cursor` until it "
+        "is null."
+        "\n\n`list_panel_tables` 所列某一張面板表的資料列。`symbol` 與 `date` 擇一："
+        "給 `symbol` 時回傳該證券各日期的資料列，最舊在前（`start_date` 與 `end_date` 須一起給，"
+        "最多 31 個日曆日；不給時回傳最新已儲存日期，見 `range`）；給 `date` 時回傳該日期所有代號，"
+        "依代號排序。`fields` 可只取部分欄位。發布者對某代號有值的日期才有資料列。"
+        "一律需要 API key；依 `pagination.next_cursor` 翻頁直到它為 null。"
+    ),
+    responses=_errors(
+        {
+            404: PANEL_TABLE_NOT_FOUND,
+            422: [
+                Text(
+                    "`QUERY_SCOPE_REQUIRED`: give `symbol` or `date`, not both.",
+                    "`QUERY_SCOPE_REQUIRED`：請給 `symbol` 或 `date`，不可同時給。",
+                ),
+                INVALID_DATE_RANGE,
+                INVALID_CURSOR,
+            ],
+            503: [CONFIGURATION_INVALID, PANEL_UNAVAILABLE],
+        },
+        paginated=True,
+        key_required=True,
+    ),
+)
+async def get_panel_rows(
+    table: Annotated[
+        str,
+        Path(
+            pattern=r"^[a-z][a-z0-9_]{0,63}$",
+            description=(
+                "Table name from `list_panel_tables`.\n\n`list_panel_tables` 回傳的表名。"
+            ),
+            examples=["margin_transactions"],
+        ),
+    ],
+    symbol: Annotated[
+        str | None,
+        Query(
+            min_length=1,
+            max_length=100,
+            description=(
+                "Security code (or series name) whose rows over dates to return. Give this or "
+                "`date`, not both."
+                "\n\n要查詢各日期資料列的證券代號（或序列名稱）。與 `date` 擇一。"
+            ),
+            examples=["2330"],
+        ),
+    ] = None,
+    data_date: Annotated[
+        date | None,
+        Query(
+            alias="date",
+            description=(
+                "Exchange-local data date (YYYY-MM-DD) whose every symbol to return. Give "
+                "this or `symbol`, not both."
+                "\n\n要查詢所有代號的交易所當地資料日（YYYY-MM-DD）。與 `symbol` 擇一。"
+            ),
+            examples=["2026-12-08"],
+        ),
+    ] = None,
+    start_date: StartDateQuery = None,
+    end_date: EndDateQuery = None,
+    fields: Annotated[
+        list[str] | None,
+        Query(
+            max_length=64,
+            description=(
+                "Field names to return (repeat the parameter); all fields when omitted."
+                "\n\n要回傳的欄位名稱（重複帶此參數）；省略時回傳全部欄位。"
+            ),
+            examples=[["margin_balance", "short_balance"]],
+        ),
+    ] = None,
+    cursor: CursorQuery = None,
+    page_size: Annotated[int, _page_size(200, 1000)] = 200,
+    _: str = Depends(require_intraday_serve_api_key(200, cost=lambda page_size: 1)),
+    db: AsyncSession = Depends(get_db),
+) -> PanelRowListResponse:
+    return await serve_panels.list_panel_rows(
+        db,
+        table=table,
+        symbol=symbol,
+        data_date=data_date,
+        start_date=start_date,
+        end_date=end_date,
+        fields=fields,
+        cursor=cursor,
+        page_size=page_size,
     )
 
 
