@@ -486,7 +486,12 @@ Missing-delivery scan 只對 `full_market` scheduler control 為 `desired_state=
 未 retired 時建立或刷新告警。Control 停止、退役或不存在時，既有同 dataset／provider
 open alerts 以 `resolution.code=SCHEDULER_STOPPED` 關閉；control 恢復 running 後，下一次掃描對仍未完成的
 plan 重開告警。已發布日曆標示休市、而且從沒有寫入的 `planned` plan 不算應有資料，告警以
-`SKIPPED_CALENDAR`（`reason = closed_day_unwritten_plan`）關閉，見 [full_market.md](full_market.md)。掃描必須在 `DELIVERY_MONITOR_TIMEOUT_SECONDS` 內做完所有 dataset，超時時已 commit 的 dataset
+`SKIPPED_CALENDAR`（`reason = closed_day_unwritten_plan`）關閉，見 [full_market.md](full_market.md)。
+首日以後沒有 daily plan 的交易日，過了截止仍以 `FULL_MARKET_INCOMPLETE` 告警並累計
+`consecutive_unplanned_days`；但若該 provider 已有這一天完成的回補交付（不屬於任何 plan、非 rerun、
+全部列成功；`sequenced_snapshot` 為完整的序列組），就視為完成並關閉告警，不再重開，也不計入連續天數。
+首日以 dataset 為單位，換過 provider 的 dataset（例如 `hk_equity_eod` 由 Twelve Data 改為 FactSet）在新
+provider 第一份 plan 之前的日期，就靠回補交付結清。掃描必須在 `DELIVERY_MONITOR_TIMEOUT_SECONDS` 內做完所有 dataset，超時時已 commit 的 dataset
 保留、其餘這一輪不掃描，所以 dispatcher log 出現 `scan timed out` 時，open 告警數不代表資料完整。
 
 Registry scope 不足以維持監控：provider／dataset 不在 `backend/configs/provider_catalog.v1.json`
