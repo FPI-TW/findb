@@ -27,7 +27,6 @@ KNOWN_MARKETS = (
     "SE",
     "TW",
     "US",
-    "WTX",
 )
 
 ASSET_CLASS_PATTERN = r"^[a-z][a-z0-9_]{1,19}$"
