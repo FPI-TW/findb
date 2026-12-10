@@ -51,7 +51,6 @@ class MarketEODContractNormalizer(BaseNormalizer):
 
     dataset_key = "market_eod"
     asset_class = "equity"
-    market = "GLOBAL"
 
     def __init__(self, db, dataset_config: dict | None = None):
         super().__init__(db, dataset_config)

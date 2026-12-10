@@ -17,17 +17,10 @@ KNOWN_ASSET_CLASSES = (
 KNOWN_MARKETS = (
     "CN",
     "CRYPTO",
-    "DE",
-    "FX",
-    "GLOBAL",
     "HK",
-    "IN",
-    "JP",
     "MACRO",
-    "SE",
     "TW",
     "US",
-    "WTX",
 )
 
 ASSET_CLASS_PATTERN = r"^[a-z][a-z0-9_]{1,19}$"

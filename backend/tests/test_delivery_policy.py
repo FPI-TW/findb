@@ -744,10 +744,10 @@ async def test_calendar_freshness_ignores_observations_and_crosses_year_boundary
 
 
 @pytest.mark.asyncio
-async def test_calendar_freshness_does_not_leak_wtx_or_use_tw_draft_observations(
+async def test_calendar_freshness_does_not_leak_taifex_or_use_tw_draft_observations(
     test_session: AsyncSession,
 ) -> None:
-    await _add_published_calendar_year(test_session, market="WTX", year=2026)
+    await _add_published_calendar_year(test_session, market="TAIFEX", year=2026)
     test_session.add_all(
         [
             CalendarMarket(
