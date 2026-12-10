@@ -243,7 +243,8 @@ TW／US／HK／CN／TAIFEX 使用固定市場時區及正常收盤時間，publi
 缺日曆可預設，DB／認證／通訊故障則正常報錯。部署與 Owner start 不 seed 或檢查 calendar completeness。
 
 過往年份已於 2026-11-23 經 Admin API（json preview → apply → publish，每個市場年度一份 full_year revision）發布，
-兩環境相同：TW 1990–2026、TAIFEX 1998–2026、US 1953–2026（production 另有 2027–2028）、HK 1987–2026。依據：
+2027 年於 2026-12-10 以同一流程依各交易所官方公告發布。
+兩環境相同：TW 1990–2027、TAIFEX 1998–2027、US 1953–2027（production 另有 2028）、HK 1987–2027。依據：
 
 - TW：證交所 FMTQIK 的實際成交日，含 2001 年前的星期六與補班日。`settlement_only` 只用於有官方休市日 CSV 的
   2023 年以後，更早年份春節前無交易的日子記為 closed。
@@ -254,6 +255,9 @@ TW／US／HK／CN／TAIFEX 使用固定市場時區及正常收盤時間，publi
   1991-02-14、1993-10-01、1997-02-06 記為休市（Owner 確認）。FMP 在港股休市與颱風停市日會回重複前一日的值，
   不能單獨用來判斷開休市。
 - 舊年份的 TW、TAIFEX、HK 沒有填交易時段，effective calendar 顯示目前的市場預設時間，只影響顯示。
+- 2027 年用官方公告：TW 為證交所「116 年市場開休市日期」（2/2、2/3 記為 `settlement_only`），TAIFEX 為期交所
+  「116 年期貨集中交易市場行事曆」，HK 為港交所通告 CT/077/26（2/5、12/24、12/31 半日市，12:10 收市），US 為 NYSE
+  官方日曆（11/26 於 13:00 提早收盤）。之後每年在年底前以同一流程發布下一年度。
 
 catalog 設 `calendar_required: true` 的 feed 例外，日期只用 published revision，不用 weekday 預設：
 - 建立 plan 時，該日沒有 published revision 就以 409 `{"code": "CALENDAR_UNPUBLISHED"}` 回絕，不凍結
@@ -1376,7 +1380,7 @@ FMP 提供 76 檔市場指數的日線（港股 3、美股 72、美元指數 1�
   下一個交易時段的數字覆蓋當日列，原本台北 08:30 的排程正落在覆蓋之後。改在紐約 17:00 結算後的 17:15 抓；FMP
   盤中就有當日列，這時抓到的就是完整的一天。下面的「隔天重抓前一交易日」不納入這條 feed。
 - **必須有已發布的交易所日曆**（`calendar_required`）：缺日曆的日期以 `CALENDAR_UNPUBLISHED` 等待重試，
-  不以週一至週五代替；同一天另一條 feed 照常規劃。兩環境的港股日曆涵蓋 1987–2026 年，2027 年起要先發布該年日曆。
+  不以週一至週五代替；同一天另一條 feed 照常規劃。兩環境的港股日曆涵蓋 1987–2027 年，2028 年起要先發布該年日曆。
 - **名單**固定，由 Fetcher 以 FMP 的指數清單核對每檔都在、幣別相符後發布；任一檔不符就保留上一份名單。
   名單變動（例如新增標的）由 universe 更新自動發布新的 release，從新 release 的生效日起計入 `expected`。
 - **名稱**由 Backend 寫入時自動帶入：`app/services/index_names.py` 列出每檔指數的中文名稱，contract normalizer
