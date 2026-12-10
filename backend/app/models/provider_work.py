@@ -122,6 +122,9 @@ class ProviderWorkPrepared(Base):
 
     ``descriptor`` holds the immutable digests, canonical members, job key and the
     confirmation flag; ``body`` (TOASTed separately) is read only by prepared lookup.
+
+    Migration ``f2b4d6a8c0e1`` makes autovacuum start on a fixed row count here and on
+    ``provider_work_receipt``: the queue's index-only scans need vacuumed pages.
     """
 
     __tablename__ = "provider_work_prepared"
