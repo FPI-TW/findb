@@ -739,6 +739,23 @@ Migration `c4e8a2d6f1b3` 只新增索引 `idx_normalization_outbox_job_delivery`
 都不在這個索引內，寫入成本不變。沿用停止 writers 後執行 migration 的部署程序即可。Downgrade 只移除索引、不改資料；
 回退到舊 Backend image 前必須先 downgrade 到 `ff42ba86adc0`。
 
+## provider work 交付表的 autovacuum 門檻
+
+Migration `f2b4d6a8c0e1` 只改 `provider_work_prepared` 與 `provider_work_receipt` 的 autovacuum 設定：變動或新增
+1,000 列就清理一次，不再依資料表比例（預設為更新 10%、新增 20%）。供應商工作佇列（`GET /admin/provider-work`）
+對每筆未結束的工作檢查「是否有已準備但還沒有 receipt 的交付」；交付都已送出時，要走完該工作在兩張表索引上的
+每一列才能確定沒有。這是 index-only scan，只有資料頁標記為 all-visible 時才不必回表，而這個標記只有 VACUUM 會
+設定。兩張表都不刪列，prepared 的每一列在交付確認時還會更新一次，新版本填進舊頁面的空位，所以舊頁面也會失去
+標記。
+
+2026-12-10 staging 兩張表各約 28.9 萬列，81 筆未結束工作共約 4.5 萬列 prepared；prepared 有 59% 的頁面沒有標記，
+過半的列要從磁碟回表，佇列查詢 15～17 秒，Dashboard 在 10 秒上限顯示「FinDB API request timed out」。
+
+設定只影響 autovacuum 何時啟動，不重寫資料，`ALTER TABLE` 只短暫鎖表，沿用停止 writers 後執行 migration 的部署
+程序即可。資料表擁有者是 migration 帳號，應用程式帳號執行 `VACUUM` 會被略過（只有警告、不會失敗），所以不能靠
+手動清理代替。部署後可用 `pg_stat_user_tables` 的 `last_autovacuum` 與 `pg_class.relallvisible` 確認清理已執行。
+Downgrade 只把兩張表恢復成預設門檻；回退到舊 Backend image 前必須先 downgrade 到 `e3a5c7d9f1b4`。
+
 ## 期貨到期日欄位退役
 
 FinDB 不記錄期貨的到期日與最後結算日（Owner 2026-12-02 決定，#733）。`futures_contract.expiry_date` 從來沒有
