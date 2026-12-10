@@ -579,8 +579,19 @@ async def _scan_full_market_feed(
         # removes that member from gaps and therefore resets its streak. Without
         # a frozen plan, escalate the feed gap without inventing member scope.
         gap_streaks = advance_gap_streaks(gap_streaks, summary.gaps if summary else [])
-        unplanned_streak = 0 if plan else unplanned_streak + 1
-        complete = bool(summary and plan_complete(summary))
+        # A date no daily plan froze (before the provider's first plan, e.g. after a
+        # provider switch) is settled by the historical delivery that filled it. Run
+        # acceptance already resolves the alert; without this the scan reopened it.
+        backfilled = plan is None and await _historical_delivery_complete(
+            db,
+            dataset=dataset,
+            source=source,
+            schema_id=schema_id,
+            schema_version=schema_version,
+            data_date=trade_date,
+        )
+        unplanned_streak = 0 if plan or backfilled else unplanned_streak + 1
+        complete = backfilled or bool(summary and plan_complete(summary))
         if complete:
             resolution = await db.execute(
                 update(MissingDeliveryAlert)
@@ -670,6 +681,51 @@ async def _scan_full_market_feed(
         )
         created += 1
     return created, resolved
+
+
+async def _historical_delivery_complete(
+    db: AsyncSession,
+    *,
+    dataset: DatasetRegistry,
+    source: str,
+    schema_id: str,
+    schema_version: int,
+    data_date: date,
+) -> bool:
+    """Whether a completed delivery outside any daily plan covers this date.
+
+    Uses the run test of ``resolve_missing_delivery_for_run`` for part-less runs,
+    so a date that acceptance resolves also stays resolved in the scan.
+    """
+    expectation = parse_delivery_expectation(dataset.config)
+    if expectation and expectation.delivery_mode.value == "sequenced_snapshot":
+        return await _sequenced_snapshot_complete(
+            db,
+            dataset_key=dataset.dataset_key,
+            source=source,
+            schema_id=schema_id,
+            schema_version=schema_version,
+            data_date=data_date,
+        )
+    # Leading columns of idx_run_minute_sequence_group; one matching run ends it.
+    return bool(
+        await db.scalar(
+            select(
+                exists().where(
+                    IngestionRun.dataset_key == dataset.dataset_key,
+                    IngestionRun.source == source,
+                    IngestionRun.schema_id == schema_id,
+                    IngestionRun.schema_version == schema_version,
+                    IngestionRun.batch_data_date == data_date,
+                    IngestionRun.delivery_part_id.is_(None),
+                    IngestionRun.is_rerun.is_(False),
+                    IngestionRun.status == "completed",
+                    IngestionRun.total_records == IngestionRun.success_records,
+                    IngestionRun.failed_records == 0,
+                )
+            )
+        )
+    )
 
 
 async def _close_open_feed_alerts(

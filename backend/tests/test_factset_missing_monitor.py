@@ -6,7 +6,12 @@ import pytest
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.models.registry import DatasetRegistry, MissingDeliveryAlert, UniverseRelease
+from app.models.registry import (
+    DatasetRegistry,
+    IngestionRun,
+    MissingDeliveryAlert,
+    UniverseRelease,
+)
 from app.schemas.full_market import DeliveryOutcomeRequest, DeliveryPlanCreateRequest
 from app.services.delivery_monitor import _scan_full_market_feed
 from app.services.full_market import create_plan, record_outcome
@@ -99,3 +104,76 @@ async def test_five_expected_days_exclude_weekend_and_no_data_resets_streak(
     )
     await test_session.refresh(alerts[-1])
     assert alerts[-1].details["severity"] == "warning"
+
+
+def _historical_run(day: date, *, failed: int = 0) -> IngestionRun:
+    return IngestionRun(
+        dataset_key="hk_equity_eod",
+        source="factset",
+        schema_id="market_eod",
+        schema_version=2,
+        batch_data_date=day,
+        is_rerun=False,
+        status="completed",
+        total_records=2,
+        success_records=2 - failed,
+        failed_records=failed,
+    )
+
+
+@pytest.mark.asyncio
+async def test_backfilled_dates_before_the_first_plan_stay_resolved(test_session, monkeypatch):
+    """A provider switch leaves dates before the first daily plan; backfill settles them."""
+    await setup(test_session, monkeypatch)
+    days = [date(2026, 10, day) for day in (20, 21, 22, 23, 26)]
+    now = datetime(2026, 10, 27, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr("app.services.full_market.utc_now", lambda: now)
+    monkeypatch.setattr("app.services.full_market_admission.utc_now", lambda: now)
+    await _calendar(test_session, "HK", open_dates=days)
+    dataset = await test_session.get(DatasetRegistry, "hk_equity_eod")
+    release = await test_session.scalar(
+        select(UniverseRelease).where(UniverseRelease.provider == "factset")
+    )
+    await historical_admission(test_session, dataset, release, days[0], None)
+    for day in days[3:]:
+        await create_plan(
+            test_session,
+            DeliveryPlanCreateRequest(
+                version=1,
+                provider="factset",
+                dataset_key=dataset.dataset_key,
+                trade_date=day,
+                release_id=release.release_id,
+            ),
+            allowed_datasets=[dataset.dataset_key],
+        )
+
+    async def scan() -> dict[date, MissingDeliveryAlert]:
+        await _scan_full_market_feed(
+            test_session,
+            dataset=dataset,
+            source="factset",
+            schema_id="market_eod",
+            schema_version=2,
+            evaluated_at=now,
+        )
+        rows = await test_session.scalars(
+            select(MissingDeliveryAlert).execution_options(populate_existing=True)
+        )
+        return {row.expected_data_date: row for row in rows}
+
+    before = await scan()
+    assert [before[day].status for day in days[:3]] == ["open"] * 3
+
+    # Days 1-2 are backfilled; day 3's only backfill run had a failed record.
+    test_session.add_all(
+        [_historical_run(days[0]), _historical_run(days[1]), _historical_run(days[2], failed=1)]
+    )
+    await test_session.flush()
+    after = await scan()
+    assert [after[day].status for day in days[:3]] == ["resolved", "resolved", "open"]
+    # The backfilled days break the unplanned streak instead of escalating it.
+    assert after[days[2]].details["consecutive_unplanned_days"] == 1
+
+    again = await scan()
+    assert [again[day].status for day in days[:2]] == ["resolved", "resolved"]
