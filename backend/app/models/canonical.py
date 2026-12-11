@@ -151,6 +151,60 @@ class InstrumentIdentifier(Base):
     instrument: Mapped["Instrument"] = relationship(back_populates="identifiers")
 
 
+class SymbolChange(Base):
+    """An Owner-confirmed ticker change: from ``effective_date`` the predecessor
+    trades as the successor.
+
+    Both sides stay separate instruments.  The record states that the two series
+    are one company, with the evidence the Owner relied on.  A record is retired,
+    never deleted, so what was believed at any time stays auditable.  Among live
+    records an instrument has at most one successor and one predecessor; a later
+    change is another record (A to B, then B to C).
+    """
+
+    __tablename__ = "symbol_change"
+    __table_args__ = (
+        CheckConstraint("predecessor_id <> successor_id", name="distinct_sides"),
+        CheckConstraint("length(btrim(evidence)) > 0", name="evidence_present"),
+        CheckConstraint(
+            "(retired_at IS NULL) = (retired_by IS NULL) "
+            "AND (retired_at IS NULL) = (retired_reason IS NULL)",
+            name="retirement_complete",
+        ),
+        Index(
+            "uq_symbol_change_live_predecessor",
+            "predecessor_id",
+            unique=True,
+            postgresql_where=text("retired_at IS NULL"),
+        ),
+        Index(
+            "uq_symbol_change_live_successor",
+            "successor_id",
+            unique=True,
+            postgresql_where=text("retired_at IS NULL"),
+        ),
+    )
+
+    change_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid7)
+    predecessor_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("instruments.instrument_id"), nullable=False
+    )
+    successor_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("instruments.instrument_id"), nullable=False
+    )
+    # The first trade date under the successor's symbol.
+    effective_date: Mapped[date] = mapped_column(Date, nullable=False)
+    evidence: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(100), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    retired_by: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    retired_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    retired_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    predecessor: Mapped["Instrument"] = relationship(foreign_keys=[predecessor_id])
+    successor: Mapped["Instrument"] = relationship(foreign_keys=[successor_id])
+
+
 class TradingCalendar(Base):
     """
     Trading calendar for different markets.

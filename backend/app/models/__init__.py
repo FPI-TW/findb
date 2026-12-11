@@ -25,6 +25,7 @@ from app.models.canonical import (
     MarketDataMinute,
     PanelPartition,
     RollRule,
+    SymbolChange,
     TradingCalendar,
 )
 from app.models.correction import CanonicalCorrection
@@ -109,6 +110,7 @@ __all__ = [
     "RawMarketPayload",
     "Instrument",
     "InstrumentIdentifier",
+    "SymbolChange",
     "IntradayPartition",
     "EODFieldCorrection",
     "ExchangeDailyQuote",

@@ -128,6 +128,8 @@ TARGET_TABLES = (
     "public.historical_backfill_request",
     "public.instrument_identifiers",
     "public.instrument_stats",
+    # Owner links between instruments go with the instruments they name.
+    "public.symbol_change",
     "public.instruments",
     # Index only: the canonical objects it names live in R2 and are not removed here.
     "public.intraday_partition",
