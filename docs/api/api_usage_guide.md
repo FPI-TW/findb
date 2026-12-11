@@ -475,15 +475,17 @@ FinLab 的台股與 ETF 1 分 K、逐筆成交存在 Canonical R2 的 Parquet �
 
 ### 每日面板表
 
-FinLab 每日更新的面板表（#904）存在 Canonical R2 的 Parquet 物件，一張表一個資料日一個物件，索引在
-`panel_partition`；契約與正規化見 [`panel_table.v1`](../architecture/ingress_contracts.md#panel_tablev1)。
+FinLab 每日更新的面板表（#904）存在 Canonical R2 的 Parquet 物件，一張表一個資料日一個物件，月份結束後合併成
+月檔，索引在 `panel_partition`；儲存與讀取見[每日面板表](../architecture/panel_tables.md)，契約與正規化見
+[`panel_table.v1`](../architecture/ingress_contracts.md#panel_tablev1)。
 兩個 dataset 為 `tw_market_panel_early` 與 `tw_market_panel_late`。已啟用的表在首次交付前會列在清單中，`coverage` 為 `null`。
 
 - **`GET /serve/panels`**：列出 active 面板 dataset 的表，以及每張表的欄位（名稱、型別、單位、中英文說明）
   與已儲存的日期（`coverage`；已發布但沒有資料列的日期也算）。認證規則同 `/serve/datasets`。
 - **`GET /serve/panels/{table}`**：一張表的資料列，`symbol` 與 `date` 擇一：
-  - `symbol=2330`：該證券各日期的資料列，最舊在前。`start_date` 與 `end_date` 須一起給，最多 31 個日曆日；
-    不給時回傳最新已儲存日期（`range.anchor=latest_available`）。
+  - `symbol=2330`：該證券各日期的資料列，最舊在前。`start_date` 與 `end_date` 須一起給，最多 366 個日曆日；
+    不給時回傳最新已儲存日期（`range.anchor=latest_available`）。一頁最多 `page_size` 個日期，且最多讀 40 個物件
+    （尚未合併成月檔的日期各是一個物件），超過時回 `pagination.next_cursor`。
   - `date=2026-12-08`：該日期所有代號，依代號排序。
   - `fields` 可重複帶入，只取部分欄位；回傳的 `units` 只列這些欄位。
 - **一律需要 Serve API key**，與盤中查詢共用同一組限流額度（`details.bucket=intraday`）。
@@ -493,7 +495,7 @@ FinLab 每日更新的面板表（#904）存在 Canonical R2 的 Parquet 物件�
 - **`instrument_id`**：代號恰好對應一檔台股股票或 ETF 時才有；權證、興櫃、序列型的表與有歧義的代號為 null。
 - **欄位新增**：字典新增欄位後，先前寫入的日期在重新交付前沒有該欄，回傳 null。
 - 讀取先查索引：沒有索引列的日期不讀檔。物件與索引不一致時回 503 `PANEL_DATA_CHANGING`，稍後重試。
-- 月底合併成月檔之前，單一代號的查詢每個日期讀一個物件，所以範圍上限是 31 天。
+- 已合併的月份，單一代號的查詢只讀月檔中可能含該代號的部分；單一日期的查詢讀整個月檔後取出該日。
 
 ### 盤中資料的大量下載
 

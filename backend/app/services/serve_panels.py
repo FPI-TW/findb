@@ -1,11 +1,14 @@
 """Read-only Serve queries over canonical panel tables.
 
-Rows live in Parquet objects of the canonical bucket, one object per table and
-data date; the ``panel_partition`` index decides which objects a query reads,
-and a date without an index row is never read.  A query is for one table and
-either one symbol over a bounded range of dates or one date across symbols.
-Object reads run in worker threads under the same per-process cap as intraday
-reads, and recently read dates are kept by object version.
+Rows live in Parquet objects of the canonical bucket: one object per table and
+data date, merged into one object per table and month after the month ends.
+The ``panel_partition`` index decides which objects a query reads, and a date
+without an index row is never read.  A query is for one table and either one
+symbol over a bounded range of dates or one date across symbols.  From a month
+object a symbol's rows are fetched by the row groups that can hold it, never
+the whole object.  Object reads run in worker threads under the same
+per-process cap as intraday reads, and recently read rows are kept by object
+version.
 """
 
 from __future__ import annotations
@@ -38,11 +41,19 @@ from app.schemas.serve import (
     PanelTableResponse,
     ResolvedDateRangeResponse,
 )
+from app.services.intraday_partitions import IntradayStorageError
+from app.services.intraday_reads import load_row_groups, open_object
 from app.services.object_storage import (
     CanonicalReader,
+    ObjectChangedError,
     ObjectNotFoundError,
     ObjectStorageConfigError,
     ObjectStorageError,
+)
+from app.services.panel_partitions import (
+    MAX_DAY_OBJECT_BYTES,
+    MAX_MONTH_OBJECT_BYTES,
+    symbol_row_groups,
 )
 from app.services.serve import _decode_cursor, _encode_cursor, active_panel_datasets
 from app.services.serve_errors import serve_error
@@ -53,11 +64,11 @@ from app.services.serve_intraday import (
     canonical_reader,
 )
 
-# Calendar days one symbol's query may span while every date is its own object.
-MAX_SERIES_RANGE_DAYS = 31
+# Calendar days one symbol's query may span: a year is twelve month objects,
+# plus the day objects of the months not merged yet.
+MAX_SERIES_RANGE_DAYS = 366
 # Objects one page of a symbol's series may read; more dates continue with a cursor.
 MAX_OBJECTS_PER_PAGE = 40
-MAX_DAY_OBJECT_BYTES = 64 * 1024 * 1024
 CACHE_BYTES = 64 * 1024 * 1024
 _LEADING = {column.name: column.type for column in LEADING_COLUMNS}
 
@@ -70,29 +81,35 @@ class _PanelObjectError(Exception):
 class _IndexedDate:
     data_date: date
     row_count: int
+    object_layout: str | None
     object_key: str | None
     object_etag: str | None
     source: str
     source_fetched_at: datetime
 
 
+# An object version and the part of it that was read: "" for a whole day object,
+# or the date or the symbol taken from a month object.
+_CacheKey = tuple[str, str, str]
+
+
 class _DateCache:
-    """Recently read dates by object version, bounded by their in-memory size."""
+    """Recently read rows by object version, bounded by their in-memory size."""
 
     def __init__(self, max_bytes: int) -> None:
         self._max = max_bytes
         self._lock = threading.Lock()
-        self._items: OrderedDict[tuple[str, str], pa.Table] = OrderedDict()
+        self._items: OrderedDict[_CacheKey, pa.Table] = OrderedDict()
         self._bytes = 0
 
-    def get(self, key: tuple[str, str]) -> pa.Table | None:
+    def get(self, key: _CacheKey) -> pa.Table | None:
         with self._lock:
             table = self._items.get(key)
             if table is not None:
                 self._items.move_to_end(key)
             return table
 
-    def put(self, key: tuple[str, str], table: pa.Table) -> None:
+    def put(self, key: _CacheKey, table: pa.Table) -> None:
         size = table.nbytes
         if size > self._max:
             return
@@ -119,31 +136,102 @@ def reset_read_state() -> None:
     _cache.clear()
 
 
+def _in_panel_layout(table: pa.Table | pa.Schema) -> bool:
+    schema = table if isinstance(table, pa.Schema) else table.schema
+    types = {field.name: str(field.type) for field in schema}
+    return all(types.get(name) == kind for name, kind in _LEADING.items())
+
+
+def _parse(body: bytes) -> pa.Table:
+    try:
+        table = pq.read_table(io.BytesIO(body)).combine_chunks()
+    except (pa.ArrowException, OSError, ValueError):
+        raise _PanelObjectError("stored object is not readable") from None
+    if not _in_panel_layout(table):
+        raise _PanelObjectError("stored object is not in a panel layout")
+    return table
+
+
 def _read_date(reader: CanonicalReader, day: _IndexedDate) -> pa.Table:
-    """Rows of one indexed date, exactly the version and count the index recorded."""
+    """Rows of one indexed date, exactly the version and count the index recorded.
+
+    A day object is the date; from a month object the date is filtered out of
+    the whole object, whose rows are ordered by symbol.
+    """
     assert day.object_key is not None and day.object_etag is not None
-    key = (day.object_key, day.object_etag)
+    monthly = day.object_layout == "month"
+    key = (day.object_key, day.object_etag, f"date={day.data_date}" if monthly else "")
     cached = _cache.get(key)
     if cached is not None:
         return cached
-    stored = reader.read(day.object_key, max_bytes=MAX_DAY_OBJECT_BYTES)
+    stored = reader.read(
+        day.object_key, max_bytes=MAX_MONTH_OBJECT_BYTES if monthly else MAX_DAY_OBJECT_BYTES
+    )
     if stored.etag != day.object_etag:
         raise _PanelObjectError("object is not the indexed version")
-    try:
-        table = pq.read_table(io.BytesIO(stored.body)).combine_chunks()
-    except (pa.ArrowException, OSError, ValueError):
-        raise _PanelObjectError("stored object is not readable") from None
-    types = {field.name: str(field.type) for field in table.schema}
-    if table.num_rows != day.row_count or any(
-        types.get(name) != kind for name, kind in _LEADING.items()
-    ):
+    table = _parse(stored.body)
+    if monthly:
+        table = table.filter(
+            pc.equal(table["data_date"], pa.scalar(day.data_date, pa.date32()))
+        ).sort_by("symbol")
+    if table.num_rows != day.row_count:
         raise _PanelObjectError("stored object does not match its index row")
     _cache.put(key, table)
     return table
 
 
-def _read_dates(reader: CanonicalReader, days: Sequence[_IndexedDate]) -> dict[date, pa.Table]:
-    return {day.data_date: _read_date(reader, day) for day in days}
+def _read_month_symbol(
+    reader: CanonicalReader, object_key: str, object_etag: str, symbol: str
+) -> pa.Table:
+    """One symbol's rows of a month object, read by the row groups that can hold it."""
+    key = (object_key, object_etag, f"symbol={symbol}")
+    cached = _cache.get(key)
+    if cached is not None:
+        return cached
+    try:
+        parquet, source = open_object(reader, object_key, object_etag)
+        if not _in_panel_layout(parquet.schema_arrow):
+            raise _PanelObjectError("stored object is not in a panel layout")
+        groups = symbol_row_groups(parquet.metadata, symbol)
+        load_row_groups(source, parquet.metadata, groups)
+        table = (
+            parquet.read_row_groups(groups) if groups else parquet.schema_arrow.empty_table()
+        ).combine_chunks()
+    except IntradayStorageError as exc:
+        raise _PanelObjectError(str(exc)) from None
+    except (pa.ArrowException, OSError, ValueError):
+        raise _PanelObjectError("stored object is not readable") from None
+    rows = table.filter(pc.equal(table["symbol"], symbol))
+    _cache.put(key, rows)
+    return rows
+
+
+def _read_dates(
+    reader: CanonicalReader, days: Sequence[_IndexedDate], symbol: str | None
+) -> dict[date, pa.Table]:
+    """Rows of each date: all of them, or only ``symbol``'s when one is given.
+
+    From a month object only the dates the index assigns to it are taken; it
+    may still hold rows of a date that was published again later.
+    """
+    if symbol is None:
+        return {day.data_date: _read_date(reader, day) for day in days}
+    result: dict[date, pa.Table] = {}
+    months: dict[tuple[str, str], pa.Table] = {}
+    for day in days:
+        if day.object_layout != "month":
+            held = _read_date(reader, day)
+            result[day.data_date] = held.filter(pc.equal(held["symbol"], symbol))
+            continue
+        assert day.object_key is not None and day.object_etag is not None
+        version = (day.object_key, day.object_etag)
+        if version not in months:
+            months[version] = _read_month_symbol(reader, *version, symbol)
+        held = months[version]
+        result[day.data_date] = held.filter(
+            pc.equal(held["data_date"], pa.scalar(day.data_date, pa.date32()))
+        )
+    return result
 
 
 async def _indexed(
@@ -153,6 +241,7 @@ async def _indexed(
         select(
             PanelPartition.data_date,
             PanelPartition.row_count,
+            PanelPartition.object_layout,
             PanelPartition.object_key,
             PanelPartition.object_etag,
             PanelPartition.source,
@@ -169,9 +258,18 @@ async def _indexed(
 
 
 async def _read(
-    db: AsyncSession, dataset_key: str, table: str, days: Sequence[_IndexedDate]
+    db: AsyncSession,
+    dataset_key: str,
+    table: str,
+    days: Sequence[_IndexedDate],
+    symbol: str | None = None,
 ) -> tuple[list[_IndexedDate], dict[date, pa.Table]]:
-    """Rows of ``days``; when an object moved under the index, read the index again once."""
+    """Rows of ``days``; when an object moved under the index, read the index again once.
+
+    A month merge or a date published again replaces the object a date is
+    indexed to.  The second attempt follows the committed index; a second
+    disagreement is reported as temporary rather than answered in part.
+    """
     try:
         reader = canonical_reader()
     except ObjectStorageConfigError:
@@ -179,13 +277,15 @@ async def _read(
     for attempt in range(2):
         chosen = [day for day in days if day.row_count and day.object_key]
         try:
-            rows = await asyncio.to_thread(_read_with_slot, lambda: _read_dates(reader, chosen))
+            rows = await asyncio.to_thread(
+                _read_with_slot, lambda: _read_dates(reader, chosen, symbol)
+            )
             return list(days), rows
         except _ReadsBusyError:
             raise _unavailable(
                 "PANEL_READS_BUSY", "Too many panel reads in progress", retry_after=1
             ) from None
-        except (ObjectNotFoundError, _PanelObjectError):
+        except (ObjectChangedError, ObjectNotFoundError, _PanelObjectError):
             if attempt == 1 or not days:
                 break
             wanted = {day.data_date for day in days}
@@ -331,6 +431,21 @@ async def _instrument_ids(
     return {symbol: ids[0] for symbol, ids in found.items() if len(ids) == 1}
 
 
+def _page(days: Sequence[_IndexedDate], page_size: int) -> list[_IndexedDate]:
+    """The dates one page holds: the first ``page_size``, from a bounded number of objects."""
+    chosen: list[_IndexedDate] = []
+    objects: set[str] = set()
+    for day in days:
+        if len(chosen) == page_size:
+            break
+        if day.object_key is not None and day.object_key not in objects:
+            if len(objects) == MAX_OBJECTS_PER_PAGE:
+                break
+            objects.add(day.object_key)
+        chosen.append(day)
+    return chosen
+
+
 def _cursor(cursor: str | None, expected: dict[str, Any]) -> str | None:
     """The position a cursor continues from; it must have been issued for this query."""
     if cursor is None:
@@ -437,15 +552,13 @@ async def list_panel_rows(
                 if first <= end_date
                 else []
             )
-            limit = min(page_size, MAX_OBJECTS_PER_PAGE)
-            chosen, stored = await _read(db, panel.dataset_key, panel.table, days[:limit])
+            paged = _page(days, page_size)
+            chosen, stored = await _read(db, panel.dataset_key, panel.table, paged, symbol)
             for day in chosen:
                 held = stored.get(day.data_date)
-                if held is None:
-                    continue
-                match = held.filter(pc.equal(held["symbol"], symbol))
-                rows.extend(_rows(match, panel, selected, day))
-            if len(days) > limit and chosen:
+                if held is not None:
+                    rows.extend(_rows(held, panel, selected, day))
+            if len(days) > len(paged) and chosen:
                 next_cursor = _encode_cursor(
                     {**expected, "after": chosen[-1].data_date.isoformat()}
                 )

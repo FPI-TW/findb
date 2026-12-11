@@ -1,21 +1,26 @@
 """Canonical panel objects: prove a delivered window and store the dates that changed.
 
-A panel table's values live as Parquet objects in the canonical bucket, one
-object per data date; PostgreSQL keeps one ``panel_partition`` row per
-(dataset, table, data date) naming that object.  A delivery describes the
-provider's whole differential (about forty recent dates) because that is what
-the provider publishes; each date is compared with what is stored by a digest
-of its rows and only a date whose rows changed is written again, so a
-correction inside the differential reaches the store with the next delivery.
+A panel table's values live as Parquet objects in the canonical bucket;
+PostgreSQL keeps one ``panel_partition`` row per (dataset, table, data date)
+naming the object that holds that date.  A delivery describes the provider's
+whole differential (about forty recent dates) because that is what the
+provider publishes; each date is compared with what is stored by a digest of
+its rows and only a date whose rows changed is written again, as its own
+object, so a correction inside the differential reaches the store with the
+next delivery.  After its month has ended the day objects of a table are
+merged into one month object, ordered by symbol so that one symbol's rows are
+read without the rest.
 
 Every caller holds the dataset's normalization lock, so one writer at a time
 touches a dataset's objects.  Writes are still conditional on the version last
-observed.
+observed, and a reader takes from an object only the dates the index assigns
+to it: a month object may keep rows of a date that was published again later.
 """
 
 from __future__ import annotations
 
 import asyncio
+import calendar
 import hashlib
 import io
 import json
@@ -28,11 +33,12 @@ from uuid import UUID
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.canonical import PanelPartition
 from app.panel_dictionary import LEADING_COLUMNS, PanelTable
-from app.services.object_storage import CanonicalPublisher, ObjectChangedError
+from app.services.object_storage import CanonicalPublisher, CanonicalReader, ObjectChangedError
 from app.utils import utc_now
 
 logger = logging.getLogger(__name__)
@@ -41,6 +47,11 @@ KEY_PREFIX = "panel/v1"
 CONTENT_TYPE = "application/vnd.apache.parquet"
 # Decoded size a delivered object may claim before it is read into memory.
 MAX_DECODED_BYTES = 512 * 1024 * 1024
+MAX_DAY_OBJECT_BYTES = 64 * 1024 * 1024
+MAX_MONTH_OBJECT_BYTES = 256 * 1024 * 1024
+# Rows per row group of a month object.  Rows are ordered by symbol, so one
+# symbol's month sits in one row group (two when it straddles a boundary).
+MONTH_ROW_GROUP_ROWS = 4096
 
 DateOutcome = Literal["written", "unchanged", "stale"]
 
@@ -62,6 +73,10 @@ class RowsRejectedError(ValueError):
         super().__init__(rule)
         self.rule = rule
         self.detail = detail or {}
+
+
+class PanelStorageError(RuntimeError):
+    """A stored object does not hold what the index says; nothing is overwritten."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +118,12 @@ def day_key(dataset_key: str, table: str, data_date: date) -> str:
     return (
         f"{KEY_PREFIX}/{dataset_key}/table={table}/year={data_date.year:04d}"
         f"/month={data_date.month:02d}/day={data_date.day:02d}/part.parquet"
+    )
+
+
+def month_key(dataset_key: str, table: str, year: int, month: int) -> str:
+    return (
+        f"{KEY_PREFIX}/{dataset_key}/table={table}/year={year:04d}/month={month:02d}/part.parquet"
     )
 
 
@@ -224,6 +245,48 @@ def encode_rows(day: pa.Table) -> bytes:
     return sink.getvalue()
 
 
+def encode_month(rows: pa.Table) -> bytes:
+    """Serialize a month's rows by (symbol, data date), in row groups of a fixed size.
+
+    The ``symbol`` statistics of each row group let a reader fetch one symbol's
+    month by byte ranges instead of the whole object.
+    """
+    sink = io.BytesIO()
+    pq.write_table(
+        rows.sort_by([("symbol", "ascending"), ("data_date", "ascending")]),
+        sink,
+        row_group_size=MONTH_ROW_GROUP_ROWS,
+        compression="zstd",
+        use_dictionary=True,
+        write_statistics=True,
+        data_page_version="2.0",
+    )
+    return sink.getvalue()
+
+
+def symbol_row_groups(metadata: pq.FileMetaData, symbol: str) -> list[int]:
+    """Row groups of a month object that may hold ``symbol``.
+
+    Uses the ``symbol`` statistics; a row group without them is always included.
+    Values are compared as UTF-8 bytes, the order the statistics are written in.
+    """
+    column = metadata.schema.names.index("symbol")
+    wanted = symbol.encode("utf-8")
+    selected: list[int] = []
+    for index in range(metadata.num_row_groups):
+        statistics = metadata.row_group(index).column(column).statistics
+        if statistics is None or not statistics.has_min_max:
+            selected.append(index)
+            continue
+        low, high = (
+            value.encode("utf-8") if isinstance(value, str) else bytes(value)
+            for value in (statistics.min, statistics.max)
+        )
+        if low <= wanted <= high:
+            selected.append(index)
+    return selected
+
+
 def _put(publisher: CanonicalPublisher, key: str, body: bytes, expected_etag: str | None) -> str:
     """Write ``key`` at the indexed version; adopt a version no index row recorded.
 
@@ -287,6 +350,8 @@ async def store_window(
             if day.num_rows:
                 key = day_key(delivery.dataset_key, table.table, data_date)
                 body = await asyncio.to_thread(encode_rows, day)
+                # A date already merged into its month gets a day object again; the month
+                # object keeps the superseded rows until the next merge and is not read for them.
                 expected = (
                     row.object_etag if row is not None and row.object_layout == "day" else None
                 )
@@ -319,3 +384,96 @@ async def store_window(
         if data_date == delivery.data_date:
             own = outcome
     return WindowOutcome(own, counts["written"], counts["unchanged"], counts["stale"])
+
+
+def _stored_rows(
+    reader: CanonicalReader, row: PanelPartition, cache: dict[str, pa.Table]
+) -> pa.Table:
+    """Rows of one indexed date, taken from the object the index names for it."""
+    assert row.object_key is not None
+    held = cache.get(row.object_key)
+    if held is None:
+        limit = MAX_DAY_OBJECT_BYTES if row.object_layout == "day" else MAX_MONTH_OBJECT_BYTES
+        stored = reader.read(row.object_key, max_bytes=limit)
+        if row.object_layout == "day" and stored.etag != row.object_etag:
+            # A newer date was written but not indexed yet; its delivery will retry.
+            raise PanelStorageError("day object is not the indexed version")
+        try:
+            held = pq.read_table(io.BytesIO(stored.body))
+        except (pa.ArrowException, OSError, ValueError):
+            raise PanelStorageError("stored object is not readable") from None
+        types = {field.name: str(field.type) for field in held.schema}
+        if any(types.get(column.name) != column.type for column in LEADING_COLUMNS):
+            raise PanelStorageError("stored object is not in a panel layout")
+        cache[row.object_key] = held
+    rows = held.filter(pc.equal(held["data_date"], pa.scalar(row.data_date, pa.date32())))
+    if rows.num_rows != row.row_count:
+        raise PanelStorageError("stored object does not hold the indexed rows")
+    return rows
+
+
+def _write_month(publisher: CanonicalPublisher, key: str, rows: list[PanelPartition]) -> str:
+    """Write the month object holding every date of ``rows`` as stored.
+
+    ``rows`` are the month's index rows that name an object, as locked; the
+    month object they name is the version the write is conditional on.  Dates
+    stored under different dictionary layouts are joined by column name: a
+    date without a column holds nulls in it, which is what a reader reports
+    for a field a stored date lacks.  A column whose type differs between
+    dates cannot be joined, and the month is left as it is.
+    """
+    cache: dict[str, pa.Table] = {}
+    tables = [_stored_rows(publisher, row, cache) for row in rows]
+    try:
+        merged = pa.concat_tables(tables, promote_options="default")
+    except pa.ArrowException:
+        raise PanelStorageError("the month's dates do not share column types") from None
+    indexed = {row.object_etag for row in rows if row.object_layout == "month"}
+    expected = indexed.pop() if len(indexed) == 1 else None
+    return _put(publisher, key, encode_month(merged), expected)
+
+
+async def merge_month(
+    db: AsyncSession,
+    publisher: CanonicalPublisher,
+    *,
+    dataset_key: str,
+    table: str,
+    year: int,
+    month: int,
+) -> list[str]:
+    """Merge a table's indexed dates of one month into its month object.
+
+    Returns the day objects the index no longer names; the caller deletes them
+    after it commits.  Nothing is written when a stored object disagrees with
+    the index.  A date published without rows names no object and stays so.
+    """
+    first = date(year, month, 1)
+    last = date(year, month, calendar.monthrange(year, month)[1])
+    indexed = await db.scalars(
+        select(PanelPartition)
+        .where(
+            PanelPartition.dataset_key == dataset_key,
+            PanelPartition.table_name == table,
+            PanelPartition.data_date.between(first, last),
+            PanelPartition.object_key.is_not(None),
+        )
+        .order_by(PanelPartition.data_date)
+        .with_for_update()
+    )
+    rows = list(indexed)
+    superseded = sorted(
+        {row.object_key for row in rows if row.object_layout == "day" and row.object_key}
+    )
+    if not superseded:
+        return []
+    key = month_key(dataset_key, table, year, month)
+    etag = await asyncio.to_thread(_write_month, publisher, key, rows)
+    now = utc_now()
+    for row in rows:
+        row.object_layout = "month"
+        row.object_key = key
+        row.object_etag = etag
+        row.updated_at = now
+    await db.flush()
+    return superseded
