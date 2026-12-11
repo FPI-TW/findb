@@ -216,6 +216,22 @@ class InstrumentCoverageResponse(BaseModel):
     )
 
 
+class SymbolChangeLinkResponse(BaseModel):
+    """The same listing as another instrument, under its other symbol (#919).
+
+    同一個掛牌以另一個代號存成的標的（#919）。
+    """
+
+    instrument_id: UUID = Field(description=INSTRUMENT_ID)
+    symbol: str = Field(description=SYMBOL_EN + "\n\n" + SYMBOL_ZH)
+    effective_date: date = Field(
+        description=(
+            "First trade date under the newer of the two symbols."
+            "\n\n兩個代號中較新者的第一個交易日。"
+        )
+    )
+
+
 class InstrumentResponse(BaseModel):
     instrument_id: UUID = Field(description=INSTRUMENT_ID)
     asset_class: str = Field(
@@ -253,6 +269,26 @@ class InstrumentResponse(BaseModel):
             "Stored date range per data type; use it to pick an endpoint and dates."
             "\n\n各資料類型已儲存的日期範圍；用來選擇端點與日期。"
         )
+    )
+    renamed_from: SymbolChangeLinkResponse | None = Field(
+        default=None,
+        description=(
+            "The instrument this listing was before it changed to this symbol; its data "
+            "before `effective_date` is served under that instrument. Null without a "
+            "recorded change."
+            "\n\n此掛牌改用本代號之前的標的；`effective_date` 以前的資料在該標的下提供。"
+            "沒有改代號紀錄時為 null。"
+        ),
+    )
+    renamed_to: SymbolChangeLinkResponse | None = Field(
+        default=None,
+        description=(
+            "The instrument this listing became when it changed from this symbol; its data "
+            "from `effective_date` is served under that instrument. Null without a recorded "
+            "change."
+            "\n\n此掛牌由本代號改名後的標的；`effective_date` 起的資料在該標的下提供。"
+            "沒有改代號紀錄時為 null。"
+        ),
     )
 
 

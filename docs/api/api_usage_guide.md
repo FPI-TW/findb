@@ -237,7 +237,11 @@ Serve只讀canonical tables，且只公開active registry可解析的EOD／minut
   只能用 `GET /serve/minute` 查歷史，不列在這份清單。
 - `GET /serve/instruments`、`GET /serve/instruments/{instrument_id}`：商品、facets與分離的
   `coverage`：`eod`、`minute`（舊版分 K）、`futures`、`intraday_bars`、`intraday_ticks`、`exchange_quotes`
-  （港交所官方行情）與 `institutional_flows`（三大法人個股表，依 `instrument_id` 對應），沒有資料時為 null。有 `q` 且沒指定 `sort_by` 時依相關度排序：
+  （港交所官方行情）與 `institutional_flows`（三大法人個股表，依 `instrument_id` 對應），沒有資料時為 null。
+  公司改代號時新舊代號是兩個商品，資料各自留在原本的商品下，不會合併；有改代號紀錄時，商品附
+  `renamed_from`（改用本代號之前的商品）或 `renamed_to`（本代號改名後的商品），各含 `instrument_id`、`symbol`
+  與 `effective_date`（新代號的第一個交易日），要完整序列時以生效日為界分別查兩個商品。例如 `US:UUU` 的
+  `renamed_to` 是 2026-10-20 起的 `US:DCM`。同樣的欄位也出現在 `resolve` 的 `matches`。有 `q` 且沒指定 `sort_by` 時依相關度排序：
   代號完全相符、代號開頭相符、名稱開頭相符、代號包含、其他（名稱包含），同級內代號短的在前（`2330` 排在
   `23301` 前）。`q` 只在等於完整 `instrument_id` 時比對 id，不比對 UUID 的部分字串。
 - `GET /serve/instruments/resolve?symbols=TW:2330,US:AAPL,HK:700`：以「市場:代號」精確查商品，最多 50 個；
@@ -707,7 +711,8 @@ EOD correction（`PATCH /api/v1/admin/eod/{instrument_id}/{trade_date}`）在同
 新增與撤銷都寫入 Admin audit（`resource_type=symbol_change`，附重算的 plan 數）。生效日起凍結了舊代號的
 daily plan 會立即重算摘要，舊代號的缺口改看新代號的資料列（見
 [Full market 操作指南](../operations/full_market.md)的 `symbol_changed`）；回補缺口挑選與 FMP 補缺也依紀錄
-跳過；之後記錄的清單補充也略去新代號已被請求的舊代號。Serve 依紀錄處理的部分見 #919 後續 PR。
+跳過；之後記錄的清單補充也略去新代號已被請求的舊代號。Serve 的商品資訊以 `renamed_from`／`renamed_to`
+附上有效紀錄，資料不合併（見上方 Serve API）。
 
 Instrument cache的coverage包含`eod`、`minute`，以及可空的`futures`、`intraday_bars`與`intraday_ticks`；
 既有只含前兩者的cache仍可讀取，下一次Admin替換或更新時缺少的domain會正規化為null。

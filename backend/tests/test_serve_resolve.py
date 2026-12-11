@@ -144,3 +144,55 @@ async def test_search_without_query_keeps_market_order_and_explicit_sort_wins(
         "2330",
         "02330",
     ]
+
+
+@pytest.mark.asyncio
+async def test_an_instrument_names_the_symbol_it_changed_from_and_to(
+    client: AsyncClient, test_session
+):
+    from app.models.canonical import SymbolChange
+
+    old, new = UUID("cccccccc-cccc-cccc-cccc-cccccccccccc"), AAPL
+    test_session.add_all(
+        [
+            dataset("us_equity_eod", market="US", asset_class="equity", schema_id="market_eod"),
+            instrument(old, "UUU", market="US"),
+            instrument(new, "DCM", market="US"),
+        ]
+    )
+    await test_session.flush()
+    test_session.add_all(
+        [
+            SymbolChange(
+                predecessor_id=old,
+                successor_id=new,
+                effective_date=date(2026, 10, 20),
+                evidence="10-Q",
+                created_by="tests",
+                created_at=utc_now(),
+            ),
+        ]
+    )
+    await test_session.commit()
+
+    data = (await client.get(URL, params={"symbols": "US:UUU,US:DCM"})).json()["data"]
+    uuu, dcm = (item["matches"][0] for item in data)
+    assert uuu["renamed_from"] is None
+    assert uuu["renamed_to"] == {
+        "instrument_id": str(new),
+        "symbol": "DCM",
+        "effective_date": "2026-10-20",
+    }
+    assert dcm["renamed_from"] == {
+        "instrument_id": str(old),
+        "symbol": "UUU",
+        "effective_date": "2026-10-20",
+    }
+    assert dcm["renamed_to"] is None
+    # The same links on the instrument itself and in search.
+    detail = (await client.get(f"/api/v1/serve/instruments/{old}")).json()["data"]
+    assert detail["renamed_to"]["symbol"] == "DCM"
+    listed = (
+        await client.get("/api/v1/serve/instruments", params={"market": "US", "q": "DCM"})
+    ).json()["data"]
+    assert [row["renamed_from"]["symbol"] for row in listed if row["symbol"] == "DCM"] == ["UUU"]
