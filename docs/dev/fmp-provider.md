@@ -368,8 +368,10 @@ feed，不改排程，只延長 `INDEX_UNIVERSES`，`historical_requests_per_dat
 
 ### 階段 3：公司行動
 
+設計草案見 [公司行動（分割與股息）設計](corporate-actions.md)（2026-12-12，待 Owner 核准）。
+
 - 新增 `corporate_action` contract 與 normalizer、DQ 與 Serve 端點，涵蓋分割與股息。
-- 同一套 contract 也承接 backlog 的「匯入 Twelve Data splits／dividends」。
+- backlog 的「匯入 Twelve Data splits／dividends」是否改由 FMP 取代，列在設計草案的待決定事項。
 - 調整因子以 `corporate_action_id` 連到事件；因子本身從 provider 還原價推導，見
   [還原價：調整因子表設計](price-adjustment-factors.md)。
 

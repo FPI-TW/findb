@@ -28,6 +28,7 @@
 | FinLab 每日更新資料（第二波，#904）的三波劃分、盤點、已核准的設計方向、子批次，以及 2A 尚未加入的表 | [dev/finlab-daily-batch2.md](dev/finlab-daily-batch2.md) |
 | FMP provider 的需求範圍、實測、指數選取依據、後續階段與待決事項 | [dev/fmp-provider.md](dev/fmp-provider.md) |
 | 還原價的調整因子表、各 provider 的調整行為、計算方式與 DQ | [dev/price-adjustment-factors.md](dev/price-adjustment-factors.md) |
+| 公司行動（分割與股息）的實測、契約、資料表、寫入規則與待決定事項（設計草案） | [dev/corporate-actions.md](dev/corporate-actions.md) |
 | FactSet 港股 EOD、每日 HKEX 清單與現行名單回補 | [operations/factset_hk.md](operations/factset_hk.md) |
 | HKEX 官方港股日線：報表行為、欄位層修正 FactSet、三方比對與原始報表歸檔 | [operations/hkex.md](operations/hkex.md) |
 | TAIFEX 期貨 EOD 官方來源行為、日曆維護與待發布／休市排查 | [operations/taifex.md](operations/taifex.md) |
