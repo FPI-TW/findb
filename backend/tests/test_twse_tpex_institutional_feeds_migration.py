@@ -4,11 +4,11 @@ import hashlib
 import json
 import subprocess
 from copy import deepcopy
+from importlib import import_module
 
 import pytest
 from sqlalchemy import text
 
-from scripts.preflight_catalog_schedule import migration_module
 from scripts.seed_data import DATASETS
 from tests.migration_database import get_active_migration_database_factory, run_alembic
 
@@ -31,7 +31,9 @@ DATASETS_ADDED = sorted(key for scope in SCOPES.values() for key in scope if "in
 
 async def _report(engine) -> dict[str, str]:
     async with engine.connect() as db:
-        report, _, _ = await db.run_sync(migration_module().inspect)
+        report, _, _ = await db.run_sync(
+            import_module("migrations.versions.54a916bdb18f_twse_tpex_institutional_feeds").inspect
+        )
     return {f"{row['kind']}:{row['key']}": row["status"] for row in report}
 
 

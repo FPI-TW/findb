@@ -653,7 +653,7 @@ describe("Operations presentation", () => {
           dataset_keys: ["hk_index_eod", "us_index_eod"],
           feed_schedules: [
             feed("hk_index_eod", "HK", "20:00", "Asia/Hong_Kong"),
-            feed("us_index_eod", "US", "08:30", "Asia/Taipei", 1),
+            feed("us_index_eod", "US", "19:15", "America/New_York"),
           ],
         }),
       ])
@@ -682,7 +682,7 @@ describe("Operations presentation", () => {
     expect(screen.getAllByText("full_market_fmp_v1")).toHaveLength(1)
     expect(
       screen.getByText(
-        /美股指數日K\(us_index_eod\) · US · 每日 08:30（Asia\/Taipei）· 抓前 1 日的 US 資料/
+        /美股指數日K\(us_index_eod\) · US · 每日 19:15（America\/New_York）· 抓當日 US 資料/
       )
     ).toBeInTheDocument()
     expect(

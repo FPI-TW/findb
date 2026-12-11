@@ -908,13 +908,13 @@
         "historical": "executable"
       },
       "schedule": {
-        "timezone": "Asia/Taipei",
-        "local_time": "08:30",
-        "target_date_lag_days": 1
+        "timezone": "America/New_York",
+        "local_time": "19:15",
+        "target_date_lag_days": 0
       },
       "completion_deadline": {
-        "timezone": "Asia/Taipei",
-        "local_time": "20:30",
+        "timezone": "America/New_York",
+        "local_time": "07:15",
         "trade_date_day_offset": 1
       },
       "bounded_monitor": {

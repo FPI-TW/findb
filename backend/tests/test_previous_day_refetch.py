@@ -56,7 +56,7 @@ async def test_the_next_plan_queues_the_previous_trading_day(test_session, monke
     _, body, first = await _activated_plan(test_session, "us_index_eod", open_dates=[DAY, NEXT])
     # The first plan of a feed has no previous day to refetch.
     assert await _requests(test_session) == []
-    # The daily 08:30 Taipei run of the next day: about 24 hours after DAY began.
+    # Simulate a plan created about 24 hours after its trade date began (UTC).
     await _created(test_session, first.plan_id, 24.5)
     _today(monkeypatch)
 

@@ -555,8 +555,8 @@
         "source": true
       },
       "completion_deadline": {
-        "local_time": "20:30",
-        "timezone": "Asia/Taipei",
+        "local_time": "07:15",
+        "timezone": "America/New_York",
         "trade_date_day_offset": 1
       },
       "contract": {
@@ -579,9 +579,9 @@
       "market": "US",
       "provider": "fmp",
       "schedule": {
-        "local_time": "08:30",
-        "target_date_lag_days": 1,
-        "timezone": "Asia/Taipei"
+        "local_time": "19:15",
+        "target_date_lag_days": 0,
+        "timezone": "America/New_York"
       },
       "universe_mode": "refreshed",
       "unlisted_symbols": "none"
@@ -1326,5 +1326,5 @@
       "tw_twse_institutional_summary"
     ]
   },
-  "source_sha256": "67ee97eec9b82e41d4f34fff8ecb051924f7f9968ad805e00d338f11000c3ae9"
+  "source_sha256": "74b1f95b60b5c663f0d5f71099a84943e9ad1d7f48643d3e2c32c1fcc0bcf190"
 }

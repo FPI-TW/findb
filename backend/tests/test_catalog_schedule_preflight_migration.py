@@ -8,6 +8,7 @@ live catalog, and a database at head must be fully compliant with it.
 from datetime import time
 
 import pytest
+from sqlalchemy import text
 
 from scripts.preflight_catalog_schedule import migration_module
 from tests.migration_database import get_active_migration_database_factory, run_alembic
@@ -15,7 +16,7 @@ from tests.migration_database import get_active_migration_database_factory, run_
 
 def test_the_preflight_inspects_the_latest_schedule_revision():
     module = migration_module()
-    assert module.revision == "e3a5c7d9f1b4"
+    assert module.revision == "24ce90bf5a17"
     assert module.FEEDS["tw_equity_eod"] == (
         "finlab",
         "Asia/Taipei",
@@ -88,3 +89,54 @@ async def test_a_database_at_head_is_compliant_with_the_preflight():
             report, _, _ = await db.run_sync(module.inspect)
         assert report
         assert all(row["status"] == "already_compliant" for row in report)
+
+
+@pytest.mark.asyncio
+async def test_fmp_schedule_upgrade_and_downgrade_preserve_operator_settings():
+    module = migration_module()
+    async with get_active_migration_database_factory().clone("e0649188f071", "fmp_schedule") as (
+        url,
+        engine,
+    ):
+        await run_alembic(url, module.down_revision)
+        async with engine.begin() as db:
+            await db.execute(
+                text(
+                    "UPDATE dataset_registry SET config = jsonb_set(config, '{delivery_expectation,schedule,enabled}', 'true') "
+                    "WHERE dataset_key = 'us_index_eod'"
+                )
+            )
+            report, _, _ = await db.run_sync(module.inspect)
+            old = [
+                r["status"] for r in report if r["key"] in {"us_index_eod", "full_market_fmp_v1"}
+            ]
+            assert old == ["known_old_default", "known_old_default"]
+        schedule_query = text(
+            "SELECT config FROM dataset_registry WHERE dataset_key = 'us_index_eod'"
+        )
+        control_query = text(
+            "SELECT timezone, scheduled_local_time, slot_id, desired_state, revision "
+            "FROM scheduler_control WHERE scheduler_key = 'full_market_fmp_v1'"
+        )
+        async with engine.connect() as db:
+            original_config = await db.scalar(schedule_query)
+            original_control = (await db.execute(control_query)).one()
+        await run_alembic(url, module.revision)
+        async with engine.connect() as db:
+            config = await db.scalar(schedule_query)
+            assert config["delivery_expectation"]["schedule"] == {
+                **original_config["delivery_expectation"]["schedule"],
+                "timezone": "America/New_York",
+                "local_time": "19:15:00",
+                "target_date_lag_days": 0,
+            }
+            assert (await db.execute(control_query)).one() == (
+                "Asia/Hong_Kong",
+                time(20),
+                "asia_pacific_markets_window",
+                *original_control[3:],
+            )
+        await run_alembic(url, module.down_revision, command="downgrade")
+        async with engine.connect() as db:
+            assert await db.scalar(schedule_query) == original_config
+            assert (await db.execute(control_query)).one() == original_control

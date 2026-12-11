@@ -39,8 +39,8 @@ from findb_fetcher.raw_storage import RawObject, attach_raw_object
 
 KEY = "test-fmp-key-0123456789"
 FRIDAY = date(2026, 11, 20)
-# Saturday 08:30 Taipei, the US group's run for Friday.
-FETCHED = datetime(2026, 11, 21, 0, 30, tzinfo=timezone.utc)
+# Saturday 08:15 Taipei, the US group's run for Friday.
+FETCHED = datetime(2026, 11, 21, 0, 15, tzinfo=timezone.utc)
 DATASET = "us_index_eod"
 
 
@@ -415,7 +415,10 @@ def _universe_context(server: _FMP, observed_at: datetime = FETCHED) -> Universe
     return UniverseContext(
         dataset_keys=list(INDEX_UNIVERSES),
         observed_at=observed_at,
-        zones={"hk_index_eod": ZoneInfo("Asia/Hong_Kong"), "us_index_eod": ZoneInfo("Asia/Taipei")},
+        zones={
+            "hk_index_eod": ZoneInfo("Asia/Hong_Kong"),
+            "us_index_eod": ZoneInfo("America/New_York"),
+        },
         snapshot=lambda url, provider_response=False: pytest.fail("no official snapshot"),
         catalogue=lambda **kwargs: pytest.fail("no runtime catalogue"),
         catalogue_evidence=lambda url: pytest.fail("no runtime catalogue"),
@@ -425,7 +428,7 @@ def _universe_context(server: _FMP, observed_at: datetime = FETCHED) -> Universe
         refresh_limits=lambda: None,
         pace=lambda: None,
         http=httpx.Client(transport=httpx.MockTransport(server)),
-        target_date_lags={"hk_index_eod": 0, "us_index_eod": 1},
+        target_date_lags={"hk_index_eod": 0, "us_index_eod": 0},
     )
 
 
@@ -443,7 +446,7 @@ def test_the_universe_is_the_fixed_groups_as_fmp_lists_them() -> None:
     hk, us = groups["hk_index_eod"], groups["us_index_eod"]
     url = "https://financialmodelingprep.com/stable/index-list"
     assert hk.evidence == us.evidence == {url: listing}
-    # Saturday 08:30 Taipei lists Friday's New York members; Hong Kong lists its own date.
+    # Saturday 08:15 Taipei lists Friday's New York members; Hong Kong lists its own date.
     assert (hk.effective_date, us.effective_date) == (date(2026, 11, 21), FRIDAY)
     assert [m["symbol"] for m in us.members] == list(INDEX_UNIVERSES["us_index_eod"])
     assert hk.members[0] == {
@@ -482,7 +485,7 @@ def test_the_effective_date_needs_the_published_lag(lags) -> None:
 
 
 def test_a_runtime_refresh_dates_new_york_members_by_the_published_lag(tmp_path, monkeypatch):
-    """The whole refresh path: Source publishes 08:30 Taipei with lag 1 for New York."""
+    """The whole refresh path: Source publishes the New York clock with zero date lag."""
     from test_provider_universe_golden import FIXED, _refresh
 
     listing = json.dumps(_listing()).encode()
@@ -494,11 +497,11 @@ def test_a_runtime_refresh_dates_new_york_members_by_the_published_lag(tmp_path,
         ["hk_index_eod", "us_index_eod"],
     )
     bodies = {body["dataset_key"]: body for body in map(json.loads, result["submitted"])}
-    # 01:30 UTC is 09:30 in both Hong Kong and Taipei on 2026-10-02.
+    # 01:30 UTC is 09:30 in Hong Kong on October 2 and 21:30 in New York on October 1.
     assert FIXED.isoformat() == "2026-10-02T01:30:00+00:00"
     assert bodies["hk_index_eod"]["effective_date"] == "2026-10-02"
     assert bodies["us_index_eod"]["effective_date"] == "2026-10-01"
-    assert bodies["us_index_eod"]["source_timezone"] == "Asia/Taipei"
+    assert bodies["us_index_eod"]["source_timezone"] == "America/New_York"
     assert {m["symbol"] for m in bodies["us_index_eod"]["members"]} == set(
         INDEX_UNIVERSES["us_index_eod"]
     )

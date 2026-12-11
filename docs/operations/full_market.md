@@ -1359,7 +1359,7 @@ HK 新抓取使用 FactSet 與 `market_eod.v2`；Twelve Data 只負責 US，HK �
 | FactSet `hk_equity_eod`、FMP `hk_index_eod` | 香港 20:00 | 08:00 |
 | HKEX `hk_equity_official_eod`、`hk_index_constituents`、`hk_index_changes` | 香港 21:05 | 09:05 |
 | Twelve Data `us_equity_eod` | 紐約 17:00 | 18:00（美國夏令時間 17:00） |
-| FMP `us_index_eod` | 台北 08:30（抓前一個紐約交易日） | 20:30 |
+| FMP `us_index_eod` | 紐約 19:15（台北次日冬令 08:15、夏令 07:15） | 冬令 20:15、夏令 19:15 |
 | FMP `us_dollar_index_eod` | 紐約 17:15 | 18:15（美國夏令時間 17:15） |
 | TWSE `tw_twse_index_eod`、TPEx `tw_tpex_index_eod` | 台北 14:15 | 02:15 |
 | TWSE `tw_twse_institutional_summary` | 台北 15:30 | 03:30 |
@@ -1379,10 +1379,10 @@ FMP 提供 76 檔市場指數的日線（港股 3、美股 72、美元指數 1�
 | Dataset | 指數 | 排程 | 完成期限 | 交易日曆 |
 | --- | --- | --- | --- | --- |
 | `hk_index_eod` | `^HSI`、`^HSCE`、`512.HK` | 香港時間 20:00，當天 | 隔天 08:00 HKT | HK |
-| `us_index_eod` | 第一批 8（`^GSPC`、`^NDX`、`^DJI`、`^IXIC`、`^RUT`、`^VIX`、`^SOX`、`^NYA`）、主要指數與羅素 12、S&P 500 類股與精選類股 22、產業 10、波動率 14、利率 5、商品 1（`^SPGSCI`） | 台北時間 08:30，前一個紐約日 | 同日 20:30（台北） | US |
+| `us_index_eod` | 第一批 8（`^GSPC`、`^NDX`、`^DJI`、`^IXIC`、`^RUT`、`^VIX`、`^SOX`、`^NYA`）、主要指數與羅素 12、S&P 500 類股與精選類股 22、產業 10、波動率 14、利率 5、商品 1（`^SPGSCI`） | 紐約 19:15，當天 | 隔天 07:15（紐約） | US |
 | `us_dollar_index_eod` | `DX-Y.NYB` | 紐約時間 17:15，當天 | 隔天 05:15（紐約） | US |
 
-- 三條 feed 共用一個 control `full_market_fmp_v1`，控制列顯示最早的 feed（台北 08:30）。
+- 三條 feed 共用一個 control `full_market_fmp_v1`，控制列顯示同一交易日期最早啟動的 feed（香港 20:00）。
 - **美元指數獨立排程**（Owner 於 2026-11-25 決定，#713）：`DX-Y.NYB` 幾乎 24 小時交易，紐約約 20:00 之後 FMP 會以
   下一個交易時段的數字覆蓋當日列，原本台北 08:30 的排程正落在覆蓋之後。改在紐約 17:00 結算後的 17:15 抓；FMP
   盤中就有當日列，這時抓到的就是完整的一天。下面的「隔天重抓前一交易日」不納入這條 feed。
@@ -1408,7 +1408,7 @@ FMP 提供 76 檔市場指數的日線（港股 3、美股 72、美元指數 1�
   下一輪重新問 FMP；歷史回補的過去日期記為 `invalid`／`row_structure_invalid`。開高低收全部相等的列是真的沒有變動，照常寫入。
 - **重試窗口與完成期限**：完成期限與所有 feed 相同，固定為排程後 12 小時
   （`COMPLETION_DEADLINE_HOURS_AFTER_SCHEDULE`）；尚未發布的指數每 15 分鐘重試，直到期限前 30 分鐘
-  （美股組到排程當天台北 20:00、港股組到隔天 07:30 HKT），期限時仍有缺漏或受阻成員就判為逾時。
+  （美股組到紐約次日 06:45，台北冬令 19:45、夏令 18:45、港股組到隔天 07:30 HKT），期限時仍有缺漏或受阻成員就判為逾時。
 - **只有收盤可信的指數**（`app/services/index_quality.py` 的 `CLOSE_ONLY_INDICES`，Owner 於 2026-11-25 決定，#713）：
   `^NYA`、`^RUT`、`^RUA`、`^RLG`、`^RLV`、`^SPXEW`、`^PSE`、`^XAX`。2026-10-20～11-24 與 Yahoo 比對，收盤全部一致，
   開高低在 25 天中有 13～21 天不同；這些指數沒有可靠的官方開盤價，各家自行補值（Yahoo 多半填前一天收盤），
@@ -1423,8 +1423,8 @@ FMP 提供 76 檔市場指數的日線（港股 3、美股 72、美元指數 1�
     前一交易日是同一 dataset 最近一份更早的 plan，所以週一補上週五、假日跳過。請求鍵
     `previous-day-refetch:<dataset>:<日期>`、建立者 `system:previous-day-refetch`，由 `findb-historical-fmp`
     執行，daily 優先。較新的抓取整列覆蓋舊值，殖利率的三位小數也一起更新。
-  - **時間點**：港股在隔天 20:00 HKT（收盤後約 28 小時，成交量在隔天 10–11 HKT 補上）；美股在隔天台北 08:30
-    （收盤後約 27.5 小時；版本跳動約 12.5 小時結束，最晚看到的成交量修正約 26.5 小時）。
+  - **時間點**：港股在隔天 20:00 HKT（收盤後約 28 小時，成交量在隔天 10–11 HKT 補上）；美股在下一個美股交易日紐約 19:15
+    （收盤後約 27 小時 15 分；版本跳動約 12.5 小時結束，最晚看到的成交量修正約 26.5 小時）。
   - **不重抓**：feed 的第一份 plan；前一份 plan 建立時已比交易日晚 48 小時以上（重新啟動後補抓的日期，
     抓取時已是修正後的值）；`us_dollar_index_eod`。回補建立失敗只記 `previous_day_refetch=failed`，不影響當天的 plan。
   - **成交量 0 不覆蓋**（`index_quality.zero_volume_keeps_stored`）：FMP 指數的 0 不覆蓋同一 source 已存的非 0
