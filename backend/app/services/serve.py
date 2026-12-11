@@ -31,6 +31,7 @@ from app.models.canonical import (
     InstrumentStats,
     MarketDataEOD,
     MarketDataMinute,
+    SymbolChange,
 )
 from app.models.institutional_flow import InstitutionalFlowPublication, InstitutionalFlowStock
 from app.models.registry import (
@@ -82,6 +83,7 @@ from app.schemas.serve import (
     MinuteResponse,
     ResolvedDateRangeResponse,
     SortDirection,
+    SymbolChangeLinkResponse,
     TradeDateCoverageResponse,
     VolumeUnit,
 )
@@ -435,6 +437,7 @@ def _instrument_response(
     futures_pairs: set[tuple[str, str]],
     intraday: dict[tuple[UUID, str], IntradayCoverageResponse] | None = None,
     daily: dict[tuple[UUID, str], TradeDateCoverageResponse] | None = None,
+    links: dict[tuple[UUID, str], SymbolChangeLinkResponse] | None = None,
 ) -> InstrumentResponse:
     pair = (instrument.market, instrument.asset_class)
     eod = None
@@ -491,6 +494,8 @@ def _instrument_response(
                 (instrument.instrument_id, "institutional_flows")
             ),
         ),
+        renamed_from=(links or {}).get((instrument.instrument_id, "from")),
+        renamed_to=(links or {}).get((instrument.instrument_id, "to")),
     )
 
 
@@ -883,10 +888,11 @@ async def list_instruments(
     listed = [instrument for instrument, _ in rows]
     intraday = await _intraday_coverage(db, listed)
     daily = await _daily_table_coverage(db, listed)
+    links = await _symbol_change_links(db, listed)
     return InstrumentListResponse(
         data=[
             _instrument_response(
-                instrument, stats, eod_pairs, minute_pairs, futures_pairs, intraday, daily
+                instrument, stats, eod_pairs, minute_pairs, futures_pairs, intraday, daily, links
             )
             for instrument, stats in rows
         ],
@@ -951,6 +957,7 @@ async def resolve_instruments(
     ]
     intraday = await _intraday_coverage(db, [instrument for instrument, _ in served])
     daily = await _daily_table_coverage(db, [instrument for instrument, _ in served])
+    links = await _symbol_change_links(db, [instrument for instrument, _ in served])
     eod_pairs = _pairs(scopes, "eod")
     minute_pairs = _pairs(scopes, "minute")
     futures_pairs = _pairs(scopes, "futures_eod")
@@ -960,7 +967,7 @@ async def resolve_instruments(
         key = (selector.market, selector.symbol)
         matches = [
             _instrument_response(
-                instrument, stats, eod_pairs, minute_pairs, futures_pairs, intraday, daily
+                instrument, stats, eod_pairs, minute_pairs, futures_pairs, intraday, daily, links
             )
             for instrument, stats in served
             if (instrument.market, instrument.symbol) == key
@@ -1032,8 +1039,42 @@ async def get_instrument(db: AsyncSession, instrument_id: UUID) -> InstrumentDet
             _pairs(scopes, "futures_eod"),
             await _intraday_coverage(db, [instrument]),
             await _daily_table_coverage(db, [instrument]),
+            await _symbol_change_links(db, [instrument]),
         )
     )
+
+
+async def _symbol_change_links(
+    db: AsyncSession, instruments: list[Instrument]
+) -> dict[tuple[UUID, str], SymbolChangeLinkResponse]:
+    """Each instrument's live symbol change on either side, keyed ``from`` or ``to``."""
+    ids = [instrument.instrument_id for instrument in instruments]
+    if not ids:
+        return {}
+    old = aliased(Instrument)
+    new = aliased(Instrument)
+    rows = await db.execute(
+        select(SymbolChange, old.symbol, new.symbol)
+        .join(old, old.instrument_id == SymbolChange.predecessor_id)
+        .join(new, new.instrument_id == SymbolChange.successor_id)
+        .where(
+            SymbolChange.retired_at.is_(None),
+            or_(SymbolChange.predecessor_id.in_(ids), SymbolChange.successor_id.in_(ids)),
+        )
+    )
+    links: dict[tuple[UUID, str], SymbolChangeLinkResponse] = {}
+    for change, old_symbol, new_symbol in rows.tuples():
+        links[(change.successor_id, "from")] = SymbolChangeLinkResponse(
+            instrument_id=change.predecessor_id,
+            symbol=old_symbol,
+            effective_date=change.effective_date,
+        )
+        links[(change.predecessor_id, "to")] = SymbolChangeLinkResponse(
+            instrument_id=change.successor_id,
+            symbol=new_symbol,
+            effective_date=change.effective_date,
+        )
+    return links
 
 
 async def _intraday_coverage(
