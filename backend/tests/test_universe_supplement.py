@@ -247,3 +247,47 @@ async def test_a_supplement_symbol_that_is_another_parts_member_stays_refused(
     request["delivery"]["slot_id"] = "western_markets_window"
     response = await owned_client.post("/api/v1/source/ingest", headers=headers, json=request)
     assert response.status_code == 409 and "outside the declared plan part" in response.text
+
+
+@pytest.mark.asyncio
+async def test_a_supplement_leaves_out_an_old_symbol_whose_new_one_is_requested(test_session):
+    from datetime import timedelta
+
+    from app.models.canonical import Instrument
+    from app.services.symbol_changes import create_symbol_change
+
+    await _activated_plan(test_session, "us_equity_eod", count=2)
+    body = _universe("us_equity_eod", 2)
+    for symbol in ("UUU", "DCM", "OLDX", "NEWX"):
+        test_session.add(Instrument(asset_class="equity", market="US", symbol=symbol))
+    await test_session.flush()
+    for old, new, effective in (
+        ("UUU", "DCM", body.effective_date),
+        # Nothing requests NEWX, so OLDX stays the only way to get the series.
+        ("OLDX", "NEWX", body.effective_date),
+    ):
+        await create_symbol_change(
+            test_session,
+            market="US",
+            asset_class="equity",
+            old_symbol=old,
+            new_symbol=new,
+            effective_date=effective,
+            evidence="10-Q",
+            actor="test-owner",
+        )
+    await _with_supplement(test_session, "DCM", "LATE", "OLDX", "UUU")
+    rows = list(await test_session.scalars(select(UniverseSupplement)))
+    assert [row["symbol"] for row in rows[0].members] == ["DCM", "LATE", "OLDX"]
+    assert rows[0].member_count == 3
+
+    # Before the change took effect the old symbol is still requested.
+    body = _universe("us_equity_eod", 2)
+    body.effective_date -= timedelta(days=1)
+    body.supplementary = [_late(symbol) for symbol in ("DCM", "UUU")]
+    await submit_universe(test_session, body, allowed_datasets=["us_equity_eod"])
+    earlier = await test_session.scalar(
+        select(UniverseSupplement).where(UniverseSupplement.effective_date == body.effective_date)
+    )
+    assert earlier is not None
+    assert [row["symbol"] for row in earlier.members] == ["DCM", "UUU"]
