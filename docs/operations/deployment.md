@@ -619,11 +619,12 @@ historical 未結證據；不重新 attestation、不改寫保留的 work graph�
 
 排程與期限以 catalog 為準，DB 的 scheduler 與 dataset 排程由 migration 以內嵌固定值更新（不 import live catalog）。
 每個改排程的 migration 鎖定並驗證全部目標 rows 後才更新，未知差異中止 transaction；只改 schedule／bounded deadline
-與 controls 的時間／時區，保留 enabled、action、threshold、notes、slot、desired／observed state、revision、
+與 controls 的時間／時區，保留 enabled、action、threshold、notes、desired／observed state、revision、
 first dates、既有 plan／work／receipts，retired rows 不動。既有 frozen deadline 是監控權威，不遷移或重建；
-新 plan 使用 catalog。
+新 plan 使用 catalog。FMP control 的顯示時鐘與 slot 隨同一交易日期最早的 feed，這次改為香港 20:00、
+`asia_pacific_markets_window`。各 feed 沿用自己的 slot。
 
-最新一個改排程的 migration 同時是部署前的 schedule inspection，目前是 `e3a5c7d9f1b4`。部署時 Schema-v4
+最新一個改排程的 migration 同時是部署前的 schedule inspection，目前是 `24ce90bf5a17`。部署時 Schema-v4
 coordinator 在 candidate one-shot migration block 以既有 migration credential wrapper 執行
 `python /app/scripts/preflight_catalog_schedule.py`（唯讀 transaction，逐列分類為 `known_old_default`、
 `already_compliant` 或 `unknown_difference`），成功才執行 Alembic、exact revision check、privilege／credential／registry

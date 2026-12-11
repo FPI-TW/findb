@@ -128,7 +128,7 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         "tw_futures_eod": ("Asia/Taipei", "17:00", "Asia/Taipei", "05:00", 1),
         # Index groups by publication time; New York's is fetched the next Taipei morning.
         "hk_index_eod": ("Asia/Hong_Kong", "20:00", "Asia/Hong_Kong", "08:00", 1),
-        "us_index_eod": ("Asia/Taipei", "08:30", "Asia/Taipei", "20:30", 1),
+        "us_index_eod": ("America/New_York", "19:15", "America/New_York", "07:15", 1),
         # The dollar index after its 17:00 settlement, before the next session.
         "us_dollar_index_eod": ("America/New_York", "17:15", "America/New_York", "05:15", 1),
         "tw_twse_index_eod": ("Asia/Taipei", "14:15", "Asia/Taipei", "02:15", 1),
@@ -139,7 +139,7 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         "tw_tpex_institutional_summary": ("Asia/Taipei", "17:30", "Asia/Taipei", "05:30", 1),
         "tw_tpex_institutional_stock": ("Asia/Taipei", "17:30", "Asia/Taipei", "05:30", 1),
     }
-    assert feeds["us_index_eod"].schedule.target_date_lag_days == 1
+    assert feeds["us_index_eod"].schedule.target_date_lag_days == 0
     # HSIL's index reference documents are index datasets too, without a calendar rule.
     assert {f.dataset_key for f in catalog.feeds if f.asset_class == "index"} == {
         "hk_index_constituents",

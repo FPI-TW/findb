@@ -3,11 +3,11 @@
 import json
 import subprocess
 from copy import deepcopy
+from importlib import import_module
 
 import pytest
 from sqlalchemy import text
 
-from scripts.preflight_catalog_schedule import migration_module
 from scripts.seed_data import DATASETS
 from tests.migration_database import get_active_migration_database_factory, run_alembic
 
@@ -22,7 +22,9 @@ DATASETS_ADDED = tuple(dataset for _, dataset in SCOPES.values())
 
 async def _report(engine) -> dict[str, str]:
     async with engine.connect() as db:
-        report, _, _ = await db.run_sync(migration_module().inspect)
+        report, _, _ = await db.run_sync(
+            import_module("migrations.versions.e28706e77614_twse_tpex_index_feeds").inspect
+        )
     return {f"{row['kind']}:{row['key']}": row["status"] for row in report}
 
 
