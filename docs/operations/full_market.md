@@ -278,6 +278,7 @@ TW／US／HK／CN／TAIFEX 使用固定市場時區及正常收盤時間，publi
   「116 年期貨集中交易市場行事曆」，HK 為港交所通告 CT/077/26（2/5、12/24、12/31 半日市，12:10 收市），US 為 NYSE
   官方日曆（11/26 於 13:00 提早收盤）。之後每年在年底前以同一流程發布下一年度。
 - US 2028 年於 2026-12-11 依 NYSE 官方日曆發布：1/1 為星期六、不另休市，7/3 與 11/24 於 13:00 提早收盤。
+  同日補上 US 2025 年原本缺少的提早收盤（7/3、11/28、12/24，13:00），依據為 NYSE 官方 2025 年曆。
 
 catalog 設 `calendar_required: true` 的 feed 例外，日期只用 published revision，不用 weekday 預設：
 - 建立 plan 時，該日沒有 published revision 就以 409 `{"code": "CALENDAR_UNPUBLISHED"}` 回絕，不凍結
