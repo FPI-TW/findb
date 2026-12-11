@@ -49,7 +49,8 @@ async def store_supplement(
     """Keep one observation per distinct supplement and effective date.
 
     An empty supplement is kept too: plans then stop requesting earlier symbols. The
-    same supplement observed again on its date becomes the newest observation.
+    same supplement observed again on its date becomes the newest observation. A
+    symbol an Owner record says had changed to a requested one is left out (#919).
     """
     if body.supplementary is None:
         return
@@ -69,6 +70,7 @@ async def store_supplement(
         raise UniverseSupplementError(
             "supplement symbols must be unique, mapped, of the dataset's class and off the list"
         )
+    rows = await _without_renamed(db, rows, listed, dataset, body.effective_date)
     digest = hashlib.sha256(
         json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
@@ -90,6 +92,28 @@ async def store_supplement(
             set_={"observed_at": body.observed_at},
         )
     )
+
+
+async def _without_renamed(
+    db: AsyncSession, rows: list[dict], listed: set[str], dataset: DatasetRegistry, day: date
+) -> list[dict]:
+    """Drop a symbol that had changed by ``day`` to one requested anyway (#919).
+
+    A provider may keep serving the old ticker beside the new one, which would store
+    one company twice; the new symbol, on the list or in the supplement, carries it.
+    An old symbol whose new one nothing requests stays, so no series is lost.
+    """
+    from app.services.symbol_changes import symbols_on
+
+    moved = await symbols_on(
+        db,
+        market=dataset.market,
+        asset_class=dataset.asset_class,
+        symbols=[row["symbol"] for row in rows],
+        on=day,
+    )
+    requested = listed | {row["symbol"] for row in rows}
+    return [row for row in rows if moved.get(row["symbol"]) not in requested]
 
 
 async def latest_supplement(
