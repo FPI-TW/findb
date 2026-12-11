@@ -265,6 +265,7 @@ from app.services.symbol_changes import (
     SymbolChangeNotFoundError,
     create_symbol_change,
     list_symbol_changes,
+    refresh_affected_plans,
     retire_symbol_change,
 )
 from app.services.universe_queries import get_universe_release_diff, list_universe_releases
@@ -922,8 +923,10 @@ async def create_symbol_change_endpoint(
     """Record that an instrument trades under a new symbol from a date.
 
     Both symbols must already be instruments of the market; neither is changed.
+    Daily plans that froze the old symbol on or after the date are reclassified.
 
     登記某個標的自某日起改用新代號交易。兩個代號都必須已是該市場的標的，兩者都不會被修改。
+    生效日起凍結了舊代號的 daily plan 會重新分類。
     """
     try:
         row = await create_symbol_change(
@@ -943,13 +946,14 @@ async def create_symbol_change_endpoint(
         await db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     response = _symbol_change_response(row)
+    refreshed = await refresh_affected_plans(db, row)
     await record_admin_audit(
         db,
         principal,
         action="create",
         resource_type="symbol_change",
         resource_id=str(row.change_id),
-        details=response.model_dump(mode="json"),
+        details={**response.model_dump(mode="json"), "refreshed_plans": refreshed},
     )
     return response
 
@@ -973,13 +977,14 @@ async def retire_symbol_change_endpoint(
         await db.rollback()
         raise _symbol_change_http_error(exc) from exc
     response = _symbol_change_response(row)
+    refreshed = await refresh_affected_plans(db, row)
     await record_admin_audit(
         db,
         principal,
         action="retire",
         resource_type="symbol_change",
         resource_id=str(change_id),
-        details={"reason": row.retired_reason},
+        details={"reason": row.retired_reason, "refreshed_plans": refreshed},
     )
     return response
 

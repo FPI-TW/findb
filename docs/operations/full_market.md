@@ -185,6 +185,15 @@ release 的成員一起當補查成員。
   10-12 的名單到 11-04 才更新，期間下市的 ACVA、ATKR、CCO 等代號在 10 月中之後就沒有任何來源的列。
   零星成交（之後仍有列）或暫停交易後恢復的代號不符合，維持原本的缺口。
 
+改代號的成員算 `data`（原因 `symbol_changed`，#919），不是 unavailable：Owner 以
+[改代號紀錄](../api/api_usage_guide.md#admin-api)登記舊代號自某日起改用新代號後，仍是 missing 或 blocked 的
+成員，若交易日在生效日當天或之後，而且該市場在這個交易日有新代號的 canonical 列（不論來源），就算有資料。
+連續改名依交易日當天有效的代號判定；成員本身的結果維持 provider 的紀錄。只看 `market_eod` 與
+`exchange_daily_quote` 的 feed，判定早於 `delisted`，所以改名後舊代號從名單消失不會被當成下市。新增或撤銷紀錄時，
+生效日起凍結了舊代號的 daily plan 立即重算摘要；回補的缺口挑選（#827）與 FMP 補缺（#852）也不再請求這些成員。
+例如 production `us_equity_eod` 10-26～11-03 的 plan 凍結 10-12 名單的 UUU，Twelve Data 對 UUU 回
+`No data is available on the specified dates`，同一天的資料在 DCM（2026-10-20 起的新代號）。
+
 它們不算 missing 或 blocked，不讓 plan 逾時、不開缺漏告警、不影響 freshness，也不計入 FactSet
 連續缺漏；summary 的 `unavailable` 與 `mapping_gap` 分別是總數與其中 mapping gap 的數量，`gaps` 以
 `status = unavailable` 列出這些成員。`is_late` 只看抓取進度：超過 deadline 時仍有 missing 或 blocked。
