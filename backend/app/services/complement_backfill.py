@@ -1,35 +1,42 @@
-"""Queue the complement feed's backfill of a primary feed's closed dates (#852).
+"""Queue the complement feed's backfill of a primary feed's due dates (#852).
 
-A primary date's gaps are known only once its daily plan passed its completion
-deadline: until then its members are still being retried. The primary feed's next
-plan is created after that deadline (Twelve Data: 17:00 New York time, the previous
-date closed at 05:00), so creating a plan queues the complement's backfill of the
-feed's recent closed dates, as ``previous_day_refetch`` does for FMP indices (#680).
+The primary feed retries a member until its last no-data round, which starts
+``FULL_WORK_NO_DATA_FINAL_ROUND_LEAD_SECONDS`` (30 minutes) before the plan's
+completion deadline; Twelve Data's ended within 12 minutes on every production date
+of 2026-12. The complement follows that round, ``COMPLEMENT_LEAD`` before the
+deadline, so the gaps it fills are settled before the deadline makes the date overdue
+and alarms. The delivery monitor's loop queues due dates every minute while the
+primary scheduler runs; creating a primary plan also queues them, so a catch-up after
+a stop reaches every due date within the lookback.
 
 Each date has one fixed request key, so a date already queued is skipped without
-classifying it again; a catch-up of several plans after a stop still reaches every
-closed date within the lookback. The request selects the date's gaps; a date the
-primary feed completed holds no member and is skipped.
+classifying it again. The request selects the date's gaps when it is created; a member
+the primary still delivers afterwards replaces the complement's row, never the reverse,
+and a date the primary feed completed holds no member and is skipped.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.registry import DailyDeliveryPlan, HistoricalBackfillRequest
-from app.services.complement_feeds import complement_of
+from app.execution_profiles import scheduler_key
+from app.models.registry import DailyDeliveryPlan, HistoricalBackfillRequest, SchedulerControl
+from app.services.complement_feeds import COMPLEMENT_FEEDS, complement_of
 from app.utils import utc_now
 
 logger = logging.getLogger(__name__)
 
 CREATED_BY = "system:complement-backfill"
-# The primary feed's latest closed plans a new plan looks back over.
+# The primary feed's latest due plans each round looks back over.
 LOOKBACK_PLANS = 7
+# How long before the primary plan's deadline its complement is queued: after the
+# primary's last no-data round (30 minutes before), with time to fill the gaps.
+COMPLEMENT_LEAD = timedelta(minutes=15)
 
 
 def request_key(dataset_key: str, trade_date) -> str:
@@ -37,13 +44,50 @@ def request_key(dataset_key: str, trade_date) -> str:
     return f"complement:{dataset_key}:{trade_date.isoformat()}"
 
 
-async def schedule_complement_backfills(
-    db: AsyncSession, *, provider: str, dataset_key: str, profile: str, trade_date: date
+async def schedule_due_complement_backfills(
+    db: AsyncSession, *, now: datetime | None = None
 ) -> list[HistoricalBackfillRequest]:
-    """Queue the complement's backfill of each recent closed date; never fails the plan.
+    """Queue every running primary feed's due complement dates; never raises a DB error.
 
-    Runs after the new plan of ``trade_date`` is committed, each date in its own
-    transaction. The caller passes the plan's identity: a rollback expires its rows.
+    A stopped primary plans nothing, so its dates wait for the plan that restarts it.
+    """
+    requests: list[HistoricalBackfillRequest] = []
+    for provider, dataset_key in sorted(COMPLEMENT_FEEDS):
+        try:
+            control = await db.get(SchedulerControl, scheduler_key(provider))
+            running = (
+                control is not None
+                and control.retired_at is None
+                and control.desired_state == "running"
+            )
+        except SQLAlchemyError as exc:
+            await db.rollback()
+            logger.warning(
+                "complement_backfill=failed dataset=%s reason=%s", dataset_key, type(exc).__name__
+            )
+            continue
+        if running:
+            requests += await schedule_complement_backfills(
+                db, provider=provider, dataset_key=dataset_key, profile="full_market", now=now
+            )
+    return requests
+
+
+async def schedule_complement_backfills(
+    db: AsyncSession,
+    *,
+    provider: str,
+    dataset_key: str,
+    profile: str,
+    now: datetime | None = None,
+    before: date | None = None,
+) -> list[HistoricalBackfillRequest]:
+    """Queue the complement's backfill of each recent due date; never fails the caller.
+
+    A date is due ``COMPLEMENT_LEAD`` before its plan's deadline. A new plan passes its
+    own date as ``before``: a plan created past its deadline has not been fetched yet.
+    Each date runs in its own transaction; a caller that holds ORM rows passes plain
+    values, since a rollback expires them.
     """
     complement = complement_of(provider, dataset_key)
     if complement is None or profile != "full_market":
@@ -51,22 +95,23 @@ async def schedule_complement_backfills(
     complement_provider, complement_dataset = complement
     from app.services.historical_backfill import HistoricalBackfillError, create_request
 
+    due_by = (now or utc_now()) + COMPLEMENT_LEAD
     try:
-        closed = list(
+        due = list(
             await db.scalars(
                 select(DailyDeliveryPlan.trade_date)
                 .where(
                     DailyDeliveryPlan.provider == provider,
                     DailyDeliveryPlan.dataset_key == dataset_key,
                     DailyDeliveryPlan.execution_profile == profile,
-                    DailyDeliveryPlan.trade_date < trade_date,
-                    DailyDeliveryPlan.deadline_at <= utc_now(),
+                    DailyDeliveryPlan.deadline_at <= due_by,
+                    *([DailyDeliveryPlan.trade_date < before] if before else []),
                 )
                 .order_by(DailyDeliveryPlan.trade_date.desc())
                 .limit(LOOKBACK_PLANS)
             )
         )
-        keys = {request_key(complement_dataset, day): day for day in closed}
+        keys = {request_key(complement_dataset, day): day for day in due}
         queued = set(
             await db.scalars(
                 select(HistoricalBackfillRequest.request_key).where(
@@ -77,10 +122,7 @@ async def schedule_complement_backfills(
     except SQLAlchemyError as exc:
         await db.rollback()
         logger.warning(
-            "complement_backfill=failed dataset=%s trade_date=%s reason=%s",
-            dataset_key,
-            trade_date.isoformat(),
-            type(exc).__name__,
+            "complement_backfill=failed dataset=%s reason=%s", dataset_key, type(exc).__name__
         )
         return []
     requests: list[HistoricalBackfillRequest] = []

@@ -924,9 +924,10 @@ async def create_plan(
     # After the plan is durable, in its own transaction: it never fails the plan. The
     # response is built first because a refused backfill rolls back and expires the rows.
     await schedule_previous_day_refetch(db, plan)
-    # The feed's closed dates are known now; the complement fills their gaps (#852).
+    # The delivery monitor queues each due date's complement (#852); a plan that
+    # restarts a stopped feed also catches up the dates due meanwhile.
     await schedule_complement_backfills(
-        db, provider=provider, dataset_key=dataset_key, profile=profile, trade_date=trade_date
+        db, provider=provider, dataset_key=dataset_key, profile=profile, before=trade_date
     )
     return response
 
@@ -983,9 +984,10 @@ async def classify_plan(
     """Classify the whole frozen cohort, or only the given members of the plan.
 
     A member's state depends only on its own canonical rows, evidence, outcome and
-    mapping, on the feed's earlier plans and rows of that member, and on the
-    exchange feed's halt record of that member, so a subset classifies exactly as
-    it would inside the whole plan.
+    mapping, on the feed's other plans and rows of that member (earlier ones for a
+    new listing, the latest later one for a delisting), and on the exchange feed's
+    halt record of that member, so a subset classifies exactly as it would inside
+    the whole plan.
     """
     scoped = members is not None
     if members is None:
@@ -1201,7 +1203,78 @@ async def classify_plan(
                 else item
                 for item in states
             ]
+        gaps = [item.member for item in states if item.state in {"missing", "blocked"}]
+        if gaps:
+            delisted = await _delisted(db, plan, gaps)
+            states = [
+                MemberState(item.member, "unavailable", DELISTED_REASON)
+                if item.member.member_key in delisted
+                else item
+                for item in states
+            ]
     return states
+
+
+# The state reason of a member that left the market after its plan froze.
+DELISTED_REASON = "delisted"
+# Feeds whose members are listings with one daily row each, in these canonical tables.
+_LISTING_SCHEMAS = frozenset({"market_eod", "exchange_daily_quote"})
+
+
+async def _delisted(
+    db: AsyncSession, plan: DailyDeliveryPlan, members: list[DailyDeliveryMember]
+) -> set[str]:
+    """Gap members that left the market after the plan froze its universe.
+
+    A plan keeps the release it froze, so a listing removed afterwards stays a member
+    no provider will ever serve. A member is delisted when the feed's latest plan after
+    this trade date no longer has it, and its market holds no row of it, from any
+    source, on or after the date. A later plan or a later row can still change the
+    day; the rotating summary audit corrects the stored counts.
+    """
+    feed = catalog_feed(plan.provider, plan.dataset_key)
+    if feed is None or feed.contract.schema_id not in _LISTING_SCHEMAS:
+        return set()
+    latest = await db.scalar(
+        select(DailyDeliveryPlan.plan_id)
+        .where(
+            DailyDeliveryPlan.dataset_key == plan.dataset_key,
+            DailyDeliveryPlan.provider == plan.provider,
+            DailyDeliveryPlan.execution_profile == plan.execution_profile,
+            DailyDeliveryPlan.trade_date > plan.trade_date,
+        )
+        .order_by(DailyDeliveryPlan.trade_date.desc())
+        .limit(1)
+    )
+    if latest is None:
+        return set()
+    keys = [member.member_key for member in members]
+    later = await db.scalars(
+        select(DailyDeliveryMember.member_key).where(
+            DailyDeliveryMember.plan_id == latest,
+            DailyDeliveryMember.member_key.in_(keys),
+        )
+    )
+    removed = set(keys) - set(later)
+    if not removed:
+        return set()
+    table: type[MarketDataEOD] | type[ExchangeDailyQuote] = (
+        ExchangeDailyQuote if feed.contract.schema_id == "exchange_daily_quote" else MarketDataEOD
+    )
+    traded = set(
+        await db.scalars(
+            select(Instrument.symbol)
+            .join(table, table.instrument_id == Instrument.instrument_id)
+            .where(
+                Instrument.symbol.in_(sorted(removed)),
+                Instrument.market == feed.market,
+                Instrument.asset_class == feed.asset_class,
+                table.trade_date >= plan.trade_date,
+            )
+            .distinct()
+        )
+    )
+    return removed - traded
 
 
 # A listing is new for its first trading days in the plan (#593).
