@@ -1371,3 +1371,62 @@ class CompletenessResponse(BaseModel):
     date_to: date
     evaluated_at: datetime
     rows: list[CompletenessRow]
+
+
+# ── Symbol changes (#919) ───────────────────────────────────────────────────
+
+
+class SymbolChangeCreateRequest(BaseModel):
+    """A ticker change the Owner has confirmed.
+
+    Owner 已確認的改代號。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    market: str = Field(min_length=2, max_length=10, examples=["US"])
+    asset_class: str = Field(default="equity", min_length=2, max_length=20)
+    old_symbol: str = Field(min_length=1, max_length=50, examples=["UUU"])
+    new_symbol: str = Field(min_length=1, max_length=50, examples=["DCM"])
+    effective_date: date = Field(
+        description=("First trade date under the new symbol.\n\n新代號的第一個交易日。"),
+    )
+    evidence: str = Field(
+        min_length=1,
+        max_length=2000,
+        description=(
+            "What the change rests on, such as a filing or exchange notice URL."
+            "\n\n改代號的依據，例如公司申報文件或交易所公告的網址。"
+        ),
+    )
+
+
+class SymbolChangeRetireRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(
+        min_length=1,
+        max_length=2000,
+        description="Why the record no longer holds.\n\n這筆紀錄不再成立的原因。",
+    )
+
+
+class SymbolChangeResponse(BaseModel):
+    change_id: UUID
+    market: str
+    asset_class: str
+    old_symbol: str
+    old_instrument_id: UUID
+    new_symbol: str
+    new_instrument_id: UUID
+    effective_date: date
+    evidence: str
+    created_by: str
+    created_at: datetime
+    retired_by: Optional[str] = None
+    retired_at: Optional[datetime] = None
+    retired_reason: Optional[str] = None
+
+
+class SymbolChangeListResponse(BaseModel):
+    data: list[SymbolChangeResponse]

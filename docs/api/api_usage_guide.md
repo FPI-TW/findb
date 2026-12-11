@@ -691,6 +691,22 @@ EOD correction（`PATCH /api/v1/admin/eod/{instrument_id}/{trade_date}`）在同
 保持原值，修正的欄位在 `field_sources` 記為 `"manual"`。之後的 rerun、同 provider 較新的 fetch、
 優先度更高的 provider，或交易所官方行情的欄位層修正都不會再覆寫這一列。要再改這一列，只能送出新的修正。
 
+改代號紀錄（`/api/v1/admin/symbol-changes`，#919）記下某檔標的自某日起改用新代號交易，例如美股 UUU
+自 2026-10-20 起改為 DCM。FinDB 以市場與代號識別標的，新舊代號是兩個互不相關的 instrument，這筆紀錄是
+兩者之間唯一的關聯；兩個 instrument 與其資料列都不會被搬移或合併。
+
+- `POST /symbol-changes`（Owner）：`market`、`asset_class`（預設 `equity`）、`old_symbol`、`new_symbol`、
+  `effective_date`（新代號的第一個交易日）、`evidence`（依據，例如公司申報文件或交易所公告的網址）。
+  兩個代號都必須已是該市場的 instrument，代號比照 Serve 轉成大寫。
+- `GET /symbol-changes`（Viewer）：依 `market`、`symbol`（比對新舊任一邊）篩選，預設只列有效紀錄，
+  `include_retired=true` 連同已撤銷的一起列出。
+- `POST /symbol-changes/{change_id}/retire`（Owner）：附 `reason` 撤銷。紀錄不刪除；撤銷後同一組代號可以重新登記。
+
+有效紀錄中，一個 instrument 最多只有一個新代號與一個舊代號；連續改名（A→B→C）登記成兩筆，且後一筆的生效日
+必須晚於前一筆，所以不會形成循環。違反時回 409（與有效紀錄衝突）或 422（日期順序、相同代號、空白依據）。
+新增與撤銷都寫入 Admin audit（`resource_type=symbol_change`）。目前紀錄只保存；完整度判定、回補缺口挑選、
+清單補充與 Serve 依紀錄處理的部分見 #919 後續 PR。
+
 Instrument cache的coverage包含`eod`、`minute`，以及可空的`futures`、`intraday_bars`與`intraday_ticks`；
 既有只含前兩者的cache仍可讀取，下一次Admin替換或更新時缺少的domain會正規化為null。
 

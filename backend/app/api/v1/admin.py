@@ -28,7 +28,12 @@ from app.api.deps import (
 from app.config import get_settings
 from app.dependencies import get_db
 from app.execution_profiles import ExecutionProfile, unified_scheduler
-from app.models.canonical import CalendarImportBatch, CalendarMarket, CalendarYearRevision
+from app.models.canonical import (
+    CalendarImportBatch,
+    CalendarMarket,
+    CalendarYearRevision,
+    SymbolChange,
+)
 from app.models.raw import RawMarketPayload
 from app.models.registry import (
     AdminSession,
@@ -122,6 +127,10 @@ from app.schemas.admin import (
     SourceClientListResponse,
     SourceClientResponse,
     SuccessResponse,
+    SymbolChangeCreateRequest,
+    SymbolChangeListResponse,
+    SymbolChangeResponse,
+    SymbolChangeRetireRequest,
     UniverseFeedListResponse,
     UniverseFeedResponse,
     UniverseRefreshRequest,
@@ -249,6 +258,14 @@ from app.services.source_clients import (
     list_source_clients,
     revoke_source_client,
     rotate_source_client,
+)
+from app.services.symbol_changes import (
+    SymbolChangeConflictError,
+    SymbolChangeError,
+    SymbolChangeNotFoundError,
+    create_symbol_change,
+    list_symbol_changes,
+    retire_symbol_change,
 )
 from app.services.universe_queries import get_universe_release_diff, list_universe_releases
 from app.services.universe_refresh import (
@@ -834,6 +851,137 @@ async def cancel_historical_backfill_endpoint(
         resource_id=str(request_id),
     )
     return HistoricalBackfillRequestResponse.model_validate(row)
+
+
+def _symbol_change_response(row: SymbolChange) -> SymbolChangeResponse:
+    return SymbolChangeResponse(
+        change_id=row.change_id,
+        market=row.predecessor.market,
+        asset_class=row.predecessor.asset_class,
+        old_symbol=row.predecessor.symbol,
+        old_instrument_id=row.predecessor_id,
+        new_symbol=row.successor.symbol,
+        new_instrument_id=row.successor_id,
+        effective_date=row.effective_date,
+        evidence=row.evidence,
+        created_by=row.created_by,
+        created_at=row.created_at,
+        retired_by=row.retired_by,
+        retired_at=row.retired_at,
+        retired_reason=row.retired_reason,
+    )
+
+
+def _symbol_change_http_error(exc: SymbolChangeError) -> HTTPException:
+    if isinstance(exc, SymbolChangeNotFoundError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, SymbolChangeConflictError):
+        return HTTPException(status_code=409, detail=str(exc))
+    return HTTPException(status_code=422, detail=str(exc))
+
+
+@router.get(
+    "/symbol-changes",
+    response_model=SymbolChangeListResponse,
+    summary="List symbol changes / 列出改代號紀錄",
+)
+async def list_symbol_changes_endpoint(
+    market: str | None = Query(None, min_length=2, max_length=10),
+    symbol: str | None = Query(
+        None,
+        min_length=1,
+        max_length=50,
+        description="Match the old or the new symbol.\n\n比對舊代號或新代號。",
+    ),
+    include_retired: bool = Query(
+        False, description="Include retired records.\n\n包含已撤銷的紀錄。"
+    ),
+    _: AdminPrincipal = Depends(require_viewer),
+    db: AsyncSession = Depends(get_db),
+) -> SymbolChangeListResponse:
+    try:
+        rows = await list_symbol_changes(
+            db, market=market, symbol=symbol, include_retired=include_retired
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return SymbolChangeListResponse(data=[_symbol_change_response(row) for row in rows])
+
+
+@router.post(
+    "/symbol-changes",
+    response_model=SymbolChangeResponse,
+    status_code=201,
+    summary="Record a symbol change / 登記改代號",
+)
+async def create_symbol_change_endpoint(
+    body: SymbolChangeCreateRequest,
+    principal: AdminPrincipal = Depends(require_owner),
+    db: AsyncSession = Depends(get_db),
+) -> SymbolChangeResponse:
+    """Record that an instrument trades under a new symbol from a date.
+
+    Both symbols must already be instruments of the market; neither is changed.
+
+    登記某個標的自某日起改用新代號交易。兩個代號都必須已是該市場的標的，兩者都不會被修改。
+    """
+    try:
+        row = await create_symbol_change(
+            db,
+            market=body.market,
+            asset_class=body.asset_class,
+            old_symbol=body.old_symbol,
+            new_symbol=body.new_symbol,
+            effective_date=body.effective_date,
+            evidence=body.evidence,
+            actor=principal.display_name,
+        )
+    except SymbolChangeError as exc:
+        await db.rollback()
+        raise _symbol_change_http_error(exc) from exc
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    response = _symbol_change_response(row)
+    await record_admin_audit(
+        db,
+        principal,
+        action="create",
+        resource_type="symbol_change",
+        resource_id=str(row.change_id),
+        details=response.model_dump(mode="json"),
+    )
+    return response
+
+
+@router.post(
+    "/symbol-changes/{change_id}/retire",
+    response_model=SymbolChangeResponse,
+    summary="Retire a symbol change / 撤銷改代號紀錄",
+)
+async def retire_symbol_change_endpoint(
+    change_id: UUID,
+    body: SymbolChangeRetireRequest,
+    principal: AdminPrincipal = Depends(require_owner),
+    db: AsyncSession = Depends(get_db),
+) -> SymbolChangeResponse:
+    try:
+        row = await retire_symbol_change(
+            db, change_id, reason=body.reason, actor=principal.display_name
+        )
+    except SymbolChangeError as exc:
+        await db.rollback()
+        raise _symbol_change_http_error(exc) from exc
+    response = _symbol_change_response(row)
+    await record_admin_audit(
+        db,
+        principal,
+        action="retire",
+        resource_type="symbol_change",
+        resource_id=str(change_id),
+        details={"reason": row.retired_reason},
+    )
+    return response
 
 
 def _calendar_revision_response(row: CalendarYearRevision) -> CalendarRevisionResponse:
