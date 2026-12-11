@@ -873,9 +873,9 @@ Migration `54a916bdb18f` 新增四個 dataset，每個交易所的每張表各�
 
 ## FinLab 每日面板表 feeds
 
-Migration `e3a5c7d9f1b4` 新增兩個 dataset，由既有的 FinLab runtime 抓取（設計與剩餘工作見
-[設計文件](../dev/finlab-daily-batch2.md)，契約見 [panel_table.v1](../architecture/ingress_contracts.md#panel_tablev1)，
-查詢見 [API 使用說明](../api/api_usage_guide.md#每日面板表)）：
+Migration `e3a5c7d9f1b4` 新增兩個 dataset，由既有的 FinLab runtime 抓取（抓取、儲存與月底合併見
+[每日面板表](../architecture/panel_tables.md)，契約見 [panel_table.v1](../architecture/ingress_contracts.md#panel_tablev1)，
+查詢見 [API 使用說明](../api/api_usage_guide.md#每日面板表)，尚未加入的表見[設計文件](../dev/finlab-daily-batch2.md)）：
 
 | Dataset | 契約 | 排程（台北，當天） | 期限 |
 | --- | --- | --- | --- |
@@ -894,7 +894,8 @@ Migration `e3a5c7d9f1b4` 新增兩個 dataset，由既有的 FinLab runtime 抓�
   保留其餘授權。若範圍因此清空，該金鑰會一併撤銷。
 - **Fetcher**：沒有新的 consumer、secret 或 bundle 版號；需要含面板抓取（#908）的 image。FinLab 的公開發布索引
   （`r2.finlab.finance`）不帶 token、不計配額；差異檔的下載與日 K 共用同一個帳號配額。
-- **儲存**：資料列物件與 FinLab 的原始差異檔在 Raw R2，canonical 是 Canonical R2 的日檔，索引在 `panel_partition`；
+- **儲存**：資料列物件與 FinLab 的原始差異檔在 Raw R2，canonical 是 Canonical R2 的日檔（月份結束後由 Worker
+  合併成月檔，不需要另外的設定或 migration），索引在 `panel_partition`；
   兩個 bucket 沿用盤中資料的設定，不需要新的 bucket 或金鑰。原始差異檔預定保留 90 天，刪除機制尚未實作
   （目前不會刪除；2A 的 41 張表全部上線後每天約 135 MB），列在 #904。
 - **部署順序**：替既有 provider 加 feed，見[Backend 與 Fetcher 的 feed 目錄版本落差](#backend-與-fetcher-的-feed-目錄版本落差)：

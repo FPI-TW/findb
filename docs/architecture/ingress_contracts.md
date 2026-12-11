@@ -242,7 +242,8 @@ FinLab 的 `tw_market_panel_early` 與 `tw_market_panel_late` 使用此契約。
   不保存 payload。這項檢查只套用在尚未收件的交付：已收件的交付以相同內容與 idempotency key 重送時，
   即使字典之後改了，仍回既有的 run。
 - 筆數與大小（`declared_record_count`、`row_count`、`rows_bytes`）必須是整數，JSON 的 `true` 不接受，與發布的 JSON Schema 一致。
-- 索引表是 `panel_partition`：每個（dataset、表、資料日）一列，沒有列的日期不指向任何物件。
+- 索引表是 `panel_partition`：每個（dataset、表、資料日）一列，沒有列的日期不指向任何物件。物件、索引、
+  月底合併與讀取見[每日面板表](panel_tables.md)。
 
 `PanelTableContractNormalizer` 處理一個 request：
 
@@ -251,7 +252,7 @@ FinLab 的 `tw_market_panel_early` 與 `tw_market_panel_late` 使用此契約。
    `source_label` 沒有空值；同一日期的 `symbol` 不重複；浮點數不是無限大或 NaN；每一列至少有一個值。
 3. 逐日計算資料列的內容雜湊（依 `symbol` 排序後的值，與檔案的編碼無關），與索引比對，只寫入有變動的日期：
    一個日期一個物件 `panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/day=<DD>/part.parquet`，
-   與索引、交付證據在同一個 transaction。
+   與索引、交付證據在同一個 transaction。已合併進月檔的日期被更正時也寫成日檔，下一輪合併再併回月檔。
 
 | 情況 | 結果 |
 | --- | --- |

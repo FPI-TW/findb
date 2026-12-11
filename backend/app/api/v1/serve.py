@@ -1643,14 +1643,14 @@ async def get_panel_tables(
     description=(
         "Rows of one panel table from `list_panel_tables`. Give exactly one of: `symbol`, for "
         "that security's rows over dates, oldest first (`start_date` and `end_date` go "
-        "together, at most 31 calendar days; without them the latest stored date is returned, "
+        "together, at most 366 calendar days; without them the latest stored date is returned, "
         "see `range`); or `date`, for every symbol of that date, ordered by symbol. `fields` "
         "limits the returned values. A date has a row for a symbol only when the publisher "
         "gave it a value. Always needs an API key; follow `pagination.next_cursor` until it "
         "is null."
         "\n\n`list_panel_tables` 所列某一張面板表的資料列。`symbol` 與 `date` 擇一："
         "給 `symbol` 時回傳該證券各日期的資料列，最舊在前（`start_date` 與 `end_date` 須一起給，"
-        "最多 31 個日曆日；不給時回傳最新已儲存日期，見 `range`）；給 `date` 時回傳該日期所有代號，"
+        "最多 366 個日曆日；不給時回傳最新已儲存日期，見 `range`）；給 `date` 時回傳該日期所有代號，"
         "依代號排序。`fields` 可只取部分欄位。發布者對某代號有值的日期才有資料列。"
         "一律需要 API key；依 `pagination.next_cursor` 翻頁直到它為 null。"
     ),

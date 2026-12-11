@@ -1,4 +1,4 @@
-"""Periodic month merge of intraday day objects, run by the Celery worker parent."""
+"""Periodic month merge of intraday and panel day objects, run by the Celery worker parent."""
 
 import asyncio
 import logging
@@ -20,10 +20,10 @@ def _merge_loop(interval: int) -> None:
         try:
             merged = asyncio.run(merge_finished_months())
         except Exception:
-            logger.exception("Intraday month merge pass failed")
+            logger.exception("Month merge pass failed")
             continue
         if merged:
-            logger.info("Merged %s intraday symbol-months", merged)
+            logger.info("Merged %s month objects", merged)
 
 
 @worker_ready.connect

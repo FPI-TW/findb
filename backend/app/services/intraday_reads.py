@@ -126,14 +126,10 @@ def _row_group_span(metadata: pq.FileMetaData, index: int) -> tuple[int, int]:
     return min(starts), max(ends)
 
 
-def read_object_days(
-    reader: CanonicalReader,
-    object_key: str,
-    object_etag: str,
-    days: Sequence[IndexedDay],
-    kind: str,
-) -> dict[date, pa.Table]:
-    """Rows of ``days``, all indexed to one object version, each in row-key order."""
+def open_object(
+    reader: CanonicalReader, object_key: str, object_etag: str
+) -> tuple[pq.ParquetFile, _RangedObject]:
+    """Open one object version by its footer; its row groups are fetched when asked for."""
 
     def fetch(start: int, end: int) -> bytes:
         body, _ = reader.read_range(
@@ -156,24 +152,45 @@ def read_object_days(
         raise IntradayStorageError("stored object has an invalid footer")
     source.load(size - footer, size)
     try:
-        parquet = pq.ParquetFile(source)
+        return pq.ParquetFile(source), source
+    except (pa.ArrowException, OSError, ValueError):
+        raise IntradayStorageError("stored object is not readable") from None
+
+
+def load_row_groups(
+    source: _RangedObject, metadata: pq.FileMetaData, groups: Sequence[int]
+) -> None:
+    """Fetch the bytes of ``groups``, given in order; neighbours share one request."""
+    run: tuple[int, int] | None = None
+    for index in groups:
+        start, end = _row_group_span(metadata, index)
+        if run is not None and start <= run[1]:
+            run = (run[0], max(run[1], end))
+            continue
+        if run is not None:
+            source.load(*run)
+        run = (start, end)
+    if run is not None:
+        source.load(*run)
+
+
+def read_object_days(
+    reader: CanonicalReader,
+    object_key: str,
+    object_etag: str,
+    days: Sequence[IndexedDay],
+    kind: str,
+) -> dict[date, pa.Table]:
+    """Rows of ``days``, all indexed to one object version, each in row-key order."""
+    parquet, source = open_object(reader, object_key, object_etag)
+    try:
         if not parquet.schema_arrow.equals(row_schema(kind)):
             raise IntradayStorageError("stored object is not in its layout")
         groups = sorted(
             {index for day in days for index in day_row_groups(parquet.metadata, day.trade_date)}
         )
         # Days have neighbouring row groups; one request covers a contiguous run.
-        run: tuple[int, int] | None = None
-        for index in groups:
-            start, end = _row_group_span(parquet.metadata, index)
-            if run is not None and start <= run[1]:
-                run = (run[0], max(run[1], end))
-                continue
-            if run is not None:
-                source.load(*run)
-            run = (start, end)
-        if run is not None:
-            source.load(*run)
+        load_row_groups(source, parquet.metadata, groups)
         table = (
             parquet.read_row_groups(groups) if groups else row_schema(kind).empty_table()
         ).combine_chunks()

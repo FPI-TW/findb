@@ -1,7 +1,9 @@
 # FinLab 每日更新資料導入（第二波）設計
 
-> 狀態：設計方向已由 Owner 於 2026-12-09 核准（見「已定事項」），尚未實作。各子批的細部設計在取樣之後補上，
-> 各自再經 Owner 核准。追蹤 issue：[#904](https://github.com/FPI-TW/findb/issues/904)（承接
+> 狀態：設計方向已由 Owner 於 2026-12-09 核准（見「已定事項」）。2A 的機制與第一批 5 張表已上線
+> （production 2026-12-11），現行做法見[每日面板表](../architecture/panel_tables.md)；本文件只留尚未完成的部分：
+> 2A 其餘的表、2B、2C 與待決定的項目。各子批的細部設計在取樣之後補上，各自再經 Owner 核准。
+> 追蹤 issue：[#904](https://github.com/FPI-TW/findb/issues/904)（承接
 > [#564](https://github.com/FPI-TW/findb/issues/564)）。第一波的盤中資料見
 > [finlab-intraday-batch1.md](finlab-intraday-batch1.md)。
 
@@ -232,7 +234,9 @@ Owner 於 2026-12-09 確認：
 
 ## 2A 細部設計
 
-> 狀態：Owner 於 2026-12-09 核准（決定列在本節最後），尚未實作。
+> 狀態：Owner 於 2026-12-09 核准（決定列在本節最後）。契約、欄位字典、抓取、儲存、月底合併與查詢都已實作，
+> 內容已移到[每日面板表](../architecture/panel_tables.md)、[`panel_table.v1`](../architecture/ingress_contracts.md#panel_tablev1)
+> 與 [API 使用說明](../api/api_usage_guide.md#每日面板表)。本節只留加入其餘表時還需要的資訊。
 
 ### 範圍與逐表取樣
 
@@ -272,116 +276,13 @@ Owner 定為 20:00 與 22:00 兩組：
   日曆市場是 TW。歷史回補先宣告為不支援，上線後再決定。
 - 成員是固定名單（表的清單），做法比照三大法人表與 HSIL 參考資料的固定成員，不需要 maintenance 刷新。
 
-### 欄位字典
+### 剩餘工作
 
-`backend/configs/` 放一份版本化的字典，與契約一起匯出到 `contracts/` 供 Fetcher 讀取。它同時是成員名單、
-Fetcher 的轉換規則、Backend 的檢查依據與 Serve 說明的來源。新增一張表是改字典並發布，不需要 migration。
-
-每張表：
-
-| 欄位 | 內容 |
+| 項目 | 說明 |
 | --- | --- |
-| `table`、`dataset_key` | FinLab 的表名（也是 plan 的成員）與所屬 dataset |
-| `column_kind` | `security`（代號）或 `series`（具名序列；混合的表也用這個） |
-| `label_format` | `code` 或 `code_name` |
-| `non_trading_days` | 是否會有非交易日的列 |
-| `fields[]` | `field`（英文 snake_case 名稱）、`source_key`（FinLab 的 key）、`type`、`unit`、`differential`（`recent` 或 `full`）、中英文說明與空值的意思 |
-
-單位照 FinLab 的原值寫明（張、股、元、%）。FinLab 算出來的欄位照已定事項：旗標、彙總與市值收，還原價不收。
-
-### 契約 `panel_table.v1`
-
-一個請求是一張表的一個資料日，以物件參照交付，形狀比照 `intraday_partition` 與三大法人個股表。
-
-- **`data` 固定一筆**：`symbol` 是表名（plan 成員）、`trade_date` 等於 `batch.data_date`、`mapping_sha256`
-  （producer 依據的字典映射，涵蓋 provider key、欄位名稱的解析方式、欄位、型別與單位；尚未收件的交付必須用字典目前的映射），
-  以及下面的 `days[]`。
-- **`days[]` 涵蓋差異檔的整個範圍**（最近 40 個索引日），列出每一天的 `data_date` 與 `row_count`；
-  全部的資料列放在同一個 Parquet 物件（`rows_ref`、`rows_sha256`、`rows_bytes`，上限 16 MiB）。
-  Backend 讀出物件後逐日計算內容雜湊，與索引比對，只改寫有變動的日期；這就是「差異檔範圍內的更正隨每日更新寫入」的做法。
-  每日的雜湊由 Backend 自己算，不由 producer 提供，兩邊就不必約定同一種序列化方式。
-- **資料列的欄位**：`data_date`、`symbol`（代號或序列名稱）、`source_label`（FinLab 原本的欄位名稱），
-  之後依字典的順序一個欄位一欄，型別照字典。整列都是空值的不送。
-- **發布版本**：每個 key 在 FinLab 的內容雜湊與發布時間。同一張表同一資料日以發布時間較新的為準。
-- **已發布但當天沒有列**（事件型的表）：`row_count` 為 0 仍然交付，算有資料；證據是 FinLab 的發布版本。
-- **原始檔**：`source_raw_ref` 指向一份清單，列出每個 key 的差異檔在 Raw R2 的位置、大小與雜湊。
-
-Backend 的檢查只看結構：欄位與型別符合字典、列數相符、（資料日、代號）不重複、數值有限。
-不符時整張表不寫入，記 `PANEL_TABLE_REJECTED`，該成員以 invalid 結算。數值之間的業務關係不檢查。
-
-### Fetcher 的抓取與轉換
-
-1. 每輪先讀 FinLab 的公開發布索引（一個不需 token 的請求），找出目標資料日已發布的表。尚未發布的表留到下一輪，
-   沿用現有的發布重試窗口。
-2. 對已發布的表逐 key 下載差異檔；字典標為 `full` 的 key 下載整張。每次下載都經過帳號 governor 並記錄用量。
-3. 轉換欄位名稱：
-   - `code`：欄位名稱就是代號。
-   - `code_name`：取第一個空白之前的部分當代號。同一代號有多欄時，取該日有值的那一欄；
-     多欄同時有值且不相等，整張表不交付，該成員記為 invalid。
-   - `series`：欄位名稱原樣當成序列名稱。
-4. 把範圍內每一天攤平成資料列，寫成 Parquet 存進 Raw R2，送出請求。不在本機保留差異檔。
-
-下載用到 SDK 的內部函式（索取簽章、下載並驗證雜湊）與公開索引的網址，要加進現有的 SDK 契約檢查。
-
-實作（`fetcher/src/findb_fetcher/providers/finlab_panel.py`）與這一節的差別與補充：
-
-- 轉換規則讀自 `contracts/source/panel_dictionary.v1.json`，程式裡沒有任何表名；image 沒有字典時，日 K 與盤中 dataset 不受影響。
-- 一張表是一個子行程作業（`finlab.panel`），每個 key 各自取得一次授權；帳號 governor 以 key 數計次。
-- 字典標為 `recent` 的 key 若沒有差異檔，自動改讀整張，只保留最近 40 個日期。
-- 每個 key 都必須涵蓋到目標資料日，否則整張表視為尚未發布；該日每個 key 都沒有值時，以 0 列列出。
-- 範圍的起點是各差異檔都涵蓋的第一天，終點是目標資料日，之後的日期不送。
-- 尚未發布的表只讓自己等待（以成員的重試次數計），其他表照常進行；公開索引讀不到時視為 provider 中斷，整輪稍後重試。
-- 原始差異檔以新的 raw 格式 `feather` 原樣保存；`source_raw_ref` 指向列出這些檔案的清單。
-- 名單（universe）的成員是字典裡該 dataset 的表，證據是公開發布索引；索引沒有列出某張表全部的 key 時，該成員是 mapping gap。
-
-2026-12-09 以正式帳號實跑子行程函式，並把輸出交給 Backend 的 `read_window` 檢查，兩張表都通過：
-
-| 表 | 資料日 | 日期數 | 列數 | 資料列物件 | 原始檔合計 | 耗時 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `price_earning_ratio`（3 個 key） | 12-09 | 41 | 81,152 | 502 KB | 4.2 MB | 3.9 秒 |
-| `margin_transactions`（16 個 key） | 12-08 | 40 | 89,148 | 1.4 MB | 23.9 MB | 18.4 秒 |
-
-子行程的記憶體峰值約 340 MB。融資券有 233 個代號出現在多個欄位名稱下，沒有任何一天出現互相衝突的值。
-
-### 儲存
-
-沿用盤中資料的寫入與月底合併，分區單位由「標的 × 交易日」改為「表 × 資料日」。
-
-```text
-panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/day=<DD>/part.parquet   # 日檔
-panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/part.parquet            # 月檔
-```
-
-- 索引表 `panel_partition`：每個（dataset、表、資料日）一列，記列數、該日資料列的雜湊、來源的發布時間、欄位配置與字典映射的雜湊、
-  物件位置與版本、寫入的 run。已發布但沒有列的日期也有一列，不指向任何物件。讀取一律先查索引。
-- 月檔依（代號、資料日）排序並分成固定大小的 row group，寫入代號的統計；查單一證券時只讀含該代號的 row group。
-- 已合併月份的某一天被更正時，照盤中資料的做法先寫日檔、索引改指向它，下一輪再併回月檔。
-- 一張 2,700 檔、16 個欄位的表，一個月的月檔估計 2–3 MB。
-
-### 查詢
-
-| 端點 | 用途 |
-| --- | --- |
-| `GET /serve/panels` | 列出可查的表、每個欄位的名稱、型別、單位、說明與資料涵蓋的日期 |
-| `GET /serve/panels/{table}` | 帶 `symbol` 與日期範圍查時間序列，或帶單一 `date` 查橫斷面；`fields` 可只取部分欄位 |
-
-- 時間序列是主要讀法：一年讀 12 個月檔的部分 row group。橫斷面讀一個日檔，或掃一個月檔後過濾。
-- 游標分頁、一律需要 Serve API key、回應帶各欄位的單位，與盤中查詢一致。
-- `symbol` 對得上既有的台股 instrument 時回傳 `instrument_id`，對不上或有歧義時為空；不替權證、興櫃、可轉債建立 instrument。
-- 說明文字由字典產生，英文在前、繁體中文在後。
-
-### PR 切分
-
-| PR | 內容 | 上線後的狀態 |
-| --- | --- | --- |
-| 1a | Backend：字典格式與第一批 5 張表、`panel_table.v1`、索引表 migration | 沒有 dataset 接受，不生效 |
-| 1b | Backend：寫日檔的 normalizer、交付證據（規則見 [契約文件](../architecture/ingress_contracts.md#panel_tablev1)） | 沒有 dataset 接受，不生效 |
-| 2 | Backend：兩個 Serve 端點（說明見 [API 使用說明](../api/api_usage_guide.md#每日面板表)）；單一代號的查詢在月檔完成前上限 31 天 | 沒有資料 |
-| 3 | Fetcher：讀發布索引、下載差異檔、欄位轉換、資料列物件、名單 | 沒有 feed，不執行 |
-| 4 | 開關：catalog 的兩條 feed、dataset、FinLab 憑證範圍的 migration `e3a5c7d9f1b4`、排程（上線步驟見 [部署文件](../operations/deployment.md#finlab-每日面板表-feeds)） | 部署順序為停 FinLab control、Backend、Fetcher；兩個 dataset 各手動更新名單一次、設首日後啟動 |
-| 5 | 月底合併擴及面板、文件整併 | — |
-
-之後在 staging 驗收，再上 production。第 4 個 PR 沿用盤中資料上線時的順序與限制。
+| 其餘 36 張表 | 以字典 PR 分批加入，欄位的英文名稱由 Owner 在 PR 審閱。加入前先用公開發布索引記錄一週各表的實際發布時間，定案每張表屬於哪個 dataset |
+| 原始差異檔的保留 | 預定在 Raw R2 保留 90 天，刪除機制尚未實作 |
+| 歷史回補 | 兩條 feed 目前宣告為不支援。做法是整張面板下載一次、直接轉成月檔；是否要做、涵蓋多久由 Owner 決定 |
 
 ### 已定事項（2A）
 
@@ -391,6 +292,6 @@ Owner 於 2026-12-09 確認：
 | --- | --- |
 | `after_market_fixed_price`（盤後定價） | 不納入 2A，列為待決定；2A 是 41 張表、248 個 key |
 | dataset | `tw_market_panel_early`（交易日 20:00）與 `tw_market_panel_late`（交易日 22:00） |
-| 原始差異檔 | 存進 Raw R2，保留 90 天；每天約 135 MB，穩定後約 12 GB（刪除機制尚未實作，與第 5 個 PR 的清理一起處理） |
+| 原始差異檔 | 存進 Raw R2，保留 90 天；每天約 135 MB，穩定後約 12 GB（刪除機制尚未實作） |
 | 欄位的英文名稱 | 隨第一個 PR 的字典起草，由 Owner 在 PR 審閱 |
 | 第一次上線的表 | 先上 5 張：`price` 其餘欄位、`margin_transactions`、`foreign_investors_shareholding`、`security_lending`、`price_earning_ratio`；staging 驗收通過後，其餘的表以字典 PR 分批加入 |
