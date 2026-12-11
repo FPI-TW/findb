@@ -6,6 +6,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
+from app.execution_profiles import scheduler_key
 from app.models.canonical import Instrument, MarketDataEOD
 from app.models.registry import (
     DailyDeliveryMember,
@@ -13,6 +14,7 @@ from app.models.registry import (
     HistoricalBackfillItem,
     HistoricalBackfillRequest,
     IngestionRun,
+    SchedulerControl,
 )
 from app.services import complement_backfill, historical_backfill
 from app.services.complement_feeds import (
@@ -180,7 +182,7 @@ async def test_the_primary_counts_a_member_the_complement_wrote_as_data(test_ses
 
 
 @pytest.mark.asyncio
-async def test_a_new_primary_plan_queues_the_complement_of_its_closed_dates(
+async def test_the_complement_of_a_date_is_queued_shortly_before_its_deadline(
     test_session, monkeypatch
 ):
     _, body, release = await setup(test_session, monkeypatch, "twelve_data")
@@ -189,20 +191,23 @@ async def test_a_new_primary_plan_queues_the_complement_of_its_closed_dates(
     await _eod_row(test_session, "twelve_data", keys[0], FIRST, "twelve_data")
     exhausted = await _member(test_session, first, keys[1])
     exhausted.outcome, exhausted.outcome_reason = "blocked", "no_data_exhausted"
-    # SECOND's plan is still before its deadline: its gaps are not known yet.
+    # SECOND's last no-data round still runs until 30 minutes before its deadline.
     second = await _plan(test_session, "twelve_data", release.release_id, SECOND, body.members)
-    second.deadline_at = NOW + timedelta(hours=1)
+    second.deadline_at = deadline = NOW + timedelta(hours=1)
     await refresh_plan_summary(test_session, second.plan_id)
     await test_session.commit()
-    monkeypatch.setattr(complement_backfill, "utc_now", lambda: NOW)
-    identity = {
-        "provider": "twelve_data",
-        "dataset_key": "us_equity_eod",
-        "profile": "full_market",
-        "trade_date": SECOND + timedelta(days=3),
-    }
+    identity = {"provider": "twelve_data", "dataset_key": "us_equity_eod", "profile": "full_market"}
 
-    queued = await complement_backfill.schedule_complement_backfills(test_session, **identity)
+    # A plan just created past its deadline has not been fetched yet: it leaves itself out.
+    assert (
+        await complement_backfill.schedule_complement_backfills(
+            test_session, **identity, now=NOW, before=FIRST
+        )
+        == []
+    )
+    queued = await complement_backfill.schedule_complement_backfills(
+        test_session, **identity, now=NOW
+    )
     assert [request.start_date for request in queued] == [FIRST]
     request = await test_session.scalar(
         select(HistoricalBackfillRequest).where(
@@ -215,18 +220,64 @@ async def test_a_new_primary_plan_queues_the_complement_of_its_closed_dates(
     assert request.universe_snapshot["dates"][FIRST.isoformat()]["selected"] == sorted(keys[1:3])
 
     # A date already queued is not classified or queued again.
-    assert await complement_backfill.schedule_complement_backfills(test_session, **identity) == []
+    assert (
+        await complement_backfill.schedule_complement_backfills(test_session, **identity, now=NOW)
+        == []
+    )
     # Another feed's plan queues nothing.
     assert (
         await complement_backfill.schedule_complement_backfills(
-            test_session, **{**identity, "provider": "finlab", "dataset_key": "tw_equity_eod"}
+            test_session,
+            **{**identity, "provider": "finlab", "dataset_key": "tw_equity_eod"},
+            now=NOW,
         )
         == []
     )
+    # SECOND is due once its deadline is no more than the lead away, before it passes.
+    due = deadline - complement_backfill.COMPLEMENT_LEAD
+    assert (
+        await complement_backfill.schedule_complement_backfills(
+            test_session, **identity, now=due - timedelta(seconds=1)
+        )
+        == []
+    )
+    queued = await complement_backfill.schedule_complement_backfills(
+        test_session, **identity, now=due
+    )
+    assert [request.start_date for request in queued] == [SECOND]
     plans = await test_session.scalars(
         select(DailyDeliveryPlan.trade_date).where(DailyDeliveryPlan.provider == "twelve_data")
     )
     assert sorted(plans) == [FIRST, SECOND]
+
+
+@pytest.mark.asyncio
+async def test_the_monitor_round_queues_due_dates_only_while_the_primary_runs(
+    test_session, monkeypatch
+):
+    _, body, release = await setup(test_session, monkeypatch, "twelve_data")
+    first = await _plan(test_session, "twelve_data", release.release_id, FIRST, body.members[:3])
+    exhausted = await _member(test_session, first, body.members[1].symbol)
+    exhausted.outcome, exhausted.outcome_reason = "blocked", "no_data_exhausted"
+    control = await test_session.get(SchedulerControl, scheduler_key("twelve_data"))
+    if control is None:
+        control = SchedulerControl(
+            scheduler_key=scheduler_key("twelve_data"),
+            provider="twelve_data",
+            slot_id="us_market_window",
+            timezone="America/New_York",
+        )
+        test_session.add(control)
+    control.desired_state = "stopped"
+    await test_session.commit()
+
+    assert await complement_backfill.schedule_due_complement_backfills(test_session, now=NOW) == []
+    control.desired_state = "running"
+    await test_session.commit()
+    queued = await complement_backfill.schedule_due_complement_backfills(test_session, now=NOW)
+    assert [(request.dataset_key, request.start_date) for request in queued] == [
+        (COMPLEMENT[1], FIRST)
+    ]
 
 
 @pytest.mark.asyncio

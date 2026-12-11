@@ -82,6 +82,46 @@ async def test_delivery_monitor_timeout_rolls_back_and_is_isolated(
 
 
 @pytest.mark.asyncio
+async def test_complement_queueing_failure_does_not_escape(test_engine, monkeypatch, caplog):
+    session_factory = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def fail_after_query(session, **kwargs):
+        await session.execute(text("SELECT 1"))
+        raise RuntimeError("queueing failed")
+
+    monkeypatch.setattr(dispatch_outbox, "schedule_due_complement_backfills", fail_after_query)
+    with caplog.at_level(logging.ERROR):
+        await dispatch_outbox.queue_complement_backfills_safely(session_factory)
+    assert "Failed to queue complement backfills" in caplog.text
+    async with session_factory() as session:
+        assert await session.scalar(text("SELECT 1")) == 1
+
+
+@pytest.mark.asyncio
+async def test_each_monitor_round_queues_due_complements_before_scanning(monkeypatch):
+    calls: list[str] = []
+
+    class StopLoopError(RuntimeError):
+        pass
+
+    async def queue(session_factory):
+        calls.append("queue")
+
+    async def scan(session_factory):
+        calls.append("scan")
+
+    async def stop(seconds):
+        raise StopLoopError
+
+    monkeypatch.setattr(dispatch_outbox, "queue_complement_backfills_safely", queue)
+    monkeypatch.setattr(dispatch_outbox, "scan_missing_deliveries_safely", scan)
+    monkeypatch.setattr(dispatch_outbox.asyncio, "sleep", stop)
+    with pytest.raises(StopLoopError):
+        await dispatch_outbox.delivery_monitor_loop(None)
+    assert calls == ["queue", "scan"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "blocked_loop",
     ["stale_delivery_repair_loop", "delivery_monitor_loop", "summary_backfill_loop"],

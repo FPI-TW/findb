@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
 from app.db_engine import create_app_engine, deadline_session
+from app.services.complement_backfill import schedule_due_complement_backfills
 from app.services.delivery_monitor import scan_missing_deliveries
 from app.services.delivery_plan_summary import backfill_missing_summaries
 from app.services.ingestion_attempts import reconcile_stale_ingestion_attempts
@@ -88,11 +89,34 @@ async def scan_missing_deliveries_safely(
         )
 
 
+async def queue_complement_backfills_safely(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Queue the complement backfills now due (#852); a failure waits for the next round."""
+    try:
+        async with deadline_session(
+            session_factory, settings.DELIVERY_MONITOR_TIMEOUT_SECONDS
+        ) as session:
+            await schedule_due_complement_backfills(session)
+    except TimeoutError:
+        logger.error(
+            "Complement backfill queueing timed out after %s seconds",
+            settings.DELIVERY_MONITOR_TIMEOUT_SECONDS,
+        )
+    except Exception:
+        logger.exception("Failed to queue complement backfills")
+
+
 async def delivery_monitor_loop(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Run monitor scans independently and serially with one immediate startup scan."""
+    """Run monitor scans independently and serially with one immediate startup scan.
+
+    Each round also queues the complement backfills due before a primary feed's
+    deadline, so their gaps fill before the scan would alert on them.
+    """
     while True:
+        await queue_complement_backfills_safely(session_factory)
         await scan_missing_deliveries_safely(session_factory)
         await asyncio.sleep(settings.DELIVERY_MONITOR_SECONDS)
 
