@@ -12,6 +12,7 @@ to where it started and a symbol resolves to one series on any date.  A record t
 never deleted.
 """
 
+from collections.abc import Collection
 from datetime import date
 from uuid import UUID
 
@@ -20,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
-from app.models.canonical import Instrument, SymbolChange
+from app.models.canonical import ExchangeDailyQuote, Instrument, MarketDataEOD, SymbolChange
 from app.services.serve_selectors import normalize_symbol
 from app.utils import utc_now
 from app.vocabulary import normalize_market
@@ -184,3 +185,125 @@ async def list_symbol_changes(
     if not include_retired:
         query = query.where(_live())
     return list((await db.scalars(query)).all())
+
+
+# Live records chain forward in time, so a chain is short; the bound only guards.
+MAX_CHAIN = 16
+
+
+async def symbols_on(
+    db: AsyncSession,
+    *,
+    market: str,
+    asset_class: str,
+    symbols: Collection[str],
+    on: date,
+) -> dict[str, str]:
+    """The symbol each listing traded under on ``on``, for those that had changed.
+
+    Follows live records that took effect on or before the date, so A that became
+    B and then C resolves to C after both dates and to B between them.
+    """
+    old = aliased(Instrument)
+    new = aliased(Instrument)
+    current = {symbol: symbol for symbol in symbols}
+    frontier = set(current)
+    for _ in range(MAX_CHAIN):
+        if not frontier:
+            break
+        step = dict(
+            (
+                await db.execute(
+                    select(old.symbol, new.symbol)
+                    .select_from(SymbolChange)
+                    .join(old, old.instrument_id == SymbolChange.predecessor_id)
+                    .join(new, new.instrument_id == SymbolChange.successor_id)
+                    .where(
+                        _live(),
+                        SymbolChange.effective_date <= on,
+                        old.market == market,
+                        old.asset_class == asset_class,
+                        old.symbol.in_(sorted(frontier)),
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        for origin, at in current.items():
+            if at in step:
+                current[origin] = step[at]
+        frontier = set(step.values())
+    return {origin: at for origin, at in current.items() if at != origin}
+
+
+async def renamed_with_rows(
+    db: AsyncSession,
+    *,
+    market: str,
+    asset_class: str,
+    table: type[MarketDataEOD] | type[ExchangeDailyQuote],
+    symbols: Collection[str],
+    on: date,
+) -> dict[str, str]:
+    """Symbols that traded under another symbol on ``on`` whose new symbol has the
+    date's row in ``table``, whichever feed wrote it; mapped to that new symbol.
+    """
+    moved = await symbols_on(db, market=market, asset_class=asset_class, symbols=symbols, on=on)
+    if not moved:
+        return {}
+    have = set(
+        await db.scalars(
+            select(Instrument.symbol)
+            .join(table, table.instrument_id == Instrument.instrument_id)
+            .where(
+                table.trade_date == on,
+                Instrument.market == market,
+                Instrument.asset_class == asset_class,
+                Instrument.symbol.in_(sorted(set(moved.values()))),
+            )
+        )
+    )
+    return {old: new for old, new in moved.items() if new in have}
+
+
+async def refresh_affected_plans(db: AsyncSession, change: SymbolChange) -> int:
+    """Reclassify the daily plans whose members the record can resolve.
+
+    These are the plans of listing feeds in the predecessor's market that froze its
+    symbol as a member, on or after the effective date.  Returns how many.
+    """
+    from app.models.registry import DailyDeliveryMember, DailyDeliveryPlan
+    from app.services.delivery_plan_summary import refresh_plan_summary
+    from app.services.full_market import LISTING_SCHEMAS
+    from app.services.provider_metadata import catalog_feed
+
+    predecessor = await db.get(Instrument, change.predecessor_id)
+    if predecessor is None:
+        return 0
+    plans = (
+        await db.execute(
+            select(
+                DailyDeliveryPlan.plan_id, DailyDeliveryPlan.provider, DailyDeliveryPlan.dataset_key
+            )
+            .join(DailyDeliveryMember, DailyDeliveryMember.plan_id == DailyDeliveryPlan.plan_id)
+            .where(
+                DailyDeliveryMember.member_key == predecessor.symbol,
+                DailyDeliveryPlan.trade_date >= change.effective_date,
+            )
+            .distinct()
+        )
+    ).all()
+    refreshed = 0
+    for plan_id, provider, dataset_key in sorted(plans):
+        feed = catalog_feed(provider, dataset_key)
+        if (
+            feed is None
+            or feed.contract.schema_id not in LISTING_SCHEMAS
+            or feed.market != predecessor.market
+            or feed.asset_class != predecessor.asset_class
+        ):
+            continue
+        await refresh_plan_summary(db, plan_id)
+        refreshed += 1
+    return refreshed

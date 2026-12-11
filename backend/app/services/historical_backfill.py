@@ -419,10 +419,11 @@ async def _resolved_eod_members(
     daily bar's corroboration, or an earlier historical date's), or when it is
     known the provider cannot supply it. The date's daily plan classifies its
     members exactly as Full delivery does; a member outside the plan, and every
-    member of a date without one, counts by its stored row, historical proof and
-    the exchange feed's own halt record that completion would cite (#849).
+    member of a date without one, counts by its stored row, historical proof,
+    the exchange feed's own halt record that completion would cite (#849), and
+    its row under the symbol an Owner record says it changed to (#919).
     """
-    from app.services.full_market import classify_plan, historical_no_data
+    from app.services.full_market import LISTING_SCHEMAS, classify_plan, historical_no_data
 
     dataset = await db.get(DatasetRegistry, dataset_key)
     feed = catalog_feed(provider, dataset_key)
@@ -490,7 +491,40 @@ async def _resolved_eod_members(
         resolved |= await complement_written(
             db, provider=provider, dataset_key=dataset_key, trade_date=day, keys=unresolved
         )
+    # A member that traded under the symbol it changed to has its row there (#919).
+    unresolved = {member["member_key"] for member in candidates} - resolved
+    if unresolved and schema_id in LISTING_SCHEMAS:
+        resolved |= await _renamed_keys(
+            db,
+            market=dataset.market,
+            asset_class=dataset.asset_class,
+            schema_id=schema_id,
+            by_symbol={s: key for s, key in by_symbol.items() if key in unresolved},
+            day=day,
+        )
     return resolved
+
+
+async def _renamed_keys(
+    db: AsyncSession,
+    *,
+    market: str,
+    asset_class: str,
+    schema_id: str,
+    by_symbol: dict[str, str],
+    day: date,
+) -> set[str]:
+    from app.services.symbol_changes import renamed_with_rows
+
+    renamed = await renamed_with_rows(
+        db,
+        market=market,
+        asset_class=asset_class,
+        table=ExchangeDailyQuote if schema_id == "exchange_daily_quote" else MarketDataEOD,
+        symbols=list(by_symbol),
+        on=day,
+    )
+    return {by_symbol[symbol] for symbol in renamed}
 
 
 async def _complement_resolved(
@@ -508,7 +542,7 @@ async def _complement_resolved(
     supply (a mapping gap, a listing never served) is exactly what the complement is
     for, so the primary's ``unavailable`` stays a gap here.
     """
-    from app.services.full_market import classify_plan, historical_no_data
+    from app.services.full_market import LISTING_SCHEMAS, classify_plan, historical_no_data
 
     provider, dataset_key = primary
     feed = catalog_feed(provider, dataset_key)
@@ -537,6 +571,17 @@ async def _complement_resolved(
             for state in await classify_plan(db, plan)
             if state.state == "no_data"
         }
+    # The primary's member that changed its symbol has the row under the new one (#919).
+    unresolved = {member["member_key"] for member in candidates} - resolved
+    if unresolved and feed.contract.schema_id in LISTING_SCHEMAS:
+        resolved |= await _renamed_keys(
+            db,
+            market=feed.market,
+            asset_class=feed.asset_class,
+            schema_id=feed.contract.schema_id,
+            by_symbol={s: key for s, key in by_symbol.items() if key in unresolved},
+            day=day,
+        )
     return resolved
 
 

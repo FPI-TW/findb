@@ -704,8 +704,10 @@ EOD correction（`PATCH /api/v1/admin/eod/{instrument_id}/{trade_date}`）在同
 
 有效紀錄中，一個 instrument 最多只有一個新代號與一個舊代號；連續改名（A→B→C）登記成兩筆，且後一筆的生效日
 必須晚於前一筆，所以不會形成循環。違反時回 409（與有效紀錄衝突）或 422（日期順序、相同代號、空白依據）。
-新增與撤銷都寫入 Admin audit（`resource_type=symbol_change`）。目前紀錄只保存；完整度判定、回補缺口挑選、
-清單補充與 Serve 依紀錄處理的部分見 #919 後續 PR。
+新增與撤銷都寫入 Admin audit（`resource_type=symbol_change`，附重算的 plan 數）。生效日起凍結了舊代號的
+daily plan 會立即重算摘要，舊代號的缺口改看新代號的資料列（見
+[Full market 操作指南](../operations/full_market.md)的 `symbol_changed`）；回補缺口挑選與 FMP 補缺也依紀錄
+跳過。清單補充與 Serve 依紀錄處理的部分見 #919 後續 PR。
 
 Instrument cache的coverage包含`eod`、`minute`，以及可空的`futures`、`intraday_bars`與`intraday_ticks`；
 既有只含前兩者的cache仍可讀取，下一次Admin替換或更新時缺少的domain會正規化為null。

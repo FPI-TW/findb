@@ -985,9 +985,10 @@ async def classify_plan(
 
     A member's state depends only on its own canonical rows, evidence, outcome and
     mapping, on the feed's other plans and rows of that member (earlier ones for a
-    new listing, the latest later one for a delisting), and on the exchange feed's
-    halt record of that member, so a subset classifies exactly as it would inside
-    the whole plan.
+    new listing, the latest later one for a delisting), on the exchange feed's halt
+    record of that member, and on a symbol change of that member with the new
+    symbol's row of the date, so a subset classifies exactly as it would inside the
+    whole plan.
     """
     scoped = members is not None
     if members is None:
@@ -1205,6 +1206,15 @@ async def classify_plan(
             ]
         gaps = [item.member for item in states if item.state in {"missing", "blocked"}]
         if gaps:
+            renamed = await _renamed(db, plan, gaps)
+            states = [
+                MemberState(item.member, "data", SYMBOL_CHANGED_REASON)
+                if item.member.member_key in renamed
+                else item
+                for item in states
+            ]
+            gaps = [item.member for item in states if item.state in {"missing", "blocked"}]
+        if gaps:
             delisted = await _delisted(db, plan, gaps)
             states = [
                 MemberState(item.member, "unavailable", DELISTED_REASON)
@@ -1217,8 +1227,40 @@ async def classify_plan(
 
 # The state reason of a member that left the market after its plan froze.
 DELISTED_REASON = "delisted"
+# The state reason of a member whose row is under the symbol it changed to (#919).
+SYMBOL_CHANGED_REASON = "symbol_changed"
 # Feeds whose members are listings with one daily row each, in these canonical tables.
-_LISTING_SCHEMAS = frozenset({"market_eod", "exchange_daily_quote"})
+LISTING_SCHEMAS = frozenset({"market_eod", "exchange_daily_quote"})
+
+
+def _listing_table(schema_id: str) -> type[MarketDataEOD] | type[ExchangeDailyQuote]:
+    return ExchangeDailyQuote if schema_id == "exchange_daily_quote" else MarketDataEOD
+
+
+async def _renamed(
+    db: AsyncSession, plan: DailyDeliveryPlan, members: list[DailyDeliveryMember]
+) -> set[str]:
+    """Gap members that traded under another symbol on the trade date (#919).
+
+    A plan keeps the symbols its release froze. When an Owner record says a member
+    had changed its symbol by the trade date and the market holds the date's row under
+    the new symbol, from whichever feed, the member has its data.
+    """
+    from app.services.symbol_changes import renamed_with_rows
+
+    feed = catalog_feed(plan.provider, plan.dataset_key)
+    if feed is None or feed.contract.schema_id not in LISTING_SCHEMAS:
+        return set()
+    return set(
+        await renamed_with_rows(
+            db,
+            market=feed.market,
+            asset_class=feed.asset_class,
+            table=_listing_table(feed.contract.schema_id),
+            symbols=[member.member_key for member in members],
+            on=plan.trade_date,
+        )
+    )
 
 
 async def _delisted(
@@ -1233,7 +1275,7 @@ async def _delisted(
     day; the rotating summary audit corrects the stored counts.
     """
     feed = catalog_feed(plan.provider, plan.dataset_key)
-    if feed is None or feed.contract.schema_id not in _LISTING_SCHEMAS:
+    if feed is None or feed.contract.schema_id not in LISTING_SCHEMAS:
         return set()
     latest = await db.scalar(
         select(DailyDeliveryPlan.plan_id)
@@ -1258,9 +1300,7 @@ async def _delisted(
     removed = set(keys) - set(later)
     if not removed:
         return set()
-    table: type[MarketDataEOD] | type[ExchangeDailyQuote] = (
-        ExchangeDailyQuote if feed.contract.schema_id == "exchange_daily_quote" else MarketDataEOD
-    )
+    table = _listing_table(feed.contract.schema_id)
     traded = set(
         await db.scalars(
             select(Instrument.symbol)
