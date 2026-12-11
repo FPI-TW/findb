@@ -263,7 +263,7 @@ TW／US／HK／CN／TAIFEX 使用固定市場時區及正常收盤時間，publi
 
 過往年份已於 2026-11-23 經 Admin API（json preview → apply → publish，每個市場年度一份 full_year revision）發布，
 2027 年於 2026-12-10 以同一流程依各交易所官方公告發布。
-兩環境相同：TW 1990–2027、TAIFEX 1998–2027、US 1953–2027（production 另有 2028）、HK 1987–2027。依據：
+兩環境相同：TW 1990–2027、TAIFEX 1998–2027、US 1953–2028、HK 1987–2027。依據：
 
 - TW：證交所 FMTQIK 的實際成交日，含 2001 年前的星期六與補班日。`settlement_only` 只用於有官方休市日 CSV 的
   2023 年以後，更早年份春節前無交易的日子記為 closed。
@@ -277,6 +277,7 @@ TW／US／HK／CN／TAIFEX 使用固定市場時區及正常收盤時間，publi
 - 2027 年用官方公告：TW 為證交所「116 年市場開休市日期」（2/2、2/3 記為 `settlement_only`），TAIFEX 為期交所
   「116 年期貨集中交易市場行事曆」，HK 為港交所通告 CT/077/26（2/5、12/24、12/31 半日市，12:10 收市），US 為 NYSE
   官方日曆（11/26 於 13:00 提早收盤）。之後每年在年底前以同一流程發布下一年度。
+- US 2028 年於 2026-12-11 依 NYSE 官方日曆發布：1/1 為星期六、不另休市，7/3 與 11/24 於 13:00 提早收盤。
 
 catalog 設 `calendar_required: true` 的 feed 例外，日期只用 published revision，不用 weekday 預設：
 - 建立 plan 時，該日沒有 published revision 就以 409 `{"code": "CALENDAR_UNPUBLISHED"}` 回絕，不凍結
