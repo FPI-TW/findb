@@ -4,11 +4,14 @@ import { getSession } from "../lib/auth.functions"
 import { requiresPasswordChangeRedirect } from "../lib/admin-permissions"
 
 export const Route = createFileRoute("/_authenticated")({
-  beforeLoad: async ({ location }) => {
+  beforeLoad: async ({ location, cause }) => {
     const session = await getSession()
 
     if (!session.authenticated) {
-      throw redirect({ to: "/login" })
+      throw redirect({
+        to: "/login",
+        search: cause === "stay" ? { reason: "expired" } : {},
+      })
     }
 
     if (
