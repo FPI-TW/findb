@@ -17,6 +17,7 @@ import {
 } from "react"
 
 import { isDashboardAuthenticationError } from "../lib/auth-errors"
+import { LoginPanel } from "./LoginPanel"
 
 export const LIVE_REFRESH_MS = 60_000
 export const manualQueryOptions = {
@@ -121,11 +122,7 @@ export function OperationsRefreshProvider({
     <RefreshContext.Provider
       value={{ register, refresh, pending, reportError }}
     >
-      {authenticationFailed ? (
-        <p role="status">登入已失效，正在返回登入頁…</p>
-      ) : (
-        children
-      )}
+      {authenticationFailed ? <LoginPanel mode="redirecting" /> : children}
     </RefreshContext.Provider>
   )
 }

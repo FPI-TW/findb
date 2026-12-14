@@ -378,6 +378,30 @@ test("changed parameters and a new alert invalidate preview and confirmation; a 
   ).toEqual([])
 })
 
+async function expectExpiredLogin(page: Page) {
+  await expect(page).toHaveURL(/\/login\?reason=expired$/)
+  // The URL can change while the previous page's status rows are still mounted.
+  await expect(
+    page.getByRole("button", { name: "重新登入", exact: true })
+  ).toBeInViewport()
+  await expect(page.getByRole("status")).toHaveText("登入已失效，請重新登入。")
+}
+
+test("session expiry during operations navigation explains why login is required again", async ({
+  page,
+  request,
+}) => {
+  await login(page)
+  await request.post(`${backend}/fixture/session`, { data: { role: "viewer" } })
+  await page.getByRole("link", { name: "交易日曆" }).click()
+  await expectExpiredLogin(page)
+  await page.goto("/dashboard/login")
+  await expect(
+    page.getByRole("button", { name: "登入", exact: true })
+  ).toBeVisible()
+  await expect(page.getByText(/登入已失效/)).toHaveCount(0)
+})
+
 for (const expiry of ["local", "upstream"] as const) {
   test(`direct backfill preview ${expiry} session expiry removes the editor and returns to login`, async ({
     page,
@@ -403,8 +427,42 @@ for (const expiry of ["local", "upstream"] as const) {
           ? { role: "viewer" }
           : { failurePaths: ["/api/v1/admin/historical-backfills/preview"] },
     })
-    await page.getByRole("button", { name: "驗證交易日", exact: true }).click()
-    await expect(page).toHaveURL(/\/login/)
+    if (expiry === "local") {
+      await page.setViewportSize({ width: 320, height: 720 })
+      await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+    }
+    // Allow the preview POST through, but hold the login route's session check.
+    let release!: () => void
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    await page.route("**/_serverFn/**", async route => {
+      if (route.request().method() === "GET") await gate
+      await route.continue()
+    })
+    const card = page.locator('main [data-slot="card"]')
+    let waiting
+    try {
+      await page
+        .getByRole("button", { name: "驗證交易日", exact: true })
+        .click()
+      await expect(
+        page.getByRole("link", { name: "前往登入頁" })
+      ).toBeInViewport()
+      await expect(page.locator("#backfill-provider")).toHaveCount(0)
+      waiting = await card.boundingBox()
+    } finally {
+      release()
+    }
+    await expectExpiredLogin(page)
+    expect(await card.boundingBox()).toEqual(waiting)
+    await expect(page.getByRole("banner")).toBeInViewport()
+    await expect(page.getByRole("contentinfo")).toBeInViewport()
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      )
+    ).toBe(true)
     await expect(page.locator("#backfill-provider")).toHaveCount(0)
     await expect(
       page.locator('select[name="provider"] option[value]:not([value=""])')
@@ -415,6 +473,14 @@ for (const expiry of ["local", "upstream"] as const) {
     expect(
       (await (await request.get(`${backend}/fixture/state`)).json()).mutations
     ).toEqual([])
+    await page
+      .getByLabel("帳號", { exact: true })
+      .fill(expiry === "local" ? "viewer" : "owner")
+    await page.getByLabel("密碼", { exact: true }).fill("fixture-password")
+    await page.getByRole("button", { name: "重新登入" }).click()
+    await expect(
+      page.getByRole("heading", { name: "資料導入營運台" })
+    ).toBeVisible()
   })
 }
 

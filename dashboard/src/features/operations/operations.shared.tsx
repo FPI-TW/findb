@@ -476,7 +476,11 @@ export default function OperationsLayout({
 }) {
   const navigate = useNavigate()
   const onAuthenticationFailure = useCallback(() => {
-    void navigate({ to: "/login", replace: true })
+    void navigate({
+      to: "/login",
+      search: { reason: "expired" },
+      replace: true,
+    })
   }, [navigate])
   return (
     <ProtectedQueryScopeProvider value={`${username}:${role}`}>
