@@ -378,6 +378,15 @@ test("changed parameters and a new alert invalidate preview and confirmation; a 
   ).toEqual([])
 })
 
+async function expectExpiredLogin(page: Page) {
+  await expect(page).toHaveURL(/\/login\?reason=expired$/)
+  // The URL can change while the previous page's status rows are still mounted.
+  await expect(
+    page.getByRole("button", { name: "重新登入", exact: true })
+  ).toBeInViewport()
+  await expect(page.getByRole("status")).toHaveText("登入已失效，請重新登入。")
+}
+
 test("session expiry during operations navigation explains why login is required again", async ({
   page,
   request,
@@ -385,8 +394,7 @@ test("session expiry during operations navigation explains why login is required
   await login(page)
   await request.post(`${backend}/fixture/session`, { data: { role: "viewer" } })
   await page.getByRole("link", { name: "交易日曆" }).click()
-  await expect(page).toHaveURL(/\/login\?reason=expired$/)
-  await expect(page.getByRole("status")).toContainText("登入已失效，請重新登入")
+  await expectExpiredLogin(page)
   await page.goto("/dashboard/login")
   await expect(
     page.getByRole("button", { name: "登入", exact: true })
@@ -446,13 +454,7 @@ for (const expiry of ["local", "upstream"] as const) {
     } finally {
       release()
     }
-    await expect(page).toHaveURL(/\/login\?reason=expired$/)
-    await expect(page.getByRole("status")).toContainText(
-      "登入已失效，請重新登入"
-    )
-    await expect(
-      page.getByRole("button", { name: "重新登入" })
-    ).toBeInViewport()
+    await expectExpiredLogin(page)
     expect(await card.boundingBox()).toEqual(waiting)
     await expect(page.getByRole("banner")).toBeInViewport()
     await expect(page.getByRole("contentinfo")).toBeInViewport()
