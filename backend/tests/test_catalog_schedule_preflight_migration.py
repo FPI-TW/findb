@@ -6,6 +6,7 @@ live catalog, and a database at head must be fully compliant with it.
 """
 
 from datetime import time
+from importlib import import_module
 
 import pytest
 from sqlalchemy import text
@@ -16,7 +17,7 @@ from tests.migration_database import get_active_migration_database_factory, run_
 
 def test_the_preflight_inspects_the_latest_schedule_revision():
     module = migration_module()
-    assert module.revision == "24ce90bf5a17"
+    assert module.revision == "b7d9e1f3a5c8"
     assert module.FEEDS["tw_equity_eod"] == (
         "finlab",
         "Asia/Taipei",
@@ -30,9 +31,18 @@ def test_the_preflight_inspects_the_latest_schedule_revision():
         "19:30:00",
         (("Asia/Taipei", "18:00:00"),),
     )
-    assert module.FEEDS["tw_twse_index_eod"] == ("twse", "Asia/Taipei", "14:15:00", (), None, 0)
-    assert module.FEEDS["tw_tpex_index_eod"] == ("tpex", "Asia/Taipei", "14:15:00", (), None, 0)
-    assert module.CONTROLS["twse"] == module.CONTROLS["tpex"] == ("Asia/Taipei", "14:15:00", ())
+    for key, provider in (("tw_twse_index_eod", "twse"), ("tw_tpex_index_eod", "tpex")):
+        assert module.FEEDS[key] == (
+            provider,
+            "Asia/Taipei",
+            "18:15:00",
+            (("Asia/Taipei", "14:15:00", 0, provider),),
+            None,
+            0,
+        )
+    # Each control keeps its earliest feed's clock: now an institutional table's.
+    assert module.CONTROLS["twse"] == ("Asia/Taipei", "15:30:00", (("Asia/Taipei", "14:15:00"),))
+    assert module.CONTROLS["tpex"] == ("Asia/Taipei", "17:30:00", (("Asia/Taipei", "14:15:00"),))
     assert module.FEEDS["tw_twse_institutional_stock"] == (
         "twse",
         "Asia/Taipei",
@@ -93,7 +103,7 @@ async def test_a_database_at_head_is_compliant_with_the_preflight():
 
 @pytest.mark.asyncio
 async def test_fmp_schedule_upgrade_and_downgrade_preserve_operator_settings():
-    module = migration_module()
+    module = import_module("migrations.versions.24ce90bf5a17_fmp_us_index_schedule")
     async with get_active_migration_database_factory().clone("e0649188f071", "fmp_schedule") as (
         url,
         engine,
@@ -140,3 +150,61 @@ async def test_fmp_schedule_upgrade_and_downgrade_preserve_operator_settings():
         async with engine.connect() as db:
             assert await db.scalar(schedule_query) == original_config
             assert (await db.execute(control_query)).one() == original_control
+
+
+@pytest.mark.asyncio
+async def test_tw_index_schedule_upgrade_and_downgrade_preserve_operator_settings():
+    module = migration_module()
+    keys = ("tw_twse_index_eod", "tw_tpex_index_eod")
+    controls = ("full_market_twse_v1", "full_market_tpex_v1")
+    async with get_active_migration_database_factory().clone("e0649188f071", "tw_index_volume") as (
+        url,
+        engine,
+    ):
+        await run_alembic(url, module.down_revision)
+        async with engine.begin() as db:
+            await db.execute(
+                text(
+                    "UPDATE dataset_registry SET config = jsonb_set(config, "
+                    "'{delivery_expectation,schedule,enabled}', 'true') WHERE dataset_key = ANY(:keys)"
+                ),
+                {"keys": list(keys)},
+            )
+            report, _, _ = await db.run_sync(module.inspect)
+            old = {r["key"]: r["status"] for r in report if r["key"] in {*keys, *controls}}
+            assert old == dict.fromkeys((*keys, *controls), "known_old_default")
+        schedule_query = text(
+            "SELECT dataset_key, config FROM dataset_registry WHERE dataset_key = ANY(:keys) "
+            "ORDER BY dataset_key"
+        )
+        control_query = text(
+            "SELECT scheduler_key, timezone, scheduled_local_time, slot_id, desired_state, revision "
+            "FROM scheduler_control WHERE scheduler_key = ANY(:keys) ORDER BY scheduler_key"
+        )
+        async with engine.connect() as db:
+            original = dict((await db.execute(schedule_query, {"keys": list(keys)})).all())
+            original_controls = (await db.execute(control_query, {"keys": list(controls)})).all()
+        await run_alembic(url, module.revision)
+        async with engine.connect() as db:
+            configs = dict((await db.execute(schedule_query, {"keys": list(keys)})).all())
+            for key in keys:
+                assert configs[key]["delivery_expectation"]["schedule"] == {
+                    **original[key]["delivery_expectation"]["schedule"],
+                    "local_time": "18:15:00",
+                }
+            moved = (await db.execute(control_query, {"keys": list(controls)})).all()
+            assert [(row[0], row[2]) for row in moved] == [
+                ("full_market_tpex_v1", time(17, 30)),
+                ("full_market_twse_v1", time(15, 30)),
+            ]
+            assert [row[:2] + row[3:] for row in moved] == [
+                row[:2] + row[3:] for row in original_controls
+            ]
+            report, _, _ = await db.run_sync(module.inspect)
+            assert all(row["status"] == "already_compliant" for row in report)
+        await run_alembic(url, module.down_revision, command="downgrade")
+        async with engine.connect() as db:
+            assert dict((await db.execute(schedule_query, {"keys": list(keys)})).all()) == original
+            assert (await db.execute(control_query, {"keys": list(controls)})).all() == [
+                tuple(row) for row in original_controls
+            ]

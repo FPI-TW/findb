@@ -1,4 +1,4 @@
-"""TWSE and TPEx: each exchange's own index from its public month endpoint."""
+"""TWSE and TPEx: each exchange's own index and market volume from its public month endpoints."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from findb_fetcher.contracts import ContractRegistry
-from findb_fetcher.full_market_errors import ReadinessBlockedError
+from findb_fetcher.full_market_errors import MemberUnavailableError, ReadinessBlockedError
 from findb_fetcher.provider_adapters.base import (
     AcquisitionContext,
     FailureKind,
@@ -35,6 +35,9 @@ from findb_fetcher.raw_storage import RawObject, attach_raw_object
 FIXTURES = Path(__file__).parent / "fixtures" / "tw_official"
 TWSE_MONTH = (FIXTURES / "twse_index_202611.json").read_bytes()
 TPEX_MONTH = (FIXTURES / "tpex_index_202611.json").read_bytes()
+# The market volume months as published, through 2026-11-24.
+TWSE_VOLUME = (FIXTURES / "twse_volume_202611.json").read_bytes()
+TPEX_VOLUME = (FIXTURES / "tpex_volume_202611.json").read_bytes()
 TWSE_EMPTY = json.dumps({"stat": "很抱歉，沒有符合條件的資料!", "total": 0}).encode()
 TUESDAY = date(2026, 11, 24)
 WEDNESDAY = date(2026, 11, 25)
@@ -65,16 +68,28 @@ def _installed_exchanges(monkeypatch):
     monkeypatch.setattr(execution_metadata, "_installed_metadata", with_exchanges)
 
 
-class _Exchange:
-    """One exchange behind a MockTransport: a queue of responses."""
+_VOLUME_PATHS = (twse.TWSE_VOLUME_PATH, tpex.TPEX_VOLUME_PATH)
 
-    def __init__(self, *responses: httpx.Response) -> None:
+
+class _Exchange:
+    """One exchange behind a MockTransport: a queue of responses per report.
+
+    ``volume`` answers the market volume report; every other path takes ``responses``.
+    """
+
+    def __init__(self, *responses: httpx.Response, volume: tuple[httpx.Response, ...] = ()) -> None:
         self.responses = list(responses)
+        self.volume = list(volume)
         self.requests: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        return self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
+        queue = self.volume if request.url.path in _VOLUME_PATHS else self.responses
+        assert queue, f"no response queued for {request.url.path}"
+        return queue.pop(0) if len(queue) > 1 else queue[0]
+
+    def paths(self) -> list[str]:
+        return [request.url.path for request in self.requests]
 
 
 def _ok(body: bytes, status: int = 200, **headers: str) -> httpx.Response:
@@ -98,6 +113,12 @@ ADAPTERS = {
     "twse": (TwseAdapter, "tw_twse_index_eod", "^TWII", TWSE_MONTH),
     "tpex": (TpexAdapter, "tw_tpex_index_eod", "^TWOII", TPEX_MONTH),
 }
+VOLUMES = {"twse": (TWSE_VOLUME, "FMTQIK"), "tpex": (TPEX_VOLUME, "tradingIndexRpk")}
+
+
+def _both(provider: str) -> _Exchange:
+    """The exchange answering its index month and its market volume month."""
+    return _Exchange(_ok(ADAPTERS[provider][3]), volume=(_ok(VOLUMES[provider][0]),))
 
 
 def _context(provider: str, server: _Exchange, day: date = TUESDAY, **changes: Any):
@@ -201,10 +222,69 @@ def test_displayed_values_parse_exactly() -> None:
             tw_official.number(bad)
 
 
+def test_twse_volume_rows_are_read_with_the_index_close() -> None:
+    days = twse.volume_rows(TWSE_VOLUME)
+    assert min(days) == date(2026, 11, 2) and max(days) == TUESDAY
+    assert days[TUESDAY] == {
+        "volume": 13_198_964_496,
+        "turnover": 432_559_877_529,
+        "total_ticks": 2_689_942,
+        "close": Decimal("40122.35"),
+    }
+    assert twse.volume_rows(TWSE_EMPTY) == {}
+    with pytest.raises(TwOfficialNotPublishedError):
+        twse.volume_row(TWSE_VOLUME, WEDNESDAY)
+    with pytest.raises(TwOfficialFormatError):
+        twse.volume_row(TWSE_VOLUME, date(2026, 12, 1))
+    renamed = json.loads(TWSE_VOLUME)
+    renamed["fields"][1] = "成交量"
+    with pytest.raises(TwOfficialFormatError):
+        twse.volume_rows(json.dumps(renamed).encode())
+    assert twse.volume_month_url(TUESDAY) == (
+        "https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK?date=20261101&response=json"
+    )
+
+
+def test_tpex_volume_rows_are_converted_from_thousands() -> None:
+    days = tpex.volume_rows(TPEX_VOLUME, TUESDAY)
+    assert days[TUESDAY] == {
+        "volume": 816_351_000,
+        "turnover": 49_626_219_000,
+        "total_ticks": 325_576,
+        "close": Decimal("293.23"),
+    }
+    # The share column's two names since 2025-02 and before it read the same.
+    renamed = json.loads(TPEX_VOLUME)
+    assert renamed["tables"][0]["fields"][1] == "成交股數（張數）"
+    renamed["tables"][0]["fields"][1] = "成交股數（仟股）"
+    assert tpex.volume_rows(json.dumps(renamed).encode(), TUESDAY) == days
+    renamed["tables"][0]["fields"][1] = "成交股數（股）"
+    with pytest.raises(TwOfficialFormatError):
+        tpex.volume_rows(json.dumps(renamed).encode(), TUESDAY)
+    # A month before the report's first day answers without rows.
+    empty = json.loads(TPEX_VOLUME)
+    empty["tables"][0]["data"] = []
+    assert tpex.volume_rows(json.dumps(empty).encode(), TUESDAY) == {}
+    with pytest.raises(TwOfficialFormatError):
+        tpex.volume_rows(TPEX_VOLUME, date(2026, 10, 1))
+    assert tpex.volume_month_url(TUESDAY) == (
+        "https://www.tpex.org.tw/www/zh-tw/afterTrading/tradingIndexRpk"
+        "?date=2026/11/01&response=json"
+    )
+
+
+# 2026-11-24 as printed: TWSE in shares and TWD, TPEx in thousands of both.
+VOLUME_ROWS = {
+    "twse": {"volume": 13_198_964_496, "turnover": "432559877529", "total_ticks": 2_689_942},
+    "tpex": {"volume": 816_351_000, "turnover": "49626219000", "total_ticks": 325_576},
+}
+
+
 @pytest.mark.parametrize("provider", sorted(ADAPTERS))
-def test_the_index_row_becomes_a_market_eod_v2_request(provider, contracts_dir) -> None:
+def test_the_index_row_and_market_volume_become_one_request(provider, contracts_dir) -> None:
     adapter_class, dataset, symbol, month = ADAPTERS[provider]
-    server = _Exchange(_ok(month))
+    volume, volume_symbol = VOLUMES[provider]
+    server = _both(provider)
     context, raw, _ = _context(provider, server)
 
     result = adapter_class().acquire(_member(symbol, provider.upper()), context)
@@ -213,36 +293,125 @@ def test_the_index_row_becomes_a_market_eod_v2_request(provider, contracts_dir) 
     [row] = result.request["payload"]["data"]
     assert row["symbol"] == symbol and row["source_symbol"] == symbol
     assert row["trade_date"] == "2026-11-24" and row["currency"] == "TWD"
-    assert "volume" not in row
+    assert {name: row[name] for name in VOLUME_ROWS[provider]} == VOLUME_ROWS[provider]
     assert result.request["source"] == provider and result.request["dataset_key"] == dataset
-    assert raw.calls == [(month, symbol)]
+    # Both exact months are kept, then the row's raw carries both bodies.
+    bundle = json.dumps(
+        {"index": month.decode(), "volume": volume.decode()},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    assert raw.calls == [(month, symbol), (volume, volume_symbol), (bundle, symbol)]
+    assert result.raw_object.sha256 == hashlib.sha256(bundle).hexdigest()
     request = {**result.request, "request_key": "full:x", "idempotency_key": "full:x"}
     attach_raw_object(request, result.raw_object)
     ContractRegistry(contracts_dir).validate("market_eod", 2, request)
-    sent = server.requests[0]
-    assert sent.url.host == ("www.twse.com.tw" if provider == "twse" else "www.tpex.org.tw")
-    assert dict(sent.url.params)["date"] == ("20261101" if provider == "twse" else "2026/11/01")
+    host = "www.twse.com.tw" if provider == "twse" else "www.tpex.org.tw"
+    month_param = "20261101" if provider == "twse" else "2026/11/01"
+    assert [(sent.url.host, dict(sent.url.params)["date"]) for sent in server.requests] == [
+        (host, month_param),
+        (host, month_param),
+    ]
+    assert server.paths()[1] == (
+        twse.TWSE_VOLUME_PATH if provider == "twse" else tpex.TPEX_VOLUME_PATH
+    )
+
+
+def test_a_tpex_day_before_its_volume_report_is_delivered_with_levels_alone(
+    monkeypatch, contracts_dir
+) -> None:
+    assert tpex.TPEX_VOLUME_SINCE == date(2009, 1, 5)
+    monkeypatch.setattr(TpexAdapter, "volume_since", WEDNESDAY)
+    server = _Exchange(_ok(TPEX_MONTH))
+    context, raw, _ = _context("tpex", server)
+
+    result = TpexAdapter().acquire(_member("^TWOII", "TPEX"), context)
+
+    [row] = result.request["payload"]["data"]
+    assert not {"volume", "turnover", "total_ticks"} & set(row)
+    assert raw.calls == [(TPEX_MONTH, "^TWOII")]
+    assert server.paths() == [tpex.TPEX_INDEX_PATH]
+
+
+@pytest.mark.parametrize("provider", sorted(ADAPTERS))
+def test_an_unpublished_volume_day_holds_the_row(provider) -> None:
+    adapter_class, _, symbol, month = ADAPTERS[provider]
+    volume, volume_symbol = VOLUMES[provider]
+    # The index month already holds Tuesday; the volume month stops at Monday.
+    early = _without_day(provider, volume, TUESDAY)
+    server = _Exchange(_ok(month), volume=(_ok(early),))
+    context, raw, _ = _context(provider, server)
+
+    with pytest.raises(TwOfficialNotPublishedError):
+        adapter_class().acquire(_member(symbol, provider.upper()), context)
+
+    # Both months are kept as evidence; no row raw is made.
+    assert raw.calls == [(month, symbol), (early, volume_symbol)]
+    failure = adapter_class().classify(TwOfficialNotPublishedError("x"), "member")
+    assert (failure.kind, failure.wait) == (FailureKind.ROUND_RETRY, "publication")
+
+
+@pytest.mark.parametrize("provider", sorted(ADAPTERS))
+def test_reports_that_disagree_on_the_close_block_the_row(provider) -> None:
+    adapter_class, _, symbol, month = ADAPTERS[provider]
+    volume, _ = VOLUMES[provider]
+    moved = _with_close(provider, volume, TUESDAY, "1.00")
+    server = _Exchange(_ok(month), volume=(_ok(moved),))
+    context, _, _ = _context(provider, server)
+
+    # A retry would replay the same journaled months: block the member instead.
+    with pytest.raises(MemberUnavailableError) as failed:
+        adapter_class().acquire(_member(symbol, provider.upper()), context)
+
+    assert failed.value.code == "reports_disagree" and not failed.value.absent
+    assert adapter_class().member_outcome(failed.value) == ("invalid", "row_structure_invalid")
+
+
+def _volume_table(provider: str, raw: bytes) -> tuple[dict[str, Any], list[list[Any]]]:
+    value = json.loads(raw)
+    rows = value["data"] if provider == "twse" else value["tables"][0]["data"]
+    return value, rows
+
+
+def _minguo(day: date) -> str:
+    return f"{day.year - 1911}/{day:%m/%d}"
+
+
+def _without_day(provider: str, raw: bytes, day: date) -> bytes:
+    value, rows = _volume_table(provider, raw)
+    rows[:] = [row for row in rows if row[0].strip() != _minguo(day)]
+    return json.dumps(value, ensure_ascii=False).encode()
+
+
+def _with_close(provider: str, raw: bytes, day: date, close: str) -> bytes:
+    value, rows = _volume_table(provider, raw)
+    for row in rows:
+        if row[0].strip() == _minguo(day):
+            row[4] = close
+    return json.dumps(value, ensure_ascii=False).encode()
 
 
 @pytest.mark.parametrize("provider", sorted(ADAPTERS))
 def test_one_month_response_serves_the_other_days_of_the_round(provider) -> None:
-    adapter_class, _, symbol, month = ADAPTERS[provider]
-    server = _Exchange(_ok(month))
+    adapter_class, _, symbol, _ = ADAPTERS[provider]
+    server = _both(provider)
     adapter = adapter_class()
     for day in (date(2026, 11, 20), date(2026, 11, 23), TUESDAY):
         context, _, _ = _context(provider, server, day)
         assert adapter.acquire(_member(symbol, provider.upper()), context).request
-    assert len(server.requests) == 1
+    # One index month and one volume month.
+    assert len(server.requests) == 2
 
-    # A day the kept month does not hold is fetched again; reset drops the month.
+    # A day the kept month does not hold is fetched again; reset drops both months.
     context, _, _ = _context(provider, server, WEDNESDAY)
     with pytest.raises(TwOfficialNotPublishedError):
         adapter.acquire(_member(symbol, provider.upper()), context)
-    assert len(server.requests) == 2
+    assert len(server.requests) == 3
     adapter.reset()
     context, _, _ = _context(provider, server)
     adapter.acquire(_member(symbol, provider.upper()), context)
-    assert len(server.requests) == 3
+    assert len(server.requests) == 5
 
 
 def test_an_adapter_serves_only_its_own_index() -> None:

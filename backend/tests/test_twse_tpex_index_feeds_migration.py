@@ -20,6 +20,13 @@ SCOPES = {
 DATASETS_ADDED = tuple(dataset for _, dataset in SCOPES.values())
 
 
+def _declared(key: str) -> dict:
+    """Seed's declaration as of this revision: b7d9e1f3a5c8 later moved 14:15 to 18:15."""
+    config = deepcopy(next(item for item in DATASETS if item["dataset_key"] == key)["config"])
+    config["delivery_expectation"]["schedule"]["local_time"] = "14:15:00"
+    return config
+
+
 async def _report(engine) -> dict[str, str]:
     async with engine.connect() as db:
         report, _, _ = await db.run_sync(
@@ -95,7 +102,7 @@ async def test_the_feeds_are_installed_stopped_with_the_config_seed_declares():
                 field: definition[field] for field in fields
             }
             assert (row["asset_class"], row["market"]) == ("index", "TW")
-            assert row["is_active"] is True and row["config"] == definition["config"]
+            assert row["is_active"] is True and row["config"] == _declared(key)
         # One control per exchange, each showing its only feed: 14:15 Taipei.
         assert controls == {
             key: (
@@ -116,8 +123,8 @@ async def test_the_feeds_are_installed_stopped_with_the_config_seed_declares():
         assert all(status == "already_compliant" for status in report.values())
 
         # A clock or source this revision did not install is an unknown difference.
-        twse = next(item for item in DATASETS if item["dataset_key"] == "tw_twse_index_eod")
-        changed = deepcopy(twse["config"])
+        twse = _declared("tw_twse_index_eod")
+        changed = deepcopy(twse)
         changed["delivery_expectation"]["schedule"]["expected_sources"] = ["tpex"]
         await _set_config(engine, "tw_twse_index_eod", changed)
         async with engine.begin() as db:
@@ -132,7 +139,7 @@ async def test_the_feeds_are_installed_stopped_with_the_config_seed_declares():
         assert report["control:full_market_tpex_v1"] == "unknown_difference"
         assert report["dataset:tw_tpex_index_eod"] == "already_compliant"
         assert report["control:full_market_twse_v1"] == "already_compliant"
-        await _set_config(engine, "tw_twse_index_eod", twse["config"])
+        await _set_config(engine, "tw_twse_index_eod", twse)
         async with engine.begin() as db:
             await db.execute(
                 text(

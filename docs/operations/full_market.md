@@ -1375,10 +1375,10 @@ HK 新抓取使用 FactSet 與 `market_eod.v2`；Twelve Data 只負責 US，HK �
 | Twelve Data `us_equity_eod` | 紐約 17:00 | 18:00（美國夏令時間 17:00） |
 | FMP `us_index_eod` | 紐約 19:15（台北次日冬令 08:15、夏令 07:15） | 冬令 20:15、夏令 19:15 |
 | FMP `us_dollar_index_eod` | 紐約 17:15 | 18:15（美國夏令時間 17:15） |
-| TWSE `tw_twse_index_eod`、TPEx `tw_tpex_index_eod` | 台北 14:15 | 02:15 |
 | TWSE `tw_twse_institutional_summary` | 台北 15:30 | 03:30 |
 | TWSE `tw_twse_institutional_stock` | 台北 16:45 | 04:45 |
 | TPEx `tw_tpex_institutional_summary`、`tw_tpex_institutional_stock` | 台北 17:30 | 05:30 |
+| TWSE `tw_twse_index_eod`、TPEx `tw_tpex_index_eod` | 台北 18:15 | 06:15 |
 
 既有 plan 以儲存的 `deadline_at` 判定，不因後續
 catalog 修改提早或延後告警。Bounded US 09:15 是另一政策，使用自己的 timezone／day offset。
@@ -1655,8 +1655,8 @@ Serve 端點（`/serve/eod/bias-ratios`、`/serve/institutional-flows`、`/ranki
 
 | Dataset | 來源端點 | 排程（台北） | 完成期限 |
 | --- | --- | --- | --- |
-| `tw_twse_index_eod`（`^TWII`） | `/rwd/zh/TAIEX/MI_5MINS_HIST`（月資料） | 14:15 | 隔日 02:15 |
-| `tw_tpex_index_eod`（`^TWOII`） | `/www/zh-tw/indexInfo/inx`（月資料） | 14:15 | 隔日 02:15 |
+| `tw_twse_index_eod`（`^TWII`） | `/rwd/zh/TAIEX/MI_5MINS_HIST`＋`/rwd/zh/afterTrading/FMTQIK`（月資料） | 18:15 | 隔日 06:15 |
+| `tw_tpex_index_eod`（`^TWOII`） | `/www/zh-tw/indexInfo/inx`＋`/www/zh-tw/afterTrading/tradingIndexRpk`（月資料） | 18:15 | 隔日 06:15 |
 | `tw_twse_institutional_summary` | `/rwd/zh/fund/BFI82U` | 15:30 | 隔日 03:30 |
 | `tw_twse_institutional_stock` | `/rwd/zh/fund/T86` | 16:45 | 隔日 04:45 |
 | `tw_tpex_institutional_summary` | `/www/zh-tw/insti/summary` | 17:30 | 隔日 05:30 |
@@ -1672,7 +1672,29 @@ Serve 端點（`/serve/eod/bias-ratios`、`/serve/institutional-flows`、`/ranki
   | TWSE 個股（T86） | 16:18～16:21 | 之後只有列的順序變動 |
   | TPEx 彙總、個股 | 約 15:03 | 每天 17:14～17:15 修正一次外資買進、賣出（買賣超不變） |
 
-- **指數**的月資料端點一次回整個月，Fetcher 在同一輪內重複使用，只在缺目標日時重抓。
+- 兩檔指數原本是 14:15，2026-12-15 加上市場成交量值後改到 18:15（#928），依當天實測：
+
+  | 端點 | 第一次出現 | 之後 |
+  | --- | --- | --- |
+  | 加權指數 `MI_5MINS_HIST` | 13:50 | 不變 |
+  | 上市量值 `FMTQIK` | 15:05 | 約 17:30 修正一次（鉅額交易併入：成交股數、金額、筆數都增加） |
+  | 櫃買指數 `inx` | 14:12 | 不變 |
+  | 上櫃量值 `tradingIndexRpk` | 17:46 | 不變 |
+
+- **指數**的月資料端點一次回整個月，Fetcher 在同一輪內重複使用，只在缺目標日時重抓；量值月資料也一樣。
+- **指數的成交量值**（#928）是交易所**整個市場**的合計，不是指數成分股的合計，兩邊範圍也不同：
+  - `^TWII` 取 TWSE `FMTQIK`（市場成交資訊）：全部上市證券，含零股、盤後定價與鉅額交易，不含拍賣、標購；
+    單位股、元。
+  - `^TWOII` 取 TPEx `tradingIndexRpk`（日成交量值、指數）：全部上櫃有價證券（股票、權證、TDR、ETF、ETN、
+    受益證券），含鉅額交易，不含轉（交）換公司債；印的是千股與千元，Fetcher 乘 1,000 存成股與元。表頭
+    2025-02 起由「成交股數（仟股）」改為「成交股數（張數）」，單位相同，兩種都接受。報表從 2009-01-05 起，
+    更早的日期只送開高低收，量值留空（Owner 2026-12-15 決定，不用只含股票的 `tradingIndex` 補）。
+  - 寫入 `volume`（股）、`turnover`（元）與 `total_ticks`（筆數）。
+  - **兩份月資料都有目標日、而且指數收盤相同才送整列**。量值還沒發布時等待重試（`*_not_published`）。收盤
+    不同時直接把該成員記為受阻（`member:reports_disagree`，`source_error`），不重試，因為重試會重播同一份已記錄
+    的回應，要人工查明；歷史日期記為 `invalid`，保留既有的列。
+    2000-01～2026-11（TWSE）與 2009-01～2026-11（TPEx）逐日核對過，兩份報表的日期與收盤全部一致。
+  - 該列的 raw 是兩份月資料原文組成的 JSON（`{"index": ..., "volume": ...}`）；兩份原文也各自保存。
 - **三大法人**每個（provider, 表）一個 dataset，每天一個固定成員：板別 `TWSE`／`TPEX`。名單證據是不帶日期的
   請求（交易所回最新一天的表）。個股表轉成具名欄位後超過 Source 單次 1 MB 上限，rows JSON 存進 Raw R2，以
   by-reference 交付（比照 `intraday_partition`）。兩個三大法人 contract 都在 `eod_completion.MEMBER_EOD_SCHEMAS`。
@@ -1704,3 +1726,5 @@ Serve 端點（`/serve/eod/bias-ratios`、`/serve/institutional-flows`、`/ranki
   - 兩張彙總表從現行格式起點起。
   - 兩張個股表從 2025-12-01 起。
   - 和交易日逐日比對都沒有缺日。
+  - 兩檔指數的成交量值要在 #928 上線後以 `member_scope=all` 另外回補（`^TWII` 從 2000-01-04、`^TWOII` 從
+    2009-01-05 起）；預設的 `gaps` 會把已有開高低收的日期當成完整而跳過。進度記在 #928。

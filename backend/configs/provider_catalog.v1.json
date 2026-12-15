@@ -1036,12 +1036,12 @@
       },
       "schedule": {
         "timezone": "Asia/Taipei",
-        "local_time": "14:15",
+        "local_time": "18:15",
         "target_date_lag_days": 0
       },
       "completion_deadline": {
         "timezone": "Asia/Taipei",
-        "local_time": "02:15",
+        "local_time": "06:15",
         "trade_date_day_offset": 1
       },
       "bounded_monitor": {
@@ -1052,7 +1052,7 @@
         "slot_id": "taiwan_market_window"
       },
       "historical_cohort": "current_release",
-      "historical_requests_per_date": 1,
+      "historical_requests_per_date": 2,
       "historical_lookback_days": 10200,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",
@@ -1081,12 +1081,12 @@
       },
       "schedule": {
         "timezone": "Asia/Taipei",
-        "local_time": "14:15",
+        "local_time": "18:15",
         "target_date_lag_days": 0
       },
       "completion_deadline": {
         "timezone": "Asia/Taipei",
-        "local_time": "02:15",
+        "local_time": "06:15",
         "trade_date_day_offset": 1
       },
       "bounded_monitor": {
@@ -1097,7 +1097,7 @@
         "slot_id": "taiwan_market_window"
       },
       "historical_cohort": "current_release",
-      "historical_requests_per_date": 1,
+      "historical_requests_per_date": 2,
       "historical_lookback_days": 10200,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",

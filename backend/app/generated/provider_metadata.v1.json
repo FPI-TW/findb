@@ -780,7 +780,7 @@
         "source": true
       },
       "completion_deadline": {
-        "local_time": "02:15",
+        "local_time": "06:15",
         "timezone": "Asia/Taipei",
         "trade_date_day_offset": 1
       },
@@ -798,13 +798,13 @@
       "frequency": "daily",
       "historical_cohort": "current_release",
       "historical_lookback_days": 10200,
-      "historical_requests_per_date": 1,
+      "historical_requests_per_date": 2,
       "lane": "default",
       "lifecycle": "active",
       "market": "TW",
       "provider": "tpex",
       "schedule": {
-        "local_time": "14:15",
+        "local_time": "18:15",
         "target_date_lag_days": 0,
         "timezone": "Asia/Taipei"
       },
@@ -964,7 +964,7 @@
         "source": true
       },
       "completion_deadline": {
-        "local_time": "02:15",
+        "local_time": "06:15",
         "timezone": "Asia/Taipei",
         "trade_date_day_offset": 1
       },
@@ -982,13 +982,13 @@
       "frequency": "daily",
       "historical_cohort": "current_release",
       "historical_lookback_days": 10200,
-      "historical_requests_per_date": 1,
+      "historical_requests_per_date": 2,
       "lane": "default",
       "lifecycle": "active",
       "market": "TW",
       "provider": "twse",
       "schedule": {
-        "local_time": "14:15",
+        "local_time": "18:15",
         "target_date_lag_days": 0,
         "timezone": "Asia/Taipei"
       },
@@ -1326,5 +1326,5 @@
       "tw_twse_institutional_summary"
     ]
   },
-  "source_sha256": "74b1f95b60b5c663f0d5f71099a84943e9ad1d7f48643d3e2c32c1fcc0bcf190"
+  "source_sha256": "5d31e483b912c1aa767d97ec60fa536e04268e81221f80b9a8fe83ff9b1eac3a"
 }

@@ -3,6 +3,12 @@
 ``MI_5MINS_HIST`` serves one month of the TAIEX (發行量加權股價指數) daily open,
 high, low and close per request, dated in the Minguo calendar. The current
 day's row appears after the close; a row that is absent means not published.
+
+``FMTQIK`` (市場成交資訊) serves one month of the whole listed market's shares,
+TWD value and trades per day, with the TAIEX close. It covers every listed
+security and the odd-lot, after-hours fixed-price and block sessions; the day's
+row appears at about 15:05 Taipei and is revised once at about 17:30 when the
+block trades join it (measured 2026-12-15, #928), so it is read only after that.
 """
 
 from __future__ import annotations
@@ -34,6 +40,11 @@ TWSE_INDEX_PATH = "/rwd/zh/TAIEX/MI_5MINS_HIST"
 TWSE_INDEX_FIELDS = ("日期", "開盤指數", "最高指數", "最低指數", "收盤指數")
 # Journal identity of one month response read for a target day; never rename.
 TWSE_INDEX_RESPONSE = "twse_index_month"
+# The whole listed market's daily shares, value and trades, with the TAIEX close.
+TWSE_VOLUME_PATH = "/rwd/zh/afterTrading/FMTQIK"
+TWSE_VOLUME_FIELDS = ("日期", "成交股數", "成交金額", "成交筆數", "發行量加權股價指數", "漲跌點數")
+# Journal identity of one market volume month read for a target day; never rename.
+TWSE_VOLUME_RESPONSE = "twse_volume_month"
 # TWSE's answer for a period without rows (not published yet, or before the series).
 _NO_ROWS = "很抱歉，沒有符合條件的資料!"
 # Three major institutional investors: market totals (TWD) and per security (shares).
@@ -143,6 +154,85 @@ def fetch_index_month(
         TWSE_SOURCE,
         client,
         f"{TWSE_BASE_URL}{TWSE_INDEX_PATH}",
+        {"date": f"{day:%Y%m}01", "response": "json"},
+        max_response_bytes=max_response_bytes,
+        on_http_rate_limited=on_http_rate_limited,
+        on_observed_bytes=on_observed_bytes,
+    )
+
+
+def volume_month_url(month: date) -> str:
+    """The credential-free URL of one month of market volume."""
+    return f"{TWSE_BASE_URL}{TWSE_VOLUME_PATH}?date={month:%Y%m}01&response=json"
+
+
+def volume_rows(raw: bytes) -> dict[date, dict[str, Any]]:
+    """Every day of one market volume month, keyed by date.
+
+    Shares and trades as counted, the value in TWD, and the TAIEX close that ties
+    the row to the index report.
+    """
+    value = document(raw)
+    stat = str(value.get("stat", "")).strip()
+    if stat == _NO_ROWS:
+        return {}
+    if stat != "OK":
+        raise TwOfficialPayloadError("TWSE volume response is not OK")
+    require_fields(value.get("fields"), TWSE_VOLUME_FIELDS)
+    rows = value.get("data")
+    if not isinstance(rows, list):
+        raise TwOfficialFormatError("TWSE volume rows are not a list")
+    days: dict[date, dict[str, Any]] = {}
+    for row in rows:
+        if not isinstance(row, list) or len(row) != len(TWSE_VOLUME_FIELDS):
+            raise TwOfficialFormatError("TWSE volume row has another shape")
+        day = roc_date(row[0])
+        if day in days:
+            raise TwOfficialFormatError("TWSE volume response repeats a date")
+        days[day] = {
+            "volume": integer(row[1]),
+            "turnover": integer(row[2]),
+            "total_ticks": integer(row[3]),
+            "close": number(row[4]),
+        }
+    return days
+
+
+def volume_row(raw: bytes, day: date) -> dict[str, Any]:
+    """The target day's market volume; its absence means TWSE has not published it."""
+    days = volume_rows(raw)
+    if any((other.year, other.month) != (day.year, day.month) for other in days):
+        raise TwOfficialFormatError("TWSE volume response is of another month")
+    if day not in days:
+        raise TwOfficialNotPublishedError("twse_volume_not_published")
+    return days[day]
+
+
+def _volume_present(value: Any, arguments: dict[str, Any]) -> bool:
+    """Replay a journaled volume month only when it already carried the target day."""
+    try:
+        volume_row(value, arguments["day"])
+    except (TwOfficialFormatError, TwOfficialNotPublishedError, TwOfficialPayloadError):
+        return False
+    except (TypeError, KeyError):
+        return False
+    return True
+
+
+@durable_response(TWSE_VOLUME_RESPONSE, ("day",), target_valid=_volume_present)
+def fetch_volume_month(
+    client: httpx.Client,
+    *,
+    day: date,
+    max_response_bytes: int,
+    on_http_rate_limited: Callable[[], None] | None = None,
+    on_observed_bytes: Callable[[int], None] | None = None,
+) -> bytes:
+    """The exact bytes of the market volume month that holds ``day``."""
+    return get(
+        TWSE_SOURCE,
+        client,
+        f"{TWSE_BASE_URL}{TWSE_VOLUME_PATH}",
         {"date": f"{day:%Y%m}01", "response": "json"},
         max_response_bytes=max_response_bytes,
         on_http_rate_limited=on_http_rate_limited,

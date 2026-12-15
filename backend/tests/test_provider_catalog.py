@@ -131,8 +131,8 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         "us_index_eod": ("America/New_York", "19:15", "America/New_York", "07:15", 1),
         # The dollar index after its 17:00 settlement, before the next session.
         "us_dollar_index_eod": ("America/New_York", "17:15", "America/New_York", "05:15", 1),
-        "tw_twse_index_eod": ("Asia/Taipei", "14:15", "Asia/Taipei", "02:15", 1),
-        "tw_tpex_index_eod": ("Asia/Taipei", "14:15", "Asia/Taipei", "02:15", 1),
+        "tw_twse_index_eod": ("Asia/Taipei", "18:15", "Asia/Taipei", "06:15", 1),
+        "tw_tpex_index_eod": ("Asia/Taipei", "18:15", "Asia/Taipei", "06:15", 1),
         # After each table's last observed change (TPEx revises at about 17:15).
         "tw_twse_institutional_summary": ("Asia/Taipei", "15:30", "Asia/Taipei", "03:30", 1),
         "tw_twse_institutional_stock": ("Asia/Taipei", "16:45", "Asia/Taipei", "04:45", 1),
@@ -744,9 +744,9 @@ def test_historical_requests_per_date_rules(declaration):
         ("fmp", "hk_index_eod"): 3,
         ("fmp", "us_index_eod"): 72,
         ("fmp", "us_dollar_index_eod"): 1,
-        # One index each; a month response serves every date of it.
-        ("twse", "tw_twse_index_eod"): 1,
-        ("tpex", "tw_tpex_index_eod"): 1,
+        # One index each: its month and its market volume month (#928).
+        ("twse", "tw_twse_index_eod"): 2,
+        ("tpex", "tw_tpex_index_eod"): 2,
         # One request carries the whole table.
         ("twse", "tw_twse_institutional_summary"): 1,
         ("twse", "tw_twse_institutional_stock"): 1,

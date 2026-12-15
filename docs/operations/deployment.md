@@ -624,7 +624,8 @@ first dates、既有 plan／work／receipts，retired rows 不動。既有 froze
 新 plan 使用 catalog。FMP control 的顯示時鐘與 slot 隨同一交易日期最早的 feed，這次改為香港 20:00、
 `asia_pacific_markets_window`。各 feed 沿用自己的 slot。
 
-最新一個改排程的 migration 同時是部署前的 schedule inspection，目前是 `24ce90bf5a17`。部署時 Schema-v4
+最新一個改排程的 migration 同時是部署前的 schedule inspection，目前是 `b7d9e1f3a5c8`（兩檔台股指數改到台北
+18:15，TWSE control 跟著最早的 feed 改為 15:30、TPEx 改為 17:30，#928）。部署時 Schema-v4
 coordinator 在 candidate one-shot migration block 以既有 migration credential wrapper 執行
 `python /app/scripts/preflight_catalog_schedule.py`（唯讀 transaction，逐列分類為 `known_old_default`、
 `already_compliant` 或 `unknown_difference`），成功才執行 Alembic、exact revision check、privilege／credential／registry
@@ -834,7 +835,7 @@ historical consumer，第十八個 consumer 是 `findb-historical-intraday-finla
 
 Provider `twse` 與 `tpex`（#647）各一條台股指數日線：`tw_twse_index_eod`（`^TWII`
 加權指數）與 `tw_tpex_index_eod`（`^TWOII` 櫃買指數），契約 `market_eod.v2`、`asset_class` 為 `index`、
-台北 14:15 抓當天（期限隔日 02:15）、必須有已發布的 TW 日曆、回補窗口 10200 天（`historical_lookback_days`，#754）。
+台北 18:15 抓當天（期限隔日 06:15；`e28706e77614` 安裝時是 14:15，`b7d9e1f3a5c8` 改到 18:15）、必須有已發布的 TW 日曆、回補窗口 10200 天（`historical_lookback_days`，#754）。
 與 HKEX 相同：公開資料、沒有 provider credential、使用 Twelve Data image，各自一把 Source key：
 
 - `findb/<environment>/fetcher/api/source/twse` 的 `FETCHER_TWSE_SOURCE_CLIENT_KEY`（credential `fetcher-twse`）。
@@ -863,8 +864,8 @@ Migration `54a916bdb18f` 新增四個 dataset，每個交易所的每張表各�
 | `tw_tpex_institutional_stock` | `institutional_flow_stock.v1` | 17:30 | 隔日 05:30 |
 
 - 排程依 11-25～27 的發布觀測：TPEx 每天約 17:15 修正一次外資買進與賣出金額，所以排在修正之後。
-- 四個 dataset 綁到既有的 stopped control `full_market_twse_v1`、`full_market_tpex_v1`，control 時鐘仍是
-  最早的 feed（指數，14:15）。
+- 四個 dataset 綁到既有的 stopped control `full_market_twse_v1`、`full_market_tpex_v1`，control 時鐘是
+  最早的 feed：安裝時是指數的 14:15；`b7d9e1f3a5c8` 把指數移到 18:15 後，TWSE 是 15:30、TPEx 是 17:30。
 - `fetcher-twse`／`fetcher-tpex` 的 Source credential 範圍只在正好是該交易所的指數 dataset 時擴為三個 dataset；
   其他範圍（例如人工改過的）保留不動。
 - 已有使用紀錄時拒絕 downgrade；與所有 migration 相同，回退到舊 Backend image 前必須先 downgrade 到 `e28706e77614`。
