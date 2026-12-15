@@ -519,7 +519,7 @@
       },
       "frequency": "daily",
       "historical_cohort": "current_release",
-      "historical_requests_per_date": 1,
+      "historical_requests_per_date": 2,
       "lane": "default",
       "lifecycle": "active",
       "market": "TW",
@@ -635,7 +635,7 @@
       },
       "frequency": "daily",
       "historical_cohort": "current_release",
-      "historical_requests_per_date": 1,
+      "historical_requests_per_date": 2,
       "lane": "default",
       "lifecycle": "active",
       "market": "TW",
@@ -702,7 +702,7 @@
       "unlisted_symbols": "none"
     }
   ],
-  "projection_sha256": "52c508dd52f934aa1e7a063e482fbdd7ba1104e66238218c6c1be2c6cf3a1e4e",
+  "projection_sha256": "01d62fb41f1f511d3b5e5b9b43ed2228763991b9e129b20941776782ba0ad82f",
   "providers": [
     {
       "credential_env_names": [

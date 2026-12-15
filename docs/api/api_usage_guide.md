@@ -259,6 +259,9 @@ Serve只讀canonical tables，且只公開active registry可解析的EOD／minut
   `source` 自己的值時為 null。
   指數 `US:^NYA`、`US:^RUT`、`US:^RUA`、`US:^RLG`、`US:^RLV`、`US:^SPXEW`、`US:^PSE`、`US:^XAX` 只有 `close`
   可信：它們沒有可靠的官方開盤價，開高低是資料商的補值，每列都有 DQ 警告 `INDEX_OHL_UNRELIABLE`。
+  台股指數 `TW:^TWII`、`TW:^TWOII` 的 `volume`（股）、`turnover`（元）與 `total_ticks`（筆數）是交易所整個市場
+  的合計，不是成分股合計：`^TWII` 是全部上市證券（含鉅額交易），`^TWOII` 是全部上櫃有價證券（含權證、ETF 與
+  鉅額交易），兩者範圍不同。`^TWOII` 2009-01-05 以前沒有這三欄（#928）。
 - `GET /serve/eod/latest?instruments=TW:2330,US:AAPL`：每檔在 `as_of_date`（預設最新）當天或之前的最後一根
   日 K，附前一根的日期與收盤、`change` 與 `change_percent`（小數 4 位）。`missing_sessions` 是兩根之間
   該市場交易日曆上的開市日數；不是 0（缺資料或停牌）時 `change` 與 `change_percent` 為 null，避免把跨多日的

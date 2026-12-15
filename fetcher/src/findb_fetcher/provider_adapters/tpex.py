@@ -1,4 +1,5 @@
-"""TPEx: the TPEx index daily levels, one month response serving each day of it."""
+"""TPEx: the TPEx index daily levels and the OTC market volume, each month response
+serving every day of it."""
 
 from __future__ import annotations
 
@@ -22,6 +23,8 @@ class TpexAdapter(TwOfficialAdapter):
     index_symbol = "^TWOII"
     exchange = "TPEX"
     table_datasets = {"summary": SUMMARY_DATASET, "stock": STOCK_DATASET}
+    volume_symbol = "tradingIndexRpk"
+    volume_since = tpex.TPEX_VOLUME_SINCE
 
     def fetch_index_month(
         self,
@@ -48,6 +51,26 @@ class TpexAdapter(TwOfficialAdapter):
 
     def validate_month(self, raw: bytes, month: date) -> None:
         tpex.index_rows(raw, month)
+
+    def fetch_volume_month(
+        self,
+        http: httpx.Client,
+        *,
+        day: date,
+        max_response_bytes: int,
+        on_http_rate_limited: Callable[[], None] | None,
+        on_observed_bytes: Callable[..., None] | None,
+    ) -> bytes:
+        return tpex.fetch_volume_month(
+            http,
+            day=day,
+            max_response_bytes=max_response_bytes,
+            on_http_rate_limited=on_http_rate_limited,
+            on_observed_bytes=on_observed_bytes,
+        )
+
+    def volume_row(self, raw: bytes, day: date) -> dict[str, Any]:
+        return tpex.volume_row(raw, day)
 
     def table(self, kind: str) -> Table:
         if kind == "summary":

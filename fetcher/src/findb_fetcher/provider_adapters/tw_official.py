@@ -3,7 +3,11 @@
 Each provider has three datasets, each with one fixed member:
 
 - its index (``^TWII`` or ``^TWOII``): a month response serves every day of the
-  month, so it is kept for the round and reused while it holds the target day;
+  month, so it is kept for the round and reused while it holds the target day.
+  A second month response, the exchange's market volume, adds the day's shares,
+  TWD value and trades; the row is delivered only when both hold the day, and a
+  day whose two index closes differ is blocked (#928). Days before ``volume_since`` have no volume
+  report and are delivered with the levels alone;
 - its three institutional investors totals and per-security table: the member is
   the board (``TWSE`` or ``TPEX``) and one request carries the whole table. The
   per-security rows are stored as a rows object and delivered by reference.
@@ -18,7 +22,12 @@ from typing import Any, ClassVar, Literal
 
 import httpx
 
-from findb_fetcher.full_market_errors import ReadinessBlockedError, retryable_http_status
+from findb_fetcher.full_market_errors import (
+    MemberUnavailableError,
+    ReadinessBlockedError,
+    retryable_http_status,
+)
+from findb_fetcher.full_market_universe import canonical_bytes
 from findb_fetcher.provider_adapters.base import (
     PASSTHROUGH,
     AcquisitionContext,
@@ -62,6 +71,10 @@ class TwOfficialAdapter(ProviderAdapter):
     exchange: ClassVar[str] = ""
     # Institutional datasets by table; their one member is the board ``exchange``.
     table_datasets: ClassVar[dict[str, str]] = {}
+    # The market volume report's name, delivered as the raw's ``source_symbol``.
+    volume_symbol: ClassVar[str] = ""
+    # The volume report's first day; earlier days are delivered without volume.
+    volume_since: ClassVar[date | None] = None
     # The only member is read from one response: an outage holds the plan.
     outage_holds_plan = True
 
@@ -93,6 +106,21 @@ class TwOfficialAdapter(ProviderAdapter):
 
     def validate_month(self, raw: bytes, month: date) -> None:
         """Raise unless ``raw`` is a well-formed month response."""
+        raise NotImplementedError
+
+    def fetch_volume_month(
+        self,
+        http: httpx.Client,
+        *,
+        day: date,
+        max_response_bytes: int,
+        on_http_rate_limited: Callable[[], None] | None,
+        on_observed_bytes: Callable[..., None] | None,
+    ) -> bytes:
+        raise NotImplementedError
+
+    def volume_row(self, raw: bytes, day: date) -> dict[str, Any]:
+        """The day's ``volume``, ``turnover`` and ``total_ticks`` and the index ``close``."""
         raise NotImplementedError
 
     def table(self, kind: str) -> Table:
@@ -178,17 +206,7 @@ class TwOfficialAdapter(ProviderAdapter):
         if member["provider_symbol"] != self.index_symbol:
             raise ReadinessBlockedError(f"{self.provider} serves only {self.index_symbol}")
         day = context.trade_date
-        key = (context.dataset_key, f"{day:%Y-%m}")
-        raw = self._months.get(key)
-        if raw is None or not self._holds(raw, day):
-            raw = self.fetch_index_month(
-                context.http,
-                day=day,
-                max_response_bytes=context.max_response_bytes,
-                on_http_rate_limited=context.rate_limited,
-                on_observed_bytes=context.observe_response,
-            )
-            self._months[key] = raw
+        raw = self._month(context, "index", self.index_row, self.fetch_index_month)
         # Kept before reading, so an unpublished or malformed day still cites the response.
         stored = context.persist(raw, self.index_symbol)
         levels = self.index_row(raw, day)
@@ -197,9 +215,30 @@ class TwOfficialAdapter(ProviderAdapter):
             "source_symbol": self.index_symbol,
             "trade_date": day.isoformat(),
             "currency": "TWD",
-            # Order and range checks are Backend DQ's; indices have no volume.
+            # Order and range checks are Backend DQ's.
             **{name: str(levels[name]) for name in ("open", "high", "low", "close")},
         }
+        if self.volume_since is None or day >= self.volume_since:
+            volume_raw = self._month(context, "volume", self.volume_row, self.fetch_volume_month)
+            context.persist(volume_raw, self.volume_symbol)
+            volume = self.volume_row(volume_raw, day)
+            if volume["close"] != levels["close"]:
+                # Both reports print the same close (2000-2026 checked day by day). A
+                # retry would replay the same journaled months, so block the row for
+                # an operator rather than wait for the deadline.
+                raise MemberUnavailableError("reports_disagree")
+            row.update(
+                volume=volume["volume"],
+                turnover=str(volume["turnover"]),
+                total_ticks=volume["total_ticks"],
+            )
+            # One raw for the row: both exact month bodies, as decoded JSON text.
+            stored = context.persist(
+                canonical_bytes(
+                    {"index": _text(raw), "volume": _text(volume_raw)},
+                ),
+                self.index_symbol,
+            )
         request = {
             "dataset_key": context.dataset_key,
             "schema_id": context.contract["schema_id"],
@@ -271,12 +310,27 @@ class TwOfficialAdapter(ProviderAdapter):
         }
         return AcquisitionResult.data(request, stored)
 
-    def _holds(self, raw: bytes, day: date) -> bool:
-        try:
-            self.index_row(raw, day)
-        except TwOfficialNotPublishedError:
-            return False
-        return True
+    def _month(
+        self,
+        context: AcquisitionContext,
+        report: Literal["index", "volume"],
+        read: Callable[[bytes, date], dict[str, Any]],
+        fetch: Callable[..., bytes],
+    ) -> bytes:
+        """This round's month response of ``report``, fetched again unless it holds the day."""
+        day = context.trade_date
+        key = (f"{context.dataset_key}:{report}", f"{day:%Y-%m}")
+        raw = self._months.get(key)
+        if raw is None or not _holds(read, raw, day):
+            raw = fetch(
+                context.http,
+                day=day,
+                max_response_bytes=context.max_response_bytes,
+                on_http_rate_limited=context.rate_limited,
+                on_observed_bytes=context.observe_response,
+            )
+            self._months[key] = raw
+        return raw
 
     def classify(self, exc: BaseException, phase: Phase) -> ProviderFailure:
         code = self.provider
@@ -337,3 +391,18 @@ class TwOfficialAdapter(ProviderAdapter):
         if isinstance(exc, TwOfficialPayloadError):
             return {"category": "malformed_response"}
         return None
+
+
+def _holds(read: Callable[[bytes, date], dict[str, Any]], raw: bytes, day: date) -> bool:
+    try:
+        read(raw, day)
+    except TwOfficialNotPublishedError:
+        return False
+    return True
+
+
+def _text(raw: bytes) -> str:
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise TwOfficialPayloadError("response is not UTF-8") from None
