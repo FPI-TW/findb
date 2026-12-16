@@ -1,23 +1,20 @@
-"""A second provider's feed that fills a primary feed's gaps for the same market (#852).
+"""Two providers' feeds of one market that fill each other's gaps (#852, #932).
 
-Twelve Data leaves some US listings without a daily row: symbols its catalogue cannot
-map, listings it serves no new bar for after every retry, and members still failing
-at the deadline. FMP's whole-market end-of-day file has most of them. Its own dataset
-``us_equity_fmp_eod`` fetches, per date, only the members the Twelve Data date has no
-result for, and writes them to the same ``market_data_eod`` rows. Both datasets
-declare one source precedence, in which FMP ranks first: a Twelve Data row never
-replaces an FMP one, and the complement leaves Twelve Data's rows alone only because
-it is asked for no member that has a row.
+No provider has a daily row for every US listing. FMP's whole-market end-of-day file
+(``us_equity_fmp_eod``) lacks about a dozen small listings a day, and Twelve Data
+(``us_equity_eod``) lacks the symbols its catalogue cannot map and the listings it
+serves no new bar for. Both write the same ``market_data_eod`` rows under one source
+precedence, in which FMP ranks first: a Twelve Data row never replaces an FMP one.
 
-The complement feed has no universe of its own. A date borrows the primary feed's
-release for that date, mapping gaps included, since FMP lists symbols Twelve Data
-cannot. The primary feed then counts a member the complement wrote as data, as
-FactSet cites HKEX's halt records (``official_halts``); every other rule of either
-feed stays its own.
-
-Which feed is the primary is a table entry, not a rule: each pair names its
-complement, the complement provider's spelling of a symbol, the reason a member it
-wrote records, and how long before the primary's deadline it runs (#932).
+The primary of a date is the feed that planned it: the daily plan, its list and its
+completeness are that feed's. The other feed is the date's complement. It fetches
+only the members the date still has no row and no proof for, from the primary's
+release for that date (mapping gaps included, under its own spelling of each symbol),
+and the primary's plan counts a member it wrote as data, as FactSet cites HKEX's halt
+records (``official_halts``). Twelve Data planned the dates up to the switch (#932)
+and FMP the dates since, so the pair is listed in both directions: a plan of either
+era keeps counting the rows its complement wrote. Only a feed the catalog acquires
+daily has new plans, so only its complement is scheduled (``complement_backfill``).
 """
 
 from collections.abc import Callable
@@ -56,7 +53,12 @@ def _hyphenated(symbol: str) -> str:
     return symbol.replace(".", "-")
 
 
-# A primary feed and the feed that fills its gaps.
+def _unchanged(symbol: str) -> str:
+    """Twelve Data writes a US symbol as the exchanges list it: BRK.B."""
+    return symbol
+
+
+# A feed that plans dates and the feed that fills the gaps of those dates.
 COMPLEMENT_FEEDS: dict[tuple[str, str], Complement] = {
     ("twelve_data", "us_equity_eod"): Complement(
         provider="fmp",
@@ -64,6 +66,15 @@ COMPLEMENT_FEEDS: dict[tuple[str, str], Complement] = {
         reason="fmp_complement",
         symbol=_hyphenated,
         # After Twelve Data's last no-data round, 30 minutes before the deadline.
+        lead=timedelta(minutes=15),
+    ),
+    ("fmp", "us_equity_fmp_eod"): Complement(
+        provider="twelve_data",
+        dataset_key="us_equity_eod",
+        reason="twelve_data_complement",
+        symbol=_unchanged,
+        # Once, long after FMP's last fetch of the date, and settled before the
+        # deadline makes the date overdue.
         lead=timedelta(minutes=15),
     ),
 }
@@ -76,7 +87,7 @@ def complement_of(provider: str, dataset_key: str) -> Complement | None:
 
 
 def complemented_feed(provider: str, dataset_key: str) -> tuple[str, str] | None:
-    """The primary feed this complement feed borrows members from and fills."""
+    """The feed whose dates this feed fills, and may borrow a release from."""
     return next(
         (
             primary
@@ -87,16 +98,16 @@ def complemented_feed(provider: str, dataset_key: str) -> tuple[str, str] | None
     )
 
 
-def release_dataset(dataset_key: str) -> str:
-    """The dataset whose releases list this dataset's members: a complement borrows its primary's."""
-    return next(
-        (
+def release_datasets(dataset_key: str) -> list[str]:
+    """The datasets whose releases list this dataset's members: its own, and those it fills."""
+    return [
+        dataset_key,
+        *(
             primary[1]
             for primary, complement in COMPLEMENT_FEEDS.items()
             if complement.dataset_key == dataset_key
         ),
-        dataset_key,
-    )
+    ]
 
 
 async def complement_written(

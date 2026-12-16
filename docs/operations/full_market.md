@@ -1457,6 +1457,19 @@ FactSet 引用 HKEX 的停牌紀錄：Twelve Data 的 feed、排程、重試與�
 記錄補缺的 feed、它的代號寫法、成員被補到時的理由，以及在期限前多久排入。
 
 Owner 於 2026-12-16 決定美股改以 FMP 為主要來源、Twelve Data 只補缺（#932），切換前本節仍是現行規則。
+為了切換，下列機制已經就位，目前的行為不變：
+
+- **對照表兩個方向都列**。一個日期的主要來源是擁有當天每日計畫的 feed，另一方是當天的補缺來源。
+  - 切換前的日期是 Twelve Data 的計畫、FMP 補缺；切換後的日期是 FMP 的計畫、Twelve Data 補缺。
+    兩個時期的計畫都繼續把對方寫入的成員算成有資料，理由分別是 `fmp_complement`、`twelve_data_complement`。
+  - 回補的名單依日期決定：自己沒有當天的計畫而對方有，就借用對方當天的計畫與 release，代號轉成自己的寫法；
+    自己有當天的計畫就用自己的。兩邊都沒有計畫的日期，自己有 release 就用自己的，沒有才借對方的。
+  - 領取工作時依綁定的 release 屬於誰判斷名單是不是借來的，所以切換當下還沒跑完的回補不受影響。
+  - 期限前自動排入補缺，只對 catalog 有每日抓取的那一方做（`complement_backfill`）。
+- **沒有每日 feed 的 provider 仍保留每日 consumer**。它不跑每日流程，只維持 control 的心跳，
+  並把佇列裡還屬於它的 daily、maintenance 工作結清（這些工作只有每日 consumer 能領，留著會擋住同一條執行線的回補）。
+- **等當天名單**（`DAILY_UNIVERSE_REFRESH_PENDING`）改為依 dataset 判斷：FMP 的美股名單來自當天的 Nasdaq 清單，
+  要等；FMP 的指數名單固定，不等。
 
 - **只做回補**：catalog 為 `acquisition=false`、`historical=executable`、`dated_release`，每個日期 1 次請求。
   - FMP 的 Source credential 涵蓋它。

@@ -1924,7 +1924,7 @@ class FullMarketRuntime:
         Nor does a date whose refresh already completed since the scheduled time:
         the list is then as current as its source publishes it.
         """
-        if not self.adapter.daily_waits_for_same_day_universe:
+        if not self.adapter.waits_for_same_day_universe(feed["dataset_key"]):
             return
         effective = release.get("effective_date")
         if effective is None or date.fromisoformat(effective) >= day:

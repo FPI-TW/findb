@@ -20,7 +20,12 @@ from findb_fetcher.account_governor import prune_ledger
 from findb_fetcher.client import SourceAPIClient
 from findb_fetcher.config import FetcherConfig, app_environment, require_provider_work_protocol
 from findb_fetcher.contracts import ContractRegistry
-from findb_fetcher.execution_metadata import DEFAULT_LANE, acquisition_feeds, feed_lane
+from findb_fetcher.execution_metadata import (
+    DEFAULT_LANE,
+    acquisition_feeds,
+    feed_lane,
+    provider_ids,
+)
 from findb_fetcher.full_market_client import FullMarketSourceClient
 from findb_fetcher.full_market_runtime import FullMarketRuntime
 from findb_fetcher.full_market_state import FullMarketState, FullMarketStateError
@@ -135,7 +140,14 @@ def run_worker(
     stopped: threading.Event,
     run_forever: bool,
     poll_seconds: float,
+    acquires: bool = True,
 ) -> int:
+    """Drain, then run a round while the control runs.
+
+    ``acquires`` is false for a provider the catalog no longer acquires daily (#932):
+    it has no round to run, so its consumer only keeps the heartbeat and settles the
+    work it still holds.
+    """
     logged: dict[str, Any] = {"report": None, "at": 0.0}
 
     def log_health(health: dict[str, Any]) -> None:
@@ -174,7 +186,7 @@ def run_worker(
         finally:
             runtime.heartbeat = None
         observed = control.poll(observed_state="stopped")
-        if observed.desired_state == "running" and can_acquire():
+        if acquires and observed.desired_state == "running" and can_acquire():
             control.poll(observed_state="running", cycle_started_at=datetime.now(timezone.utc))
             # A long official download blocks the cycle; it keeps reporting through this.
             runtime.heartbeat = lambda: control.poll(observed_state="running")
@@ -223,7 +235,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--config", type=Path, default=Path("/app/configs/bootstrap.production.v1.json")
     )
-    parser.add_argument("--provider", required=True, choices=sorted(_SCOPES))
+    # Every provider keeps its daily consumer: one without an acquiring feed idles.
+    parser.add_argument("--provider", required=True, choices=sorted(provider_ids()))
     # Retained for command compatibility; full_market is the only daily profile.
     parser.add_argument("--execution-profile", default="full_market")
     # One consumer per provider lane; the default lane keeps every pre-lane name.
@@ -247,7 +260,8 @@ def main(argv: list[str] | None = None) -> int:
     ):
         modes.add_argument("--" + mode, action="store_true")
     args = parser.parse_args(argv)
-    if args.lane not in _LANES[args.provider]:
+    lanes = _LANES.get(args.provider, {DEFAULT_LANE: set()})
+    if args.lane not in lanes:
         parser.error(f"--lane {args.lane!r} is not a lane of provider {args.provider!r}")
     if args.state_path is None:
         args.state_path = default_state_path(args.provider, args.lane)
@@ -358,9 +372,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             # A Backend deployed ahead of or behind this image may bind more or fewer
             # datasets; the control must still be this provider's and share some
-            # with this lane. All of a provider's lanes share its one control.
-            if observed.provider != args.provider or not (
-                set(observed.dataset_keys) & _LANES[args.provider][args.lane]
+            # with this lane. All of a provider's lanes share its one control. A
+            # provider without an acquiring feed has no dataset to share.
+            if observed.provider != args.provider or (
+                args.provider in _SCOPES and not set(observed.dataset_keys) & lanes[args.lane]
             ):
                 raise ValueError("full-market control scope mismatch")
             if args.require_stopped:
@@ -414,6 +429,7 @@ def main(argv: list[str] | None = None) -> int:
                 stopped=stopped,
                 run_forever=args.run_forever,
                 poll_seconds=config["poll_seconds"],
+                acquires=args.provider in _SCOPES,
             )
         return 0
     except SourceWaitStoppedError:

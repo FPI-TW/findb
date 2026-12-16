@@ -1,4 +1,8 @@
-"""FMP fills Twelve Data's US equity gaps through its own historical feed (#852)."""
+"""The two US equity feeds fill each other's gaps (#852, #932).
+
+Twelve Data planned the dates before the switch and FMP fills them; FMP plans the
+dates since and Twelve Data fills them. Most tests use a Twelve Data plan.
+"""
 
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -15,14 +19,15 @@ from app.models.registry import (
     HistoricalBackfillRequest,
     IngestionRun,
     SchedulerControl,
+    UniverseMember,
+    UniverseMemberListing,
     UniverseRelease,
 )
-from app.services import complement_backfill, complement_feeds, historical_backfill
+from app.services import complement_backfill, historical_backfill
 from app.services.complement_feeds import (
-    Complement,
     complement_of,
     complemented_feed,
-    release_dataset,
+    release_datasets,
 )
 from app.services.delivery_plan_summary import refresh_plan_summary
 from app.services.full_market import classify_plan
@@ -97,8 +102,13 @@ async def _member(db, plan, key) -> DailyDeliveryMember:
 
 
 def test_the_complement_feed_is_historical_only_and_out_of_the_daily_scope():
+    # The pair is listed both ways: each feed fills the dates the other planned.
     assert complemented_feed(*COMPLEMENT) == PRIMARY
-    assert complemented_feed(*PRIMARY) is None
+    assert complemented_feed(*PRIMARY) == COMPLEMENT
+    assert release_datasets(COMPLEMENT[1]) == [COMPLEMENT[1], PRIMARY[1]]
+    reverse = complement_of(*COMPLEMENT)
+    assert reverse.feed == PRIMARY and reverse.reason == "twelve_data_complement"
+    assert reverse.symbol("BRK.B") == "BRK.B"
     # The FMP credential may write it; the FMP control never starts or refreshes it.
     assert "us_equity_fmp_eod" in source_scopes()["fmp"]
     assert "us_equity_fmp_eod" not in acquisition_scopes()["fmp"]
@@ -448,21 +458,6 @@ async def test_the_complements_own_no_data_proof_settles_the_primary_member(
     assert states == {keys[0]: "no_data", keys[1]: "blocked", keys[2]: "no_data"}
 
 
-def _reversed(monkeypatch, lead: timedelta = timedelta(0)) -> Complement:
-    """Twelve Data fills FMP's gaps: the same table with the pair the other way round."""
-    complement = Complement(
-        provider=PRIMARY[0],
-        dataset_key=PRIMARY[1],
-        reason="twelve_data_complement",
-        symbol=str.lower,
-        lead=lead,
-    )
-    monkeypatch.setattr(complement_feeds, "COMPLEMENT_FEEDS", {COMPLEMENT: complement})
-    monkeypatch.setattr(complement_backfill, "COMPLEMENT_FEEDS", {COMPLEMENT: complement})
-    monkeypatch.setitem(test_member_historical.SCOPES, "fmp", COMPLEMENT[1])
-    return complement
-
-
 async def _fmp_owned(db, release) -> None:
     """Hand the published release to FMP's dataset, as when FMP builds the list itself."""
     await db.execute(
@@ -474,13 +469,12 @@ async def _fmp_owned(db, release) -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_pair_runs_the_other_way_round_from_its_table_entry(test_session, monkeypatch):
+async def test_twelve_data_fills_the_dates_fmp_planned(test_session, monkeypatch):
     _, body, release = await setup(test_session, monkeypatch, "twelve_data")
-    complement = _reversed(monkeypatch)
+    monkeypatch.setitem(test_member_historical.SCOPES, "fmp", COMPLEMENT[1])
+    complement = complement_of(*COMPLEMENT)
     await _fmp_owned(test_session, release)
     keys = [member.symbol for member in body.members]
-    assert complemented_feed(*PRIMARY) == COMPLEMENT and complemented_feed(*COMPLEMENT) is None
-    assert release_dataset(PRIMARY[1]) == COMPLEMENT[1]
 
     # FMP owns the plan; its file held member 0 and lacked 1 and 2.
     plan = await _plan(test_session, "fmp", release.release_id, FIRST, body.members[:3])
@@ -489,14 +483,15 @@ async def test_the_pair_runs_the_other_way_round_from_its_table_entry(test_sessi
     await test_session.commit()
     identity = {"provider": "fmp", "dataset_key": COMPLEMENT[1], "profile": "full_market"}
 
-    # This pair's lead is zero: the date is due at its deadline, not 15 minutes before.
-    early = deadline - timedelta(seconds=1)
+    # The date is due the pair's lead before FMP's deadline, once.
+    due = deadline - complement.lead
+    early = due - timedelta(seconds=1)
     assert (
         await complement_backfill.schedule_complement_backfills(test_session, **identity, now=early)
         == []
     )
     [request] = await complement_backfill.schedule_complement_backfills(
-        test_session, **identity, now=deadline
+        test_session, **identity, now=due
     )
     assert (request.provider, request.dataset_key) == PRIMARY
     binding = request.universe_snapshot["dates"][FIRST.isoformat()]
@@ -523,6 +518,131 @@ async def test_the_pair_runs_the_other_way_round_from_its_table_entry(test_sessi
     states = {state.member.member_key: state for state in await classify_plan(test_session, plan)}
     assert (states[keys[1]].state, states[keys[1]].reason) == ("data", complement.reason)
     assert states[keys[2]].state != "data"
+
+
+async def _fmp_release(db, release) -> UniverseRelease:
+    """FMP's own published copy of a release, as once it builds the list itself."""
+
+    def values(row) -> dict:
+        return {column.key: getattr(row, column.key) for column in row.__table__.columns}
+
+    release = await db.get(UniverseRelease, release.release_id)
+    copy = UniverseRelease(
+        **{
+            **values(release),
+            "release_id": uuid7(),
+            "provider": COMPLEMENT[0],
+            "dataset_key": COMPLEMENT[1],
+        }
+    )
+    db.add(copy)
+    await db.flush()
+    members = await db.scalars(
+        select(UniverseMember).where(UniverseMember.release_id == release.release_id)
+    )
+    for member in list(members):
+        listing = await db.get(UniverseMemberListing, member.member_id)
+        twin = UniverseMember(
+            **{
+                **values(member),
+                "member_id": uuid7(),
+                "release_id": copy.release_id,
+                # FMP maps every listing and spells a class share its own way.
+                "provider_symbol": member.symbol.lower(),
+                "mapping_status": "mapped",
+            }
+        )
+        db.add(twin)
+        await db.flush()
+        if listing is not None:
+            db.add(UniverseMemberListing(member_id=twin.member_id, listed_date=listing.listed_date))
+    await db.commit()
+    return copy
+
+
+async def _request(db, feed, day, key, **scope) -> tuple[dict, dict]:
+    """A request's binding for the date, and the cohort its claim would verify."""
+    request, _ = await historical_backfill.create_request(
+        db,
+        provider=feed[0],
+        dataset_key=feed[1],
+        start_date=day,
+        end_date=day,
+        request_key=key,
+        created_by="owner",
+        **scope,
+    )
+    item = await db.scalar(
+        select(HistoricalBackfillItem).where(
+            HistoricalBackfillItem.request_id == request.request_id
+        )
+    )
+    await db.refresh(item, ["request"])
+    cohort = await historical_backfill.frozen_cohort(db, item)
+    return request.universe_snapshot["dates"][day.isoformat()], cohort
+
+
+@pytest.mark.asyncio
+async def test_each_date_borrows_from_the_feed_that_planned_it(test_session, monkeypatch):
+    """Both eras at once: Twelve Data planned FIRST, FMP planned SECOND (#932)."""
+    _, body, release = await setup(test_session, monkeypatch, "twelve_data")
+    monkeypatch.setitem(test_member_historical.SCOPES, "fmp", COMPLEMENT[1])
+    keys = [member.symbol for member in body.members]
+    listed = await _fmp_release(test_session, release)
+    old = await _plan(test_session, "twelve_data", release.release_id, FIRST, body.members[:3])
+    new = await _plan(test_session, "fmp", listed.release_id, SECOND, body.members)
+    await _eod_row(test_session, "twelve_data", keys[0], FIRST, "twelve_data")
+    await _fmp_row(test_session, keys[0], SECOND)
+    await test_session.commit()
+
+    # Before the switch: FMP fills Twelve Data's date from Twelve Data's release.
+    binding, cohort = await _request(
+        test_session, COMPLEMENT, FIRST, "fmp-old", member_scope="gaps"
+    )
+    assert (binding["release_id"], binding["plan_id"]) == (
+        str(release.release_id),
+        str(old.plan_id),
+    )
+    assert binding["selected"] == sorted(keys[1:3])
+    assert {m["provider_symbol"] for m in cohort["members"]} == set(keys[1:3])
+
+    # Since the switch: Twelve Data fills FMP's date from FMP's release, although it
+    # still has releases of its own, and is asked only for what has no row.
+    binding, cohort = await _request(test_session, PRIMARY, SECOND, "td-new", member_scope="gaps")
+    assert (binding["release_id"], binding["plan_id"]) == (str(listed.release_id), str(new.plan_id))
+    assert binding["selected"] == sorted(keys[1:])
+    assert {m["symbol"]: m["provider_symbol"] for m in cohort["members"]} == {
+        key: key for key in keys[1:]
+    }
+
+    # A date a feed planned itself is its own, list and symbols alike.
+    binding, cohort = await _request(
+        test_session, COMPLEMENT, SECOND, "fmp-new", member_scope="all"
+    )
+    assert (binding["release_id"], binding["plan_id"]) == (str(listed.release_id), str(new.plan_id))
+    assert {m["provider_symbol"] for m in cohort["members"]} == {key.lower() for key in keys}
+    binding, cohort = await _request(test_session, PRIMARY, FIRST, "td-old", member_scope="all")
+    assert (binding["release_id"], binding["plan_id"]) == (
+        str(release.release_id),
+        str(old.plan_id),
+    )
+    assert [m["member_key"] for m in cohort["members"]] == sorted(keys[:2])
+
+    # Each plan counts what the other feed wrote for its date, under that pair's reason.
+    await _fmp_row(test_session, keys[1], FIRST)
+    await _fmp_row(test_session, keys[1], SECOND, feed=PRIMARY)
+    await test_session.commit()
+    reasons = {
+        plan.trade_date: {
+            state.member.member_key: (state.state, state.reason)
+            for state in await classify_plan(test_session, plan)
+        }[keys[1]]
+        for plan in (old, new)
+    }
+    assert reasons == {
+        FIRST: ("data", "fmp_complement"),
+        SECOND: ("data", "twelve_data_complement"),
+    }
 
 
 class _Normalizer(BaseNormalizer):

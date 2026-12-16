@@ -234,6 +234,7 @@ class ProviderAdapter:
     # The scheduled refresh publishes a release effective on the trade date, so
     # today's plan briefly waits for it rather than freezing the previous list.
     daily_waits_for_same_day_universe: ClassVar[bool] = False
+    # (``waits_for_same_day_universe`` decides per dataset.)
     # Journal prefix of a shared native response; once observed, a published
     # calendar closure repairs instead of reusing that response.
     shared_response_prefix: ClassVar[str | None] = None
@@ -338,6 +339,14 @@ class ProviderAdapter:
         Asked once, after the last retry; ``None`` leaves the outcome blocked.
         """
         return None
+
+    def waits_for_same_day_universe(self, dataset_key: str) -> bool:
+        """Whether this dataset's refresh publishes a release dated its trade date.
+
+        The adapter's rule unless its datasets differ: FMP's US equity list is the
+        day's Nasdaq directories, while its index lists never change with the date.
+        """
+        return self.daily_waits_for_same_day_universe
 
     def pending_shared_fetch(self, dataset_key: str, trade_date: date) -> bool:
         """True when the next ``acquire`` fetches a native response every member shares."""

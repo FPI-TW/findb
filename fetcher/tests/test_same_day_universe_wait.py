@@ -242,7 +242,7 @@ def test_providers_without_a_same_day_release_never_wait(tmp_path, monkeypatch):
         at=SCHEDULED + timedelta(minutes=1),
         effective=DAY - timedelta(days=1),
     )
-    monkeypatch.setattr(runtime.adapter, "daily_waits_for_same_day_universe", False)
+    monkeypatch.setattr(runtime.adapter, "waits_for_same_day_universe", lambda dataset: False)
     try:
         runtime._plan_for_date(feed, DAY)
         assert len(created) == 1
@@ -259,6 +259,10 @@ def test_waiting_providers_are_the_ones_with_same_day_releases():
         for provider, adapter in ADAPTERS.items()
         if adapter.daily_waits_for_same_day_universe
     } == {"finlab", "twelve_data"}
+    # FMP's US equity list is the day's Nasdaq directories; its index lists are fixed.
+    fmp = ADAPTERS["fmp"]()
+    assert fmp.waits_for_same_day_universe("us_equity_fmp_eod")
+    assert not fmp.waits_for_same_day_universe("us_index_eod")
 
 
 def test_a_waiting_daily_settles_as_a_retry_after_the_recheck(tmp_path, monkeypatch):

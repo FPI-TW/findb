@@ -594,17 +594,18 @@ async def _select_members(
     candidates: list[dict],
     symbols: list[str] | None,
     plan: DailyDeliveryPlan | None = None,
+    primary: tuple[str, str] | None = None,
 ) -> list[str]:
-    """The member keys a date fetches: the chosen symbols, else the date's gaps."""
+    """The member keys a date fetches: the chosen symbols, else the date's gaps.
+
+    ``primary`` is the feed whose plan and release the date borrowed, if it did.
+    """
     if symbols is not None:
         chosen = set(symbols)
         # A member key is its symbol in a feed that selects members.
         return sorted(
             member["member_key"] for member in candidates if member["member_key"] in chosen
         )
-    from app.services.complement_feeds import complemented_feed
-
-    primary = complemented_feed(provider, dataset_key)
     if primary is not None:
         resolved = await _complement_resolved(
             db, primary=primary, day=day, plan=plan, candidates=candidates
@@ -672,7 +673,8 @@ async def _complement_cohort(
     from app.services.complement_feeds import complement_of
 
     complement = complement_of(*primary)
-    assert complement is not None
+    if complement is None:
+        raise HistoricalBackfillError("historical frozen universe differs from its release")
     rows = await db.execute(
         select(UniverseMemberListing.member_id, UniverseMemberListing.listed_date)
         .join(UniverseMember, UniverseMember.member_id == UniverseMemberListing.member_id)
@@ -850,6 +852,8 @@ class _DateCohort:
     later: list[UUID]
     catalogue_id: UUID | None
     supplement: list[dict]
+    # The feed whose plan and release the date borrowed (#852), if it did.
+    primary: tuple[str, str] | None = None
 
 
 async def _date_cohort(
@@ -857,23 +861,24 @@ async def _date_cohort(
 ) -> _DateCohort | None:
     """The date's release cohort and its later-release supplement, if a release applies.
 
-    A complement feed (#852) borrows the primary feed's plan and release for the date
-    and requests no supplement: its cohort already holds every primary member.
+    A date the feed did not plan itself but its paired feed did (#852, #932) is that
+    feed's: the plan and the release are borrowed, and no supplement is requested,
+    since the cohort already holds every member of the primary. So is a date neither
+    planned when the feed has no release of its own to fall back on.
     """
     from app.services.complement_feeds import complemented_feed
 
-    primary = complemented_feed(provider, dataset_key)
-    if primary is not None:
-        plan, release, basis = await _cohort_release(
-            db, provider=primary[0], dataset_key=primary[1], day=day
-        )
-        if release is None:
-            return None
-        members = await _complement_cohort(db, release.release_id, day, primary=primary)
-        return _DateCohort(plan, release, basis, members, [], None, [])
     plan, release, basis = await _cohort_release(
         db, provider=provider, dataset_key=dataset_key, day=day
     )
+    primary = complemented_feed(provider, dataset_key)
+    if primary is not None and plan is None:
+        theirs, borrowed, borrowed_basis = await _cohort_release(
+            db, provider=primary[0], dataset_key=primary[1], day=day
+        )
+        if borrowed is not None and (theirs is not None or release is None):
+            members = await _complement_cohort(db, borrowed.release_id, day, primary=primary)
+            return _DateCohort(theirs, borrowed, borrowed_basis, members, [], None, [], primary)
     if release is None:
         return None
     members = await _release_cohort(db, release.release_id, day)
@@ -964,6 +969,7 @@ async def preview_member_counts(
                     candidates=[*found.members, *found.supplement],
                     symbols=symbols if scope == "symbols" else None,
                     plan=found.plan,
+                    primary=found.primary,
                 )
                 counts[day] = len(selected)
         return counts
@@ -1030,6 +1036,7 @@ async def _bind_full_releases(
                 candidates=[*members, *supplement],
                 symbols=selection.get("symbols"),
                 plan=found.plan,
+                primary=found.primary,
             )
             if selection is not None
             else None
@@ -1142,10 +1149,14 @@ async def frozen_cohort(db: AsyncSession, item: HistoricalBackfillItem) -> dict 
     if cached is not None:
         _COHORT_CACHE.move_to_end(cache_key)
         return _cohort_snapshot(item, binding, *cached)
-    from app.services.complement_feeds import complemented_feed
-
     release = await db.get(UniverseRelease, UUID(binding["release_id"]))
-    primary = complemented_feed(request.provider, request.dataset_key)
+    # A release of another feed was borrowed from the date's primary (``_date_cohort``).
+    own = (request.provider, request.dataset_key)
+    primary = (
+        (release.provider, release.dataset_key)
+        if release is not None and (release.provider, release.dataset_key) != own
+        else None
+    )
     if release is None:
         members = []
     elif primary is not None:
