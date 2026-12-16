@@ -15,6 +15,7 @@ from pathlib import Path
 # BEGIN GENERATED PROVIDER INVENTORY
 PROVIDERS = ("factset", "finlab", "fmp", "hkex", "taifex", "tpex", "twelve_data", "twse")
 CONSUMERS = (
+    ("findb-full-market-equity-fmp", "fmp", "full_market", "equity", "twelve_data"),
     ("findb-full-market-factset", "factset", "full_market", "default", "factset"),
     ("findb-full-market-finlab", "finlab", "full_market", "default", "finlab"),
     ("findb-full-market-fmp", "fmp", "full_market", "default", "twelve_data"),
@@ -24,6 +25,7 @@ CONSUMERS = (
     ("findb-full-market-tpex", "tpex", "full_market", "default", "twelve_data"),
     ("findb-full-market-twelve-data", "twelve_data", "full_market", "default", "twelve_data"),
     ("findb-full-market-twse", "twse", "full_market", "default", "twelve_data"),
+    ("findb-historical-equity-fmp", "fmp", "historical", "equity", "twelve_data"),
     ("findb-historical-factset", "factset", "historical", "default", "factset"),
     ("findb-historical-finlab", "finlab", "historical", "default", "finlab"),
     ("findb-historical-fmp", "fmp", "historical", "default", "twelve_data"),
@@ -36,6 +38,25 @@ CONSUMERS = (
 )
 EXPECTED_RUNTIMES = tuple(row[0] for row in CONSUMERS)
 # END GENERATED PROVIDER INVENTORY
+
+# Consumers of a provider lane a newer bundle first installs (v11: FMP's equity lane):
+# before that release they are absent as a whole, after it they recover like every other.
+NEWER_LANES = (("fmp", "equity"),)
+NEWER_RUNTIMES = tuple(
+    frozenset(row[0] for row in CONSUMERS if (row[1], row[3]) == key) for key in NEWER_LANES
+)
+
+
+def _installed_runtimes(present: set[str]) -> tuple[str, ...]:
+    """The consumers this host must recover: all, less newer lanes not installed yet."""
+    absent: set[str] = set()
+    for group in NEWER_RUNTIMES:
+        if present & group and not group <= present:
+            raise ValueError("installed runtime inventory is incomplete")
+        if not present & group:
+            absent |= group
+    return tuple(name for name in EXPECTED_RUNTIMES if name not in absent)
+
 
 RuntimeSnapshot = tuple[tuple[str, str, str, int, str, bool], ...]
 
@@ -85,7 +106,7 @@ def _parse_runtime_rows(rows: object) -> RuntimeSnapshot:
         if name in by_name:
             raise ValueError("runtime inventory contains duplicate names")
         by_name[name] = row
-    expected = EXPECTED_RUNTIMES
+    expected = _installed_runtimes(set(by_name))
     if len(rows) != len(expected):
         raise ValueError("runtime inventory is incomplete")
     if set(by_name) != set(expected):
@@ -145,8 +166,7 @@ def read_runtime_snapshot() -> RuntimeSnapshot:
         if current.exists() or current.is_symlink():
             raise ValueError("installed runtime inventory is missing")
         return ()
-    # Every consumer of the bundle (v10, the rollback floor) is installed.
-    expected = EXPECTED_RUNTIMES
+    expected = _installed_runtimes(present)
     if present != set(expected):
         raise ValueError("installed runtime inventory is incomplete")
     result = subprocess.run(

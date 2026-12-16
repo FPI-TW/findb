@@ -67,15 +67,20 @@ async def _claim(db, lane: str, identity: str, **options):
     )
 
 
-def test_only_finlab_intraday_feeds_run_outside_the_default_lane():
+def test_only_these_feeds_run_outside_the_default_lane():
     catalog = provider_metadata.provider_catalog()
     assert {(feed.dataset_key, feed.lane) for feed in catalog.feeds if feed.lane != "default"} == {
-        (key, "intraday") for key in INTRADAY
+        *((key, "intraday") for key in INTRADAY),
+        # FMP's US equity round runs beside its index feeds, never ahead of them (#932).
+        ("us_equity_fmp_eod", "equity"),
     }
+    lanes = {"finlab": ("default", "intraday"), "fmp": ("default", "equity")}
     for provider in catalog.providers:
-        assert provider_metadata.provider_lanes(provider.provider) == (
-            ("default", "intraday") if provider.provider == "finlab" else ("default",)
+        assert provider_metadata.provider_lanes(provider.provider) == lanes.get(
+            provider.provider, ("default",)
         )
+    assert provider_metadata.work_lane("fmp", "us_equity_fmp_eod") == "equity"
+    assert provider_metadata.work_lane("fmp", "us_index_eod") == "default"
     assert provider_metadata.provider_lanes("shioaji") == ()
 
 

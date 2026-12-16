@@ -95,9 +95,15 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
     # ETF historical backfills the Full release cohort, like every historical feed.
     assert feeds["tw_etf_eod"].capabilities.historical == "executable"
     assert feeds["tw_etf_eod"].historical_cohort == "dated_release"
-    us = feeds["us_equity_eod"]
+    # US equities are acquired from FMP, 1.5 hours after the close, in their own lane.
+    us = feeds["us_equity_fmp_eod"]
     assert us.schedule.timezone == "America/New_York"
-    assert us.schedule.local_time == "17:00"
+    assert us.schedule.local_time == "17:30"
+    assert us.lane == "equity"
+    # Twelve Data only fills FMP's gaps since #932: a historical feed without a schedule.
+    filler = feeds["us_equity_eod"]
+    assert (filler.capabilities.acquisition, filler.capabilities.historical) == (False, "declared")
+    assert (filler.schedule, filler.completion_deadline, filler.lane) == (None, None, "default")
     # One rule for every acquiring feed: due 12 wall-clock hours after its scheduled start.
     assert {
         f.dataset_key: (
@@ -110,7 +116,7 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         for f in catalog.feeds
         if f.capabilities.acquisition
     } == {
-        "us_equity_eod": ("America/New_York", "17:00", "America/New_York", "05:00", 1),
+        "us_equity_fmp_eod": ("America/New_York", "17:30", "America/New_York", "05:30", 1),
         "hk_equity_eod": ("Asia/Hong_Kong", "20:00", "Asia/Hong_Kong", "08:00", 1),
         # HKEX's report is downloadable around 21:00.
         "hk_equity_official_eod": ("Asia/Hong_Kong", "21:05", "Asia/Hong_Kong", "09:05", 1),
@@ -154,6 +160,7 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         "hk_index_eod",
         "us_index_eod",
         "us_dollar_index_eod",
+        "us_equity_fmp_eod",
         "tw_twse_index_eod",
         "tw_tpex_index_eod",
         "tw_twse_institutional_summary",
@@ -161,7 +168,9 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         "tw_tpex_institutional_summary",
         "tw_tpex_institutional_stock",
     }
-    assert us.bounded_monitor.deadline.local_time == "09:15"
+    # Only the first Taiwan feeds keep the monitor that predates daily plans.
+    assert feeds["tw_equity_eod"].bounded_monitor.deadline.local_time == "17:00"
+    assert not us.bounded_monitor.enabled and not filler.bounded_monitor.enabled
     # One time point ends a date: an unpublished one is retried until 30 minutes before
     # its deadline (the last no-data round), never by a separate per-feed window.
     # FinLab daily thus still waits past the Fetcher's 22:15 final-table fallback.
@@ -212,7 +221,9 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
     ],
 )
 def test_invalid_metadata_fails_closed(declaration, fault):
-    p, f = declaration["providers"][0], declaration["feeds"][0]
+    # A provider with a daily feed, and one of its feeds that has every optional policy.
+    p = next(row for row in declaration["providers"] if row["provider"] == "finlab")
+    f = next(row for row in declaration["feeds"] if row["dataset_key"] == "tw_equity_eod")
     if fault == "provider_duplicate":
         declaration["providers"].append(deepcopy(p))
     elif fault == "feed_duplicate":
@@ -275,7 +286,7 @@ def test_invalid_metadata_fails_closed(declaration, fault):
     elif fault == "deadline_off_rule":
         f["completion_deadline"]["local_time"] = "09:00"
     elif fault == "deadline_other_timezone":
-        f["completion_deadline"]["timezone"] = "Asia/Taipei"
+        f["completion_deadline"]["timezone"] = "America/New_York"
     elif fault == "deadline_same_day":
         f["completion_deadline"]["trade_date_day_offset"] = 0
     elif fault == "disabled_schedule":
@@ -323,8 +334,9 @@ def test_semantic_order_is_deterministic(declaration):
 
 def test_time_changes_do_not_republish_fetcher_dashboard_or_inventory(declaration):
     previous = build_artifacts(ProviderCatalog.model_validate(declaration))
-    declaration["feeds"][0]["schedule"]["local_time"] = "18:00"
-    declaration["feeds"][0]["completion_deadline"]["local_time"] = "06:00"
+    feed = next(row for row in declaration["feeds"] if row["dataset_key"] == "us_equity_fmp_eod")
+    feed["schedule"]["local_time"] = "18:00"
+    feed["completion_deadline"]["local_time"] = "06:00"
     current = build_artifacts(ProviderCatalog.model_validate(declaration))
     assert {path for path in previous if current[path] != previous[path]} == {
         Path("backend/app/generated/provider_metadata.v1.json"),
@@ -377,13 +389,22 @@ def test_inventory_preserves_image_sharing_and_all_roles(declaration):
     artifacts = build_artifacts(ProviderCatalog.model_validate(declaration))
     inventory = json.loads(artifacts[Path("infra/deploy/generated/provider_inventory.v1.json")])
     assert inventory["images"] == ["factset", "finlab", "twelve_data"]
-    # One historical and one Full consumer per provider lane: FinLab's intraday lane adds two.
-    assert len(inventory["consumers"]) == 18
+    # One historical and one Full consumer per provider lane: FinLab's intraday lane and
+    # FMP's equity lane add two each.
+    assert len(inventory["consumers"]) == 20
+    # Twelve Data keeps both consumers although none of its feeds is daily (#932): the
+    # Full one settles the work it still holds and reports to its control.
+    assert {c["name"] for c in inventory["consumers"] if c["provider"] == "twelve_data"} == {
+        "findb-full-market-twelve-data",
+        "findb-historical-twelve-data",
+    }
     # The public exchange providers and FMP run on the Twelve Data image.
     for provider in ("taifex", "hkex", "fmp", "twse", "tpex"):
+        lanes = ("", "equity-") if provider == "fmp" else ("",)
         assert {c["name"] for c in inventory["consumers"] if c["provider"] == provider} == {
-            f"findb-full-market-{provider}",
-            f"findb-historical-{provider}",
+            f"findb-{role}-{lane}{provider}"
+            for role in ("full-market", "historical")
+            for lane in lanes
         }
         assert all(
             c["image_key"] == "twelve_data"
@@ -398,22 +419,27 @@ FINLAB_INTRADAY = ("tw_equity_bar_1m", "tw_etf_bar_1m", "tw_equity_tick", "tw_et
 
 
 def _intraday_lane(declaration, lane="intraday"):
+    """Only FinLab's intraday feeds in ``lane``; every other feed in the default lane."""
     for feed in declaration["feeds"]:
-        if feed["provider"] == "finlab" and feed["dataset_key"] in FINLAB_INTRADAY:
-            feed["lane"] = lane
+        intraday = feed["provider"] == "finlab" and feed["dataset_key"] in FINLAB_INTRADAY
+        feed["lane"] = lane if intraday else "default"
     return declaration
 
 
-def test_only_finlab_intraday_feeds_leave_the_default_lane(declaration):
+def test_only_these_feeds_leave_the_default_lane(declaration):
     from app.services.provider_metadata import provider_lanes, work_lane
 
     assert {
-        (feed["provider"], feed["dataset_key"])
+        (feed["provider"], feed["dataset_key"], feed["lane"])
         for feed in declaration["feeds"]
         if feed["lane"] != "default"
-    } == {("finlab", key) for key in FINLAB_INTRADAY}
+    } == {
+        *(("finlab", key, "intraday") for key in FINLAB_INTRADAY),
+        ("fmp", "us_equity_fmp_eod", "equity"),
+    }
     assert provider_lanes("finlab") == ("default", "intraday")
-    assert all(provider_lanes(p) == ("default",) for p in ("twelve_data", "fmp", "taifex"))
+    assert provider_lanes("fmp") == ("default", "equity")
+    assert all(provider_lanes(p) == ("default",) for p in ("twelve_data", "taifex"))
     for key in FINLAB_INTRADAY:
         assert work_lane("finlab", key) == "intraday"
     for key in ("tw_equity_eod", "tw_etf_eod"):
@@ -506,7 +532,7 @@ def test_new_feed_and_drain_derive_consumer_views(declaration):
     declaration["feeds"].append(feed)
     artifacts = build_artifacts(ProviderCatalog.model_validate(declaration))
     inventory = json.loads(artifacts[Path("infra/deploy/generated/provider_inventory.v1.json")])
-    assert len(inventory["consumers"]) == 20
+    assert len(inventory["consumers"]) == 22
     assert (
         'example: ["example_eod"]'
         in artifacts[Path("dashboard/src/lib/generated/provider-catalog.ts")]
@@ -553,9 +579,11 @@ def test_fetcher_adapter_scopes_match_catalog_without_clocks(declaration):
     catalog = ProviderCatalog.model_validate(declaration)
     # A historical-only feed (#852) has no daily consumer scope.
     acquiring = [f for f in catalog.feeds if f.capabilities.acquisition]
+    # Nor has a provider none of whose feeds is daily (Twelve Data, #932).
+    assert "twelve_data" not in _SCOPES
     assert _SCOPES == {
-        p.provider: {f.dataset_key for f in acquiring if f.provider == p.provider}
-        for p in catalog.providers
+        provider: {f.dataset_key for f in acquiring if f.provider == provider}
+        for provider in {f.provider for f in acquiring}
     }
     assert len(acquisition_feeds()) == len(acquiring)
     assert all(
@@ -720,13 +748,15 @@ def test_universe_modes_are_catalog_fields(monkeypatch, declaration):
     }
     assert dated == {("taifex", "tw_futures_eod")}
     assert ("taifex", "tw_futures_eod") not in universe_refresh.refreshable_feeds()
-    assert ("twelve_data", "us_equity_eod") in universe_refresh.refreshable_feeds()
+    assert ("fmp", "us_equity_fmp_eod") in universe_refresh.refreshable_feeds()
+    # A feed that only fills gaps borrows the daily feed's list and refreshes none.
+    assert ("twelve_data", "us_equity_eod") not in universe_refresh.refreshable_feeds()
     # Declaring a feed dated removes its Owner refresh without a provider list.
-    feed = next(f for f in declaration["feeds"] if f["dataset_key"] == "us_equity_eod")
+    feed = next(f for f in declaration["feeds"] if f["dataset_key"] == "us_equity_fmp_eod")
     feed["universe_mode"] = "dated"
     catalog = ProviderCatalog.model_validate(declaration)
     monkeypatch.setattr("app.services.provider_metadata.provider_catalog", lambda: catalog)
-    assert ("twelve_data", "us_equity_eod") not in universe_refresh.refreshable_feeds()
+    assert ("fmp", "us_equity_fmp_eod") not in universe_refresh.refreshable_feeds()
 
 
 def test_historical_requests_per_date_rules(declaration):

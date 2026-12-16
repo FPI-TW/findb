@@ -124,6 +124,9 @@ jobs:
               findb-fetch-historical-backfill --provider "$1" --check
               # Every lane of the provider has its historical consumer (#731).
               [ "$1" != finlab ] || findb-fetch-historical-backfill --provider finlab --lane intraday --check
+              # The FMP US equity feed runs in its own lane (#932).
+              [ "$1" != fmp ] || findb-fetch-runtime --provider fmp --lane equity --execution-profile full_market --config /app/configs/bootstrap.local.v1.json --check
+              [ "$1" != fmp ] || findb-fetch-historical-backfill --provider fmp --lane equity --check
             ' sh "$provider"
           done
 

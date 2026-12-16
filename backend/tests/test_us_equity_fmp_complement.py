@@ -4,7 +4,7 @@ Twelve Data planned the dates before the switch and FMP fills them; FMP plans th
 dates since and Twelve Data fills them. Most tests use a Twelve Data plan.
 """
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -19,6 +19,7 @@ from app.models.registry import (
     HistoricalBackfillRequest,
     IngestionRun,
     SchedulerControl,
+    SchedulerDataset,
     UniverseMember,
     UniverseMemberListing,
     UniverseRelease,
@@ -36,6 +37,7 @@ from app.services.normalize.types import MappedRecord
 from app.services.provider_metadata import acquisition_scopes, source_scopes
 from app.utils import uuid7
 from tests import test_member_historical
+from tests.test_full_market import _calendar
 from tests.test_member_historical import (
     FIRST,
     NOW,
@@ -51,6 +53,13 @@ from tests.test_member_historical import (
 PRIMARY = ("twelve_data", "us_equity_eod")
 COMPLEMENT = ("fmp", "us_equity_fmp_eod")
 COMPLEMENT_REASON = "fmp_complement"
+
+
+@pytest.fixture(autouse=True)
+async def published_us_calendar(test_session):
+    """FMP's US equity feed requires a published calendar, for backfills too (#932)."""
+    await _calendar(test_session, "US", {FIRST, SECOND})
+    await test_session.commit()
 
 
 async def _fmp_row(
@@ -109,9 +118,12 @@ def test_the_complement_feed_is_historical_only_and_out_of_the_daily_scope():
     reverse = complement_of(*COMPLEMENT)
     assert reverse.feed == PRIMARY and reverse.reason == "twelve_data_complement"
     assert reverse.symbol("BRK.B") == "BRK.B"
-    # The FMP credential may write it; the FMP control never starts or refreshes it.
+    # FMP's control acquires US equities daily since #932. Twelve Data's credential may
+    # still write its dataset; no control starts or refreshes it.
     assert "us_equity_fmp_eod" in source_scopes()["fmp"]
-    assert "us_equity_fmp_eod" not in acquisition_scopes()["fmp"]
+    assert "us_equity_fmp_eod" in acquisition_scopes()["fmp"]
+    assert source_scopes()["twelve_data"] == ["us_equity_eod"]
+    assert "twelve_data" not in acquisition_scopes()
     complement = complement_of(*PRIMARY)
     assert complement.feed == COMPLEMENT and complement.reason == COMPLEMENT_REASON
     assert complement.symbol("BRK.B") == "BRK-B"
@@ -286,28 +298,39 @@ async def test_the_complement_of_a_date_is_queued_shortly_before_its_deadline(
 async def test_the_monitor_round_queues_due_dates_only_while_the_primary_runs(
     test_session, monkeypatch
 ):
+    """The round follows the feed the catalog acquires daily: FMP's, filled by Twelve Data."""
     _, body, release = await setup(test_session, monkeypatch, "twelve_data")
-    first = await _plan(test_session, "twelve_data", release.release_id, FIRST, body.members[:3])
-    exhausted = await _member(test_session, first, body.members[1].symbol)
-    exhausted.outcome, exhausted.outcome_reason = "blocked", "no_data_exhausted"
-    control = await test_session.get(SchedulerControl, scheduler_key("twelve_data"))
-    if control is None:
-        control = SchedulerControl(
-            scheduler_key=scheduler_key("twelve_data"),
-            provider="twelve_data",
-            slot_id="us_market_window",
-            timezone="America/New_York",
-        )
-        test_session.add(control)
-    control.desired_state = "stopped"
+    monkeypatch.setitem(test_member_historical.SCOPES, "fmp", COMPLEMENT[1])
+    listed = await _fmp_release(test_session, release)
+    # Both feeds planned a date and left a member without a row.
+    await _plan(test_session, "twelve_data", release.release_id, FIRST, body.members[:3])
+    await _plan(test_session, "fmp", listed.release_id, SECOND, body.members)
+    controls = {}
+    for provider in ("twelve_data", "fmp"):
+        control = await test_session.get(SchedulerControl, scheduler_key(provider))
+        if control is None:
+            control = SchedulerControl(
+                scheduler_key=scheduler_key(provider),
+                provider=provider,
+                slot_id="us_market_window",
+                timezone="America/New_York",
+            )
+            test_session.add(control)
+        control.desired_state = "stopped"
+        controls[provider] = control
     await test_session.commit()
 
     assert await complement_backfill.schedule_due_complement_backfills(test_session, now=NOW) == []
-    control.desired_state = "running"
+    # Twelve Data's control starts nothing: the catalog acquires none of its feeds daily,
+    # so its earlier dates are filled on request only.
+    controls["twelve_data"].desired_state = "running"
+    await test_session.commit()
+    assert await complement_backfill.schedule_due_complement_backfills(test_session, now=NOW) == []
+    controls["fmp"].desired_state = "running"
     await test_session.commit()
     queued = await complement_backfill.schedule_due_complement_backfills(test_session, now=NOW)
-    assert [(request.dataset_key, request.start_date) for request in queued] == [
-        (COMPLEMENT[1], FIRST)
+    assert [(request.provider, request.dataset_key, request.start_date) for request in queued] == [
+        (*PRIMARY, SECOND)
     ]
 
 
@@ -709,3 +732,48 @@ async def test_an_fmp_row_is_never_replaced_by_twelve_data_only_by_a_newer_fmp_f
     # FMP's later pass over the same date replaces its own early value, never the reverse.
     assert await write(COMPLEMENT, 21, 3) == ("fmp", Decimal(21), 1)
     assert await write(COMPLEMENT, 22, 2) == ("fmp", Decimal(21), 1)
+
+
+async def test_seed_keeps_twelve_datas_control_so_its_gap_backfills_stay_authorized(test_session):
+    """No feed of Twelve Data is daily, yet its backfills are authorized by its control."""
+    from scripts.seed_data import seed_datasets
+
+    await seed_datasets(test_session)
+    key = scheduler_key("twelve_data")
+    control = await test_session.get(SchedulerControl, key)
+    # A new database gets the clock the deploy's schedule inspection expects of the row.
+    assert (control.desired_state, control.timezone, control.scheduled_local_time) == (
+        "stopped",
+        "America/New_York",
+        time(17),
+    )
+    bound = await test_session.scalars(
+        select(SchedulerDataset.dataset_key).where(SchedulerDataset.scheduler_key == key)
+    )
+    assert list(bound) == [PRIMARY[1]]
+    assert await historical_backfill._provider_scope_active(test_session, *PRIMARY)
+    # FMP's control now carries the daily US equity feed.
+    carried = await test_session.scalars(
+        select(SchedulerDataset.dataset_key).where(
+            SchedulerDataset.scheduler_key == scheduler_key("fmp")
+        )
+    )
+    assert COMPLEMENT[1] in set(carried)
+
+    # A row that exists is the operator's: seeding again changes nothing of it.
+    control.desired_state, control.revision = "running", 7
+    await test_session.commit()
+    await seed_datasets(test_session)
+    await test_session.refresh(control)
+    assert (control.desired_state, control.revision) == ("running", 7)
+
+
+def test_a_provider_without_a_daily_feed_has_no_readiness_scope():
+    """Twelve Data's stored readiness no longer validates; its daily consumer sends none."""
+    from pydantic import ValidationError
+
+    from tests.full_market_fixtures import declaration
+
+    assert declaration("fmp", uuid7(), [COMPLEMENT[1]]).datasets == [COMPLEMENT[1]]
+    with pytest.raises(ValidationError, match="Readiness scope is invalid"):
+        declaration("twelve_data", uuid7(), [PRIMARY[1]])

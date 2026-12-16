@@ -26,8 +26,7 @@ NOW = datetime(2026, 7, 22, 8, tzinfo=timezone.utc)
 
 # Each provider's whole Source scope, so a dataset seed declares wrongly shows up here.
 FULL_MARKET_SCOPES = {
-    provider: list(PROVIDER_DATASET_SCOPE[provider])
-    for provider in ("finlab", "taifex", "twelve_data")
+    provider: list(PROVIDER_DATASET_SCOPE[provider]) for provider in ("finlab", "taifex", "fmp")
 }
 
 
@@ -344,6 +343,28 @@ async def test_inactive_dataset_is_error_but_missing_calendar_is_allowed(
     assert "tw_futures_eod:calendar_does_not_cover_evaluation_date" not in row.configuration_errors
     assert row.configuration_status == "error"
     assert row.pending_feeds == ()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("desired", ["stopped", "running"])
+async def test_a_control_whose_provider_only_fills_gaps_has_nothing_due(
+    test_session, monkeypatch, desired
+):
+    """Twelve Data keeps its control for gap backfills; none of its feeds is daily (#932)."""
+    monkeypatch.setitem(FULL_MARKET_SCOPES, "twelve_data", ["us_equity_eod"])
+    control, _ = await _setup_full_market(test_session, "twelve_data")
+    control.desired_state = desired
+    await test_session.flush()
+    row = (await list_market_freshness(test_session, now=NOW))[0]
+    assert (row.provider, row.dataset_keys, row.markets) == (
+        "twelve_data",
+        ("us_equity_eod",),
+        ("US",),
+    )
+    assert (row.configuration_status, row.configuration_errors) == ("ready", ())
+    assert row.active_dataset_keys == row.pending_feeds == row.feeds == ()
+    assert row.feed_count == row.late_feed_count == 0
+    assert row.status == "not_due"
 
 
 @pytest.mark.asyncio

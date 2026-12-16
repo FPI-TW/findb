@@ -123,18 +123,23 @@ def test_native_coordinator_scopes_readonly_probes(
         spec = json.loads(kwargs["environment"]["FINDB_NATIVE_EVIDENCE_SPEC"])
         assert spec["environment"] == environment and spec["execution_profile"] == profile
         provider = spec.get("provider")
-        if provider:
+        if not provider:
+            return {"command_id": str(len(calls)), "payload": backend}
+        prefix = f"findb-{profile.replace('_', '-')}-"
+        asked = {p["dataset_key"] for p in spec["plans"]}
+        # FMP's US equity feed is read from its own lane's consumer and checkpoint.
+        lane = {"us_equity_fmp_eod"} if provider == "fmp" else set()
+        if kwargs["container"] == prefix + "equity-fmp":
+            assert asked == lane
+        else:
+            assert kwargs["container"] == prefix + provider.replace("_", "-")
             assert (
-                kwargs["container"]
-                == f"findb-{profile.replace('_', '-')}-{provider.replace('_', '-')}"
+                asked
+                == {f["dataset_key"] for f in backend["feeds"] if f["provider"] == provider} - lane
             )
-            assert {p["dataset_key"] for p in spec["plans"]} == {
-                f["dataset_key"] for f in backend["feeds"] if f["provider"] == provider
-            }
-        return {
-            "command_id": str(len(calls)),
-            "payload": fetchers[provider] if provider else backend,
-        }
+        payload = deepcopy(fetchers[provider])
+        payload["plans"] = [p for p in payload["plans"] if p["dataset_key"] in asked]
+        return {"command_id": str(len(calls)), "payload": payload}
 
     monkeypatch.setattr(collector, "_ssm_probe", probe)
     output = tmp_path / "evidence.json"
@@ -158,9 +163,11 @@ def test_native_coordinator_scopes_readonly_probes(
         ],
     )
     assert collector.main() == 0
-    # The Backend, then each sampled provider: Twelve Data, FactSet, FinLab, TAIFEX, FMP,
-    # TWSE and TPEx.
+    # The Backend, then each sampled consumer: FactSet, FinLab, TAIFEX, FMP and its
+    # equity lane, TWSE and TPEx. Twelve Data acquires nothing daily (#932).
     assert len(calls) == 8
+    assert [call["container"] for call in calls].count("findb-full-market-equity-fmp") == 1
+    assert not any("twelve-data" in call["container"] for call in calls)
     assert os.stat(output).st_mode & 0o777 == 0o600
     assert json.loads(output.read_text())["assessment"]["passed"]
     monkeypatch.setattr(collector, "_aws_json", lambda args: {"Account": "wrong"})

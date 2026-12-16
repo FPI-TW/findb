@@ -31,8 +31,8 @@ async def credential(db, provider="finlab", datasets=None):
 
 @pytest.mark.parametrize(
     "provider,count",
-    # FMP's credential also covers its historical-only equity feed, never published (#852).
-    [("finlab", 8), ("twelve_data", 1), ("factset", 1), ("taifex", 1), ("fmp", 3)],
+    # FMP publishes its three index feeds and, since #932, the US equity feed.
+    [("finlab", 8), ("factset", 1), ("taifex", 1), ("fmp", 4)],
 )
 async def test_publication_is_credential_scoped_and_independent_of_running(
     client, test_session, monkeypatch, provider, count
@@ -75,8 +75,9 @@ async def test_publication_is_credential_scoped_and_independent_of_running(
 
 
 async def test_a_credential_of_only_historical_feeds_has_no_schedule(client, test_session):
+    """Twelve Data only fills gaps since #932: its consumers have no round to plan."""
     await seed_datasets(test_session)
-    _, key = await credential(test_session, "fmp", datasets=["us_equity_fmp_eod"])
+    _, key = await credential(test_session, "twelve_data", datasets=["us_equity_eod"])
     response = await client.get(
         URL, params={"execution_profile": "full_market"}, headers={"X-API-Key": key}
     )
@@ -147,43 +148,50 @@ def test_digest_binds_environment(monkeypatch, environment):
     monkeypatch.setattr(
         feed_schedule, "get_settings", lambda: SimpleNamespace(APP_ENVIRONMENT=environment)
     )
-    first = execution_config("twelve_data", ["us_equity_eod"], "full_market")
+    first = execution_config("fmp", ["us_equity_fmp_eod"], "full_market")
     assert first.environment == environment
     assert (
         first.schedule_digest
-        == execution_config("twelve_data", ["us_equity_eod"], "full_market").schedule_digest
+        == execution_config("fmp", ["us_equity_fmp_eod"], "full_market").schedule_digest
     )
+    with pytest.raises(ValueError, match="no complete schedule"):
+        execution_config("twelve_data", ["us_equity_eod"], "full_market")
 
 
 @pytest.mark.parametrize(
     "clock,expected",
     [
-        ("2026-03-07T22:00:00+00:00", "2026-03-08T21:00:00+00:00"),
-        ("2026-10-31T21:00:00+00:00", "2026-11-01T22:00:00+00:00"),
-        ("2026-12-31T22:00:00+00:00", "2027-01-01T22:00:00+00:00"),
-        ("2026-11-09T21:59:59+00:00", "2026-11-09T22:00:00+00:00"),
+        ("2026-03-07T22:30:00+00:00", "2026-03-08T21:30:00+00:00"),
+        ("2026-10-31T21:30:00+00:00", "2026-11-01T22:30:00+00:00"),
+        ("2026-12-31T22:30:00+00:00", "2027-01-01T22:30:00+00:00"),
+        ("2026-11-09T22:29:59+00:00", "2026-11-09T22:30:00+00:00"),
     ],
 )
 def test_exchange_clock_dst_boundaries_and_year_rollover(clock, expected):
-    view = feed_schedule_view("twelve_data", "us_equity_eod", datetime.fromisoformat(clock))
+    view = feed_schedule_view("fmp", "us_equity_fmp_eod", datetime.fromisoformat(clock))
     assert view.next_scheduled_at == datetime.fromisoformat(expected)
-    assert view.scheduled_time == "17:00" and view.source_timezone == "America/New_York"
+    assert view.scheduled_time == "17:30" and view.source_timezone == "America/New_York"
+    # A feed the catalog does not acquire daily has no schedule to show.
+    assert feed_schedule_view("twelve_data", "us_equity_eod", datetime.fromisoformat(clock)) is None
 
 
 def test_completion_and_bounded_deadlines_are_independent():
-    view = feed_schedule_view("twelve_data", "us_equity_eod", datetime.now(timezone.utc))
-    # 12 hours after 17:00 New York: 18:00 Taipei in winter, 17:00 in summer.
+    view = feed_schedule_view("fmp", "us_equity_fmp_eod", datetime.now(timezone.utc))
+    # 12 hours after 17:30 New York: 18:30 Taipei in winter, 17:30 in summer.
     assert (
         deadline_at(view.completion_deadline, date(2026, 12, 31)).isoformat()
-        == "2027-01-01T10:00:00+00:00"
+        == "2027-01-01T10:30:00+00:00"
     )
     assert (
         deadline_at(view.completion_deadline, date(2026, 7, 15)).isoformat()
-        == "2026-07-16T09:00:00+00:00"
+        == "2026-07-16T09:30:00+00:00"
     )
+    assert view.bounded_monitor.deadline is None
+    # The bounded monitor's clock is its own: 17:00 Taipei, before the 19:30 start.
+    view = feed_schedule_view("finlab", "tw_equity_eod", datetime.now(timezone.utc))
     assert (
         deadline_at(view.bounded_monitor.deadline, date(2026, 12, 31)).isoformat()
-        == "2027-01-01T01:15:00+00:00"
+        == "2026-12-31T09:00:00+00:00"
     )
     for provider, key, expected in [
         ("finlab", "tw_equity_eod", "2026-11-09T23:30:00+00:00"),
@@ -201,12 +209,12 @@ def test_completion_and_bounded_deadlines_are_independent():
 def test_schedule_change_changes_snapshot_but_slot_does_not(monkeypatch):
     catalog = provider_metadata.provider_catalog().model_copy(deep=True)
     monkeypatch.setattr(provider_metadata, "provider_catalog", lambda: catalog)
-    before = execution_config("twelve_data", ["us_equity_eod"], "full_market")
-    feed = next(f for f in catalog.feeds if f.provider == "twelve_data")
+    before = execution_config("fmp", ["us_equity_fmp_eod"], "full_market")
+    feed = next(f for f in catalog.feeds if f.dataset_key == "us_equity_fmp_eod")
     feed.delivery.slot_id = "taiwan_market_window"
-    assert execution_config("twelve_data", ["us_equity_eod"], "full_market") == before
+    assert execution_config("fmp", ["us_equity_fmp_eod"], "full_market") == before
     feed.schedule.local_time = "18:00"
-    after = execution_config("twelve_data", ["us_equity_eod"], "full_market")
+    after = execution_config("fmp", ["us_equity_fmp_eod"], "full_market")
     assert after.schedule_digest != before.schedule_digest
     assert after.feeds[0].scheduled_time == "18:00"
 
@@ -232,6 +240,10 @@ async def test_admin_feed_projection_uses_same_resolver(client, admin_headers, t
     rows = response.json()["data"]
     for provider in (row.provider for row in provider_metadata.provider_catalog().providers):
         row = next(r for r in rows if r["scheduler_key"] == f"full_market_{provider}_v1")
+        if provider == "twelve_data":
+            # Its control stays for gap backfills; none of its feeds is scheduled (#932).
+            assert (row["dataset_keys"], row["feed_schedules"]) == (["us_equity_eod"], [])
+            continue
         expected = execution_config(provider, row["dataset_keys"], "full_market")
         assert [
             {k: v for k, v in f.items() if k != "next_scheduled_at"} for f in row["feed_schedules"]
@@ -271,17 +283,20 @@ async def test_unavailable_schedule_does_not_return_partial_or_stale_snapshot(
 @pytest.mark.parametrize(
     "clock, expected",
     [
-        ("2026-03-09T20:59:59+00:00", "2026-03-08"),
-        ("2026-03-09T21:00:00+00:00", "2026-03-09"),
-        ("2026-11-02T21:59:59+00:00", "2026-11-01"),
-        ("2026-11-02T22:00:00+00:00", "2026-11-02"),
+        ("2026-03-09T21:29:59+00:00", "2026-03-08"),
+        ("2026-03-09T21:30:00+00:00", "2026-03-09"),
+        ("2026-11-02T22:29:59+00:00", "2026-11-01"),
+        ("2026-11-02T22:30:00+00:00", "2026-11-02"),
         ("2027-01-01T00:00:00+00:00", "2026-12-31"),
     ],
 )
 def test_catalog_trigger_boundary_and_dst(clock, expected):
     from app.services.feed_schedule import latest_due_date
 
-    assert latest_due_date("us_equity_eod", datetime.fromisoformat(clock)).isoformat() == expected
+    due = latest_due_date("us_equity_fmp_eod", datetime.fromisoformat(clock))
+    assert due.isoformat() == expected
+    with pytest.raises(ValueError, match="no acquisition schedule"):
+        latest_due_date("us_equity_eod", datetime.fromisoformat(clock))
 
 
 @pytest.mark.parametrize(
@@ -292,11 +307,19 @@ def test_catalog_trigger_boundary_and_dst(clock, expected):
         # TAIFEX waits for its 17:00 start, not the 13:45 close.
         ("taifex", "tw_futures_eod", ("13:45:00", "Asia/Taipei"), "2026-11-20T09:00:00+00:00"),
         ("finlab", "tw_equity_eod", ("13:30:00", "Asia/Taipei"), "2026-11-20T11:30:00+00:00"),
+        # FMP's first fetch is 1.5 hours after the close.
+        (
+            "fmp",
+            "us_equity_fmp_eod",
+            ("16:00:00", "America/New_York"),
+            "2026-11-20T22:30:00+00:00",
+        ),
+        # Twelve Data has no daily schedule since #932: its backfill is ready at the close.
         (
             "twelve_data",
             "us_equity_eod",
             ("16:00:00", "America/New_York"),
-            "2026-11-20T22:00:00+00:00",
+            "2026-11-20T21:00:00+00:00",
         ),
         # A retained dataset without a catalog schedule is ready at the close.
         ("finlab", "tw_equity_minute", ("13:30:00", "Asia/Taipei"), "2026-11-20T05:30:00+00:00"),

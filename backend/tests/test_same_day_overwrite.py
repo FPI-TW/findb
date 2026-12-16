@@ -43,6 +43,18 @@ async def _first_plan(db):
     return body
 
 
+def test_us_equities_are_acquired_again_four_hours_after_the_close():
+    """FMP's first fetch is 1.5 hours after the close, before its values settle (#932)."""
+    from app.services.provider_metadata import acquisition_feed
+
+    assert same_day_overwrite.OVERWRITE_FEEDS == {("fmp", "us_equity_fmp_eod"): DELAY}
+    feed = acquisition_feed("fmp", "us_equity_fmp_eod")
+    # The later pass is an ordinary backfill of the feed, one request for the date.
+    assert feed.capabilities.historical == "executable"
+    assert (feed.historical_cohort, feed.historical_requests_per_date) == ("dated_release", 1)
+    assert feed.schedule.local_time == "17:30"
+
+
 async def test_a_new_plan_queues_its_own_date_for_every_member_after_the_delay(
     test_session, monkeypatch
 ):

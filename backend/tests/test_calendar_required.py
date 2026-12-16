@@ -28,6 +28,8 @@ def test_index_and_institutional_feeds_require_a_calendar() -> None:
         ("fmp", "hk_index_eod"),
         ("fmp", "us_index_eod"),
         ("fmp", "us_dollar_index_eod"),
+        # FMP's whole-market file has no row for a closed day; nothing else says so.
+        ("fmp", "us_equity_fmp_eod"),
         ("twse", "tw_twse_index_eod"),
         ("tpex", "tw_tpex_index_eod"),
         # The exchanges' institutional tables are published on trading days only.

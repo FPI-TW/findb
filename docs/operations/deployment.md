@@ -308,15 +308,16 @@ Staging replay 不執行 image publish；FinDB／Fetcher CD 的 deploy job 使�
 
 ## Runtime 與持久化狀態
 
-每次 Fetcher bundle v10 部署固定安裝十八個 consumers：每個 provider 一個 `findb-full-market-<suffix>`
+每次 Fetcher bundle v11 部署固定安裝二十個 consumers：每個 provider 一個 `findb-full-market-<suffix>`
 與一個 `findb-historical-<suffix>`，再加上 FinLab `intraday` 執行線的 `findb-full-market-intraday-finlab` 與
-`findb-historical-intraday-finlab`。Daily 使用 `findb-fetch-runtime --execution-profile full_market`、
+`findb-historical-intraday-finlab`，以及 FMP `equity` 執行線的 `findb-full-market-equity-fmp` 與
+`findb-historical-equity-fmp`。Daily 使用 `findb-fetch-runtime --execution-profile full_market`、
 catalog 的 feeds 與 calendar；沒有 Pilot profile 或 enable flag，安裝拓撲不隨設定改變。
 
 Consumer 拓撲由 catalog 產生的 `infra/deploy/generated/provider_inventory.v1.json` 決定，每列有
 `name`、`provider`、`role`、`lane`、`image_key`：每條[執行線](../architecture/provider_work.md#權威範圍與排序)
-一個 Full 與一個 historical consumer。目前只有 FinLab 的四條盤中 feed 在 `intraday`，其他 consumers 的指令與
-檔名都不變。非 default lane 的 consumer 名稱是 `findb-full-market-<lane>-<suffix>` 與
+一個 Full 與一個 historical consumer。目前 FinLab 的四條盤中 feed 在 `intraday`、FMP 的美股日線在 `equity`，
+其他 consumers 的指令與檔名都不變。非 default lane 的 consumer 名稱是 `findb-full-market-<lane>-<suffix>` 與
 `findb-historical-<lane>-<suffix>`（lane 的 `_` 換成 `-`），指令多帶 `--lane <lane>`。Full 的 checkpoint 是
 `<Full 目錄>/state-<provider>-<lane>.sqlite3`；historical 與 default 共用 provider 的 historical 目錄。兩者都與
 default 共用同一 provider image 與 SDK cache。
@@ -379,8 +380,11 @@ Backend API 以 `exec uvicorn` 接收停止訊號，dispatcher 使用 init 轉�
   開始，container regression 從此 revision 升級。
 - Fetcher：`fetcher-v0.1.62` 與 bundle v10（十八個 consumers，見
   [盤中執行線的回補 consumer](#盤中執行線的回補-consumer)；兩環境 2026-12-02 起 accepted，#691 第 3c 步）。CD 只部署
-  v10，host preflight 只接受已安裝 v10，部署後的 runtime recovery 也要求十八個 consumers 齊全；manifest 必須帶
-  v2–v10 的全部 topology markers。主機上只能有這些 consumers：
+  bundle v11（[FMP 美股每日 feed 與 equity 執行線](#fmp-美股每日-feed-與-equity-執行線)）；host preflight 接受已安裝
+  v10 或 v11：v10 主機可以整組缺少 FMP `equity` 執行線的兩個 consumers（只有其中一個則拒絕），v11 主機必須二十個
+  齊全，部署後的 runtime recovery 同樣容許尚未安裝的這一組。v11 的 manifest 必須帶 v2–v11 的全部 topology
+  markers，v10 的不得帶 v11 的。兩環境都 accepted bundle v11 與 migration `a4c6e8f0b2d5` 之後，下限前進到這兩項，
+  host preflight 改為只接受 v11。主機上只能有這些 consumers：
   Pilot／Shioaji 殘留與統一版以前的 scheduler 一律以 unknown consumer 拒絕，部署不再自動封存或移除它們。
   這個版本已包含 provider-work journal 與 Full checkpoint 分檔（`fetcher-v0.1.51`，見下節）、historical 跟著
   feed 的執行線，且不含舊 historical executor。
@@ -624,8 +628,9 @@ first dates、既有 plan／work／receipts，retired rows 不動。既有 froze
 新 plan 使用 catalog。FMP control 的顯示時鐘與 slot 隨同一交易日期最早的 feed，這次改為香港 20:00、
 `asia_pacific_markets_window`。各 feed 沿用自己的 slot。
 
-最新一個改排程的 migration 同時是部署前的 schedule inspection，目前是 `b7d9e1f3a5c8`（兩檔台股指數改到台北
-18:15，TWSE control 跟著最早的 feed 改為 15:30、TPEx 改為 17:30，#928）。部署時 Schema-v4
+最新一個改排程的 migration 同時是部署前的 schedule inspection，目前是 `a4c6e8f0b2d5`（FMP 美股日線加入每日排程，
+紐約 17:30，#932；其餘沿用 `b7d9e1f3a5c8` 的規則：兩檔台股指數台北 18:15，TWSE control 15:30、TPEx 17:30，#928）。
+`us_equity_eod` 與 Twelve Data control 不再由 catalog 排程，檢查仍接受它們切換前的時間。部署時 Schema-v4
 coordinator 在 candidate one-shot migration block 以既有 migration credential wrapper 執行
 `python /app/scripts/preflight_catalog_schedule.py`（唯讀 transaction，逐列分類為 `known_old_default`、
 `already_compliant` 或 `unknown_difference`），成功才執行 Alembic、exact revision check、privilege／credential／registry
@@ -679,7 +684,8 @@ Production 的 FinDB 與 Fetcher CD 都是手動觸發，依同樣順序執行�
 ## FMP provider 加入
 
 FMP provider `fmp` 提供市場指數 feed（`hk_index_eod`、`us_index_eod`、`us_dollar_index_eod`，契約 `market_eod.v2`、
-`asset_class` 為 `index`、必須有已發布的交易所日曆）與只走回補的 `us_equity_fmp_eod`。使用 Twelve Data image，historical
+`asset_class` 為 `index`、必須有已發布的交易所日曆）與美股日線 `us_equity_fmp_eod`（原本只走回補，#932 起每日抓取，
+見 [FMP 美股每日 feed 與 equity 執行線](#fmp-美股每日-feed-與-equity-執行線)）。使用 Twelve Data image，historical
 目錄 `/var/lib/findb-fmp-fetcher/historical`。與 HKEX 不同，FMP 需要 provider credential：
 
 - Source key：`findb/<environment>/fetcher/api/source/fmp` 的 `FETCHER_FMP_SOURCE_CLIENT_KEY`（credential `fetcher-fmp`）。
@@ -769,16 +775,56 @@ migration），再由 migration `7f2aee5ed129` 刪除欄位與索引。Downgrade
 
 ## FMP 美股互補 dataset
 
-Migration `17f1a045f163` 新增只走回補的 dataset `us_equity_fmp_eod`（#852）。它不綁 scheduler，也沒有每日排程。
+Migration `17f1a045f163` 新增 dataset `us_equity_fmp_eod`（#852），當時只走回補：不綁 scheduler，也沒有每日排程。
 FMP 的 Source credential 只在範圍恰為三條指數 dataset 時放寬；部署的 credential 對帳也會依 catalog 補上。
-每日排程、admission 與名單更新只看每日抓取的 feed（`PROVIDER_ACQUISITION_SCOPE`），所以 `full_market_fmp_v1`
-的範圍與啟動條件不變。
+#932 起它是美股的每日 feed，見下一節。
 
 - **版本依賴**：Fetcher `fetcher-v0.1.65` 起含 `eod-bulk` adapter 與新的 descriptor，舊版 Fetcher 不認得這個 dataset
   的抓取方式。FinDB 至少要 `findb-v0.1.72`（#858）：之前的版本拒絕引用 `.csv.gz` raw 的完成證據，FMP 檔案有缺漏的
   日期會失敗。
 - **Downgrade**：dataset 已有 run、provider work 或回補 request 時拒絕。
 - **Rollback**：回退到舊 Backend image 前必須先 downgrade 到 `7f2aee5ed129`；已使用後只能往前修。
+
+## FMP 美股每日 feed 與 equity 執行線
+
+美股個股日線改由 FMP 每日抓取、Twelve Data 只補缺（#932，規則見
+[Full market 操作指南](full_market.md#美股日線fmp-為主twelve-data-補缺)）。Catalog 把 `us_equity_fmp_eod` 改為每日抓取
+（紐約 17:30、期限次日 05:30、必須有已發布的 US 日曆）並放到 FMP 的 `equity` 執行線；`us_equity_eod`
+（Twelve Data）改為 `acquisition=false`、沒有排程，只保留回補。Inventory 多兩個 consumers
+（`findb-full-market-equity-fmp`、`findb-historical-equity-fmp`），共二十個。
+
+- **Migration `a4c6e8f0b2d5`**（同時是新的 schedule inspection）只動 `us_equity_fmp_eod`：
+  - 它在 FMP `default` 執行線的 provider work（任何狀態）改到 `equity`。有 work 是 `running`／`recovery_blocked`、
+    FMP default owner 正持有這些 work，或未完成的 work 已經跑過一輪（進度在 default consumer 的本機狀態，
+    `equity` 的 consumer 讀不到）時，在任何變更前拒絕。
+  - 設定補上 Full 宣告（未啟用、`calendar_market=US`），排程由 `17f1a045f163` 安裝的台北 17:00 改為紐約 17:30；
+    排程被人工改過時以 unknown difference 拒絕。
+  - 綁定到 `full_market_fmp_v1`。FMP control 的時鐘仍是最早的 feed（香港 20:00）。
+  - `us_equity_eod`、`full_market_twelve_data_v1` 與既有的 plan、告警都不動；空資料庫由 seed 建立這個 control。
+- **Downgrade**：`us_equity_fmp_eod` 已有每日的 plan、decision、admission 或 dataset state，或 FMP `equity` owner 已被
+  使用（generation 大於 0 或持有 attempt）時拒絕；否則還原三項變更並刪除未使用的 owner。回退到舊 Backend image 前
+  必須先 downgrade 到 `741a8915182d`；每日抓取開始後只能往前修。
+- **Fetcher bundle v11**（marker `# fmp-equity-lane-v1:`）：安裝二十個 consumers，CD 只接受 v11。Host preflight
+  與部署後的 runtime recovery 接受還沒有這一組的 v10 主機（見[現行 rollback 下限](#現行-rollback-下限)）。
+  新執行線的 checkpoint（`state-fmp-equity.sqlite3`）與 host lock 由 `release_fetcher_provider.sh` 的
+  `--initialize-state` 建立；第一次 claim 時 Backend 自動登記 host lock（audit `register_host_lock`）。
+- **部署順序**（選在美股當天的補缺已經結束、下一次排程之前；冬令大約是台北 18:30 到隔天 05:00 之間）：
+  1. 確認切換前最後一個交易日的 Twelve Data plan 已經由 FMP 補過缺（切換後不再自動排入這個方向的補缺），
+     且沒有執行中或排隊中的 `us_equity_fmp_eod` 回補（migration 會拒絕已經開始的）。
+  2. Owner 停止所有 controls。舊版 consumer 在 control 停止時不重讀設定；Backend 較新的期間若舊的 Twelve Data
+     每日 consumer 重啟，它拿不到 execution-config（Twelve Data 已沒有每日範圍）而反覆重啟，所以兩個 unit 要接著部署。
+  3. 部署 FinDB，完成後立刻部署 Fetcher。順序不能反過來：新的 `equity` consumers 向舊 Backend claim 會被拒絕。
+  4. Fetcher 部署完成後完整 `tofu apply`：兩個新 container 的告警由 inventory 產生。
+  5. Owner 手動更新 `us_equity_fmp_eod` 名單並發布第一份 baseline（第一份名單不會自動發布），把首日設成單一日期，
+     再啟動 FMP control；control 原本在執行時要先停止再啟動，新 dataset 才會納入凍結範圍。其他 controls 照原本的
+     方式啟動。
+  6. `full_market_twelve_data_v1` 維持停止：它沒有每日資料集，啟動會被 `full_market_scope_invalid` 擋下。
+     Twelve Data 的補缺是回補，不需要這個 control 在執行。
+- **切換後的第一個交易日**要核對：17:30 的 daily 只下載一次檔案、檔案裡沒有的成員回報為受阻且沒有逐成員重試；收盤後 4 小時的
+  `same-day-overwrite` 回補在時間到才開始，並更新已寫入的值；次日 05:15 的 `complement:us_equity_eod:<日期>` 只請求
+  沒有列的成員；期限後沒有未完成告警。
+- **退回 Twelve Data 每日抓取**：以新的 PR 把 catalog 的兩條 feed 與 `OVERWRITE_FEEDS` 改回去（Twelve Data 的每日
+  程式在另一個 PR 移除之前都還在），照同樣的順序部署。`equity` 執行線與 bundle v11 保留。
 
 ## 盤中整月大量回補
 
@@ -816,8 +862,8 @@ historical consumer，第十八個 consumer 是 `findb-historical-intraday-finla
 共用 intraday 的 host lock 與 work journal（一次只有一個在跑），與 `findb-historical-finlab` 共用 historical
 目錄、SDK cache 與 Source key。沒有 migration。
 
-- **Fetcher bundle v10**（marker `# historical-lanes-v1:`）：CD 只接受 v10，host preflight 與 runtime recovery 只接受
-  十八個齊全的 v10 主機（[現行 rollback 下限](#現行-rollback-下限)）。
+- **Fetcher bundle v10**（marker `# historical-lanes-v1:`）：十八個 consumers，是現行的
+  [rollback 下限](#現行-rollback-下限)；CD 現在部署的是 v11。
 - **依賴**：image 須含 historical CLI 的 `--lane`；Backend 要有 historical 跟著 lane 的 claim，否則這個 consumer 只會閒置。
 - **盤中回補的 catalog 開關**（四條盤中 feed 為 `historical: executable`）：沒有 migration，Backend 的 metadata 與
   Fetcher 的 descriptors 都由 catalog 重產，改動時兩個 unit 都要部署，順序是**先 Fetcher、後 FinDB**：

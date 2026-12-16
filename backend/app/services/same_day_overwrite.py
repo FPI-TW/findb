@@ -32,9 +32,10 @@ from app.utils import utc_now
 logger = logging.getLogger(__name__)
 
 # (provider, dataset_key) of feeds whose trade date is acquired again, and how long
-# after the session's close. None yet: US equities join when FMP becomes their daily
-# source.
-OVERWRITE_FEEDS: dict[tuple[str, str], timedelta] = {}
+# after the session's close. FMP's US equities are first fetched 1.5 hours after it.
+OVERWRITE_FEEDS: dict[tuple[str, str], timedelta] = {
+    ("fmp", "us_equity_fmp_eod"): timedelta(hours=4),
+}
 CREATED_BY = "system:same-day-overwrite"
 
 

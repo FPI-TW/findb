@@ -39,7 +39,7 @@ from app.services.feed_schedule import feed_schedule_view
 from app.services.full_market_governance import (
     full_market_configuration as _full_market_configuration,
 )
-from app.services.provider_metadata import acquisition_feed
+from app.services.provider_metadata import acquisition_feed, catalog_feed
 from app.services.scheduler_control import (
     list_scheduler_controls,
     scheduler_dataset_keys,
@@ -836,6 +836,12 @@ def _feed_configuration(
     return feeds
 
 
+def _historical_only(provider: str, dataset_key: str) -> bool:
+    """Whether the provider's feed of this dataset accepts deliveries but is not daily."""
+    feed = catalog_feed(provider, dataset_key)
+    return feed is not None and not feed.capabilities.acquisition
+
+
 async def _build_scheduler_freshness(
     db: AsyncSession,
     definition: _SchedulerDefinition,
@@ -860,11 +866,18 @@ async def _build_scheduler_freshness(
         if full_market
         else None
     )
+    # A feed the catalog no longer acquires daily (its provider now only fills another
+    # feed's gaps, #932) stays bound to the control and has nothing due.
+    acquired = [
+        key
+        for key in definition.dataset_keys
+        if not (full_market and _historical_only(definition.provider, key))
+    ]
     readiness = (
         await eligibility(
             db,
             definition.provider,
-            [datasets[key] for key in definition.dataset_keys if key in datasets],
+            [datasets[key] for key in acquired if key in datasets],
             profile=profile,
         )
         if full_market
@@ -881,6 +894,8 @@ async def _build_scheduler_freshness(
             configuration_errors.append(f"dataset_not_found:{dataset_key}")
             continue
         markets.append(dataset.market)
+        if dataset_key not in acquired:
+            continue
         if full_market:
             enabled, previous, errors, blockers = _full_market_configuration(
                 dataset, definition.provider
@@ -910,7 +925,7 @@ async def _build_scheduler_freshness(
             configuration_errors.append(f"dataset_inactive:{dataset_key}")
         feed_configs.extend(_feed_configuration(dataset, definition.providers))
 
-    if full_market and definition.desired_state == "running" and not active_keys:
+    if full_market and definition.desired_state == "running" and acquired and not active_keys:
         configuration_errors.append("full_market_no_enabled_datasets")
 
     expected_by_feed: list[date | None] = []
@@ -1212,7 +1227,7 @@ async def list_market_freshness(
         for definition in full_market:
             first_dates = (await admission_projection(db, definition.provider))["first_start_dates"]
             for key in definition.dataset_keys:
-                if key in datasets:
+                if key in datasets and not _historical_only(definition.provider, key):
                     items.extend(
                         (feed, first_dates.get(key))
                         for feed in _feed_configuration(datasets[key], definition.providers)

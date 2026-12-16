@@ -645,6 +645,7 @@ export FETCHER_IMAGES_PREPARED=true FETCHER_HEALTH_MODE=coordinator
 # finlab-intraday-lane-v1: accepted installations require FinLab's intraday-lane consumer (six providers, thirteen consumers).
 # twse-tpex-consumers-v1: accepted installations require the TWSE and TPEx consumers (eight providers, seventeen consumers).
 # historical-lanes-v1: accepted installations require a historical consumer per provider lane (eight providers, eighteen consumers).
+# fmp-equity-lane-v1: accepted installations require FMP's equity-lane consumers (eight providers, twenty consumers).
 for provider in "${providers[@]}"; do
   image="$(provider_image "$provider")"
   layout="$(provider_host_layout "$provider")"

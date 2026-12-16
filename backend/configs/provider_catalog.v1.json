@@ -216,26 +216,14 @@
       "lifecycle": "active",
       "capabilities": {
         "source": true,
-        "acquisition": true,
+        "acquisition": false,
         "historical": "declared"
       },
-      "schedule": {
-        "timezone": "America/New_York",
-        "local_time": "17:00",
-        "target_date_lag_days": 0
-      },
-      "completion_deadline": {
-        "timezone": "America/New_York",
-        "local_time": "05:00",
-        "trade_date_day_offset": 1
-      },
+      "schedule": null,
+      "completion_deadline": null,
       "bounded_monitor": {
-        "enabled": true,
-        "deadline": {
-          "timezone": "Asia/Taipei",
-          "local_time": "09:15",
-          "trade_date_day_offset": 1
-        }
+        "enabled": false,
+        "deadline": null
       },
       "delivery": {
         "slot_id": "western_markets_window"
@@ -979,7 +967,7 @@
     {
       "provider": "fmp",
       "dataset_key": "us_equity_fmp_eod",
-      "lane": "default",
+      "lane": "equity",
       "market": "US",
       "calendar_market": "US",
       "asset_class": "equity",
@@ -994,11 +982,19 @@
       "lifecycle": "active",
       "capabilities": {
         "source": true,
-        "acquisition": false,
+        "acquisition": true,
         "historical": "executable"
       },
-      "schedule": null,
-      "completion_deadline": null,
+      "schedule": {
+        "timezone": "America/New_York",
+        "local_time": "17:30",
+        "target_date_lag_days": 0
+      },
+      "completion_deadline": {
+        "timezone": "America/New_York",
+        "local_time": "05:30",
+        "trade_date_day_offset": 1
+      },
       "bounded_monitor": {
         "enabled": false,
         "deadline": null
@@ -1011,7 +1007,7 @@
       "historical_lookback_days": 10200,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",
-      "calendar_required": false
+      "calendar_required": true
     },
     {
       "provider": "twse",

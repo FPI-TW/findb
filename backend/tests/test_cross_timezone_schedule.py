@@ -19,6 +19,8 @@ def _catalog_with(feed_changes: dict) -> ProviderCatalog:
     # Index rows of a New York date, fetched at 08:30 Taipei the next morning.
     feed = {
         **template,
+        # Twelve Data's own feed is historical-only since #932; this one acquires daily.
+        "capabilities": {**template["capabilities"], "acquisition": True},
         "dataset_key": "lagged_us_index_eod",
         "asset_class": "index",
         "schedule": {"timezone": "Asia/Taipei", "local_time": "08:30", "target_date_lag_days": 1},
@@ -121,8 +123,8 @@ def test_control_clock_is_the_earliest_start_across_timezones(lagged):
         }
     ).feeds[-1]
     us_index = next(f for f in catalog.feeds if f.dataset_key == "lagged_us_index_eod")
-    us_equity = next(f for f in catalog.feeds if f.dataset_key == "us_equity_eod")
-    # 08:30 Taipei is 00:30 UTC and 20:00 Hong Kong 12:00 UTC; 17:00 New York (22:00 UTC)
+    us_equity = next(f for f in catalog.feeds if f.dataset_key == "us_equity_fmp_eod")
+    # 08:30 Taipei is 00:30 UTC and 20:00 Hong Kong 12:00 UTC; 17:30 New York (22:30 UTC)
     # starts after 20:00 Hong Kong although its wall clock reads earlier.
     assert earliest_feed([hong_kong, us_index]) is us_index
     assert earliest_feed([us_equity, hong_kong]) is hong_kong

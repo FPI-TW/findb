@@ -221,11 +221,15 @@ describe("governance pages", () => {
     render(<CredentialsPage role="owner" />)
 
     await screen.findByText("lookup")
-    expect(screen.getByText("美股日K(us_equity_eod)")).toBeInTheDocument()
+    expect(
+      screen.getByText("美股日K（Twelve Data 補缺）(us_equity_eod)")
+    ).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "簽發" })).toBeEnabled()
 
     chooseSelectOption(screen.getByLabelText("Source name"), "finlab")
-    expect(screen.queryByText("美股日K(us_equity_eod)")).not.toBeInTheDocument()
+    expect(
+      screen.queryByText("美股日K（Twelve Data 補缺）(us_equity_eod)")
+    ).not.toBeInTheDocument()
     expect(screen.getByText("台股日K(tw_equity_eod)")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "簽發" })).toBeEnabled()
 

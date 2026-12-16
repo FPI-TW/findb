@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 # The Fetcher bundle format this tree builds; each version binds a topology marker.
-FETCHER_BUNDLE_VERSION = 10
+FETCHER_BUNDLE_VERSION = 11
 # The oldest Fetcher bundle format still deployable: the rollback floor (fetcher-v0.1.62).
 MIN_FETCHER_BUNDLE_VERSION = 10
 # The only manifest schema still deployable: the single-pass transaction (#744).
@@ -673,6 +673,7 @@ def validate_manifest(
         raise ManifestError("deployment source bundle checksum mismatch")
     if source_bundle is not None and unit == "fetcher":
         deployment = source_bundle.read("infra/deploy/runtime-secrets/deploy_fetcher_aws.sh")
+        version = manifest["fetcher_bundle_version"]
         # Every deployable format (v10, the floor) carries the v2–v10 topology markers.
         if not all(
             marker in deployment
@@ -687,7 +688,7 @@ def validate_manifest(
                 b"# twse-tpex-consumers-v1:",
                 b"# historical-lanes-v1:",
             )
-        ):
+        ) or (b"# fmp-equity-lane-v1:" in deployment) != (version >= 11):
             raise ManifestError("fetcher bundle version differs from deployment topology")
 
 

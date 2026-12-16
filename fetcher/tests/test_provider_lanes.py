@@ -40,18 +40,22 @@ def intraday_lane():
     assert full_market_cli._LANES["finlab"] == {"default": set(DEFAULT), "intraday": set(INTRADAY)}
 
 
-def test_packaged_descriptors_run_only_finlab_intraday_outside_the_default_lane():
+def test_packaged_descriptors_run_only_these_feeds_outside_the_default_lane():
+    lanes = {"finlab": ("default", "intraday"), "fmp": ("default", "equity")}
     for provider in metadata.provider_ids():
-        if provider == "finlab":
-            assert metadata.provider_lanes(provider) == ("default", "intraday")
-            continue
-        assert metadata.provider_lanes(provider) == ("default",)
-        assert metadata.lane_feeds(provider) == metadata.acquisition_feeds(provider)
+        assert metadata.provider_lanes(provider) == lanes.get(provider, ("default",))
+        if provider not in lanes:
+            assert metadata.lane_feeds(provider) == metadata.acquisition_feeds(provider)
     assert {
         (feed["provider"], feed["dataset_key"])
         for feed in metadata.provider_feeds()
         if feed["lane"] != "default"
-    } == {("finlab", key) for key in INTRADAY}
+    } == {*(("finlab", key) for key in INTRADAY), ("fmp", "us_equity_fmp_eod")}
+    # FMP's US equity round runs alone, so its index feeds never wait behind it (#932).
+    assert [f["dataset_key"] for f in metadata.lane_feeds("fmp", "equity")] == ["us_equity_fmp_eod"]
+    # Twelve Data acquires nothing daily: only the default lane, with no feed in it.
+    assert metadata.provider_lanes("twelve_data") == ("default",)
+    assert metadata.lane_feeds("twelve_data") == ()
 
 
 def test_lane_feeds_split_one_provider(intraday_lane):

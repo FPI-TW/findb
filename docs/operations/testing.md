@@ -269,7 +269,7 @@ migration 建表的 server defaults 由上述 drift 比對涵蓋；並以 `Asia/
 掩蓋 DB default 缺漏。這些測試只操作 session 自行建立的資料庫。
 
 Fetcher deployment transaction harness 以 fake Docker／sudo／sleep 驗證 generated inventory 的全部
-十八個 consumers；
+二十個 consumers；
 每個案例保留 90 秒程序上限，供 CI 四個 workers 下數百次模擬 CLI 啟動使用。此上限不是正式
 部署 SLA；實際健康觀察次數、原 container 身分、checkpoint 與 rollback 斷言仍須全部通過。
 
@@ -602,7 +602,8 @@ owner、manifest、原job budget與armed／unknown／legacy floor snapshot，然
 calendar、plan、prepared bytes 與收據；只有同一 daily identity 的明確 frozen-feed 回應可略過 enqueue。
 
 Fetcher CI 在三個實際 images 中禁止網路、以唯讀 root 對八個 providers 執行 `--check`、
-`full_market` 的 `--initialize-state`／`--health` 與 historical `--check`（FinLab 另含 `intraday` lane），並確認 image 不含舊排程檔。
+`full_market` 的 `--initialize-state`／`--health` 與 historical `--check`（FinLab 另含 `intraday` lane、FMP 另含 `equity` lane），並確認 image 不含舊排程檔。
 跨環境 frozen membership 的 parity 測試以 installed descriptor 的全部 acquisition feeds 參數化。
-部署測試涵蓋 bundle v10 的 bootstrap／inventory allowlist、未知／缺失 consumer 拒絕，以及 apply 失敗時
+部署測試涵蓋 bundle v11 的 bootstrap／inventory allowlist、未知／缺失 consumer 拒絕（v10 主機可以整組缺少 FMP
+`equity` 執行線），以及 apply 失敗時
 還原原 container、image、pointer 與 checkpoint。

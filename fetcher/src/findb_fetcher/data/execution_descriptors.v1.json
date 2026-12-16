@@ -328,7 +328,7 @@
       "asset_class": "equity",
       "calendar_market": "US",
       "capabilities": {
-        "acquisition": false,
+        "acquisition": true,
         "historical": "executable",
         "source": true
       },
@@ -346,7 +346,7 @@
       "frequency": "daily",
       "historical_cohort": "dated_release",
       "historical_requests_per_date": 1,
-      "lane": "default",
+      "lane": "equity",
       "lifecycle": "active",
       "market": "US",
       "provider": "fmp",
@@ -589,7 +589,7 @@
       "asset_class": "equity",
       "calendar_market": "US",
       "capabilities": {
-        "acquisition": true,
+        "acquisition": false,
         "historical": "declared",
         "source": true
       },
@@ -702,7 +702,7 @@
       "unlisted_symbols": "none"
     }
   ],
-  "projection_sha256": "01d62fb41f1f511d3b5e5b9b43ed2228763991b9e129b20941776782ba0ad82f",
+  "projection_sha256": "eaa4cba07bae3297bf7a5e430b36e80ef8d4bd055c0c225fd0b99f3c499bd0f7",
   "providers": [
     {
       "credential_env_names": [

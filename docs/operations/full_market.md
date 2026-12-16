@@ -77,7 +77,7 @@ Scheduler 的 `dataset_keys` 是控制／Source 認證的相容範圍，不代�
 | 範圍 | 權威來源 | 用途 |
 | --- | --- | --- |
 | 相容 scope | `scheduler_dataset`／scheduler `dataset_keys` | 驗證 control identity 與 Source credential；Twelve Data 僅 US，HK 已永久退役 |
-| 安裝 feeds | `backend/configs/provider_catalog.v1.json` 及其生成的 Fetcher config | 八個 providers、二十四條 feeds；其中 `us_equity_fmp_eod` 為 `acquisition=false`，只走回補，不在每日排程與 control 範圍。FinLab 四條盤中 feed 在 `intraday` 執行線，其餘在 `default`；Twelve Data 僅 US EOD，HK EOD 配置給 FactSet |
+| 安裝 feeds | `backend/configs/provider_catalog.v1.json` 及其生成的 Fetcher config | 八個 providers、二十四條 feeds；其中 `us_equity_eod`（Twelve Data）為 `acquisition=false`，只走回補，不在每日排程範圍（#932）。FinLab 四條盤中 feed 在 `intraday` 執行線、FMP 美股日線在 `equity` 執行線，其餘在 `default`；HK EOD 配置給 FactSet |
 | 凍結 admission | `admitted_dataset_keys`／`admission_id` | Owner 最近一次啟動時凍結的可用 datasets；停止後投影仍可能保留 |
 | 即時抓取授權 | Source `full-market/authorization?consumer=full_market\|maintenance` 的 `acquisition_allowed`／`acquisition_blockers` | 驗證 control、Source credential 綁定、published baseline 與每日窗口 |
 
@@ -519,7 +519,8 @@ Twelve Data credits 計算見[官方說明](https://support.twelvedata.com/en/ar
 TAIFEX 429 的等待策略採用現行 runtime 的 rate-limit handling。
 
 每個 provider 安裝 `findb-full-market-*` 與 `findb-historical-*` 兩個 consumers，FinLab 另有盤中執行線的
-`findb-full-market-intraday-finlab` 與 `findb-historical-intraday-finlab`（共十八個），使用獨立 container／checkpoint names。
+`findb-full-market-intraday-finlab` 與 `findb-historical-intraday-finlab`，FMP 另有美股執行線的
+`findb-full-market-equity-fmp` 與 `findb-historical-equity-fmp`（共二十個），使用獨立 container／checkpoint names。
 Installed consumers 的用量與 cooldown 由 durable governor 保存，process restart 不清除帳號已用量。
 FinDB internal Source API 的 2400 RPM 為內部服務設定，與 provider 的平台配額分開。
 Payload／R2 object／解壓縮／IPC bounds 屬於傳輸與資料處理保護，不列為額外 provider 配額證據。
@@ -556,6 +557,11 @@ dataset-bound fresh authorization 與 account governor；回應大小上限維�
 或例外訊息。
 
 ### Twelve Data 日資料與失敗分類
+
+2026-12 起美股每日抓取改由 FMP 執行（見「美股日線：FMP 為主、Twelve Data 補缺」），Twelve Data 只跑回補。
+本節與上一節的請求方式、失敗分類、Nasdaq 目錄重試與停牌證據在回補仍然適用；每日流程、名單更新與 Twelve Data
+目錄的型別判斷只用在切換前的日期，程式在 production 穩定後移除。FMP 的名單只用 Nasdaq 兩份官方清單與名稱規則，
+沒有 Twelve Data 目錄的型別可以再縮小範圍。
 
 日資料以 `/time_series`、`interval=1day`、`adjust=none` 抓取當日；canonical 為實際成交價，
 拆股／股利不在行情中預先調整（見 [ingress contract](../architecture/ingress_contracts.md#market_eodv1)）。
@@ -693,18 +699,17 @@ docker exec findb-ingest python scripts/reconcile_taifex_rollover.py \
 
 | Provider | Dataset | Calendar market |
 | --- | --- | --- |
-| Twelve Data | `us_equity_eod` | US |
 | FactSet | `hk_equity_eod` | HK |
 | FinLab | `tw_equity_eod`、`tw_etf_eod` | TW |
 | FinLab（盤中） | `tw_equity_bar_1m`、`tw_etf_bar_1m`、`tw_equity_tick`、`tw_etf_tick` | TW |
 | TAIFEX | `tw_futures_eod` | TAIFEX |
 | HKEX | `hk_equity_official_eod`、`hk_index_constituents`、`hk_index_changes` | HK |
 | FMP | `hk_index_eod` | HK |
-| FMP | `us_index_eod`、`us_dollar_index_eod` | US |
+| FMP | `us_index_eod`、`us_dollar_index_eod`、`us_equity_fmp_eod` | US |
 | TWSE | `tw_twse_index_eod`、`tw_twse_institutional_summary`、`tw_twse_institutional_stock` | TW |
 | TPEx | `tw_tpex_index_eod`、`tw_tpex_institutional_summary`、`tw_tpex_institutional_stock` | TW |
 
-只走回補的 `us_equity_fmp_eod` 借用 Twelve Data 同日 plan 的 release（見「FMP 補 Twelve Data 美股缺口」）。
+只走回補的 `us_equity_eod` 借用 FMP 同日 plan 的 release（見「美股日線：FMP 為主、Twelve Data 補缺」）。
 
 ### FinLab 盤中 feed
 
@@ -913,7 +918,8 @@ Production：
 
 ### 以 historical 回補 Full 缺漏（Twelve Data、FinLab）
 
-Twelve Data `us_equity_eod`、FinLab `tw_equity_eod` 與 `tw_etf_eod` 的 historical request 建立時，每個要抓的
+Twelve Data `us_equity_eod`（FMP 擁有計畫的日期借用 FMP 的 plan 與 release，見「美股日線：FMP 為主、Twelve Data 補缺」）、
+FinLab `tw_equity_eod` 與 `tw_etf_eod` 的 historical request 建立時，每個要抓的
 日期凍結一個 Full universe release：該日期已有 Full plan 時用 plan 的 release，沒有 plan 時用該日期以前
 最新的 published release；名單為該 release 中已上市（`listed_date` 不晚於該日）的 mapped 成員。Request 只保存
 每個日期的 release ID、release digest 與 cohort digest，claim 時從不可變 release 重讀並核對；任何日期沒有
@@ -1372,7 +1378,7 @@ HK 新抓取使用 FactSet 與 `market_eod.v2`；Twelve Data 只負責 US，HK �
 | FinLab `tw_market_panel_late` | 台北 22:00 | 10:00 |
 | FactSet `hk_equity_eod`、FMP `hk_index_eod` | 香港 20:00 | 08:00 |
 | HKEX `hk_equity_official_eod`、`hk_index_constituents`、`hk_index_changes` | 香港 21:05 | 09:05 |
-| Twelve Data `us_equity_eod` | 紐約 17:00 | 18:00（美國夏令時間 17:00） |
+| FMP `us_equity_fmp_eod` | 紐約 17:30（台北次日冬令 06:30、夏令 05:30） | 18:30（美國夏令時間 17:30） |
 | FMP `us_index_eod` | 紐約 19:15（台北次日冬令 08:15、夏令 07:15） | 冬令 20:15、夏令 19:15 |
 | FMP `us_dollar_index_eod` | 紐約 17:15 | 18:15（美國夏令時間 17:15） |
 | TWSE `tw_twse_institutional_summary` | 台北 15:30 | 03:30 |
@@ -1449,88 +1455,116 @@ FMP 提供 76 檔市場指數的日線（港股 3、美股 72、美元指數 1�
   2000 年前後（一筆 request 最多 366 天），staging 31 天。早於指數起始日的日期，該指數仍列為成員並呼叫 API，
   當天記為 partial；資料不受影響（Owner 11-28 決定不依起始日排除成員）。
 
-## FMP 補 Twelve Data 美股缺口
+## 美股日線：FMP 為主、Twelve Data 補缺
 
-FMP 的全市場日線補 Twelve Data 美股日 K（`us_equity_eod`）的缺漏（#852，Owner 於 2026-12-04 決定）。做法比照
-FactSet 引用 HKEX 的停牌紀錄：Twelve Data 的 feed、排程、重試與證據都不變，另設一個只走回補的 dataset
-`us_equity_fmp_eod`（provider `fmp`）。對照表在 `app/services/complement_feeds.py`（`COMPLEMENT_FEEDS`），每一組
-記錄補缺的 feed、它的代號寫法、成員被補到時的理由，以及在期限前多久排入。
+美股個股日線由 FMP 每日抓取，Twelve Data 只補 FMP 沒有的標的（#932，Owner 於 2026-12-16 決定）。在這之前的日期是
+Twelve Data 每日抓取、FMP 補缺（#852）。兩個 dataset 寫入同一張 `market_data_eod`，Serve 依市場與資產類別讀取，
+不分來源。
 
-Owner 於 2026-12-16 決定美股改以 FMP 為主要來源、Twelve Data 只補缺（#932），切換前本節仍是現行規則。
-為了切換，下列機制已經就位，目前的行為不變：
+| | 每日抓取（擁有計畫、名單與完整度） | 補缺（只走回補） |
+| --- | --- | --- |
+| 切換後的日期 | `fmp`／`us_equity_fmp_eod`，執行線 `equity` | `twelve_data`／`us_equity_eod` |
+| 切換前的日期 | `twelve_data`／`us_equity_eod` | `fmp`／`us_equity_fmp_eod` |
 
-- **對照表兩個方向都列**。一個日期的主要來源是擁有當天每日計畫的 feed，另一方是當天的補缺來源。
-  - 切換前的日期是 Twelve Data 的計畫、FMP 補缺；切換後的日期是 FMP 的計畫、Twelve Data 補缺。
-    兩個時期的計畫都繼續把對方寫入的成員算成有資料，理由分別是 `fmp_complement`、`twelve_data_complement`。
-  - 回補的名單依日期決定：自己沒有當天的計畫而對方有，就借用對方當天的計畫與 release，代號轉成自己的寫法；
-    自己有當天的計畫就用自己的。兩邊都沒有計畫的日期，自己有 release 就用自己的，沒有才借對方的。
-  - 領取工作時依綁定的 release 屬於誰判斷名單是不是借來的，所以切換當下還沒跑完的回補不受影響。
-  - 期限前自動排入補缺，只對 catalog 有每日抓取的那一方做（`complement_backfill`）。
-- **沒有每日 feed 的 provider 仍保留每日 consumer**。它不跑每日流程，只維持 control 的心跳，
-  並把佇列裡還屬於它的 daily、maintenance 工作結清（這些工作只有每日 consumer 能領，留著會擋住同一條執行線的回補）。
-- **等當天名單**（`DAILY_UNIVERSE_REFRESH_PENDING`）改為依 dataset 判斷：FMP 的美股名單來自當天的 Nasdaq 清單，
-  要等；FMP 的指數名單固定，不等。
+對照表在 `app/services/complement_feeds.py`（`COMPLEMENT_FEEDS`），兩個方向都列：每一組記錄補缺的 feed、它的代號寫法、
+成員被補到時的理由，以及在期限前多久排入。一個日期的主要來源是擁有當天每日計畫的 feed。
 
-- **只做回補**：catalog 為 `acquisition=false`、`historical=executable`、`dated_release`，每個日期 1 次請求。
-  - FMP 的 Source credential 涵蓋它。
-  - 每日排程、admission、readiness、名單更新與 Source `execution-config` 只看每日抓取的 feed
-    （`acquisition_scopes()`／`PROVIDER_ACQUISITION_SCOPE`），所以 `full_market_fmp_v1` 的範圍與啟動條件不變。
-  - 它不綁 scheduler；只要 FMP 的 control 存在就可以建立回補。
-- **名單**：每個日期借用 Twelve Data 同日 plan 的 release，包含 Twelve Data 的 mapping gap（FMP 有代號）。
-  - Backend 把 canonical 代號轉成 FMP 代號放在 `provider_symbol`（`.` → `-`，例如 `BIO.B` → `BIO-B`）。
-  - 不納入之後的 release 多出來的成員（supplement）。
-- **預設只補缺口**，以下成員不抓：
-  - 當天已有列的成員，不論來源；
-  - Twelve Data 有 no_data 證據的成員（Nasdaq 停牌、回補證明）。
-  - Twelve Data 的 `unavailable`（對不到代號、新掛牌未發）仍算缺口，正是 FMP 要補的對象。
-  - 也可以指定代號或全部重抓。
-- **抓取**：每個日期呼叫一次 `eod-bulk`（約 4 MB 的 CSV、7 萬列）。
-  - gzip 後以 `csv_gzip` 存一份 raw（`.csv.gz`），所有成員都引用這一份；回補完成證據也接受這種 raw（#858）。
-  - 檔案裡還沒有該日期的列時，整個日期稍後重試（`fmp_bulk_not_published`）。
+### 每個交易日的流程
+
+時間都是紐約時間，隨美國夏令時間移動；台北時間冬令加 13 小時、夏令加 12 小時。
+
+| 時間 | 動作 | 由誰執行 |
+| --- | --- | --- |
+| 17:30（收盤後 1.5 小時） | 第一次抓取：下載一次 `eod-bulk`，把檔案裡有的成員逐檔交付，約 40 分鐘 | `findb-full-market-equity-fmp` |
+| 20:00（收盤後 4 小時） | 完整覆蓋：同一天全部成員再抓一次，覆蓋已寫入的值並補上新出現的成員 | `findb-historical-equity-fmp` |
+| 次日 05:15（期限前 15 分鐘） | Twelve Data 補缺：只抓當天沒有任何列的成員，一輪結束 | `findb-historical-twelve-data` |
+| 次日 05:30 | 完成期限（排程加 12 小時） | |
+
+- **名單**：FMP 的 maintenance 在排程前讀 Nasdaq 兩份官方清單，建立並發布當天名單，規則與 Twelve Data 的名單共用
+  （`full_market_universe.parse_nasdaq`）；`provider_symbol` 是代號把 `.` 換成 `-`（`BIO.B` → `BIO-B`）。
+  每日工作要等當天名單（`DAILY_UNIVERSE_REFRESH_PENDING`），FMP 的指數名單固定，不等。
+  - 名單範圍是 Nasdaq 清單與名稱規則，沒有 Twelve Data 目錄的商品類型可以再縮小。2026-12-16 的比對，比切換前的
+    名單多 339 檔（318 檔封閉式基金、20 檔特別股類、1 檔權證），FMP 都有資料，Owner 決定納入。
+  - 切換前每天另外抓的名單外補充代號（#629，約 700 檔已不在官方清單的代號）不再每日抓取（Owner 同日決定）。
+- **第一次抓取**（daily plan）：
+  - 檔案是整份名單共用的。尚未發布、下載失敗、429 或內容不完整（`fmp_bulk_unavailable`）都是整輪依發布重試的
+    間隔（15 分鐘）等待，不記在任何成員上，也不讓下一個成員再下載一次；憑證或方案被拒、檔案超過大小上限則結束這份工作。
   - FMP 會邊寫邊提供當天的檔案：2026-12-14 收盤後 30 分鐘的檔案只有 3,789 列，其他時點是 6.4～7.1 萬列。
-    所以抓整個市場（名單對得到代號的成員 1,000 檔以上）且日期在 2 天內時，名單成員出現不到八成的檔案
-    視為尚未發布，同樣稍後重試，也不會留在 journal 裡重播。補缺口只問少數成員，較舊的日期不會再變，都不套用。
-  - 每日抓取時，檔案是整份名單共用的：尚未發布、下載失敗、429 或內容不完整（`fmp_bulk_unavailable`）都是整輪
-    依發布重試的間隔等待，不記在任何成員上，也不讓下一個成員再下載一次；憑證或方案被拒、檔案超過大小上限則
-    結束這份工作。回補原本就是整個日期稍後重試，不變。
-  - 名單成員不在已發布的檔案裡時記為 `missing/no_source_row`。FMP 沒有這列不代表當天無交易，所以不記 no_data。
-- **數值**：
-  - 成交量有小數時無條件捨去（FMP 偶爾給 `35.07947` 這類值）。
-  - 當天沒有成交的標的，FMP 與 Twelve Data 一樣給一根開高低收都等於前日收盤的 K 棒，照一般資料寫入。
-- **優先序**：兩個 dataset 寫入同一張 `market_data_eod`，宣告同一份
-  `source_precedence={"fmp": 1, "twelve_data": 1000}`（數字小的優先，#932）。
+    名單成員出現不到八成的檔案視為尚未發布，同樣整輪等待，也不會留在 journal 裡重播。
+  - 檔案已發布但沒有某個成員的列時（`fmp_no_source_row`），這個成員回報為受阻（`source_error`）並結束，這一輪
+    不再重試，其他成員照常：FMP 沒有這列不代表當天無交易，所以不記 no_data。留給完整覆蓋與 Twelve Data 補缺。
+    2026-12-16 對照正式名單的量測：收盤後 4 小時的檔案只缺名單 5,520 檔中的十幾檔（多為 Nasdaq 的小型外國發行人）。
+- **完整覆蓋**（`app/services/same_day_overwrite.py`）：FMP 在收盤後 1.5 小時的開高低收約九成已定案，3 小時後約
+  97%（#926 的量測），所以每天再抓一次。
+  - 建立 daily plan 時排入一筆同一天、`member_scope=all` 的回補，可執行時間設在收盤後 4 小時（提早收盤日依當天的
+    收盤時間）。request key 為 `same-day-overwrite:us_equity_fmp_eod:<日期>`，建立者 `system:same-day-overwrite`，
+    每個日期只排一次。
+  - 建立時已經超過收盤後 4 小時的 plan（停機後補建）本身抓到的就是定案值，不再排。
+  - 它是一般的回補，走 FMP `equity` 執行線的 historical consumer：較新的抓取覆蓋同一家較舊的列。完成後這一天
+    FMP 不再抓。排入失敗只記 `same_day_overwrite=failed`，不影響當天的 daily。
+- **Twelve Data 補缺**（`app/services/complement_backfill.py`）：
+  - 日期在 FMP plan 完成期限前 15 分鐘到期（紐約次日 05:15，台北冬令 18:15、夏令 17:15），排入一筆
+    `us_equity_eod` 的回補，request key `complement:us_equity_eod:<日期>`，建立者 `system:complement-backfill`。
+  - 名單借用 FMP 同日 plan 的 release；預設只補缺口：當天已有列的成員（不論來源）與已有 no_data 證據的成員不抓。
+  - Dispatcher 的監控迴圈每輪（`DELIVERY_MONITOR_SECONDS`，預設 60 秒）在掃描前排入到期的日期，只在 FMP 的
+    scheduler control 為 running 時排；FMP 每建立一個 plan 也排一次（不含這份 plan 自己），停機後恢復時補上期間
+    到期的日期。每次回看最近 7 個已到期的 plan，每個日期只排一次。
+  - Twelve Data 的回補要排隊時可能在期限後才完成，這天會短暫告警，補完後恢復。建立失敗只記
+    `complement_backfill=failed`，不影響 FMP 的 plan，下一輪再排。
+- **完整度**：FMP 的 plan 把 Twelve Data 寫入的成員算成有資料（`classify_plan` 記為 `data`，理由
+  `twelve_data_complement`；成員原本記錄的 outcome 不變），Twelve Data 的 run 寫入後重算該 plan 的摘要。
+  兩家都沒有資料的成員，Twelve Data 的回補交出無資料證明（含它讀到的 Nasdaq 停牌紀錄）時記為 `no_data`，
+  其餘維持 `missing`。
+
+### Twelve Data 的角色
+
+- `us_equity_eod` 在 catalog 是 `acquisition=false`、沒有排程與期限，只保留 historical。Twelve Data 的
+  Source credential 仍涵蓋它；每日排程、admission、readiness、名單更新與 Source `execution-config` 只看每日抓取的
+  feed（`acquisition_scopes()`／`PROVIDER_ACQUISITION_SCOPE`），所以 Twelve Data 不再出現在這些範圍裡。
+- **Control 保留**：`full_market_twelve_data_v1` 與它綁定的 `us_equity_eod` 不動。回補只要求 provider 的 control
+  存在，不要求 running；這個 control 沒有每日資料集，freshness 固定是 `not_due`。停止後無法再啟動（啟動條件要求
+  每日抓取範圍），不影響補缺。
+- **每日 consumer 保留**：`findb-full-market-twelve-data` 不跑每日流程，只維持 control 的心跳，並把佇列裡還屬於它的
+  daily、maintenance 工作結清（這些工作只有每日 consumer 能領，留著會擋住同一條執行線的回補）。
+- **名單不再更新**：Twelve Data 不建立也不發布新的 `us_equity_eod` 名單，回補一律借用 FMP 當天的 release。
+- **切換前的計畫**：Twelve Data 已建立的 plan 與告警保留。完整度矩陣仍列出它到最後一份 plan 為止的日期，
+  查詢範圍晚於最後一份 plan 時不再列出這一列。
+- Twelve Data 的每日程式（名單、重試與保護）在 production 穩定後另行移除。在那之前要退回 Twelve Data 每日抓取，
+  以新的 PR 把 catalog 與 `OVERWRITE_FEEDS` 改回去；FMP 的 `equity` 執行線用過之後不收回
+  （見[部署文件](deployment.md#fmp-美股每日-feed-與-equity-執行線)）。
+
+### 名單借用與優先序
+
+- **回補的名單依日期決定**：自己沒有當天的計畫而對方有，就借用對方當天的計畫與 release，代號轉成自己的寫法；
+  自己有當天的計畫就用自己的。兩邊都沒有計畫的日期，自己有 release 就用自己的，沒有才借對方的。
+  - 借來的名單包含對方的 mapping gap；不納入之後的 release 多出來的成員（supplement）。
+  - 領取工作時依綁定的 release 屬於誰判斷名單是不是借來的，所以切換當下還沒跑完的回補不受影響。
+  - 預設只補缺口，也可以指定代號或全部重抓。
+- **優先序**：兩個 dataset 宣告同一份 `source_precedence={"fmp": 1, "twelve_data": 1000}`（數字小的優先）。
   - Twelve Data 不會覆蓋 FMP 的列，不論抓取時間。
-  - FMP 寫入時會覆蓋 Twelve Data 的列。預設的補缺口不抓已有列的成員，所以平常不會發生；指定代號或全部重抓
-    FMP 的日期時才會。
-  - 同一家較新的抓取覆蓋自己較舊的列。
+  - FMP 寫入時會覆蓋 Twelve Data 的列；同一家較新的抓取覆蓋自己較舊的列。
   - 列的 `source_priority` 取自寫入它的 dataset 的設定。`741a8915182d` 之前 `us_equity_eod` 沒有宣告
     （Twelve Data 的列是預設值 1000），`us_equity_fmp_eod` 宣告 `["twelve_data","fmp"]`（FMP 的列是它在清單裡的
     位置 1），實際結果與現在相同；2026-12-16 production 的設定與近一個月的列都是這組數字。
-  - Serve 依市場與資產類別讀取，FMP 補的列直接出現在美股查詢裡。
-- **在 Twelve Data 這一側算有資料**：同日 `market_data_eod` 的列由 `us_equity_fmp_eod` 已完成的 run 寫入時，
-  - `classify_plan` 記為 `data`，理由 `fmp_complement`；成員原本記錄的 outcome 不變。
-  - #827 的缺口判斷不再選它。
-  - Twelve Data 回補日期的完成判斷把它算入，proof 另記 `complemented`。
-  - FMP 的 run 寫入後，Twelve Data 同日 plan 中被補到的成員重算摘要。
-  - Twelve Data 同日回補日期若只剩 FMP 已補的成員，由 `partial` 改為 `completed`（`recheck_citing_dates`）。
-- **每日自動**（`app/services/complement_backfill.py`，Owner 於 2026-12-11 決定改在期限前）：
-  - 日期在 Twelve Data plan 完成期限（紐約次日 05:00，台北冬令 18:00、夏令 17:00）前 15 分鐘到期，
-    排入 FMP 回補。Twelve Data 的最後一輪 no-data 重試在期限前 30 分鐘開始，2026-12 production 每天在 12 分鐘內結束，
-    所以 FMP 在它之後、期限之前補完，期限到時 plan 已完整，不開缺漏告警，freshness 也不轉 ALARM。
-  - Dispatcher 的監控迴圈每輪（`DELIVERY_MONITOR_SECONDS`，預設 60 秒）在掃描前排入到期的日期，只在
-    Twelve Data 的 scheduler control 為 running 時排。Twelve Data 每建立一個 plan 也排一次（不含這份 plan 自己），
-    停機後恢復時補上期間到期的日期。停機後補建、建立時已過期限的 plan，會在下一輪監控就排入 FMP，不等
-    Twelve Data 抓完；FMP 已寫入的成員，之後 Twelve Data 交付的列不會取代它。
-  - 每次回看最近 7 個已到期的 plan。request key 為 `complement:us_equity_fmp_eod:<日期>`，建立者
-    `system:complement-backfill`，每個日期只排一次，已排過的日期不會重新分類。
-  - 回補的成員在建立時選定。之後 Twelve Data 才交付的成員，FMP 仍會抓並覆蓋它的列；Twelve Data 已補齊的日期
-    以 `skipped_no_members` 結束。
-  - FMP 的回補要排隊時（例如歷史回補占用 FMP），可能在期限後才完成，這天仍會短暫告警，補完後恢復。
-  - 建立失敗只記 `complement_backfill=failed`，不影響 Twelve Data 的 plan，下一輪再排。
-- **實測**：
-  - production 12-02，Twelve Data 當天沒有列的 58 檔中，57 檔 mapping gap 全部在 FMP 的檔案裡；另 1 檔是 Nasdaq 停牌。
-  - 每天第六次重試仍沒有新 K 棒的成員（`no_data_exhausted`）約 1～8 檔，FMP 對它們都有平盤列。
-  - FMP 檔案偶有缺列的成員（例如 12-03 的 LEGO），該日期記為 `partial`。
+- **切換前的日期**（Twelve Data 的 plan）：
+  - `us_equity_fmp_eod` 已完成的 run 寫入的成員，`classify_plan` 記為 `data`，理由 `fmp_complement`；#827 的
+    缺口判斷不再選它，Twelve Data 回補日期的完成判斷把它算入（proof 另記 `complemented`），只剩 FMP 已補成員的
+    回補日期由 `partial` 改為 `completed`（`recheck_citing_dates`）。
+  - 這些日期不再自動排入補缺：期限前的自動排入只對 catalog 有每日抓取的那一方做。要補時由 Owner 建立
+    `us_equity_fmp_eod` 的回補。
+
+### FMP 檔案與數值
+
+- 每個日期呼叫一次 `eod-bulk`（約 4 MB 的 CSV、7 萬列），gzip 後以 `csv_gzip` 存一份 raw（`.csv.gz`），所有成員都引用
+  這一份；回補完成證據也接受這種 raw（#858）。
+- 回補時，檔案裡還沒有該日期的列，整個日期稍後重試（`fmp_bulk_not_published`）；檔案已發布但沒有某個成員的列，
+  記為 `missing/no_source_row`。抓整個市場（名單對得到代號的
+  成員 1,000 檔以上）且日期在 2 天內時，名單成員出現不到八成的檔案同樣視為尚未發布；補缺口只問少數成員，
+  較舊的日期不會再變，都不套用。
+- 成交量有小數時無條件捨去（FMP 偶爾給 `35.07947` 這類值）。
+- 當天沒有成交的標的，FMP 與 Twelve Data 一樣給一根開高低收都等於前日收盤的 K 棒，照一般資料寫入。
+- 事後重抓較舊的日期，FMP 給的是分割調整後的值，Twelve Data 有 #926 的問題；美股歷史回補在防護上線前暫停。
+  每日補缺在次日開盤前抓前一天，只有補缺的標的隔天分割時才會遇到；Owner 於 2026-12-16 接受這個風險，由 #926 處理。
 
 ## HSIL 恒指參考資料
 

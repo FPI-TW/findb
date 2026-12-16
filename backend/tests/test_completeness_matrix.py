@@ -260,7 +260,9 @@ async def test_matrix_costs_the_same_for_one_feed_and_many_over_weeks(
     await _environment(test_session, ["finlab"], days=1)
     with count_statements(test_session) as small:
         assert (await client.get(URL, headers=admin_headers)).status_code == 200
-    await _environment(test_session, ["taifex", "twelve_data", "hkex"], days=40)
+    # Providers with daily feeds only: one the catalog stopped acquiring costs a
+    # statement of its own (see the last test of this module).
+    await _environment(test_session, ["taifex", "fmp", "hkex"], days=40)
     with count_statements(test_session) as large:
         response = await client.get(
             URL,
@@ -325,3 +327,55 @@ async def test_plan_list_marks_unsynced_counts_without_reclassifying(
     assert item["counts_synced"] is False
     # The stored counts are reported as they are instead of a fresh classification.
     assert (item["summary"]["data"], item["summary"]["missing"]) == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_feed_no_longer_acquired_daily_keeps_the_dates_it_planned(
+    client: AsyncClient, test_session, admin_headers: dict, monkeypatch, tmp_path
+):
+    """Twelve Data's US equity plans stay readable after FMP took the daily feed (#932)."""
+    from app.services import provider_metadata
+    from tests.conftest import install_twelve_data_daily
+
+    db = test_session
+    today = utc_now().date()
+    with monkeypatch.context() as before:
+        install_twelve_data_daily(before, tmp_path)
+        await _environment(db, ["twelve_data"], days=14)
+    provider_metadata.provider_catalog.cache_clear()
+    planned = sorted(
+        await db.scalars(
+            select(DailyDeliveryPlan.trade_date).where(
+                DailyDeliveryPlan.dataset_key == "us_equity_eod"
+            )
+        )
+    )
+    assert planned
+    with pytest.raises(ValueError):
+        latest_due_date("us_equity_eod", utc_now())
+
+    response = await client.get(
+        URL,
+        params={"date_from": str(today - timedelta(days=14)), "date_to": str(today)},
+        headers=admin_headers,
+    )
+    assert response.status_code == 200, response.text
+    (row,) = [r for r in response.json()["rows"] if r["dataset_key"] == "us_equity_eod"]
+    assert (row["provider"], row["latest_due_date"]) == ("twelve_data", str(planned[-1]))
+    cells = {cell["trade_date"]: cell for cell in row["cells"]}
+    assert all(cells[str(day)]["plan_id"] for day in planned)
+    # Nothing after its last plan is due: no date reads as never planned.
+    later = [cell["state"] for day, cell in cells.items() if day > str(planned[-1])]
+    assert set(later) <= {"not_due", "closed"}
+
+    # A range past its last plan no longer lists the feed.
+    response = await client.get(
+        URL,
+        params={
+            "date_from": str(planned[-1] + timedelta(days=1)),
+            "date_to": str(planned[-1] + timedelta(days=7)),
+        },
+        headers=admin_headers,
+    )
+    assert response.status_code == 200, response.text
+    assert "us_equity_eod" not in {r["dataset_key"] for r in response.json()["rows"]}

@@ -106,11 +106,12 @@ PostgreSQL `provider_work` 保存穩定工作，`provider_work_attempt` 以 sequ
   claim 到不屬於自己 lane 的工作（回應的 `lane` 不符，或 image 把它的 feed 放在另一條 lane）時，以
   `retry`、`LANE_MISMATCH` 結算並延後 10 分鐘，等擁有它的 consumer 處理；不會當成退役 feed，也不會
   結算為 failed。
-- **目前狀態**：只有 FinLab 的四條盤中 feed（`tw_equity_bar_1m`、`tw_etf_bar_1m`、`tw_equity_tick`、
-  `tw_etf_tick`）在 `intraday` lane，由 `findb-full-market-intraday-finlab` 執行（#691 第 3b 步）；FinLab 日 K
-  （`tw_equity_eod`、`tw_etf_eod`）與其他 provider 都在 `default`；FinLab 盤中的回補由
-  `findb-historical-intraday-finlab` 在 `intraday` 執行。部署共十八個 consumers。一輪 4–6 小時的盤中工作不再擋住
-  FinLab 日 K 或之後加入 default lane 的 dataset。
+- **目前狀態**：FinLab 的四條盤中 feed（`tw_equity_bar_1m`、`tw_etf_bar_1m`、`tw_equity_tick`、
+  `tw_etf_tick`）在 `intraday` lane，由 `findb-full-market-intraday-finlab` 執行（#691 第 3b 步），回補由
+  `findb-historical-intraday-finlab` 在同一條 lane 執行；FMP 的美股日線（`us_equity_fmp_eod`）在 `equity` lane，
+  由 `findb-full-market-equity-fmp` 與 `findb-historical-equity-fmp` 執行（#932）。其餘 feed 都在 `default`。
+  部署共二十個 consumers。一輪 4–6 小時的盤中工作不再擋住 FinLab 日 K；FMP 美股每天約 40 分鐘的抓取與收盤後
+  4 小時的完整覆蓋，也不會和 FMP 指數的每日與歷史回補互相等待。
 - **為什麼要多條 lane**：原本每個 provider 只有一條 FIFO、一個 owner 與一個 consumer，同一 provider 的所有
   dataset 逐成員串行，FinLab 盤中一輪約 6.5 小時會擋住同 provider 的其他工作。不採用把 FinLab 拆成兩個
   provider 名稱：provider 名稱寫在 canonical 的 `source`、source precedence 與 credential scope 裡，等於改資料身分。

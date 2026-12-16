@@ -669,7 +669,7 @@ describe("Operations presentation", () => {
     expect(screen.getByRole("heading", { name: "US" })).toBeInTheDocument()
     expect(
       screen.getByText(
-        /美股日K\(us_equity_eod\) · US · 每日 17:00（America\/New_York）· 抓當日 US 資料/
+        /美股日K（Twelve Data 補缺）\(us_equity_eod\) · US · 每日 17:00（America\/New_York）· 抓當日 US 資料/
       )
     ).toBeInTheDocument()
     expect(
@@ -1076,7 +1076,7 @@ describe("Operations presentation", () => {
       expect(screen.getByText("當期交付進度")).toBeInTheDocument()
       const progress = screen.getByText("當期交付進度").nextElementSibling
       expect(progress).toHaveTextContent(
-        "美股日K(us_equity_eod) · 2026-11-06：data 0 / 5,550 · blocked 12 · 延遲"
+        "美股日K（Twelve Data 補缺）(us_equity_eod) · 2026-11-06：data 0 / 5,550 · blocked 12 · 延遲"
       )
       expect(progress).toHaveTextContent(
         "us_etf_eod · 2026-11-06：尚未建立交付計畫 · 尚未到期"

@@ -1,6 +1,13 @@
 {
   "consumers": [
     {
+      "image_key": "twelve_data",
+      "lane": "equity",
+      "name": "findb-full-market-equity-fmp",
+      "provider": "fmp",
+      "role": "full_market"
+    },
+    {
       "image_key": "factset",
       "lane": "default",
       "name": "findb-full-market-factset",
@@ -62,6 +69,13 @@
       "name": "findb-full-market-twse",
       "provider": "twse",
       "role": "full_market"
+    },
+    {
+      "image_key": "twelve_data",
+      "lane": "equity",
+      "name": "findb-historical-equity-fmp",
+      "provider": "fmp",
+      "role": "historical"
     },
     {
       "image_key": "factset",
@@ -132,7 +146,7 @@
     "finlab",
     "twelve_data"
   ],
-  "projection_sha256": "d22c5f4fe82fca6a7a3cfd4956a148025e515c29b21b48ef81625f1acc21bdb6",
+  "projection_sha256": "2726e103b60d28a3ba56ebf470c4372676058b095a10e38cf76c48e051db8979",
   "providers": [
     "factset",
     "finlab",
