@@ -22,7 +22,9 @@
 - 指數依更新時間分組、每組一個 dataset；所有指數 feed 都必須有已發布的交易所日曆；VIX 依美股交易日曆、非交易日
   沒有值。細節見「階段 2」。
 - 美債殖利率曲線（`/treasury-rates`）不做，改用 FRED。
-- **美股個股日線維持 Twelve Data。**
+- **美股個股日線改以 FMP 為主要來源，Twelve Data 只補缺**（Owner 於 2026-12-16 決定，取代 2026-11-19 的
+  「維持 Twelve Data」）。切換前現行規則不變，做法與進度見
+  [#932](https://github.com/FPI-TW/findb/issues/932)。
 - **還原價要存**，以調整因子表示，所有 provider 共用，設計見
   [還原價：調整因子表設計](price-adjustment-factors.md)。
 - **VWAP 不由 FMP 取得，也不在本次範圍。** 港股改從 HKEX 取得，台股由 FinLab 成交金額計算，之後一起做；

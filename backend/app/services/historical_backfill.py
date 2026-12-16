@@ -661,14 +661,18 @@ async def _release_cohort(db: AsyncSession, release_id: UUID, trade_date: date) 
     ]
 
 
-async def _complement_cohort(db: AsyncSession, release_id: UUID, trade_date: date) -> list[dict]:
+async def _complement_cohort(
+    db: AsyncSession, release_id: UUID, trade_date: date, *, primary: tuple[str, str]
+) -> list[dict]:
     """A complement feed's members for the date: every listed primary release member.
 
     The primary feed's mapping gaps are members too, since the complement provider
     lists symbols the primary cannot map (#852); each carries the complement's symbol.
     """
-    from app.services.complement_feeds import complement_symbol
+    from app.services.complement_feeds import complement_of
 
+    complement = complement_of(*primary)
+    assert complement is not None
     rows = await db.execute(
         select(UniverseMemberListing.member_id, UniverseMemberListing.listed_date)
         .join(UniverseMember, UniverseMember.member_id == UniverseMemberListing.member_id)
@@ -683,7 +687,7 @@ async def _complement_cohort(db: AsyncSession, release_id: UUID, trade_date: dat
     return [
         {
             **{field: getattr(member, field) for field in _COHORT_FIELDS},
-            "provider_symbol": complement_symbol(member.symbol),
+            "provider_symbol": complement.symbol(member.symbol),
             "mapping_status": "mapped",
         }
         for member in members
@@ -865,7 +869,7 @@ async def _date_cohort(
         )
         if release is None:
             return None
-        members = await _complement_cohort(db, release.release_id, day)
+        members = await _complement_cohort(db, release.release_id, day, primary=primary)
         return _DateCohort(plan, release, basis, members, [], None, [])
     plan, release, basis = await _cohort_release(
         db, provider=provider, dataset_key=dataset_key, day=day
@@ -1141,14 +1145,13 @@ async def frozen_cohort(db: AsyncSession, item: HistoricalBackfillItem) -> dict 
     from app.services.complement_feeds import complemented_feed
 
     release = await db.get(UniverseRelease, UUID(binding["release_id"]))
-    cohort_of = (
-        _complement_cohort
-        if complemented_feed(request.provider, request.dataset_key) is not None
-        else _release_cohort
-    )
-    members = (
-        await cohort_of(db, release.release_id, item.trade_date) if release is not None else []
-    )
+    primary = complemented_feed(request.provider, request.dataset_key)
+    if release is None:
+        members = []
+    elif primary is not None:
+        members = await _complement_cohort(db, release.release_id, item.trade_date, primary=primary)
+    else:
+        members = await _release_cohort(db, release.release_id, item.trade_date)
     # Version 2 requests froze no later releases, so they request no supplement.
     supplement = await _supplement(
         db,
@@ -1634,8 +1637,16 @@ async def create_request(
     symbols: list[str] | None = None,
     member_scope: str | None = None,
     granularity: Literal["date", "month"] = "date",
+    not_before: datetime | None = None,
 ) -> tuple[HistoricalBackfillRequest, bool]:
+    """Create a backfill request and queue its dates, or return the one the key names.
+
+    A date is acquired once its data is ready (``data_ready_at``); ``not_before``
+    holds every date of a date request until later still.
+    """
     provider = provider.lower()
+    if not_before is not None and (not_before.tzinfo is None or granularity != "date"):
+        raise HistoricalBackfillError("not_before needs a timezone and a date request")
     if granularity == MONTH_GRANULARITY:
         if member_scope not in (None, "gaps", "symbols"):
             raise HistoricalBackfillScopeError(
@@ -1801,6 +1812,7 @@ async def create_request(
             continue
         snapshot = item.calendar_snapshot
         assert snapshot is not None
+        ready = data_ready_at(provider, dataset_key, item.trade_date, snapshot)
         await enqueue(
             db,
             provider=provider,
@@ -1809,7 +1821,7 @@ async def create_request(
             dataset_key=dataset_key,
             trade_date=item.trade_date,
             scope={"item_id": str(item.item_id), "request_id": str(row.request_id)},
-            not_before=data_ready_at(provider, dataset_key, item.trade_date, snapshot),
+            not_before=max(ready, not_before) if not_before else ready,
         )
     return row, False
 
