@@ -269,7 +269,11 @@ subscription lifecycle actions—never `sns:Publish`—and permits the CloudWatc
 service to publish only from the exact declared alarm ARNs in the exact source
 account. Explicit deny statements reject direct/non-CloudWatch publishing,
 missing or incorrect source accounts, and missing or unexpected source alarm
-ARNs, so an account identity policy cannot bypass that provenance model. A
+ARNs, so an account identity policy cannot bypass that provenance model. The
+exact list appears in the topic policy once, in that deny: a topic policy is
+limited to 30 KB and the list stopped fitting twice when the FMP equity lane
+added six alarms (#932), so the allow statement names the `findb-staging-*`
+alarm prefix and the deny narrows it to the declared alarms. A
 separate deny rejects insecure SNS API transport. Its KMS key permits the SNS
 service only for this topic's encryption context and permits CloudWatch alarm
 publishers only from the same exact ARNs and account. The ARNs are

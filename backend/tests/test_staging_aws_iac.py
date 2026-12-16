@@ -761,9 +761,12 @@ def test_phase6_native_monitoring_is_private_encrypted_and_bounded() -> None:
     )
     assert "operational_alarm_arns = [" in monitoring
     assert '}:alarm:${alarm_name}"' in monitoring
-    # KMS and the SNS Allow both require the exact list; the SNS deny guard
-    # repeats it to reject a missing or unexpected source alarm ARN.
-    assert monitoring.count("values   = local.operational_alarm_arns") == 3
+    # KMS requires the exact list and the SNS deny guard rejects a missing or
+    # unexpected source alarm ARN with it. The 30 KB topic policy cannot hold the
+    # list twice, so its Allow names the staging prefix the deny narrows.
+    assert monitoring.count("values   = local.operational_alarm_arns") == 2
+    assert monitoring.count("local.operational_alarm_arn_prefix]") == 1
+    assert '}:alarm:findb-staging-*"' in monitoring
     assert ":alarm:*" not in monitoring
     kms_cloudwatch_publish = monitoring.split(
         'sid    = "CloudWatchPublishEncryptedOperationalAlerts"', 1
@@ -774,9 +777,11 @@ def test_phase6_native_monitoring_is_private_encrypted_and_bounded() -> None:
     for publisher_policy in (kms_cloudwatch_publish, topic_cloudwatch_publish):
         assert 'test     = "StringEquals"' in publisher_policy
         assert 'variable = "aws:SourceAccount"' in publisher_policy
-        assert 'test     = "ArnEquals"' in publisher_policy
         assert 'variable = "aws:SourceArn"' in publisher_policy
-        assert "values   = local.operational_alarm_arns" in publisher_policy
+    assert 'test     = "ArnEquals"' in kms_cloudwatch_publish
+    assert "values   = local.operational_alarm_arns" in kms_cloudwatch_publish
+    assert 'test     = "ArnLike"' in topic_cloudwatch_publish
+    assert "values   = [local.operational_alarm_arn_prefix]" in topic_cloudwatch_publish
 
     topic_policy = monitoring.split('data "aws_iam_policy_document" "operational_alerts_topic"', 1)[
         1
