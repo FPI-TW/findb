@@ -25,7 +25,6 @@ export const reasonLabels: Record<string, string> = {
   not_yet_trading: "新掛牌尚未交易",
   delisted: "已下市",
   no_data_exhausted: "重試用完仍無資料",
-  no_source_row: "來源當天的檔案沒有這檔",
   quota: "額度不足",
   rate_limited: "來源請求頻率受限",
   halted: "暫停交易",
