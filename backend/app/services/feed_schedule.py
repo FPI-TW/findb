@@ -50,6 +50,13 @@ def next_scheduled_at(schedule: FeedSchedule, now: datetime) -> datetime:
     return candidate.astimezone(timezone.utc)
 
 
+def regular_close_at(trade_date: date, calendar: dict) -> datetime:
+    """The session's close on the date, from the date's calendar day (an early close included)."""
+    return datetime.combine(
+        trade_date, time.fromisoformat(calendar["regular_close"]), ZoneInfo(calendar["timezone"])
+    )
+
+
 def data_ready_at(provider: str, dataset_key: str, trade_date: date, calendar: dict) -> datetime:
     """When a trade date may first be acquired: the later of its close and its scheduled start.
 
@@ -57,8 +64,7 @@ def data_ready_at(provider: str, dataset_key: str, trade_date: date, calendar: d
     Every provider follows the same rule; a dataset without a catalog schedule
     (retired feeds kept for history) is ready at the close.
     """
-    zone = ZoneInfo(calendar["timezone"])
-    ready = datetime.combine(trade_date, time.fromisoformat(calendar["regular_close"]), zone)
+    ready = regular_close_at(trade_date, calendar)
     feed = acquisition_feed(provider, dataset_key)
     if feed is not None and feed.schedule is not None:
         scheduled = datetime.combine(

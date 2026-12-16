@@ -253,25 +253,35 @@ def _catalog_dataset(dataset_key: str, *, name: str, description: str, config: d
     }
 
 
+# US equity rows have two writers, the datasets ``us_equity_eod`` (Twelve Data) and
+# ``us_equity_fmp_eod`` (FMP): a lower number wins, and the same provider's newer
+# fetch replaces its own row. An FMP row is never replaced by a Twelve Data one.
+# These are the values both datasets already stamped before they were declared: a
+# list entry's position for FMP, and the default for a dataset without a declaration.
+US_EQUITY_SOURCE_PRECEDENCE = {"fmp": 1, "twelve_data": 1000}
+
 DATASETS: list[dict[str, Any]] = [
     _catalog_dataset(
         "us_equity_eod",
         name="美股日K",
         description="Twelve Data provider-neutral market_eod.v1 美國股票每日 OHLCV 資料",
-        config=_catalog_contract_config(
-            "us_equity_eod",
-            currency="USD",
-            delivery_expectation=_eod_delivery_expectation(
-                mode="incremental",
-                market=_catalog_feed("us_equity_eod").calendar_market,
-                source=_catalog_feed("us_equity_eod").provider,
-                minimum_count=1,
-                slot_id="western_markets_window",
-                local_time="08:15:00",
-                monitor_deadline="09:15:00",
-                target_date_lag_days=1,
+        config={
+            **_catalog_contract_config(
+                "us_equity_eod",
+                currency="USD",
+                delivery_expectation=_eod_delivery_expectation(
+                    mode="incremental",
+                    market=_catalog_feed("us_equity_eod").calendar_market,
+                    source=_catalog_feed("us_equity_eod").provider,
+                    minimum_count=1,
+                    slot_id="western_markets_window",
+                    local_time="08:15:00",
+                    monitor_deadline="09:15:00",
+                    target_date_lag_days=1,
+                ),
             ),
-        ),
+            "source_precedence": dict(US_EQUITY_SOURCE_PRECEDENCE),
+        },
     ),
     _catalog_dataset(
         "tw_equity_eod",
@@ -415,12 +425,12 @@ def _staged_eod_dataset(dataset_key: str, name: str, *, currency: str | None) ->
 
 
 def _complement_eod_dataset(
-    dataset_key: str, name: str, *, currency: str, primary: str
+    dataset_key: str, name: str, *, currency: str, primary: str, source_precedence: dict[str, int]
 ) -> dict[str, Any]:
     """A historical-only feed filling a primary provider's gaps in the same rows (#852).
 
-    It has no daily schedule and no Full declaration; the primary provider keeps
-    source precedence, so the complement never replaces one of its rows.
+    It has no daily schedule and no Full declaration. Its rows and the primary's are
+    the same rows, so both datasets declare the same source precedence.
     """
     feed = _catalog_feed(dataset_key)
     provider, calendar_market = feed.provider, feed.calendar_market
@@ -438,7 +448,7 @@ def _complement_eod_dataset(
     config = _catalog_contract_config(
         dataset_key, currency=currency, delivery_expectation=expectation
     )
-    config["source_precedence"] = [primary, provider]
+    config["source_precedence"] = dict(source_precedence)
     return _catalog_dataset(
         dataset_key,
         name=name,
@@ -669,7 +679,11 @@ DATASETS.extend(
         _staged_eod_dataset("us_dollar_index_eod", "美元指數日K", currency="USD"),
         # FMP fills Twelve Data's US equity gaps through backfills only (#852).
         _complement_eod_dataset(
-            "us_equity_fmp_eod", "美股日K（FMP 互補）", currency="USD", primary="twelve_data"
+            "us_equity_fmp_eod",
+            "美股日K（FMP 互補）",
+            currency="USD",
+            primary="twelve_data",
+            source_precedence=US_EQUITY_SOURCE_PRECEDENCE,
         ),
         # Taiwan market indices: one dataset per exchange (TWSE, TPEx official).
         _staged_eod_dataset("tw_twse_index_eod", "加權指數日K", currency="TWD"),

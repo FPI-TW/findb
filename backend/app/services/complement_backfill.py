@@ -3,22 +3,22 @@
 The primary feed retries a member until its last no-data round, which starts
 ``FULL_WORK_NO_DATA_FINAL_ROUND_LEAD_SECONDS`` (30 minutes) before the plan's
 completion deadline; Twelve Data's ended within 12 minutes on every production date
-of 2026-12. The complement follows that round, ``COMPLEMENT_LEAD`` before the
+of 2026-12. The complement follows that round, its pair's ``lead`` before the
 deadline, so the gaps it fills are settled before the deadline makes the date overdue
 and alarms. The delivery monitor's loop queues due dates every minute while the
 primary scheduler runs; creating a primary plan also queues them, so a catch-up after
 a stop reaches every due date within the lookback.
 
 Each date has one fixed request key, so a date already queued is skipped without
-classifying it again. The request selects the date's gaps when it is created; a member
-the primary still delivers afterwards replaces the complement's row, never the reverse,
-and a date the primary feed completed holds no member and is skipped.
+classifying it again. The request selects the date's gaps when it is created; which
+row stands when the primary still delivers a member afterwards is the datasets' source
+precedence, and a date the primary feed completed holds no member and is skipped.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -34,9 +34,6 @@ logger = logging.getLogger(__name__)
 CREATED_BY = "system:complement-backfill"
 # The primary feed's latest due plans each round looks back over.
 LOOKBACK_PLANS = 7
-# How long before the primary plan's deadline its complement is queued: after the
-# primary's last no-data round (30 minutes before), with time to fill the gaps.
-COMPLEMENT_LEAD = timedelta(minutes=15)
 
 
 def request_key(dataset_key: str, trade_date) -> str:
@@ -84,7 +81,7 @@ async def schedule_complement_backfills(
 ) -> list[HistoricalBackfillRequest]:
     """Queue the complement's backfill of each recent due date; never fails the caller.
 
-    A date is due ``COMPLEMENT_LEAD`` before its plan's deadline. A new plan passes its
+    A date is due the pair's ``lead`` before its plan's deadline. A new plan passes its
     own date as ``before``: a plan created past its deadline has not been fetched yet.
     Each date runs in its own transaction; a caller that holds ORM rows passes plain
     values, since a rollback expires them.
@@ -92,10 +89,10 @@ async def schedule_complement_backfills(
     complement = complement_of(provider, dataset_key)
     if complement is None or profile != "full_market":
         return []
-    complement_provider, complement_dataset = complement
+    complement_provider, complement_dataset = complement.feed
     from app.services.historical_backfill import HistoricalBackfillError, create_request
 
-    due_by = (now or utc_now()) + COMPLEMENT_LEAD
+    due_by = (now or utc_now()) + complement.lead
     try:
         due = list(
             await db.scalars(

@@ -1453,7 +1453,10 @@ FMP 提供 76 檔市場指數的日線（港股 3、美股 72、美元指數 1�
 
 FMP 的全市場日線補 Twelve Data 美股日 K（`us_equity_eod`）的缺漏（#852，Owner 於 2026-12-04 決定）。做法比照
 FactSet 引用 HKEX 的停牌紀錄：Twelve Data 的 feed、排程、重試與證據都不變，另設一個只走回補的 dataset
-`us_equity_fmp_eod`（provider `fmp`）。對照表在 `app/services/complement_feeds.py`（`COMPLEMENT_FEEDS`）。
+`us_equity_fmp_eod`（provider `fmp`）。對照表在 `app/services/complement_feeds.py`（`COMPLEMENT_FEEDS`），每一組
+記錄補缺的 feed、它的代號寫法、成員被補到時的理由，以及在期限前多久排入。
+
+Owner 於 2026-12-16 決定美股改以 FMP 為主要來源、Twelve Data 只補缺（#932），切換前本節仍是現行規則。
 
 - **只做回補**：catalog 為 `acquisition=false`、`historical=executable`、`dated_release`，每個日期 1 次請求。
   - FMP 的 Source credential 涵蓋它。
@@ -1475,9 +1478,15 @@ FactSet 引用 HKEX 的停牌紀錄：Twelve Data 的 feed、排程、重試與�
 - **數值**：
   - 成交量有小數時無條件捨去（FMP 偶爾給 `35.07947` 這類值）。
   - 當天沒有成交的標的，FMP 與 Twelve Data 一樣給一根開高低收都等於前日收盤的 K 棒，照一般資料寫入。
-- **優先序**：寫入同一張 `market_data_eod`，`source_precedence=["twelve_data","fmp"]`。
-  - FMP 不會覆蓋 Twelve Data 的列；
-  - Twelve Data 之後取得同日資料時（例如自己的回補），覆蓋 FMP 的列。
+- **優先序**：兩個 dataset 寫入同一張 `market_data_eod`，宣告同一份
+  `source_precedence={"fmp": 1, "twelve_data": 1000}`（數字小的優先，#932）。
+  - Twelve Data 不會覆蓋 FMP 的列，不論抓取時間。
+  - FMP 寫入時會覆蓋 Twelve Data 的列。預設的補缺口不抓已有列的成員，所以平常不會發生；指定代號或全部重抓
+    FMP 的日期時才會。
+  - 同一家較新的抓取覆蓋自己較舊的列。
+  - 列的 `source_priority` 取自寫入它的 dataset 的設定。`741a8915182d` 之前 `us_equity_eod` 沒有宣告
+    （Twelve Data 的列是預設值 1000），`us_equity_fmp_eod` 宣告 `["twelve_data","fmp"]`（FMP 的列是它在清單裡的
+    位置 1），實際結果與現在相同；2026-12-16 production 的設定與近一個月的列都是這組數字。
   - Serve 依市場與資產類別讀取，FMP 補的列直接出現在美股查詢裡。
 - **在 Twelve Data 這一側算有資料**：同日 `market_data_eod` 的列由 `us_equity_fmp_eod` 已完成的 run 寫入時，
   - `classify_plan` 記為 `data`，理由 `fmp_complement`；成員原本記錄的 outcome 不變。
@@ -1492,10 +1501,10 @@ FactSet 引用 HKEX 的停牌紀錄：Twelve Data 的 feed、排程、重試與�
   - Dispatcher 的監控迴圈每輪（`DELIVERY_MONITOR_SECONDS`，預設 60 秒）在掃描前排入到期的日期，只在
     Twelve Data 的 scheduler control 為 running 時排。Twelve Data 每建立一個 plan 也排一次（不含這份 plan 自己），
     停機後恢復時補上期間到期的日期。停機後補建、建立時已過期限的 plan，會在下一輪監控就排入 FMP，不等
-    Twelve Data 抓完；之後 Twelve Data 交付的列仍會取代 FMP 的列。
+    Twelve Data 抓完；FMP 已寫入的成員，之後 Twelve Data 交付的列不會取代它。
   - 每次回看最近 7 個已到期的 plan。request key 為 `complement:us_equity_fmp_eod:<日期>`，建立者
     `system:complement-backfill`，每個日期只排一次，已排過的日期不會重新分類。
-  - 回補的成員在建立時選定。之後 Twelve Data 才交付的成員以 Twelve Data 的列為準；Twelve Data 已補齊的日期
+  - 回補的成員在建立時選定。之後 Twelve Data 才交付的成員，FMP 仍會抓並覆蓋它的列；Twelve Data 已補齊的日期
     以 `skipped_no_members` 結束。
   - FMP 的回補要排隊時（例如歷史回補占用 FMP），可能在期限後才完成，這天仍會短暫告警，補完後恢復。
   - 建立失敗只記 `complement_backfill=failed`，不影響 Twelve Data 的 plan，下一輪再排。

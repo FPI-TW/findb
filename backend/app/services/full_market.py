@@ -911,6 +911,7 @@ async def create_plan(
     from app.services.complement_backfill import schedule_complement_backfills
     from app.services.delivery_plan_summary import refresh_plan_summary
     from app.services.previous_day_refetch import schedule_previous_day_refetch
+    from app.services.same_day_overwrite import schedule_same_day_overwrite
 
     states = await refresh_plan_summary(db, plan.plan_id)
     await db.commit()
@@ -928,6 +929,10 @@ async def create_plan(
     # restarts a stopped feed also catches up the dates due meanwhile.
     await schedule_complement_backfills(
         db, provider=provider, dataset_key=dataset_key, profile=profile, before=trade_date
+    )
+    # A feed that fetches before its provider's values settle fetches the date again.
+    await schedule_same_day_overwrite(
+        db, provider=provider, dataset_key=dataset_key, profile=profile, trade_date=trade_date
     )
     return response
 
@@ -1129,6 +1134,31 @@ async def classify_plan(
             canonical_keys.update(await _historical_repairs(db, plan, members, scoped=scoped))
             proven_no_data = await _historical_no_data(db, plan, members)
         proven_no_data |= await _corroborated_empty_responses(db, plan, members, canonical_keys)
+    from app.services.complement_feeds import complement_of, complement_written
+
+    complement = complement_of(plan.provider, plan.dataset_key)
+    # Members the complement feed may have been asked for: it fetches a date's gaps.
+    unresolved = (
+        {
+            member.member_key: complement.symbol(member.symbol)
+            for member in members
+            if member.outcome != "no_data"
+            and member.member_key not in canonical_keys
+            and member.member_key not in proven_no_data
+        }
+        if complement is not None
+        else {}
+    )
+    if complement is not None and unresolved:
+        # The complement's own no-data proof: the second provider found the listing
+        # not trading either. It cites its raw observation like any historical proof.
+        proven_no_data |= await historical_no_data(
+            db,
+            provider=complement.provider,
+            dataset_key=complement.dataset_key,
+            trade_date=plan.trade_date,
+            expected=unresolved,
+        )
     from app.services.official_halts import official_halts
 
     # A member with no row and no outcome of its own that the exchange's own feed
@@ -1148,8 +1178,6 @@ async def classify_plan(
             and member.member_key not in proven_no_data
         },
     )
-    from app.services.complement_feeds import COMPLEMENT_REASON, complement_written
-
     # A member left without a result of its own that the complement feed wrote for the
     # date counts as data (#852), mapping gaps included; its outcome stays recorded.
     complemented = await complement_written(
@@ -1180,7 +1208,8 @@ async def classify_plan(
         elif member.member_key in halted:
             state, reason = "no_data", halted[member.member_key]["source_status"]
         elif member.member_key in complemented:
-            state, reason = "data", COMPLEMENT_REASON
+            assert complement is not None
+            state, reason = "data", complement.reason
         elif mapping_gap or (member.outcome == "blocked" and reason == "mapping_gap"):
             # The provider cannot serve a member it has no symbol for: a known case,
             # counted apart from blocked members and not holding the plan open.
