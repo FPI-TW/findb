@@ -1,8 +1,12 @@
-"""FMP: one daily request per market index, grouped into datasets by publication time.
+"""FMP: one daily request per market index, and one whole-market file for US equities.
 
 The index lists are fixed here: each dataset holds the indices that settle at
 about the same time (``docs/dev/fmp-provider.md``). A universe refresh checks
 them against FMP's own index list and publishes that list as the evidence.
+
+US equities (``us_equity_fmp_eod``) are read from the date's end-of-day file, which
+every member shares. Their list is the two Nasdaq Trader directories; FMP spells a
+class share with a hyphen.
 """
 
 from __future__ import annotations
@@ -16,6 +20,11 @@ from findb_fetcher.full_market_errors import (
     MemberUnavailableError,
     ReadinessBlockedError,
     retryable_http_status,
+)
+from findb_fetcher.full_market_universe import (
+    NASDAQ_URLS,
+    nasdaq_effective_date,
+    parse_nasdaq,
 )
 from findb_fetcher.provider_adapters.base import (
     PASSTHROUGH,
@@ -135,15 +144,30 @@ INDEX_UNIVERSES: dict[str, dict[str, str]] = {
 }
 
 
-# US listings Twelve Data has no result for, from FMP's whole-market file (#852).
-EQUITY_COMPLEMENT_DATASET = "us_equity_fmp_eod"
+# US listings from FMP's whole-market file: Twelve Data's gaps (#852), and the whole
+# list once FMP is the daily source (#932).
+EQUITY_DATASET = "us_equity_fmp_eod"
+# A cohort this large is a whole market, and a date this recent may still be being
+# written: only then is the file held to ``BULK_MINIMUM_SHARE`` of the cohort. A gap
+# backfill asks for the few listings other sources lack, and an old date's file is
+# as complete as it will be.
+WHOLE_MARKET_MEMBERS = 1000
+PUBLISHING_DAYS = 2
+# Failures of the whole file a later fetch may clear; the rest end the work.
+_BULK_RETRYABLE = RETRYABLE_CATEGORIES | {"malformed_response"}
+
+
+def fmp_symbol(symbol: str) -> str:
+    """FMP's spelling of a canonical US symbol: a class share takes a hyphen (BRK-B)."""
+    return symbol.replace(".", "-")
 
 
 class FMPAdapter(ProviderAdapter):
     provider = "fmp"
     # The index list is read inside ``build_universe`` with the account key.
     catalogue_datasets = None
-    # Every index settles at its own time (``^W5000`` well after ``^GSPC``).
+    # Every index settles at its own time (``^W5000`` well after ``^GSPC``). The
+    # equity file is one publication: ``pending_shared_fetch`` holds its whole plan.
     publication_per_member = True
 
     def __init__(self) -> None:
@@ -155,7 +179,7 @@ class FMPAdapter(ProviderAdapter):
         self._bulk = None
 
     def pending_shared_fetch(self, dataset_key: str, trade_date: date) -> bool:
-        return dataset_key == EQUITY_COMPLEMENT_DATASET and (
+        return dataset_key == EQUITY_DATASET and (
             self._bulk is None or self._bulk[0] != trade_date.isoformat()
         )
 
@@ -184,10 +208,19 @@ class FMPAdapter(ProviderAdapter):
     def build_universe(
         self, feeds: Sequence[Mapping[str, Any]], context: UniverseContext
     ) -> dict[str, UniverseSnapshot]:
-        """Each configured index, as FMP lists it; a missing or re-denominated one stops."""
+        """Each configured index, as FMP lists it; a missing or re-denominated one stops.
+
+        The equity list comes from the official directories alone.
+        """
         datasets = [feed["dataset_key"] for feed in feeds]
-        if unknown := sorted(set(datasets) - set(INDEX_UNIVERSES)):
+        if unknown := sorted(set(datasets) - set(INDEX_UNIVERSES) - {EQUITY_DATASET}):
             raise ReadinessBlockedError(f"FMP has no index list for {unknown}")
+        groups = {}
+        if EQUITY_DATASET in datasets:
+            groups[EQUITY_DATASET] = self._equity_universe(context)
+        feeds = [feed for feed in feeds if feed["dataset_key"] in INDEX_UNIVERSES]
+        if not feeds:
+            return groups
         if context.http is None:
             raise ReadinessBlockedError("FMP universe refresh needs the governed HTTP client")
         client = self.client(context.http)
@@ -197,7 +230,6 @@ class FMPAdapter(ProviderAdapter):
         )
         listed = index_list(raw)
         evidence_url = client.base_url + FMP_INDEX_LIST_PATH
-        groups = {}
         for feed in feeds:
             dataset = feed["dataset_key"]
             members = []
@@ -225,6 +257,40 @@ class FMPAdapter(ProviderAdapter):
             groups[dataset] = UniverseSnapshot(effective, members, {evidence_url: raw})
         return groups
 
+    def _equity_universe(self, context: UniverseContext) -> UniverseSnapshot:
+        """Every equity the two Nasdaq Trader directories list, under FMP's symbol.
+
+        The directories' own name rules decide the scope (``parse_nasdaq``): FMP has
+        no catalogue of security types to narrow it further, and its file is not
+        asked which listings it holds, so a listing it lacks stays an expected member.
+        """
+        snapshots = {url: context.snapshot(url) for url in NASDAQ_URLS}
+        observed = context.observed_at.astimezone(context.zones[EQUITY_DATASET]).date()
+        members = parse_nasdaq(snapshots[NASDAQ_URLS[0]]) + parse_nasdaq(
+            snapshots[NASDAQ_URLS[1]], other=True
+        )
+        dates = {
+            nasdaq_effective_date(snapshots[url], observed_date=observed) for url in NASDAQ_URLS
+        }
+        if len(dates) != 1:
+            raise ReadinessBlockedError(
+                "Nasdaq official directories have different effective dates"
+            )
+        for member in members:
+            member["provider_symbol"] = fmp_symbol(member["symbol"])
+            member["mapping_status"] = "mapped"
+        return UniverseSnapshot(next(iter(dates)), members, snapshots)
+
+    def _whole_market(self, context: AcquisitionContext) -> frozenset[str] | None:
+        """The cohort's FMP symbols when the file must hold most of them to be published."""
+        mapped = [
+            member["provider_symbol"]
+            for member in context.cohort or ()
+            if member.get("mapping_status") == "mapped"
+        ]
+        recent = (context.fetched_at.date() - context.trade_date).days < PUBLISHING_DAYS
+        return frozenset(mapped) if recent and len(mapped) >= WHOLE_MARKET_MEMBERS else None
+
     def _bulk_rows(
         self, context: AcquisitionContext
     ) -> tuple[dict[str, dict[str, str]], RawObject]:
@@ -232,19 +298,27 @@ class FMPAdapter(ProviderAdapter):
         day = context.trade_date
         if self._bulk is None or self._bulk[0] != day.isoformat():
             client = self.client(context.http)
-            raw = self._native(
-                context.observe_response,
-                lambda: client.eod_bulk(
-                    day,
-                    max_response_bytes=context.max_response_bytes,
-                    on_http_rate_limited=context.rate_limited,
-                    on_observed_bytes=context.observe_response,
-                ),
-            )
-            stored = context.persist(
-                gzip.compress(raw, mtime=0), "eod_bulk", payload_format="csv_gzip"
-            )
-            self._bulk = (day.isoformat(), bulk_rows(raw, day=day), stored)
+            expected = self._whole_market(context)
+            try:
+                raw = self._native(
+                    context.observe_response,
+                    lambda: client.eod_bulk(
+                        day,
+                        expected=expected,
+                        max_response_bytes=context.max_response_bytes,
+                        on_http_rate_limited=context.rate_limited,
+                        on_observed_bytes=context.observe_response,
+                    ),
+                )
+                stored = context.persist(
+                    gzip.compress(raw, mtime=0), "eod_bulk", payload_format="csv_gzip"
+                )
+                rows = bulk_rows(raw, day=day, expected=expected)
+            except (FMPResponseError, FMPPayloadError) as exc:
+                # The failure is the file's, so the cohort's: see ``classify``.
+                exc.whole_file = True
+                raise
+            self._bulk = (day.isoformat(), rows, stored)
         _, rows, stored = self._bulk
         return rows, stored
 
@@ -283,7 +357,7 @@ class FMPAdapter(ProviderAdapter):
         return AcquisitionResult.data(self._request(context, row), stored)
 
     def acquire(self, member: Mapping[str, Any], context: AcquisitionContext) -> AcquisitionResult:
-        if context.dataset_key == EQUITY_COMPLEMENT_DATASET:
+        if context.dataset_key == EQUITY_DATASET:
             return self._acquire_equity(member, context)
         day, symbol = context.trade_date, member["provider_symbol"]
         client = self.client(context.http)
@@ -311,6 +385,15 @@ class FMPAdapter(ProviderAdapter):
             # The whole file waits as one: its date retries, never a member.
             return ProviderFailure(
                 FailureKind.ROUND_RETRY, wait="publication", code="fmp_bulk_not_published"
+            )
+        if getattr(exc, "whole_file", False) and phase == "member":
+            # No member can be read without the file. A failure a later fetch may
+            # clear waits like an unpublished file, charging no member; any other
+            # (credential, plan, an oversized file) would repeat for every member.
+            if isinstance(exc, FMPResponseError) and exc.category not in _BULK_RETRYABLE:
+                return ProviderFailure(FailureKind.WORK_FAILED, code=exc.category)
+            return ProviderFailure(
+                FailureKind.ROUND_RETRY, wait="publication", code="fmp_bulk_unavailable"
             )
         if isinstance(exc, FMPBulkRowMissingError) and phase == "member":
             # A published whole-market file without the listing will not gain it.

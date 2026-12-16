@@ -895,13 +895,14 @@ def test_a_refused_unlisted_body_is_never_drained_again(
 
 
 @pytest.mark.parametrize(
-    ("per_member", "window_left", "acquired", "first", "second"),
+    ("per_member", "shared", "window_left", "acquired", "first", "second"),
     [
         # A cohort-published provider: the first unpublished member ends the round.
-        (False, 0, ["2330"], ("pending", "target_not_ready"), ("pending", None)),
+        (False, False, 0, ["2330"], ("pending", "target_not_ready"), ("pending", None)),
         # A member-published provider (FMP): the late member waits alone.
         (
             True,
+            False,
             0,
             ["2330", "2317"],
             ("pending", "target_not_ready"),
@@ -910,17 +911,23 @@ def test_a_refused_unlisted_body_is_never_drained_again(
         # Its window over, the late member turns manual without holding the plan.
         (
             True,
+            False,
             -14401,
             ["2330", "2317"],
             ("manual", "member_not_published"),
             ("complete", "source_proven_no_trade"),
         ),
+        # The same provider's dataset read from one shared file (FMP's US equities):
+        # the file is the cohort's, so the next member is not asked to fetch it again.
+        (True, True, 0, ["2330"], ("pending", "target_not_ready"), ("pending", None)),
+        (True, True, -14401, ["2330"], ("manual", "target_not_ready"), ("pending", None)),
     ],
 )
 def test_an_unpublished_member_holds_the_round_only_for_cohort_publication(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     per_member: bool,
+    shared: bool,
     window_left: int,
     acquired: list[str],
     first: tuple[str, str | None],
@@ -928,6 +935,10 @@ def test_an_unpublished_member_holds_the_round_only_for_cohort_publication(
 ) -> None:
     runtime, _, _, clock, context = _finlab_runtime(tmp_path, monkeypatch, "tw_equity_eod")
     monkeypatch.setattr(type(runtime.adapter), "publication_per_member", per_member)
+    if per_member:
+        # FinLab's own daily table is shared; the member-published cases stand in for
+        # FMP's indices, which share nothing.
+        monkeypatch.setattr(runtime.adapter, "pending_shared_fetch", lambda dataset, day: shared)
     calls: list[str] = []
 
     def acquire(member, *args, **kwargs):
@@ -958,8 +969,10 @@ def test_an_unpublished_member_holds_the_round_only_for_cohort_publication(
             runtime._deliver_plan(context.plan, context.release, runtime.feeds[0])
         assert pending.value.retry_after_seconds == 900
     else:
-        # Nothing is left to wait for: the round ends without a publication retry.
-        assert runtime._deliver_plan(context.plan, context.release, runtime.feeds[0])
+        # Nothing is left to wait for: the round ends without a publication retry,
+        # and unfinished when the whole cohort was waiting.
+        delivered = runtime._deliver_plan(context.plan, context.release, runtime.feeds[0])
+        assert delivered is not shared
 
     assert calls == acquired
     with runtime.state.connection() as db:

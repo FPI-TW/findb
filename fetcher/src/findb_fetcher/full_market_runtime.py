@@ -2552,6 +2552,15 @@ class FullMarketRuntime:
                 if failure.wait == "publication":
                     # The provider has not published the target date for the cohort yet.
                     retry_delay = self._publication_retry_delay(owner, feed)
+                    # A response every member is read from is the cohort's, whatever
+                    # the adapter's other datasets do: the next member would only
+                    # fetch it again.
+                    member_alone = (
+                        self.adapter.publication_per_member
+                        and not self.adapter.pending_shared_fetch(
+                            plan["dataset_key"], date.fromisoformat(plan["trade_date"])
+                        )
+                    )
                     if self._calendar_repair_required(owner):
                         self.state.finish(
                             key,
@@ -2572,12 +2581,12 @@ class FullMarketRuntime:
                             failure.code or "provider_target_not_ready",
                             retry_after_seconds=retry_delay,
                         )
-                        if self.adapter.publication_per_member:
+                        if member_alone:
                             # Only this member is late; the others need not wait for it.
                             publication_pending = publication_pending or pending
                             continue
                         raise pending from None
-                    if self.adapter.publication_per_member:
+                    if member_alone:
                         # Only this member was never published: it does not hold the plan.
                         self.state.finish(key, status="manual", reason="member_not_published")
                         continue
