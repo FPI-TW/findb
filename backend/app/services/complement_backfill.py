@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.execution_profiles import scheduler_key
 from app.models.registry import DailyDeliveryPlan, HistoricalBackfillRequest, SchedulerControl
 from app.services.complement_feeds import COMPLEMENT_FEEDS, complement_of
+from app.services.provider_metadata import acquisition_feed
 from app.utils import utc_now
 
 logger = logging.getLogger(__name__)
@@ -47,9 +48,13 @@ async def schedule_due_complement_backfills(
     """Queue every running primary feed's due complement dates; never raises a DB error.
 
     A stopped primary plans nothing, so its dates wait for the plan that restarts it.
+    A feed the catalog no longer acquires plans nothing either: its dates were queued
+    while it did.
     """
     requests: list[HistoricalBackfillRequest] = []
     for provider, dataset_key in sorted(COMPLEMENT_FEEDS):
+        if acquisition_feed(provider, dataset_key) is None:
+            continue
         try:
             control = await db.get(SchedulerControl, scheduler_key(provider))
             running = (

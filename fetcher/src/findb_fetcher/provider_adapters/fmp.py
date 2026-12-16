@@ -178,6 +178,11 @@ class FMPAdapter(ProviderAdapter):
     def reset(self) -> None:
         self._bulk = None
 
+    def waits_for_same_day_universe(self, dataset_key: str) -> bool:
+        # A listing new today is in the day's Nasdaq directories, not yesterday's
+        # release; an index list is the same on every date.
+        return dataset_key == EQUITY_DATASET
+
     def pending_shared_fetch(self, dataset_key: str, trade_date: date) -> bool:
         return dataset_key == EQUITY_DATASET and (
             self._bulk is None or self._bulk[0] != trade_date.isoformat()
