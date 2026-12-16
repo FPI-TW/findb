@@ -39,6 +39,10 @@ locals {
     for alarm_name in local.operational_alarm_names :
     "arn:${data.aws_partition.current.partition}:cloudwatch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alarm:${alarm_name}"
   ]
+  # The topic policy is limited to 30 KB and the exact list no longer fits in it
+  # twice. Its Allow names this prefix; the exact list stays in its Deny, so the
+  # alarms that can publish are still exactly the declared ones.
+  operational_alarm_arn_prefix = "arn:${data.aws_partition.current.partition}:cloudwatch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alarm:findb-staging-*"
 
   monitoring_alarm_common = {
     period              = var.monitoring_alarm_period_seconds
@@ -683,9 +687,9 @@ data "aws_iam_policy_document" "operational_alerts_topic" {
     }
 
     condition {
-      test     = "ArnEquals"
+      test     = "ArnLike"
       variable = "aws:SourceArn"
-      values   = local.operational_alarm_arns
+      values   = [local.operational_alarm_arn_prefix]
     }
   }
 
