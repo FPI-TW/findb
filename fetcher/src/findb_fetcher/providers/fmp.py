@@ -18,7 +18,7 @@ import io
 import json
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_FLOOR, Decimal, InvalidOperation
@@ -61,10 +61,19 @@ FMP_ERROR_CATEGORIES = frozenset(
     }
 )
 RETRYABLE_CATEGORIES = frozenset({"rate_limited", "transport", "server_error"})
+# FMP serves a date's whole-market file while it is still writing it: 30 minutes
+# after the 2026-12-14 close the file held 3,789 rows. Every other reading of three
+# days, from 20 minutes after the close on, held 64,000 to 71,000 rows, and the one
+# compared with the official US lists held 99.8% of their equities (#932).
+BULK_MINIMUM_SHARE = 0.8
 
 
 class FMPError(RuntimeError):
     """Base error for FMP integration failures."""
+
+    # Set where a response every member of a date shares failed: the failure is the
+    # cohort's, never the member's whose acquisition happened to fetch it.
+    whole_file = False
 
 
 class FMPConfigError(FMPError):
@@ -112,7 +121,7 @@ class FMPRowProvisionalError(FMPRowNotPublishedError):
 
 
 class FMPBulkNotPublishedError(FMPError):
-    """The whole-market file holds no row of the date yet."""
+    """The whole-market file holds no row of the date yet, or only part of the market."""
 
 
 class FMPBulkRowMissingError(FMPError):
@@ -330,11 +339,15 @@ def contract_row(native: dict[str, Any], *, symbol: str, currency: str) -> dict[
     }
 
 
-def bulk_rows(raw: bytes, *, day: date) -> dict[str, dict[str, str]]:
+def bulk_rows(
+    raw: bytes, *, day: date, expected: Collection[str] | None = None
+) -> dict[str, dict[str, str]]:
     """One ``eod-bulk`` CSV's rows dated ``day``, keyed by FMP symbol.
 
     A file without a row of the date is not published yet; a file repeating a
-    symbol, or missing a column, is malformed.
+    symbol, or missing a column, is malformed. With ``expected``, the symbols of a
+    whole market, a file holding less than ``BULK_MINIMUM_SHARE`` of them is still
+    being written and is not published either.
     """
     try:
         text = raw.decode("utf-8")
@@ -352,7 +365,9 @@ def bulk_rows(raw: bytes, *, day: date) -> dict[str, dict[str, str]]:
         if symbol in rows:
             raise FMPPayloadError("FMP end-of-day file repeats a symbol")
         rows[symbol] = row
-    if not rows:
+    if not rows or (
+        expected and len(rows.keys() & set(expected)) < BULK_MINIMUM_SHARE * len(expected)
+    ):
         raise FMPBulkNotPublishedError("fmp_bulk_not_published")
     return rows
 
@@ -388,9 +403,12 @@ def equity_contract_row(native: dict[str, str], *, symbol: str, currency: str) -
 
 
 def _bulk_present(value: Any, arguments: dict[str, Any]) -> bool:
-    """Replay a journaled end-of-day file only when it already held the date."""
+    """Replay a journaled end-of-day file only when it already held the date.
+
+    A partly written file is observed, never replayed: the next call fetches again.
+    """
     try:
-        bulk_rows(value, day=arguments["day"])
+        bulk_rows(value, day=arguments["day"], expected=arguments.get("expected"))
     except (FMPError, TypeError, KeyError):
         return False
     return True
@@ -537,11 +555,16 @@ class FMPClient:
         self,
         day: date,
         *,
+        expected: frozenset[str] | None = None,
         max_response_bytes: int | None = None,
         on_http_rate_limited: Callable[[], None] | None = None,
         on_observed_bytes: Callable[[int], None] | None = None,
     ) -> bytes:
-        """The exact bytes of FMP's whole-market end-of-day CSV for one date."""
+        """The exact bytes of FMP's whole-market end-of-day CSV for one date.
+
+        ``expected`` only decides whether a journaled file may be replayed
+        (``_bulk_present``); the request is the same.
+        """
         return self._get(
             FMP_EOD_BULK_PATH,
             {"date": day.isoformat()},

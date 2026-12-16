@@ -33,6 +33,7 @@ _IMPLEMENTED_ADAPTERS = frozenset(
         ("fmp", "hk_index_eod"),
         ("fmp", "us_index_eod"),
         ("fmp", "us_dollar_index_eod"),
+        ("fmp", "us_equity_fmp_eod"),
         ("twse", "tw_twse_index_eod"),
         ("tpex", "tw_tpex_index_eod"),
         ("twse", "tw_twse_institutional_summary"),

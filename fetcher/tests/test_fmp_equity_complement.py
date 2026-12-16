@@ -1,28 +1,36 @@
-"""FMP's whole-market end-of-day file fills Twelve Data's US equity gaps (#852)."""
+"""FMP's whole-market end-of-day file: Twelve Data's US equity gaps (#852), and the whole
+list once FMP is the daily source (#932)."""
 
 from __future__ import annotations
 
 import gzip
 import hashlib
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
 
-from findb_fetcher.full_market_errors import MemberUnavailableError
+from findb_fetcher.full_market_errors import MemberUnavailableError, ReadinessBlockedError
+from findb_fetcher.full_market_universe import NASDAQ_URLS, official_snapshot_dataset
 from findb_fetcher.provider_adapters.base import FailureKind
-from findb_fetcher.provider_adapters.fmp import EQUITY_COMPLEMENT_DATASET, FMPAdapter
+from findb_fetcher.provider_adapters.fmp import (
+    EQUITY_DATASET,
+    WHOLE_MARKET_MEMBERS,
+    FMPAdapter,
+)
 from findb_fetcher.providers.fmp import (
     FMPBulkNotPublishedError,
     FMPBulkRowMissingError,
     FMPPayloadError,
+    FMPResponseError,
     FMPRowError,
     bulk_rows,
     equity_contract_row,
 )
-from test_fmp import _FMP, FETCHED, _context, _validated
+from test_fmp import _FMP, FETCHED, _context, _universe_context, _validated
 
 DAY = date(2026, 12, 2)
 HEADER = '"symbol","date","open","low","high","close","adjClose","volume"'
@@ -93,14 +101,14 @@ def test_a_fractional_volume_is_floored_and_an_untraded_bar_kept() -> None:
 def test_one_file_per_date_serves_every_member_and_is_kept_once(contracts_dir) -> None:
     server = _FMP(eod_bulk=[httpx.Response(200, content=SERVED)])
     context, raw, _ = _context(
-        server, dataset_key=EQUITY_COMPLEMENT_DATASET, trade_date=DAY, fetched_at=FETCHED
+        server, dataset_key=EQUITY_DATASET, trade_date=DAY, fetched_at=FETCHED
     )
     adapter = FMPAdapter()
-    assert adapter.pending_shared_fetch(EQUITY_COMPLEMENT_DATASET, DAY)
+    assert adapter.pending_shared_fetch(EQUITY_DATASET, DAY)
     assert not adapter.pending_shared_fetch("us_index_eod", DAY)
 
     first = adapter.acquire(_equity("BIO.B"), context)
-    assert not adapter.pending_shared_fetch(EQUITY_COMPLEMENT_DATASET, DAY)
+    assert not adapter.pending_shared_fetch(EQUITY_DATASET, DAY)
     second = adapter.acquire(_equity("MOG.B"), context)
     with pytest.raises(FMPBulkRowMissingError):
         adapter.acquire(_equity("ABSENT"), context)
@@ -110,18 +118,18 @@ def test_one_file_per_date_serves_every_member_and_is_kept_once(contracts_dir) -
     assert raw.calls == [(gzip.compress(SERVED, mtime=0), "eod_bulk", "csv_gzip")]
     assert first.raw_object == second.raw_object
     request = _validated(first.request, first.raw_object, contracts_dir)
-    assert request["dataset_key"] == EQUITY_COMPLEMENT_DATASET
+    assert request["dataset_key"] == EQUITY_DATASET
     assert request["payload"]["data"][0]["symbol"] == "BIO.B"
     assert request["payload"]["data"][0]["source_symbol"] == "BIO-B"
     # Another date, or a new owner, reads its own file.
     adapter.reset()
-    assert adapter.pending_shared_fetch(EQUITY_COMPLEMENT_DATASET, DAY)
+    assert adapter.pending_shared_fetch(EQUITY_DATASET, DAY)
 
 
 def test_an_invalid_row_is_that_member_alone() -> None:
     served = _csv('"BAD","{day}",0,0,0,0,0,10', '"GOOD","{day}",1,1,1,1,1,10')
     server = _FMP(eod_bulk=[httpx.Response(200, content=served)])
-    context, _, _ = _context(server, dataset_key=EQUITY_COMPLEMENT_DATASET, trade_date=DAY)
+    context, _, _ = _context(server, dataset_key=EQUITY_DATASET, trade_date=DAY)
     adapter = FMPAdapter()
     with pytest.raises(MemberUnavailableError, match="fmp_value_invalid"):
         adapter.acquire(_equity("BAD"), context)
@@ -161,7 +169,7 @@ def test_a_historical_date_reads_one_file_for_its_whole_cohort(monkeypatch, tmp_
         return httpx.Response(200, content=SERVED)
 
     members = [_equity("BIO.B"), _equity("MOG.B"), _equity("ABSENT")]
-    item = _item("fmp", EQUITY_COMPLEMENT_DATASET, members)
+    item = _item("fmp", EQUITY_DATASET, members)
     # Each date borrows Twelve Data's release for that date (a dated cohort).
     item = replace(
         item,
@@ -208,3 +216,152 @@ def test_a_historical_date_reads_one_file_for_its_whole_cohort(monkeypatch, tmp_
     volumes = {body["payload"]["data"][0]["symbol"]: body["payload"]["data"][0]["volume"]
                for body in delivery.prepared}  # fmt: skip
     assert volumes == {"BIO.B": 27, "MOG.B": 35}
+
+
+# A whole market: every listing FMP should hold once the date's file is written.
+MARKET = [f"S{number:04d}" for number in range(WHOLE_MARKET_MEMBERS)]
+CLOSED = datetime(DAY.year, DAY.month, DAY.day, 22, 30, tzinfo=timezone.utc)
+
+
+def _file(symbols) -> bytes:
+    return _csv(*(f'"{symbol}","{{day}}",1,1,1,1,1,10' for symbol in symbols))
+
+
+def _daily(server, cohort=MARKET, fetched_at=CLOSED):
+    return _context(
+        server,
+        dataset_key=EQUITY_DATASET,
+        trade_date=DAY,
+        fetched_at=fetched_at,
+        cohort=[_equity(symbol) for symbol in cohort],
+    )[0]
+
+
+def test_a_recent_whole_market_file_is_published_only_with_most_of_the_cohort() -> None:
+    assert sorted(bulk_rows(_file(MARKET[:800]), day=DAY, expected=MARKET)) == MARKET[:800]
+    with pytest.raises(FMPBulkNotPublishedError):
+        bulk_rows(_file(MARKET[:799]), day=DAY, expected=MARKET)
+
+    # The first reading holds 8% of the market: FMP is still writing the date.
+    server = _FMP(
+        eod_bulk=[
+            httpx.Response(200, content=_file(MARKET[:80])),
+            httpx.Response(200, content=_file(MARKET[:990])),
+        ]
+    )
+    adapter = FMPAdapter()
+    with pytest.raises(FMPBulkNotPublishedError) as partial:
+        adapter.acquire(_equity(MARKET[0]), _daily(server))
+    held = adapter.classify(partial.value, "member")
+    assert (held.kind, held.wait) == (FailureKind.ROUND_RETRY, "publication")
+    # Nothing was kept as the date's file: the next round fetches again.
+    assert adapter.pending_shared_fetch(EQUITY_DATASET, DAY)
+    assert adapter.acquire(_equity(MARKET[0]), _daily(server)).request is not None
+    # A listing the written file lacks is that member's own, and final for the round.
+    with pytest.raises(FMPBulkRowMissingError) as absent:
+        adapter.acquire(_equity(MARKET[-1]), _daily(server))
+    assert adapter.classify(absent.value, "member").kind is FailureKind.MEMBER
+    assert len(server.requests) == 2
+
+
+@pytest.mark.parametrize(
+    "cohort, fetched_at",
+    [
+        # A gap backfill asks for the few listings other sources lack.
+        (["BIO.B", "ABSENT", "GONE"], CLOSED),
+        # A date this old is as complete as FMP will make it.
+        (["BIO.B", *MARKET], CLOSED + timedelta(days=2)),
+    ],
+)
+def test_a_gap_cohort_or_an_old_date_takes_the_file_as_it_is(cohort, fetched_at) -> None:
+    server = _FMP(eod_bulk=[httpx.Response(200, content=SERVED)])
+    adapter = FMPAdapter()
+    result = adapter.acquire(_equity("BIO.B"), _daily(server, cohort, fetched_at))
+    assert result.request["payload"]["data"][0]["source_symbol"] == "BIO-B"
+
+
+@pytest.mark.parametrize(
+    "response, kind, wait, code",
+    [
+        (httpx.Response(503), FailureKind.ROUND_RETRY, "publication", "fmp_bulk_unavailable"),
+        (httpx.Response(429), FailureKind.ROUND_RETRY, "publication", "fmp_bulk_unavailable"),
+        (
+            httpx.Response(200, content=b"not,a,file\n"),
+            FailureKind.ROUND_RETRY,
+            "publication",
+            "fmp_bulk_unavailable",
+        ),
+        (httpx.Response(401), FailureKind.WORK_FAILED, None, "auth_failed"),
+        (httpx.Response(403), FailureKind.WORK_FAILED, None, "plan_restricted"),
+    ],
+)
+def test_a_failure_of_the_file_is_the_cohorts_never_a_members(response, kind, wait, code) -> None:
+    adapter = FMPAdapter()
+    with pytest.raises((FMPResponseError, FMPPayloadError)) as failed:
+        adapter.acquire(_equity("BIO.B"), _daily(_FMP(eod_bulk=[response]), ["BIO.B"]))
+    failure = adapter.classify(failed.value, "member")
+    assert (failure.kind, failure.wait, failure.code) == (kind, wait, code)
+    # The same failure of one index request stays that index's own.
+    index = adapter.classify(
+        FMPResponseError("x", status_code=403, category="plan_restricted"), "member"
+    )
+    assert index.kind is FailureKind.MEMBER
+
+
+NASDAQ_LISTED = (
+    b"Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares\n"
+    b"AAPL|Apple Inc. - Common Stock|Q|N|N|100|N|N\n"
+    b"QQQ|Invesco QQQ Trust, Series 1|Q|N|N|100|Y|N\n"
+    b"File Creation Time: 1202202617:01|||||||\n"
+)
+OTHER_LISTED = (
+    b"ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol\n"
+    b"BRK.B|Berkshire Hathaway Inc. Class B Common Stock|N|BRK.B|N|100|N|BRK-B\n"
+    b"BGR|BlackRock Energy and Resources Trust|N|BGR|N|100|N|BGR\n"
+    b"BAC$K|Bank of America Corporation Preferred Stock|N|BACpK|N|100|N|BAC-K\n"
+    b"File Creation Time: 1202202617:01|||||||\n"
+)
+
+
+def _equity_universe_context(other: bytes = OTHER_LISTED):
+    snapshots = dict(zip(NASDAQ_URLS, (NASDAQ_LISTED, other), strict=True))
+    return replace(
+        _universe_context(_FMP(), observed_at=CLOSED),
+        dataset_keys=[EQUITY_DATASET],
+        zones={EQUITY_DATASET: ZoneInfo("America/New_York")},
+        snapshot=lambda url, provider_response=False: snapshots[url],
+        http=None,
+    )
+
+
+def test_the_equity_list_is_the_official_directories_under_fmps_symbols() -> None:
+    context = _equity_universe_context()
+    groups = FMPAdapter().build_universe([{"dataset_key": EQUITY_DATASET}], context)
+
+    snapshot = groups[EQUITY_DATASET]
+    # The directories date the list, and are its whole evidence: no FMP request.
+    assert snapshot.effective_date == DAY
+    assert snapshot.evidence == dict(zip(NASDAQ_URLS, (NASDAQ_LISTED, OTHER_LISTED), strict=True))
+    assert snapshot.supplementary is None
+    # The directories' own rules drop the ETF and the preferred share; a closed-end
+    # fund named neither stays, since nothing here knows its security type.
+    assert [
+        (member["symbol"], member["provider_symbol"], member["exchange"], member["mapping_status"])
+        for member in snapshot.members
+    ] == [
+        ("AAPL", "AAPL", "XNAS", "mapped"),
+        ("BRK.B", "BRK-B", "XNYS", "mapped"),
+        ("BGR", "BGR", "XNYS", "mapped"),
+    ]
+    # The snapshots are stored with the dataset of the provider that read them.
+    for url in NASDAQ_URLS:
+        assert official_snapshot_dataset(url, [EQUITY_DATASET, "us_index_eod"]) == EQUITY_DATASET
+        assert official_snapshot_dataset(url, ["us_equity_eod"]) == "us_equity_eod"
+
+
+def test_directories_of_different_dates_stop_the_equity_refresh() -> None:
+    other = OTHER_LISTED.replace(b"1202202617:01", b"1201202621:31")
+    with pytest.raises(ReadinessBlockedError, match="different effective dates"):
+        FMPAdapter().build_universe(
+            [{"dataset_key": EQUITY_DATASET}], _equity_universe_context(other)
+        )

@@ -101,11 +101,12 @@ class UniverseSnapshotError(ValueError):
 def official_snapshot_dataset(url: str, datasets: Collection[str] = ()) -> str:
     """The dataset whose raw scope stores one official snapshot URL.
 
-    The HKEX list serves FactSet's HK feed and the exchange's own; the runtime's
-    installed ``datasets`` say which provider observed it.
+    The HKEX list serves FactSet's HK feed and the exchange's own, and the Nasdaq
+    directories Twelve Data's US feed and FMP's; the runtime's installed ``datasets``
+    say which provider observed it.
     """
     if url in NASDAQ_URLS or url in {NASDAQ_HALTS_URL, TWELVE_DATA_NASDAQ_LISTINGS_URL}:
-        return "us_equity_eod"
+        return "us_equity_fmp_eod" if "us_equity_fmp_eod" in datasets else "us_equity_eod"
     if url == HKEX_URL:
         return "hk_equity_official_eod" if "hk_equity_official_eod" in datasets else "hk_equity_eod"
     if url == TAIFEX_URL:
