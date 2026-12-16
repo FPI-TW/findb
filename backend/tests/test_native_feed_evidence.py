@@ -87,8 +87,9 @@ async def test_native_evidence_binds_daily_plan_lineage(
             "trade_date": DAY.isoformat(),
         }
     )
-    # Every sampled daily feed: five EOD, three FMP and two TW official indices.
-    assert len(result["feeds"]) == 10
+    # Every sampled daily feed: five EOD, FMP's US equities and three indices, and two
+    # TW official indices. (This suite's catalog still acquires ``us_equity_eod`` daily.)
+    assert len(result["feeds"]) == 11
     assert result["passed"] is False  # Other feeds lack plans.
     feed = next(f for f in result["feeds"] if f["dataset_key"] == key)
     assert feed["passed"] is True, feed

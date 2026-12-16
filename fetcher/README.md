@@ -7,7 +7,8 @@ Fetcher 是獨立 application，不 import Backend、不連 FinDB DB；透過受
 
 | Provider | Datasets |
 | --- | --- |
-| Twelve Data | `us_equity_eod` |
+| Twelve Data | `us_equity_eod`（只走回補，補 FMP 美股日線沒有的標的） |
+| FMP | `us_equity_fmp_eod`（美股個股日線的每日來源，`equity` lane）與三條指數日線 |
 | FactSet | `hk_equity_eod` |
 | FinLab | `tw_equity_eod`、`tw_etf_eod`；盤中 `tw_equity_bar_1m`、`tw_etf_bar_1m`、`tw_equity_tick`、`tw_etf_tick` |
 | TAIFEX | `tw_futures_eod` |
@@ -18,7 +19,8 @@ Daily runtime 使用 published universe、calendar、provider adapters、Raw R2�
 plan 建立後凍結，重試、重啟、補抓及 universe 發布不得改寫它。歷史回補另由 historical consumers 執行。
 
 兩環境每個 provider 的每條執行線（lane）安裝一個 daily `full_market` consumer 與一個獨立 historical consumer
-（FinLab 另有 `intraday` lane 的兩個）。
+（FinLab 另有 `intraday` lane 的兩個，FMP 另有 `equity` lane 的兩個）。Twelve Data 沒有每日 feed，它的 daily consumer
+只維持 control 心跳並結清佇列裡還屬於它的工作。
 新抓取只受 Backend scheduler control（`full_market_<provider>_v1`）與 Source acquisition authorization 管控；
 沒有本機 enable flag。部署只接受 stopped controls；Owner 操作啟停。同環境 consumers 共用帳號 governor。
 provider-specific scheduler、Twelve Data one-shot、FinLab／Shioaji smoke 與 TAIFEX pilot 等舊 CLI 已移除；

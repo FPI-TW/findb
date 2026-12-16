@@ -29,7 +29,7 @@
 ## 執行與部署
 
 - 本機供其他設備透過 SSH 開發與執行服務。安裝依賴用 `pnpm setup`，完整啟動用 `make up`，Docker 重啟後以既有 images 啟動用 `make start`。其他命令見 [Makefile](Makefile)。
-- `APP_ENVIRONMENT=local|staging|production` 是唯一環境輸入，須與已驗證的 runtime/deployment 一致。維持 immutable `deployment_target` JSON／CLI 契約。Rollback 下限為 Backend migration `e28706e77614`、Fetcher `fetcher-v0.1.62` 與 bundle v10。見[部署與回退規則](docs/operations/deployment.md#現行-rollback-下限)。
+- `APP_ENVIRONMENT=local|staging|production` 是唯一環境輸入，須與已驗證的 runtime/deployment 一致。維持 immutable `deployment_target` JSON／CLI 契約。Rollback 下限為 Backend migration `e28706e77614`、Fetcher `fetcher-v0.1.62` 與 bundle v10（FMP 美股執行線在兩環境 accepted 後前進為 migration `a4c6e8f0b2d5` 與 bundle v11）。見[部署與回退規則](docs/operations/deployment.md#現行-rollback-下限)。
 - Daily acquisition 只用 `full_market`。Owner start 需有 published baseline，新抓取依 scheduler control 與 Source 授權。Production 執行 Full daily，staging 平時停止，測試時一次只開一個 provider。Twelve Data 兩環境共用配額。見 [Full market 操作指南](docs/operations/full_market.md)。
 - RDS snapshot 還原後，須在啟動 Fetcher 或 Owner start 前，以 `emergency_stop_controls.py --apply` 停止 controls。預設為 dry-run，完整命令見[緊急停止程序](docs/operations/full_market.md#緊急停止)。
 

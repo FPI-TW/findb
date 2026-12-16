@@ -110,16 +110,43 @@ async def completeness_matrix(
         if keys
         else {}
     )
-    rows: list[tuple[str, str, str, date | None, date]] = []
+    due: dict[tuple[str, str], date] = {}
+    unscheduled: list[tuple[str, str]] = []
     for key, provider in feeds:
-        dataset = datasets.get(key)
-        if dataset is None:
+        if key not in datasets:
             continue
         try:
-            through = latest_due_date(key, evaluated_at)
+            due[(key, provider)] = latest_due_date(key, evaluated_at)
         except ValueError:
             # A dataset without an acquisition schedule has no expected dates.
+            unscheduled.append((key, provider))
+    if unscheduled:
+        # One the catalog stopped acquiring daily keeps the dates it planned: its row
+        # stays for a range that reaches them, and nothing after its last plan is due.
+        for key, provider, last in (
+            await db.execute(
+                select(
+                    DailyDeliveryPlan.dataset_key,
+                    DailyDeliveryPlan.provider,
+                    func.max(DailyDeliveryPlan.trade_date),
+                )
+                .where(
+                    DailyDeliveryPlan.execution_profile == profile,
+                    tuple_(DailyDeliveryPlan.dataset_key, DailyDeliveryPlan.provider).in_(
+                        unscheduled
+                    ),
+                )
+                .group_by(DailyDeliveryPlan.dataset_key, DailyDeliveryPlan.provider)
+            )
+        ).tuples():
+            if last >= start:
+                due[(key, provider)] = last
+    rows: list[tuple[str, str, str, date | None, date]] = []
+    for key, provider in feeds:
+        through = due.get((key, provider))
+        if through is None:
             continue
+        dataset = datasets[key]
         rows.append(
             (
                 key,

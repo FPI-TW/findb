@@ -246,6 +246,114 @@ async def admin_headers(test_session: AsyncSession) -> AsyncGenerator[dict, None
     yield {settings.API_KEY_HEADER: api_key}
 
 
+# Suites written around Twelve Data's daily US equity feed. The catalog acquires US
+# equities daily from FMP since #932 and Twelve Data only fills gaps, but its plans of
+# the earlier dates remain, and these suites test machinery every provider shares. They
+# keep running on the catalog as it was before the switch.
+TWELVE_DATA_DAILY_MODULES = {
+    "test_admin_overview_query_budget.py",
+    "test_delivery_plan_summary.py",
+    "test_effective_calendar.py",
+    "test_execution_profiles.py",
+    "test_full_market_lifecycle.py",
+    "test_full_market_time_gate.py",
+    "test_halted_evidence.py",
+    "test_historical_close.py",
+    "test_native_feed_evidence.py",
+    "test_provider_work_daily_faults.py",
+    "test_provider_work_error_reports.py",
+    "test_provider_work_maintenance.py",
+    "test_provider_work_round_boundaries.py",
+    "test_universe_supplement.py",
+}
+
+
+def install_twelve_data_daily(monkeypatch, tmp_path) -> None:
+    """Load a catalog in which Twelve Data still acquires ``us_equity_eod`` daily."""
+    import hashlib
+    import json
+    from types import MappingProxyType
+
+    from app.provider_catalog import ProviderCatalog
+    from app.services import full_market_governance, provider_metadata, source_clients
+
+    raw = json.loads(provider_metadata.METADATA_PATH.read_text())
+    del raw["source_sha256"], raw["source_scopes"]
+    (feed,) = [f for f in raw["feeds"] if f["dataset_key"] == "us_equity_eod"]
+    feed["capabilities"]["acquisition"] = True
+    feed["schedule"] = {
+        "timezone": "America/New_York",
+        "local_time": "17:00",
+        "target_date_lag_days": 0,
+    }
+    feed["completion_deadline"] = {
+        "timezone": "America/New_York",
+        "local_time": "05:00",
+        "trade_date_day_offset": 1,
+    }
+    feed["bounded_monitor"] = {
+        "enabled": True,
+        "deadline": {"timezone": "Asia/Taipei", "local_time": "09:15", "trade_date_day_offset": 1},
+    }
+    catalog = ProviderCatalog.model_validate(raw)
+    raw["source_sha256"] = catalog.digest()
+    raw["source_scopes"] = provider_metadata.source_scopes(catalog)
+    path = tmp_path / "twelve-data-daily-metadata.json"
+    path.write_text(json.dumps(raw))
+    monkeypatch.setattr(provider_metadata, "METADATA_PATH", path)
+    provider_metadata.provider_catalog.cache_clear()
+    monkeypatch.setitem(
+        source_clients.PROVIDER_ACQUISITION_SCOPE, "twelve_data", ("us_equity_eod",)
+    )
+    descriptors = dict(full_market_governance.FULL_MARKET_FEEDS)
+    descriptors["us_equity_eod"] = full_market_governance.FullMarketFeedDescriptor(
+        feed["contract"]["schema_id"],
+        feed["contract"]["current_version"],
+        feed["market"],
+        feed["asset_class"],
+        feed["frequency"],
+    )
+    monkeypatch.setattr(full_market_governance, "FULL_MARKET_FEEDS", MappingProxyType(descriptors))
+    # Suites that run the real Fetcher runtime need its packaged descriptors to agree.
+    try:
+        from findb_fetcher import execution_metadata
+    except ImportError:
+        return
+    packaged = json.loads(execution_metadata.METADATA_PATH.read_text())
+    del packaged["projection_sha256"]
+    (installed,) = [f for f in packaged["feeds"] if f["dataset_key"] == "us_equity_eod"]
+    installed["capabilities"]["acquisition"] = True
+    packaged["projection_sha256"] = hashlib.sha256(
+        json.dumps(packaged, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    installed_path = tmp_path / "twelve-data-daily-descriptors.json"
+    installed_path.write_text(json.dumps(packaged))
+    monkeypatch.setattr(execution_metadata, "METADATA_PATH", installed_path)
+
+
+@pytest.fixture
+def twelve_data_daily(monkeypatch, tmp_path):
+    from app.services import provider_metadata
+
+    install_twelve_data_daily(monkeypatch, tmp_path)
+    yield
+    monkeypatch.undo()
+    provider_metadata.provider_catalog.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _twelve_data_daily_modules(request, monkeypatch, tmp_path):
+    from app.services import provider_metadata
+
+    if request.path.name not in TWELVE_DATA_DAILY_MODULES:
+        yield
+        return
+    install_twelve_data_daily(monkeypatch, tmp_path)
+    yield
+    monkeypatch.undo()
+    provider_metadata.provider_catalog.cache_clear()
+
+
 @pytest.fixture(autouse=True)
 def isolate_full_market_settings(monkeypatch):
     settings = get_settings()

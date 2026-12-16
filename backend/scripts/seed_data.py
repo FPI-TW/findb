@@ -253,9 +253,10 @@ def _catalog_dataset(dataset_key: str, *, name: str, description: str, config: d
     }
 
 
-# US equity rows have two writers, the datasets ``us_equity_eod`` (Twelve Data) and
-# ``us_equity_fmp_eod`` (FMP): a lower number wins, and the same provider's newer
-# fetch replaces its own row. An FMP row is never replaced by a Twelve Data one.
+# US equity rows have two writers, the datasets ``us_equity_fmp_eod`` (FMP, acquired
+# daily since #932) and ``us_equity_eod`` (Twelve Data, which fills FMP's gaps): a
+# lower number wins, and the same provider's newer fetch replaces its own row. An FMP
+# row is never replaced by a Twelve Data one.
 # These are the values both datasets already stamped before they were declared: a
 # list entry's position for FMP, and the default for a dataset without a declaration.
 US_EQUITY_SOURCE_PRECEDENCE = {"fmp": 1, "twelve_data": 1000}
@@ -263,8 +264,8 @@ US_EQUITY_SOURCE_PRECEDENCE = {"fmp": 1, "twelve_data": 1000}
 DATASETS: list[dict[str, Any]] = [
     _catalog_dataset(
         "us_equity_eod",
-        name="美股日K",
-        description="Twelve Data provider-neutral market_eod.v1 美國股票每日 OHLCV 資料",
+        name="美股日K（Twelve Data 補缺）",
+        description="Twelve Data provider-neutral market_eod.v1 美國股票每日 OHLCV 資料，補 FMP 的缺口",
         config={
             **_catalog_contract_config(
                 "us_equity_eod",
@@ -424,13 +425,13 @@ def _staged_eod_dataset(dataset_key: str, name: str, *, currency: str | None) ->
     )
 
 
-def _complement_eod_dataset(
-    dataset_key: str, name: str, *, currency: str, primary: str, source_precedence: dict[str, int]
+def _shared_rows_eod_dataset(
+    dataset_key: str, name: str, *, currency: str, source_precedence: dict[str, int]
 ) -> dict[str, Any]:
-    """A historical-only feed filling a primary provider's gaps in the same rows (#852).
+    """A daily feed whose rows another provider's dataset also writes (#852, #932).
 
-    It has no daily schedule and no Full declaration. Its rows and the primary's are
-    the same rows, so both datasets declare the same source precedence.
+    Staged like every later daily feed. Both datasets declare the same source
+    precedence, because their rows are the same rows.
     """
     feed = _catalog_feed(dataset_key)
     provider, calendar_market = feed.provider, feed.calendar_market
@@ -448,11 +449,17 @@ def _complement_eod_dataset(
     config = _catalog_contract_config(
         dataset_key, currency=currency, delivery_expectation=expectation
     )
+    config["full_market"] = {
+        "enabled": False,
+        "required": True,
+        "activation_date": None,
+        "calendar_market": calendar_market,
+    }
     config["source_precedence"] = dict(source_precedence)
     return _catalog_dataset(
         dataset_key,
         name=name,
-        description=f"{provider} {_contract_label(feed)} historical complement of {primary}",
+        description=f"Staged {provider} {_contract_label(feed)} full-market daily feed",
         config=config,
     )
 
@@ -677,12 +684,11 @@ DATASETS.extend(
         _staged_eod_dataset("hk_index_eod", "港股指數日K", currency="HKD"),
         _staged_eod_dataset("us_index_eod", "美股指數日K", currency="USD"),
         _staged_eod_dataset("us_dollar_index_eod", "美元指數日K", currency="USD"),
-        # FMP fills Twelve Data's US equity gaps through backfills only (#852).
-        _complement_eod_dataset(
+        # US equities, acquired daily from FMP; Twelve Data fills the gaps (#932).
+        _shared_rows_eod_dataset(
             "us_equity_fmp_eod",
-            "美股日K（FMP 互補）",
+            "美股日K（FMP）",
             currency="USD",
-            primary="twelve_data",
             source_precedence=US_EQUITY_SOURCE_PRECEDENCE,
         ),
         # Taiwan market indices: one dataset per exchange (TWSE, TPEx official).
@@ -706,7 +712,7 @@ def _project_schedule(dataset_key: str, config: dict) -> dict:
     result = deepcopy(config)
     feed = next((f for f in acquisition_feeds() if f.dataset_key == dataset_key), None)
     if feed is None or feed.schedule is None:
-        return result
+        return _former_clocks(dataset_key, result)
     expectation = result["delivery_expectation"]
     expectation["schedule"].update(
         slot_id=feed.delivery.slot_id,
@@ -725,8 +731,48 @@ def _project_schedule(dataset_key: str, config: dict) -> dict:
     return result
 
 
+def _former_clocks(dataset_key: str, config: dict) -> dict:
+    """A dataset the catalog no longer acquires daily keeps the clocks it last had.
+
+    The schedule inspection still judges its row (``us_equity_eod`` since #932), so
+    seed keeps restoring that revision's targets as it did while the catalog held them.
+    """
+    target = migration_module().FEEDS.get(dataset_key)
+    if target is None:
+        return config
+    provider, zone, clock, _, deadline, offset = target
+    expectation = config["delivery_expectation"]
+    expectation["schedule"].update(
+        local_time=clock, timezone=zone, target_date_lag_days=0, expected_sources=[provider]
+    )
+    if deadline is not None:
+        expectation["missing_delivery"].update(
+            deadline_local_time=deadline,
+            deadline_timezone="Asia/Taipei",
+            deadline_day_offset=offset,
+        )
+    return config
+
+
+def _switched_off(dataset_key: str, config: dict) -> dict:
+    """A new database's default for such a dataset: nothing is scheduled or monitored.
+
+    An existing row keeps what it holds; a dataset with Full state is monitored through
+    its plans either way.
+    """
+    acquired = any(feed.dataset_key == dataset_key for feed in acquisition_feeds())
+    if acquired or dataset_key not in migration_module().FEEDS:
+        return config
+    expectation = config["delivery_expectation"]
+    expectation["schedule"]["enabled"] = False
+    expectation["missing_delivery"].update(action="disabled", expected_sources=[])
+    return config
+
+
 for _dataset in DATASETS:
-    _dataset["config"] = _project_schedule(_dataset["dataset_key"], _dataset["config"])
+    _dataset["config"] = _switched_off(
+        _dataset["dataset_key"], _project_schedule(_dataset["dataset_key"], _dataset["config"])
+    )
 
 
 _LEGACY_CONFIG_KEYS = {
@@ -932,8 +978,52 @@ async def seed_datasets(session: AsyncSession) -> None:
                 )
                 .on_conflict_do_nothing()
             )
+    await _seed_complement_controls(session)
     await session.commit()
     logger.info("Seeded %d datasets", len(DATASETS))
+
+
+async def _seed_complement_controls(session: AsyncSession) -> None:
+    """Keep a control for a provider whose feeds the catalog no longer acquires daily.
+
+    Its historical work (the gap backfills of #932) is authorized through the
+    provider's control (``historical_backfill._provider_scope_active``), and its daily
+    consumer still reports to it. An existing row is the operator's and is left as it
+    is; a new database gets the clock the schedule inspection expects of it.
+    """
+    acquiring = {feed.provider for feed in acquisition_feeds()}
+    inspected = migration_module().CONTROLS
+    for provider in sorted(inspected.keys() - acquiring):
+        feeds = [
+            feed
+            for feed in provider_catalog().feeds
+            if feed.provider == provider and feed.capabilities.source
+        ]
+        if not feeds:
+            continue
+        zone, clock, _ = inspected[provider]
+        key = scheduler_key(provider)
+        await session.execute(
+            insert(SchedulerControl)
+            .values(
+                scheduler_key=key,
+                provider=provider,
+                execution_profile="full_market",
+                slot_id=feeds[0].delivery.slot_id,
+                scheduled_local_time=time.fromisoformat(clock),
+                timezone=zone,
+                desired_state="stopped",
+                observed_state="stopped",
+                revision=1,
+            )
+            .on_conflict_do_nothing()
+        )
+        for feed in feeds:
+            await session.execute(
+                insert(SchedulerDataset)
+                .values(scheduler_key=key, dataset_key=feed.dataset_key)
+                .on_conflict_do_nothing()
+            )
 
 
 async def main() -> None:

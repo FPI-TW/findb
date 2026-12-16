@@ -39,6 +39,55 @@ def market_request() -> dict[str, Any]:
     }
 
 
+# Modules that exercise Twelve Data's daily path. The catalog acquires US equities
+# daily from FMP since #932 and Twelve Data only fills gaps, but its daily code stays
+# in the image until it is removed, so these keep running it as before the switch.
+TWELVE_DATA_DAILY_MODULES = {
+    # Generic runtime tests written around Twelve Data's daily feed.
+    "test_execution_config.py",
+    "test_full_market.py",
+    "test_provider_adapters.py",
+    "test_runtime_owner_contract.py",
+    "test_member_scoped_errors.py",
+    "test_provider_adapter_golden.py",
+    "test_provider_universe_golden.py",
+    "test_twelve_data_batch.py",
+    "test_twelve_data_catalogue_scope.py",
+}
+
+
+def install_twelve_data_daily(monkeypatch, tmp_path) -> None:
+    """Package descriptors in which Twelve Data still acquires ``us_equity_eod`` daily."""
+    import hashlib
+    import json
+
+    from findb_fetcher import execution_metadata, full_market_cli
+
+    value = json.loads(execution_metadata.METADATA_PATH.read_text())
+    value.pop("projection_sha256")
+    (feed,) = [f for f in value["feeds"] if f["dataset_key"] == "us_equity_eod"]
+    feed["capabilities"]["acquisition"] = True
+    value["projection_sha256"] = hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    path = tmp_path / "twelve-data-daily-descriptors.json"
+    path.write_text(json.dumps(value))
+    monkeypatch.setattr(execution_metadata, "METADATA_PATH", path)
+    monkeypatch.setitem(full_market_cli._SCOPES, "twelve_data", {"us_equity_eod"})
+    monkeypatch.setitem(full_market_cli._LANES, "twelve_data", {"default": {"us_equity_eod"}})
+
+
+@pytest.fixture
+def twelve_data_daily(monkeypatch, tmp_path) -> None:
+    install_twelve_data_daily(monkeypatch, tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def _twelve_data_daily_modules(request, monkeypatch, tmp_path) -> None:
+    if request.path.name in TWELVE_DATA_DAILY_MODULES:
+        install_twelve_data_daily(monkeypatch, tmp_path)
+
+
 @pytest.fixture(autouse=True)
 def isolated_unit_work_boundary(request, monkeypatch, tmp_path):
     """Stub the separately integration-tested ownership boundary in layer unit tests.

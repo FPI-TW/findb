@@ -39,12 +39,28 @@ def sampled_feed(feed: dict[str, Any]) -> bool:
     )
 
 
-def sampled_providers() -> tuple[str, ...]:
-    """Providers with at least one sampled feed, in catalog order: one probe each."""
+def sampled_consumers() -> dict[tuple[str, str], tuple[str, ...]]:
+    """Each Full consumer with a sampled feed, as (provider, lane): its datasets.
+
+    One probe each, in catalog order with a provider's default lane first. A lane's
+    consumer keeps its own checkpoint, so its plans can only be read from it.
+    """
     catalog = json.loads(
         (ROOT / "fetcher/src/findb_fetcher/data/execution_descriptors.v1.json").read_text()
     )
-    return tuple(dict.fromkeys(f["provider"] for f in catalog["feeds"] if sampled_feed(f)))
+    consumers: dict[tuple[str, str], list[str]] = {}
+    for feed in catalog["feeds"]:
+        if sampled_feed(feed):
+            consumers.setdefault((feed["provider"], feed.get("lane", "default")), []).append(
+                feed["dataset_key"]
+            )
+    providers = list(dict.fromkeys(provider for provider, _ in consumers))
+    return {
+        key: tuple(consumers[key])
+        for key in sorted(
+            consumers, key=lambda key: (providers.index(key[0]), key[1] != "default", key[1])
+        )
+    }
 
 
 def assess(backend: dict[str, Any], fetchers: dict[str, dict[str, Any]]) -> dict[str, Any]:

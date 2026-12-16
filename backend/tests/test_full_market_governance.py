@@ -11,8 +11,9 @@ from app.services.ingress_contracts import parse_dataset_contract_declaration
 from app.services.source_clients import PROVIDER_ACQUISITION_SCOPE
 from scripts.seed_data import DATASETS
 
+# The daily feeds of the first contract version. US equities are acquired from FMP's
+# version 2 feed since #932, so Twelve Data's ``us_equity_eod`` is no longer one.
 RUNTIME_FEEDS = [
-    ("twelve_data", "us_equity_eod", "market_eod", "US", "equity", "daily"),
     ("factset", "hk_equity_eod", "market_eod", "HK", "equity", "daily"),
     ("finlab", "tw_equity_eod", "market_eod", "TW", "equity", "daily"),
     ("finlab", "tw_etf_eod", "market_eod", "TW", "etf", "daily"),

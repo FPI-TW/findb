@@ -73,7 +73,8 @@ class ReadinessDeclaration(FullMarketModel):
             # Persisted readiness evidence must still hydrate after Source retirement.
             ("tw_equity_minute", "tw_etf_minute")
             if self.provider == "shioaji"
-            else PROVIDER_ACQUISITION_SCOPE[self.provider]
+            # A provider the catalog no longer acquires daily has no readiness scope.
+            else PROVIDER_ACQUISITION_SCOPE.get(self.provider, ())
         ):
             raise ValueError("Readiness scope is invalid")
         from app.services.provider_metadata import provider_catalog

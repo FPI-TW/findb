@@ -16,13 +16,18 @@ from pathlib import Path
 from typing import Any
 
 from collect_staging_feed_evidence import REPO_ROOT, _aws_json, _ssm_probe
-from native_feed_evidence import assess, sampled_providers
+from native_feed_evidence import assess, sampled_consumers
 
 
-def fetcher_spec(backend: dict[str, Any], provider: str) -> dict[str, Any]:
+def fetcher_spec(
+    backend: dict[str, Any], provider: str, datasets: tuple[str, ...] | None = None
+) -> dict[str, Any]:
+    """The plans one consumer is asked to prove: the provider's, or one lane's datasets."""
     plans = []
     for feed in backend["feeds"]:
         if feed["provider"] != provider or not feed.get("plan") or not feed.get("sample"):
+            continue
+        if datasets is not None and feed["dataset_key"] not in datasets:
             continue
         plan, sample = feed["plan"], feed["sample"]
         plans.append(
@@ -88,17 +93,27 @@ def main() -> int:
         container="findb-ingest",
         environment={"FINDB_NATIVE_EVIDENCE_SPEC": json.dumps(spec)},
     )
-    fetchers = {}
-    for provider in sampled_providers():
-        fetchers[provider] = _ssm_probe(
+    fetchers: dict[str, Any] = {}
+    for (provider, lane), datasets in sampled_consumers().items():
+        # The default lane keeps the pre-lane container name.
+        consumer = provider if lane == "default" else f"{lane}-{provider}"
+        probe = _ssm_probe(
             region=target["region"],
             instance_id=args.fetcher_instance_id,
             script=REPO_ROOT / "infra/acceptance/export_native_fetcher_evidence.py",
-            container=f"findb-{args.profile.replace('_', '-')}-{provider.replace('_', '-')}",
+            container=f"findb-{args.profile.replace('_', '-')}-{consumer.replace('_', '-')}",
             environment={
-                "FINDB_NATIVE_EVIDENCE_SPEC": json.dumps(fetcher_spec(backend["payload"], provider))
+                "FINDB_NATIVE_EVIDENCE_SPEC": json.dumps(
+                    fetcher_spec(backend["payload"], provider, datasets)
+                )
             },
         )
+        if provider not in fetchers:
+            fetchers[provider] = probe
+            continue
+        # A further lane of the provider adds the plans its own checkpoint holds.
+        fetchers[provider]["payload"]["plans"].extend(probe["payload"]["plans"])
+        fetchers[provider].setdefault("lane_command_ids", {})[lane] = probe["command_id"]
     result = {
         "schema_version": 1,
         **spec,

@@ -163,8 +163,8 @@ def test_runtime_parser_requires_exact_accepted_inventory():
     assert all(row[-1] for row in parsed)
     with pytest.raises(ValueError, match="inventory is incomplete"):
         recovery._parse_runtime_rows(docker_rows()[:-1])
-    # v10 (the rollback floor) installs every consumer: none may be missing, whole
-    # provider or lane groups included.
+    # v10 (the rollback floor) installs every consumer but FMP's equity lane: none of
+    # them may be missing, whole provider or lane groups included.
     for missing in (
         ("/findb-full-market-hkex", "/findb-historical-hkex"),
         ("/findb-full-market-twse", "/findb-historical-twse"),
@@ -178,6 +178,25 @@ def test_runtime_parser_requires_exact_accepted_inventory():
         docker_rows(unhealthy_name="findb-full-market-twelve-data")
     )
     assert not next(row for row in unhealthy if row[0] == "findb-full-market-twelve-data")[-1]
+
+
+def test_a_host_before_bundle_v11_recovers_without_the_equity_lane():
+    """The FinDB rollout that precedes the v11 Fetcher finds FMP's equity lane absent."""
+    lane = {"/findb-full-market-equity-fmp", "/findb-historical-equity-fmp"}
+    assert {"/" + name for group in recovery.NEWER_RUNTIMES for name in group} == lane
+    parsed = recovery._parse_runtime_rows([row for row in docker_rows() if row["Name"] not in lane])
+    assert len(parsed) == len(recovery.EXPECTED_RUNTIMES) - 2
+    assert all(row[-1] for row in parsed)
+    assert not {row[0] for row in parsed} & {name.removeprefix("/") for name in lane}
+    # Half a lane is never an installation, and no older consumer may be missing with it.
+    for missing in (
+        ("/findb-full-market-equity-fmp",),
+        ("/findb-historical-equity-fmp",),
+        (*lane, "/findb-historical-fmp"),
+    ):
+        rows = [row for row in docker_rows() if row["Name"] not in missing]
+        with pytest.raises(ValueError, match="inventory is incomplete"):
+            recovery._parse_runtime_rows(rows)
 
 
 def test_real_cli_surfaces_only_fixed_failure_reason(tmp_path):

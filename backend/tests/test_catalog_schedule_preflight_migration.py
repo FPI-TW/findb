@@ -17,7 +17,20 @@ from tests.migration_database import get_active_migration_database_factory, run_
 
 def test_the_preflight_inspects_the_latest_schedule_revision():
     module = migration_module()
-    assert module.revision == "b7d9e1f3a5c8"
+    assert module.revision == "a4c6e8f0b2d5"
+    # FMP's US equity feed joined the daily feeds (#932): 17:30 New York, no monitor clock.
+    assert module.FEEDS["us_equity_fmp_eod"] == (
+        "fmp",
+        "America/New_York",
+        "17:30:00",
+        (("Asia/Taipei", "17:00:00", 0, "fmp"),),
+        None,
+        0,
+    )
+    # Twelve Data's feed is no longer acquired; its rows keep the shape accepted before.
+    previous = import_module("migrations.versions.b7d9e1f3a5c8_tw_index_volume_schedule")
+    assert module.FEEDS["us_equity_eod"] == previous.FEEDS["us_equity_eod"]
+    assert module.CONTROLS == previous.CONTROLS
     assert module.FEEDS["tw_equity_eod"] == (
         "finlab",
         "Asia/Taipei",
@@ -154,7 +167,7 @@ async def test_fmp_schedule_upgrade_and_downgrade_preserve_operator_settings():
 
 @pytest.mark.asyncio
 async def test_tw_index_schedule_upgrade_and_downgrade_preserve_operator_settings():
-    module = migration_module()
+    module = import_module("migrations.versions.b7d9e1f3a5c8_tw_index_volume_schedule")
     keys = ("tw_twse_index_eod", "tw_tpex_index_eod")
     controls = ("full_market_twse_v1", "full_market_tpex_v1")
     async with get_active_migration_database_factory().clone("e0649188f071", "tw_index_volume") as (

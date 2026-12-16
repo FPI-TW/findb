@@ -1,8 +1,8 @@
 # FMP（Financial Modeling Prep）provider 導入規劃
 
 > 狀態：階段 1 盤點已完成；階段 2 的市場指數日線已在兩環境上線，現行規則見
-> [Full market 的「FMP 市場指數」](../operations/full_market.md#fmp-市場指數)；FMP 補 Twelve Data 美股缺口另見同檔
-> 「FMP 補 Twelve Data 美股缺口」。階段 3 之後尚未開始，其餘列在「待決事項」。追蹤 issue：
+> [Full market 的「FMP 市場指數」](../operations/full_market.md#fmp-市場指數)；美股個股日線已改由 FMP 每日抓取，另見同檔
+> 「美股日線：FMP 為主、Twelve Data 補缺」。階段 3 之後尚未開始，其餘列在「待決事項」。追蹤 issue：
 > [#606](https://github.com/FPI-TW/findb/issues/606)。非交易日資料的共用設計與 FinLab 擴充
 > [#564](https://github.com/FPI-TW/findb/issues/564) 第 2 階段合併處理。
 > 完成後依 `docs/dev/` 的規則，把仍有效的內容整併到 `docs/` 的現行文件並刪除本檔。
@@ -23,8 +23,9 @@
   沒有值。細節見「階段 2」。
 - 美債殖利率曲線（`/treasury-rates`）不做，改用 FRED。
 - **美股個股日線改以 FMP 為主要來源，Twelve Data 只補缺**（Owner 於 2026-12-16 決定，取代 2026-11-19 的
-  「維持 Twelve Data」）。切換前現行規則不變，做法與進度見
-  [#932](https://github.com/FPI-TW/findb/issues/932)。
+  「維持 Twelve Data」）。現行規則見
+  [Full market 的「美股日線：FMP 為主、Twelve Data 補缺」](../operations/full_market.md#美股日線fmp-為主twelve-data-補缺)，
+  部署與驗收進度見 [#932](https://github.com/FPI-TW/findb/issues/932)。
 - **還原價要存**，以調整因子表示，所有 provider 共用，設計見
   [還原價：調整因子表設計](price-adjustment-factors.md)。
 - **VWAP 不由 FMP 取得，也不在本次範圍。** 港股改從 HKEX 取得，台股由 FinLab 成交金額計算，之後一起做；

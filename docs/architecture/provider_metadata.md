@@ -1,11 +1,11 @@
 # Provider metadata
 
 `backend/configs/provider_catalog.v1.json` 定義八個 providers／二十四條 feeds：
-Twelve Data US EOD、FactSet HK EOD、HKEX 官方每日行情（`hk_equity_official_eod`，契約 `exchange_daily_quote.v1`）、同一個 HKEX runtime 讀取的 HSIL 恒指參考資料（`hk_index_constituents`、`hk_index_changes`，契約 `index_constituents.v1`、`index_constituent_changes.v1`，固定成員、只走 daily）、
+Twelve Data US EOD（`us_equity_eod`，只走回補：`acquisition=false`、沒有排程，補 FMP 美股日線沒有的標的）、FactSet HK EOD、HKEX 官方每日行情（`hk_equity_official_eod`，契約 `exchange_daily_quote.v1`）、同一個 HKEX runtime 讀取的 HSIL 恒指參考資料（`hk_index_constituents`、`hk_index_changes`，契約 `index_constituents.v1`、`index_constituent_changes.v1`，固定成員、只走 daily）、
 FMP 市場指數日線（`hk_index_eod`、`us_index_eod` 與 `us_dollar_index_eod`，契約 `market_eod.v2`，`asset_class` 為 `index`；
 同一市場可有多個指數 dataset，Serve 依市場與資產類別讀取，`/datasets` 以各 dataset 自己寫入的資料計算涵蓋範圍）、
-FMP 補 Twelve Data 美股缺口的 `us_equity_fmp_eod`（契約 `market_eod.v2`，只走回補：`acquisition=false`，見
-[full_market](../operations/full_market.md) 的「FMP 補 Twelve Data 美股缺口」）、
+FMP 美股個股日線 `us_equity_fmp_eod`（契約 `market_eod.v2`，每日抓取、在 `equity` 執行線，見
+[full_market](../operations/full_market.md) 的「美股日線：FMP 為主、Twelve Data 補缺」）、
 TWSE 加權指數與 TPEx 櫃買指數的官方日線（`tw_twse_index_eod`、`tw_tpex_index_eod`，契約 `market_eod.v2`，各自一個 provider）、
 兩個交易所的三大法人市場彙總與個股表（`tw_<board>_institutional_summary`、`tw_<board>_institutional_stock`，契約
 `institutional_flow_summary.v1`／`institutional_flow_stock.v1`，每天一個固定成員：板別）、
@@ -54,7 +54,7 @@ Historical runner／planner 不讀 daily 排程 API，也不再依賴本機排�
   `test_cross_timezone_schedule.py` 強制 seed 與 catalog 一致。
 - `historical_cohort` 宣告 historical 日期如何凍結成員，historical feed 必填、其它 feed 為 null：
   `dated_release`（每個日期綁定當天適用的 Full release，早於第一份 release 的日期沿用最早那份，並補查之後
-  清單多出的成員；Twelve Data、FinLab 日線與盤中、FMP 美股互補日線）、`current_release`
+  清單多出的成員；Twelve Data、FinLab 日線與盤中、FMP 美股日線）、`current_release`
   （整個 request 綁定建立時的現行 release；FactSet、HKEX、FMP 指數、TWSE、TPEx；FinLab 盤中的整月回補也綁定
   建立時的 release）、`daily_report`（成員來自當天報表，
   無凍結名單；TAIFEX）。Historical 沒有打包的靜態 universe。Backend 的
@@ -76,7 +76,7 @@ Historical runner／planner 不讀 daily 排程 API，也不再依賴本機排�
   沿用預設的最近 366 天；只有 historical feed 可以設定，local／staging 一律維持 31 天。窗口是滾動的，
   設定值是 Owner 目標日期再加約一年餘裕（#754 的目標是 2000 年，達不到的 feed 補到來源或現行格式最早的日期：
   FinLab 日線 7600 天到 2007-04-23；Twelve Data、FactSet、TAIFEX、FMP 三條指數與 TWSE／TPEx 兩檔指數 10200 天到 2000 年；
-  FMP 補 Twelve Data 缺口的美股日線（`us_equity_fmp_eod`）跟著 Twelve Data 補同一批日期，也是 10200 天；
+  FMP 的美股日線（`us_equity_fmp_eod`）與 Twelve Data 互相補同一批日期，也是 10200 天；
   TWSE／TPEx 四張三大法人表 3700 天，到現行格式最早的 TWSE 2017-12-18、TPEx 2018-01-15；目標都可維持到
   2027 年底前後），到期前要再調大。不論窗口多長，一筆 request 最多涵蓋
   366 個 calendar days，更早的範圍分段送出；preview 對超過的範圍回 `range_exceeds_366_days`。建立、preview、claim
@@ -123,7 +123,7 @@ uv --directory backend run python scripts/export_provider_catalog.py --check
 | `fetcher/configs/bootstrap.{environment}.v1.json` | 程序版本、環境身分、polling；無 feed、觸發時間或 deadline |
 | `fetcher/src/findb_fetcher/data/execution_descriptors.v1.json` | Fetcher 非排程 metadata，隨 Python package／image 打包 |
 | `dashboard/src/lib/generated/provider-catalog.ts` | Typed provider constants 與 scope |
-| `infra/deploy/generated/provider_inventory.v1.json` | 三 images、八 providers、十八 consumers 的明確 inventory（TAIFEX、HKEX、FMP、TWSE、TPEx 共用 Twelve Data image） |
+| `infra/deploy/generated/provider_inventory.v1.json` | 三 images、八 providers、二十 consumers 的明確 inventory（TAIFEX、HKEX、FMP、TWSE、TPEx 共用 Twelve Data image） |
 
 資料產物包含 schema version 與 SHA-256；Backend 保存 canonical source digest，其它消費端保存
 各自正向欄位投影的 digest。來源物件與集合排序不改變輸出；只改 Backend 時間不改非排程 Fetcher

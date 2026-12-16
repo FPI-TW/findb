@@ -7,7 +7,7 @@ import pytest
 
 from findb_fetcher import provider_work
 from findb_fetcher.config import ConfigError, require_provider_work_protocol
-from findb_fetcher.execution_metadata import provider_ids
+from findb_fetcher.execution_metadata import acquisition_feeds, provider_ids
 from findb_fetcher.provider_process import provider_environment
 
 
@@ -98,8 +98,16 @@ def test_absent_setting_propagates_required_protocol_to_children(monkeypatch):
     assert provider_environment()["PROVIDER_WORK_REQUIRED"] == "true"
 
 
-@pytest.mark.parametrize("provider", provider_ids())
-@pytest.mark.parametrize("drain", [False, True])
+@pytest.mark.parametrize(
+    "provider,drain",
+    [
+        (provider, drain)
+        for provider in provider_ids()
+        for drain in (False, True)
+        # A provider without a daily feed only drains: it has no round to run (#932).
+        if drain or acquisition_feeds(provider)
+    ],
+)
 def test_daily_cycle_and_drain_only_dispatch_queue(provider, drain, monkeypatch):
     from findb_fetcher.full_market_runtime import FullMarketRuntime
 
