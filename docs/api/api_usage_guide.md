@@ -192,6 +192,15 @@ Scheduler probe 包含 `scheduler_key`／`dataset_keys`，historical 包含 `ite
 最多 50ms 開始 provider invocation，且不能越過 current minute 或 lease expiry；過期須重新授權。
 此 freshness contract 不保證遠端 stop 與 provider invocation 原子執行。
 
+Full 每日工作在成員之間重用 5 秒內回報可抓取的結果，只有實際派送 provider 請求前一律重新詢問；停止最慢
+5 秒後對不需要 provider 請求的成員步驟生效，見
+[provider work](../architecture/provider_work.md)。`consumer=full_market` 的回應只計算一次 admission
+投影，內容不變。
+
+Provider work 的 `/prepared` 可帶 `identities_only=true`，回 `{"retained": {"member_keys": [...],
+"job_keys": [...]}}`（保留內容可用來查詢的身分，不含 body）；`/prepare` 成功時回應多帶
+`canonical_members`（該 body 交付的成員）。
+
 Admin `GET /api/v1/admin/schedulers` 與 Owner `PATCH /api/v1/admin/schedulers/{scheduler_key}`
 回應另包含 `start_allowed: boolean` 與 `start_blockers: string[]`。全市場啟動會在同一
 transaction 鎖定 registry／control 並重新驗證資格；資格不符回 `409`，detail 為

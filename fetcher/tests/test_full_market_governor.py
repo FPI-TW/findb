@@ -1068,14 +1068,9 @@ def test_cached_taifex_report_checks_control_without_provider_quota(tmp_path, mo
     feed = {**runtime.feeds[0], "dataset_key": "tw_futures_eod", "slot_id": "taiwan_market_window"}
     try:
         assert runtime._deliver_plan(plan, {"release_id": "r", "members": members}, feed)
-        assert calls == [
-            "control",
-            "authorization",
-            "control",
-            "authorization",
-            "ingest",
-            "status",
-        ] * len(members)
+        # The gate is asked once and its open answer reused for both members: no
+        # provider call goes out, which alone would ask again.
+        assert calls == ["control", "authorization", *(["ingest", "status"] * len(members))]
         assert len(members) == 2
         # A cached report needs no new provider permit/request for either member.
         with runtime.state.connection() as db:

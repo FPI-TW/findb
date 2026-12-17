@@ -624,6 +624,10 @@ class ProviderWorkSession:
         # treats a repeated stage as a no-op fence check and ingest re-checks the
         # fence itself, so one acknowledgement per stage is the durable evidence.
         self._acknowledged: set[tuple[str, str, str | None]] = set()
+        # The identities Source retains bodies under: what it listed plus what this
+        # session registered since. ``None`` until asked (and after a registration
+        # whose answer was lost); ``False`` when Source keeps no such list.
+        self._retained: dict[str, set[str]] | bool | None = None
         self.failed = threading.Event()
         self._stop = threading.Event()
         self._heartbeat = threading.Thread(target=self._beat, daemon=True)
@@ -690,6 +694,23 @@ class ProviderWorkSession:
             and -0.250 <= account_time.time() - self._authorization_checked < REMOTE_AGE_SECONDS
             and account_time.time() < self._authorization_expires
         )
+
+    def authorize_member_step(self) -> None:
+        """Authorize a member's step, reusing a remote check that is still fresh.
+
+        A provider call authorizes itself when it is dispatched. This is the check
+        before a member's local steps, which a cohort repeats thousands of times.
+        """
+        if not self.authorization_fresh():
+            self.authorize()
+            return
+        self._check_local_fence()
+        from findb_fetcher.acquisition import time as account_time
+        from findb_fetcher.full_market_state import QuotaBlockedError
+
+        # The local checks ``authorize`` makes are not reused, only its round trip.
+        if self.journal.cooldown_until() > account_time.time():
+            raise QuotaBlockedError("original provider work cooldown is pending", quota_wait=True)
 
     def authorize(self) -> None:
         self._check_local_fence()
@@ -779,8 +800,14 @@ class ProviderWorkSession:
         if identity in self._acknowledged:
             self._check_local_fence()
             return
-        self._preparation_request("prepare", body=body, stage=stage, job_key=job_key)
+        try:
+            response = self._preparation_request("prepare", body=body, stage=stage, job_key=job_key)
+        except BaseException:
+            # Source may have kept the body without this session hearing of it.
+            self._retained = None
+            raise
         self._acknowledged.add(identity)
+        self._registered(response, job_key)
 
     def drain_prepared(self, *, pending_only: bool = False, skip: set[str] | None = None) -> list:
         """Replay only server-retained original bytes; never reconstruct or fetch."""
@@ -818,9 +845,65 @@ class ProviderWorkSession:
         return self._preparation_request("prepared", keys_only=True, **options)["member_keys"]
 
     def restore(self, *, job_key: str | None = None, member_key: str | None = None) -> list[str]:
+        if not self._may_retain(job_key=job_key, member_key=member_key):
+            return []
         return self._preparation_request("prepared", job_key=job_key, member_key=member_key)[
             "bodies"
         ]
+
+    def _may_retain(self, *, job_key: str | None, member_key: str | None) -> bool:
+        """False only when Source holds no body for the one identity asked about.
+
+        Asking Source about every member of a cohort costs a round trip each, and in
+        a fresh round every answer is empty. Source lists once the identities it
+        retains bodies under, and answers each registration with the members its
+        body delivers; only this session registers bodies for its work, so the two
+        together are every identity a lookup could find. Any other lookup, and any
+        Source that gives no list, is asked as before.
+        """
+        if (job_key is None) == (member_key is None):
+            return True
+        if self._retained is None:
+            self._retained = self._retained_identities()
+        retained = self._retained
+        if not isinstance(retained, dict):
+            return True
+        return (
+            job_key in retained["job_keys"]
+            if job_key is not None
+            else member_key in retained["member_keys"]
+        )
+
+    def _retained_identities(self) -> dict[str, set[str]] | bool:
+        from findb_fetcher.full_market_client import FullMarketProtocolError
+
+        try:
+            retained = self._preparation_request("prepared", identities_only=True)["retained"]
+            return {
+                kind: {key for key in retained[kind] if isinstance(key, str)}
+                for kind in ("member_keys", "job_keys")
+            }
+        except FullMarketProtocolError as exc:
+            if exc.status_code != 422:
+                raise
+        except (KeyError, TypeError):
+            pass
+        # A Source that predates the list is asked about each identity, as before.
+        return False
+
+    def _registered(self, response: object, job_key: str | None) -> None:
+        """Add a body Source just accepted to the identities known to be retained."""
+        retained = self._retained
+        if not isinstance(retained, dict):
+            return
+        members = response.get("canonical_members") if isinstance(response, dict) else None
+        if not isinstance(members, list) or not all(isinstance(key, str) for key in members):
+            # Without the body's members the list is no longer complete.
+            self._retained = False
+            return
+        retained["member_keys"].update(members)
+        if job_key is not None:
+            retained["job_keys"].add(job_key)
 
     def _preparation_request(self, action: str, **body) -> dict:
         from findb_fetcher.full_market_client import FullMarketProtocolError

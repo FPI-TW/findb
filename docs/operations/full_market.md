@@ -34,6 +34,10 @@ maintenance 一律經同環境共用的 account governor。只追補首次日期
 停止 controls 阻止新 provider acquisition；常駐 consumer 仍維持必要的 prepared delivery、
 accepted normalization 完成確認、心跳及 graceful shutdown。不能直接略過整個 drain。
 
+停止後不會再送出新的 provider 請求（每次派送前都重新檢查）。成員之間的檢查重用 5 秒內的結果，所以正在
+跑的每日工作最慢 5 秒後才不再處理下一檔；這段時間內已抓到內容的成員會被 Source 拒絕登錄並留待下次，
+不算失敗（Owner 2026-12-17 同意，見 [provider work](../architecture/provider_work.md)）。
+
 所有 consumers 只透過 queue claim／owner recovery 取得工作。停止後只排空原本已持久化的
 immutable prepared bodies／receipts，accepted runs terminal 且原 proof 成立才 settle；
 無 ownership 的舊 SQLite backlog scanner 不再作為 acquiring／drain 入口。

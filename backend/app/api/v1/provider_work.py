@@ -66,6 +66,8 @@ class PreparedLookup(FenceRequest):
     delivery_key: str | None = Field(default=None, max_length=100)
     keys_only: bool = False
     pending_only: bool = False
+    # The member and job keys bodies are retained under, without the bodies.
+    identities_only: bool = False
 
 
 class SettleRequest(FenceRequest):
@@ -253,7 +255,7 @@ async def mutate(db: AsyncSession, work_id: UUID, body: FenceRequest, action: st
                     )
                 return {"work_id": str(work_id), "state": replay_work.state}
         work, _, owner = await service.fence(db, **identity)
-        authorization_evidence = {}
+        authorization_evidence: dict = {}
         if work.dataset_key not in datasets:
             raise HTTPException(status_code=403, detail="Source dataset scope denied")
         if action == "heartbeat":
@@ -341,10 +343,14 @@ async def mutate(db: AsyncSession, work_id: UUID, body: FenceRequest, action: st
         elif action == "manifest" and isinstance(body, ManifestRequest):
             await service.freeze_manifest(db, manifest=body.manifest, **identity)
         elif action == "prepare" and isinstance(body, PrepareRequest):
-            await service.register_prepared(
-                db, body=body.body, stage=body.stage, job_key=body.job_key, **identity
-            )
+            authorization_evidence = {
+                "canonical_members": await service.register_prepared(
+                    db, body=body.body, stage=body.stage, job_key=body.job_key, **identity
+                )
+            }
         elif action == "prepared" and isinstance(body, PreparedLookup):
+            if body.identities_only:
+                return {"retained": await service.prepared_identities(db, work_id)}
             if body.keys_only:
                 keys = set(await service.prepared_keys(db, work_id))
                 if body.pending_only:

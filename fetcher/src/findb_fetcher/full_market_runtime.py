@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from findb_fetcher import rpc_timing
-from findb_fetcher.acquisition import authorization_scope, http_acquisition
+from findb_fetcher.acquisition import REMOTE_AGE_SECONDS, authorization_scope, http_acquisition
 from findb_fetcher.client import (
     SourceAPIClient,
     SourceAPIResponseError,
@@ -111,6 +111,10 @@ DELIVERY_TIMING_INTERVAL_SECONDS = 60
 # A member loop reports liveness at most this often; the heartbeat alarm fires after
 # 180 seconds without one.
 MEMBER_HEARTBEAT_INTERVAL_SECONDS = 60
+# How long an open acquisition gate is reused before a member's local steps: the age
+# Source itself gives its authorization (``max_age_seconds``), so a stop is seen by
+# then. A provider call never reuses one.
+GATE_REUSE_SECONDS = REMOTE_AGE_SECONDS
 # One official listing download, start to finish. The client's read timeout only
 # bounds each chunk; the slowest page observed took just under nine minutes.
 OFFICIAL_SNAPSHOT_TIME_LIMIT_SECONDS = 20 * 60
@@ -315,6 +319,8 @@ def _governed(method):
             raise ProviderWorkAcquisitionStopped("scheduler acquisition stopped")
 
         def authorize():
+            # A provider call is about to go out: never on a reused answer.
+            self._gate_open_since = None
             if not acquisition_allowed():
                 if not self.runtime_window()["open"]:
                     raise DailyWindowClosedError("daily acquisition window closed")
@@ -378,6 +384,12 @@ def _governed(method):
     return run
 
 
+def _authorize_member_step(owner: Any) -> None:
+    """The work authorization before a member's steps, reused while still fresh."""
+    reuse = getattr(owner, "authorize_member_step", None)
+    (reuse or owner.authorize)()
+
+
 def _network_failure(exc: BaseException) -> bool:
     """A transport failure to the provider or to Source, raw or as a client wraps it."""
     return (
@@ -396,6 +408,9 @@ def _batch_limit(adapter: Any, dataset_key: str) -> int:
 
 
 class FullMarketRuntime:
+    # When the gate last answered open (monotonic), for ``_acquisition_allowed``.
+    _gate_open_since: float | None = None
+
     def __init__(
         self,
         *,
@@ -514,6 +529,14 @@ class FullMarketRuntime:
         return {**self.state.health(self.provider), "daily_runtime_window": self.runtime_window()}
 
     def _acquisition_allowed(self) -> bool:
+        """Whether the control and Source still allow acquisition.
+
+        The answer costs two Source round trips, and a cohort asks before every
+        member. An open gate is reused for ``GATE_REUSE_SECONDS``, counted from before
+        it was asked; a closed one never is. A provider call drops the reused answer
+        first (``_governed``), so a stop reaches the next provider call at once and a
+        member's local steps within the reuse window.
+        """
         from findb_fetcher.provider_work import active
 
         owner = active()
@@ -522,7 +545,19 @@ class FullMarketRuntime:
             return True
         if os.getenv("FETCHER_CONSUMER_PROFILE") == "maintenance":
             return self.can_acquire()
-        return self.runtime_window()["open"] and self.can_acquire()
+        if not self.runtime_window()["open"]:
+            return False
+        if (
+            self._gate_open_since is not None
+            and 0 <= time.monotonic() - self._gate_open_since < GATE_REUSE_SECONDS
+        ):
+            return True
+        self._gate_open_since = None
+        asked = time.monotonic()
+        if not self.can_acquire():
+            return False
+        self._gate_open_since = asked
+        return True
 
     def _observed_response(self, size: int, *, declared: int = 0) -> None:
         bound = int(self.proof["max_response_bytes"])
@@ -2420,7 +2455,7 @@ class FullMarketRuntime:
                         raise CalendarDecisionRepairRequiredError(
                             "published calendar is now closed"
                         ) from None
-                    owner.authorize()
+                    _authorize_member_step(owner)
                     candidates = self._batch_candidates(
                         part, member_key, members, drain_keys, plan["dataset_key"]
                     )
@@ -2435,7 +2470,15 @@ class FullMarketRuntime:
                         self.state.finish(key, status="complete", reason="source_proven_no_trade")
                         continue
                     for request in requests:
-                        owner.reserve(request)
+                        try:
+                            owner.reserve(request)
+                        except FullMarketProtocolError:
+                            # Source refuses a new body once acquisition has stopped, and
+                            # the checks above may be a few seconds old. Asking again reads
+                            # a stop as a stop (the member waits) instead of as this
+                            # member's failure; any other refusal is raised unchanged.
+                            owner.authorize()
+                            raise
                     prepared = canonical_bytes(requests)
                     self.state.prepare(key, prepared)
                 normalizing = False

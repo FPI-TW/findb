@@ -147,6 +147,22 @@ GET run status，不重新 prepare，也不占 daily `max_members`（`max_second
 本機 prepared body 的成員不再 restore probe 或重查 gate；本機已 prepared 的成員照常交付或查狀態，Source
 保留而本機沒有的 bytes 保持 pending，由下次執行中的 attempt restore。Drain-only 輪仍逐檔 restore。
 
+逐成員步驟不重複詢問 Source 對每個成員都相同的答案（#932 的量測：5,860 檔的每日工作有九成時間花在
+Source 往返）：
+
+- **抓取閘門**（scheduler control poll＋`full-market/authorization`）回報可抓取後重用 5 秒
+  （`GATE_REUSE_SECONDS`，與 Source 授權的 `max_age_seconds` 相同），從發問前起算；不可抓取的答案不重用，
+  每日窗口是本機時鐘、每次都算。工作授權（`/authorize`）在成員步驟同樣重用仍新鮮的證據，本機 fence 與
+  帳號 cooldown 照常每次檢查。
+- **provider 請求不重用**：實際派送前一律重新檢查閘門、工作授權與 Source 授權。因此停止後不會再有新的
+  provider 請求送出；已抓到內容的成員最多在 5 秒內還會走到 `/prepare`，Source 以「new preparation is
+  stopped」拒絕，Fetcher 此時重新取得工作授權，確認是停止就把該成員記為 `suspended` 等待，不算成員失敗。
+- **保留內容的身分清單**：`/prepared` 以 `identities_only` 一次回傳這筆工作保留內容的成員與 job key
+  （`retained.member_keys`／`retained.job_keys`），`/prepare` 回應帶該 body 交付的 `canonical_members`。
+  同一筆工作只有目前的 owner session 會登錄 body，兩者合起來就是所有查得到 body 的身分；`restore` 只對
+  清單內的身分向 Source 讀 body，其餘直接視為沒有。登錄的回應遺失時重新讀清單。Source 不支援清單
+  （422）或 `/prepare` 回應沒有成員時，退回逐一詢問。
+
 Retryable round 必須先關閉 acquisition／acceptance、排空所有 accepted runs，再把下一 attempt
 附加到 FIFO 尾端並設定 `not_before`。原 frozen manifest、prepared bytes、receipts 與 operation budgets
 跨 queue retry 保留。等待 quota／queue 不是 provider failure；永久格式／DQ failure 保留 failed／manual。
