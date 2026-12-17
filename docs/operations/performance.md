@@ -146,6 +146,11 @@ errors、drift warning 皆 0，summary 與完整 reconcile 一致。當版計時
   cohort；完成告警檢查改用摘要加上該 part。完整分類保留給 plan 建立、sequenced snapshot、
   不可信計數的初始化與重建工具。Missing-delivery 掃描讀已存摘要，核對改由每次限量的輪替稽核
   負責，不一致時記 `Plan summary drift corrected` 並修正。規則見 [full_market.md](full_market.md)。
+- 分類單一 part 的成本必須只隨該 part 的成員數成長，不隨整個 plan 或該日期累積的 run 數成長：交付證據只查
+  成員自己 part 的 run（`record_delivery_evidence` 只為 run 所屬 part 的成員記錄；凍結了名單補充的 plan 與會
+  交付名單外標的的 feed 仍查整個 plan），已確認寫入的成員不再查歷史回補的寫入與無資料證明。2026-12-17
+  staging（5,860 檔、同日已累積 13,000 筆以上 run）量測，原本每筆 run 掃整張 `delivery_member_evidence`，
+  `reconcile_ms` 平均約 300～1,000 ms；證據查詢改後由 322～474 ms 降到 13～49 ms。
 - **Missing-delivery 掃描（已實作，#683）**：原本每次掃描都對每個逾期 plan 完整分類，2026-11-24
   production 合計約 80 秒，30 秒的 `DELIVERY_MONITOR_TIMEOUT_SECONDS` 每次超時，只掃得到前 3 個
   dataset。改讀已存摘要後，同一份資料唯讀實測：202 個逾期 plan 讀摘要 0.7 秒，稽核 10 個 plan 3.6 秒。

@@ -1104,6 +1104,17 @@ async def classify_plan(
         if scoped:
             eod = eod.where(Instrument.symbol.in_(member_keys))
         canonical_keys = {symbol for symbol, _ in (await db.execute(eod)).all()}
+    # Every terminal run classifies its part, so these lookups must cost what the
+    # part costs, not what the plan or the date's whole history of runs does.
+    evidence_parts, evidence_keys = part_ids, member_keys
+    if scoped and plan.dataset_key not in SEQUENCED_DATASETS:
+        # A member whose canonical row already counts needs no further proof.
+        evidence_keys = member_keys - canonical_keys
+        if plan.supplement_id is None and not delivers_unlisted(plan.provider, plan.dataset_key):
+            # A run records evidence only for the members of its own part
+            # (``record_delivery_evidence``); only a supplement or a feed that
+            # delivers unlisted rows lets another part's run name a member.
+            evidence_parts = {member.part_id for member in members}
     evidence_query = (
         select(
             DeliveryMemberEvidence.member_key,
@@ -1113,13 +1124,15 @@ async def classify_plan(
         )
         .join(IngestionRun, IngestionRun.run_id == DeliveryMemberEvidence.run_id)
         .where(
-            IngestionRun.delivery_part_id.in_(part_ids),
+            IngestionRun.delivery_part_id.in_(evidence_parts),
             IngestionRun.status.in_(("completed", "completed_with_errors")),
         )
     )
     if scoped:
-        evidence_query = evidence_query.where(DeliveryMemberEvidence.member_key.in_(member_keys))
-    for member_key, part_id, snapshot_id, daily_update_id in await db.execute(evidence_query):
+        evidence_query = evidence_query.where(DeliveryMemberEvidence.member_key.in_(evidence_keys))
+    for member_key, part_id, snapshot_id, daily_update_id in (
+        await db.execute(evidence_query) if evidence_keys else ()
+    ):
         if (
             plan.dataset_key not in SEQUENCED_DATASETS
             or (part_id, snapshot_id, daily_update_id) in complete_groups
@@ -1130,9 +1143,12 @@ async def classify_plan(
         repaired, proven_no_data = await _historical_futures(db, plan, members)
         canonical_keys.update(repaired)
     elif plan.dataset_key not in SEQUENCED_DATASETS:
-        if await _has_historical_items(db, plan):
-            canonical_keys.update(await _historical_repairs(db, plan, members, scoped=scoped))
-            proven_no_data = await _historical_no_data(db, plan, members)
+        # Historical writes and no-data proof only decide a member nothing above
+        # proved written; the lookups scan the date's historical runs and items.
+        unproven = [member for member in members if member.member_key not in canonical_keys]
+        if unproven and await _has_historical_items(db, plan):
+            canonical_keys.update(await _historical_repairs(db, plan, unproven, scoped=scoped))
+            proven_no_data = await _historical_no_data(db, plan, unproven)
         proven_no_data |= await _corroborated_empty_responses(db, plan, members, canonical_keys)
     from app.services.complement_feeds import complement_of, complement_written
 
