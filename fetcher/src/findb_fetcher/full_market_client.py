@@ -342,6 +342,9 @@ class FullMarketSourceClient:
     def submit(self, body: dict[str, Any]) -> dict[str, Any]:
         return self.request("POST", "universes", body)
 
+    def submit_symbol_changes(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self.request("POST", "symbol-changes", body)
+
     def plan(
         self, *, dataset: str, provider: str, trade_date: str, release_id: str
     ) -> dict[str, Any]:

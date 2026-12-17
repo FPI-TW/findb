@@ -197,6 +197,25 @@ release 的成員一起當補查成員。
 例如 production `us_equity_eod` 10-26～11-03 的 plan 凍結 10-12 名單的 UUU，Twelve Data 對 UUU 回
 `No data is available on the specified dates`，同一天的資料在 DCM（2026-10-20 起的新代號）。
 
+美股的改代號紀錄多數不需要 Owner 登記（#932）：FMP 每次更新 `us_equity_fmp_eod` 名單後，讀一次它的代號變更清單
+（`/stable/symbol-change`，內容與 Nasdaq 公告的清單相同，另含較早的紀錄），原始內容存入 raw，整份交給 Source 的
+`POST /api/v1/source/symbol-changes`。Source 只登記沒有疑義的列，登記者記為 `system:symbol-change-list`，
+依據是清單網址與內容雜湊，同樣寫入 Admin audit 並重算受影響的 plan。下列情況不登記，回應的 `skipped` 依原因計數：
+
+| 原因 | 情況 |
+| --- | --- |
+| `ambiguous` | 清單裡同一個舊代號有兩個新代號、兩個舊代號併成同一個新代號，或同一天互換／輪替代號 |
+| `not_effective` | 生效日晚於清單的觀測日 |
+| `not_instrument` | 新舊代號有一邊還不是 instrument。新代號要等第一筆資料寫入才成為 instrument，之後的更新會補登記；權證、單位等不在名單內的商品永遠留在這一類 |
+| `still_listed` | 舊代號仍在這條 feed 目前的名單內 |
+| `conflict` | 任一邊已有其他有效紀錄、同一組代號的紀錄被撤銷過，或日期順序不符 |
+| `deferred` | 一次提交最多新增 20 筆，其餘留給下一次更新 |
+
+Owner 的紀錄與撤銷優先：已登記的同一組代號不改生效日（例如 UUU→DCM 維持 Owner 登記的 10-20，清單寫 10-19），
+撤銷過的不會被清單重新登記。清單讀不到、格式不符或 Source 拒收都只記在 Fetcher log 的 `symbol_change_list`，
+不影響名單更新。自動登記只建立新舊代號的關聯；改名當天新舊代號在 provider 都沒有列時（例如 2026-12-16 的
+KRAQ→NTAQ），當天仍是缺口。
+
 它們不算 missing 或 blocked，不讓 plan 逾時、不開缺漏告警、不影響 freshness，也不計入 FactSet
 連續缺漏；summary 的 `unavailable` 與 `mapping_gap` 分別是總數與其中 mapping gap 的數量，`gaps` 以
 `status = unavailable` 列出這些成員。`is_late` 只看抓取進度：超過 deadline 時仍有 missing 或 blocked。

@@ -717,6 +717,10 @@ daily plan 會立即重算摘要，舊代號的缺口改看新代號的資料列
 跳過；之後記錄的清單補充也略去新代號已被請求的舊代號。Serve 的商品資訊以 `renamed_from`／`renamed_to`
 附上有效紀錄，資料不合併（見上方 Serve API）。
 
+美股另由 FMP 的代號變更清單自動登記沒有疑義的紀錄（`created_by` 為 `system:symbol-change-list`，#932），
+規則見 [Full market 操作指南](../operations/full_market.md)。自動登記的紀錄有誤時同樣以 retire 撤銷，
+撤銷後清單不會再登記同一組代號。
+
 Instrument cache的coverage包含`eod`、`minute`，以及可空的`futures`、`intraday_bars`與`intraday_ticks`；
 既有只含前兩者的cache仍可讀取，下一次Admin替換或更新時缺少的domain會正規化為null。
 

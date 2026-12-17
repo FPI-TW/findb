@@ -36,11 +36,13 @@ from findb_fetcher.provider_adapters.base import (
     Phase,
     ProviderAdapter,
     ProviderFailure,
+    SymbolChangeList,
     UniverseContext,
     UniverseSnapshot,
 )
 from findb_fetcher.providers.fmp import (
     FMP_INDEX_LIST_PATH,
+    FMP_SYMBOL_CHANGE_PATH,
     RETRYABLE_CATEGORIES,
     FMPBulkNotPublishedError,
     FMPBulkRowMissingError,
@@ -55,6 +57,7 @@ from findb_fetcher.providers.fmp import (
     contract_row,
     equity_contract_row,
     index_list,
+    symbol_changes,
     target_row,
 )
 from findb_fetcher.raw_storage import RawObject
@@ -287,6 +290,19 @@ class FMPAdapter(ProviderAdapter):
             member["provider_symbol"] = fmp_symbol(member["symbol"])
             member["mapping_status"] = "mapped"
         return UniverseSnapshot(next(iter(dates)), members, snapshots)
+
+    def symbol_change_list(
+        self, dataset_key: str, context: UniverseContext
+    ) -> SymbolChangeList | None:
+        """FMP's list of the changes US exchanges announced, for the equity universe."""
+        if dataset_key != EQUITY_DATASET or context.http is None:
+            return None
+        client = self.client(context.http)
+        raw = self._native(
+            context.observe_response,
+            lambda: client.symbol_changes_raw(on_observed_bytes=context.observe_response),
+        )
+        return SymbolChangeList(client.base_url + FMP_SYMBOL_CHANGE_PATH, raw, symbol_changes(raw))
 
     def _whole_market(self, context: AcquisitionContext) -> frozenset[str] | None:
         """The cohort's FMP symbols when the file must hold most of them to be published."""
