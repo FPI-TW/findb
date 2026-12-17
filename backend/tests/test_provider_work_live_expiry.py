@@ -123,7 +123,7 @@ async def test_owner_expiry_blocks_new_intent_but_drains_original_prepared_body(
     from app.models.registry import HistoricalBackfillRequest
 
     h = native_runtime
-    h.confirm_barrier = True
+    h.ingest_barrier = True
     task = asyncio.create_task(h.run())
     try:
         await asyncio.wait_for(h.prepared.wait(), 15)
@@ -150,7 +150,7 @@ async def test_owner_expiry_blocks_new_intent_but_drains_original_prepared_body(
             json={**fence, "stage": "intent", "body": json.dumps(invented)},
         )
         assert result.status_code == 409, result.text
-        h.allow_confirm.set()
+        h.allow_ingest.set()
         assert await asyncio.wait_for(task, 15)
         h.db.expire_all()
         item = await h.db.get(HistoricalBackfillItem, h.item_id)
@@ -164,7 +164,7 @@ async def test_owner_expiry_blocks_new_intent_but_drains_original_prepared_body(
             await h.db.get(ProviderWorkOwner, (h.environment, h.provider, "default"))
         ).attempt_id is None
     finally:
-        h.allow_confirm.set()
+        h.allow_ingest.set()
         if not task.done():
             await asyncio.wait_for(task, 15)
 

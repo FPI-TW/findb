@@ -7,7 +7,6 @@ are real. The sync transport crosses to the ASGI app on the pytest event loop.
 
 import asyncio
 import hashlib
-import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
@@ -33,7 +32,7 @@ pytestmark = pytest.mark.usefixtures("full_release_cohort")
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "stop_before_confirmation,close_crash,temporary_rejection",
+    "stop_before_ingest,close_crash,temporary_rejection",
     [
         (False, False, None),
         (True, False, None),
@@ -55,7 +54,7 @@ async def test_daily_historical_handoff_with_real_fenced_source_and_proofs(
     test_engine,
     monkeypatch,
     tmp_path,
-    stop_before_confirmation,
+    stop_before_ingest,
     close_crash,
     temporary_rejection,
 ):
@@ -125,7 +124,7 @@ async def test_daily_historical_handoff_with_real_fenced_source_and_proofs(
     loop = asyncio.get_running_loop()
     events = []
     responses = []
-    prepared, confirm, accepted, terminal = (asyncio.Event() for _ in range(4))
+    prepared, deliver, accepted, terminal = (asyncio.Event() for _ in range(4))
     pending = []
     paused = False
     rejected = False
@@ -147,16 +146,15 @@ async def test_daily_historical_handoff_with_real_fenced_source_and_proofs(
                         request=request,
                     )
                 if (
-                    stop_before_confirmation
+                    stop_before_ingest
                     and not paused
-                    and request.url.path.endswith("/prepare")
-                    and json.loads(request.content).get("stage") == "confirm"
+                    and request.url.path == "/api/v1/source/ingest"
                 ):
                     paused = True
                     prepared.set()
-                    await confirm.wait()
+                    await deliver.wait()
                 if (
-                    stop_before_confirmation
+                    stop_before_ingest
                     and request.url.path.startswith("/api/v1/source/runs/")
                     and pending
                 ):
@@ -182,7 +180,7 @@ async def test_daily_historical_handoff_with_real_fenced_source_and_proofs(
                     )
                 if request.url.path == "/api/v1/source/ingest" and response.status_code == 202:
                     run_id = UUID(response.json()["run_id"])
-                    if stop_before_confirmation and not terminal.is_set():
+                    if stop_before_ingest and not terminal.is_set():
                         pending.append(run_id)
                     else:
                         await _execute_run(test_session, test_engine, run_id)
@@ -381,7 +379,7 @@ async def test_daily_historical_handoff_with_real_fenced_source_and_proofs(
 
     full_task = asyncio.create_task(asyncio.to_thread(run_daily, "full_market"))
     try:
-        if stop_before_confirmation:
+        if stop_before_ingest:
             await asyncio.wait_for(prepared.wait(), 15)
             control = await test_session.get(SchedulerControl, "full_market_finlab_v1")
             response = await client.patch(
@@ -391,7 +389,7 @@ async def test_daily_historical_handoff_with_real_fenced_source_and_proofs(
             )
             assert response.status_code == 200, response.text
             assert len(events) == 1 and not pending
-            confirm.set()
+            deliver.set()
             await asyncio.wait_for(accepted.wait(), 15)
             with pytest.raises(coordinator.ProviderWorkWaitingError):
                 with coordinator.host_lock("finlab"):
@@ -424,7 +422,7 @@ async def test_daily_historical_handoff_with_real_fenced_source_and_proofs(
         else:
             await asyncio.wait_for(full_task, 25)
     finally:
-        confirm.set()
+        deliver.set()
         terminal.set()
         if not full_task.done():
             await asyncio.wait_for(full_task, 25)
@@ -487,16 +485,14 @@ async def test_daily_historical_handoff_with_real_fenced_source_and_proofs(
         ]
     assert len(work) == 2
     assert [row.state for row in work] == (
-        ["queued", "completed"]
-        if stop_before_confirmation or temporary_rejection
-        else ["completed"] * 2
+        ["queued", "completed"] if stop_before_ingest or temporary_rejection else ["completed"] * 2
     ), (responses, state_rows)
-    full_count = 1 if stop_before_confirmation or temporary_rejection else 2
+    full_count = 1 if stop_before_ingest or temporary_rejection else 2
     assert [event[0] for event in events] == ["full_market-acquisition"] * full_count + [
         "historical-acquisition"
     ] * 5
     assert len({row[1] for row in events[:full_count]}) == 1 and events[0][1] == str(expected[0])
-    if stop_before_confirmation or temporary_rejection:
+    if stop_before_ingest or temporary_rejection:
         from app.services.full_market import get_plan
 
         summary = (
@@ -517,12 +513,12 @@ async def test_daily_historical_handoff_with_real_fenced_source_and_proofs(
         assert all(gap["reason"] is None for gap in summary.gaps)
     assert all(
         control.desired_state
-        == ("stopped" if stop_before_confirmation or temporary_rejection else "running")
+        == ("stopped" if stop_before_ingest or temporary_rejection else "running")
         for control in await test_session.scalars(
             select(SchedulerControl).where(SchedulerControl.provider == "finlab")
         )
     )
-    if stop_before_confirmation or temporary_rejection:
+    if stop_before_ingest or temporary_rejection:
         from app.models.provider_work import ProviderWorkAttempt, ProviderWorkOwner
         from app.models.registry import FullMarketDatasetState
         from app.services.full_market import get_plan

@@ -456,7 +456,7 @@ adapter、Source client、authenticated ASGI、worker 與 canonical proof，僅�
 `deadline`，否則平行執行可能在中途造成 heartbeat 與 settlement 被測試本身截斷。
 
 Fault cases 包含 intent commit ACK 遺失、local save 後
-confirm 前取消、local save crash、intent／cancel transaction barrier，以及 daily stop 後 prepared 排空。
+ingest 前取消、local save crash、intent／cancel transaction barrier，以及 daily stop 後 prepared 排空。
 取消／停止期間不新增 provider I/O，accepted nonterminal run 仍保留 whole-work owner；取消狀態與缺漏保持真實。
 `backend/tests/test_provider_work_projection.py` 以 PostgreSQL 驗證大量 retained rounds 與約 42 MB
 minute prepared 仍只執行固定三次 SELECT（含 historical／HK eligibility 最多五次），不讀取完整
