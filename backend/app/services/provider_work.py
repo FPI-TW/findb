@@ -1313,6 +1313,38 @@ async def validate_mapping_gap_partial(db: AsyncSession, work: ProviderWork, pro
         )
 
 
+async def validate_daily_partial(db: AsyncSession, work: ProviderWork, proof: dict) -> None:
+    """A per-member daily plan may end partial once its whole cohort has a result.
+
+    Every member has data, proof of no data, is a known unavailable case or carries
+    the reason it is blocked, so the members still lacking data are gaps of the
+    date, which a later fetch of the date may fill, and not unfinished work. A
+    member without any result keeps the work from ending this way. A proof naming
+    ``mapping_gaps`` is the older claim and is held to its own rule.
+    """
+    if "mapping_gaps" in proof:
+        await validate_mapping_gap_partial(db, work, proof)
+        return
+    from app.services.full_market import get_plan
+
+    manifest = work.manifest or {}
+    plan = await get_plan(
+        db,
+        UUID(manifest["plan_id"]),
+        provider=work.provider,
+        allowed_datasets=[work.dataset_key],
+    )
+    if (
+        plan.trade_date != work.trade_date
+        or plan.execution_profile != work.execution_profile
+        or plan.summary.missing
+    ):
+        raise ProviderWorkError(
+            "partial daily settlement requires a result for every member",
+            code="PROVIDER_WORK_INVALID_PROOF",
+        )
+
+
 async def settle(
     db: AsyncSession,
     *,
@@ -1382,7 +1414,7 @@ async def settle(
         and (work.manifest or {}).get("plan_id")
         and "contract" not in (work.manifest or {})
     ):
-        await validate_mapping_gap_partial(db, work, proof)
+        await validate_daily_partial(db, work, proof)
     elif outcome == "partial" or outcome == "completed" and eod_v2:
         from app.schemas.eod_completion import EODCompletionEvidence
         from app.services.eod_completion import validate_eod_completion

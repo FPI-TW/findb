@@ -1,7 +1,9 @@
-"""A daily plan lacking only mapping gaps is complete (#593).
+"""How a per-member daily plan's work may end partial (#593, #932).
 
-Its work settles completed. Source still accepts the partial settlement a Fetcher
-decided from a summary it read before mapping gaps became unavailable.
+A plan lacking only mapping gaps is complete and its work settles completed; Source
+still accepts the partial settlement a Fetcher decided from a summary it read before
+mapping gaps became unavailable. A plan whose every member has a result ends partial
+while some of them are blocked.
 """
 
 from datetime import timedelta
@@ -154,6 +156,38 @@ async def test_settle_rejects_partial_while_another_member_is_unresolved(test_se
         await queue.settle(
             test_session, outcome="partial", proof={"mapping_gaps": keys}, **identity
         )
+
+    assert raised.value.code == "PROVIDER_WORK_INVALID_PROOF"
+    assert work.state == "running"
+
+
+@pytest.mark.asyncio
+async def test_settle_records_partial_once_every_member_has_a_result(test_session):
+    """A blocked member is a gap of the date: the round ran its whole cohort."""
+    source, _ = await _gapped_plan(test_session, "source_error")
+    work, identity = await _owned_closed_work(test_session, source)
+
+    await queue.settle(test_session, outcome="partial", proof={}, **identity)
+
+    assert work.state == "partial" and work.completed_at is not None
+    attempt = await test_session.scalar(
+        select(ProviderWorkAttempt).where(ProviderWorkAttempt.work_id == work.work_id)
+    )
+    assert (attempt.state, attempt.outcome, attempt.failure_code) == ("settled", "partial", None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["missing_member", "other_date"])
+async def test_settle_rejects_partial_while_a_member_has_no_result(test_session, fault):
+    source, _ = await _gapped_plan(
+        test_session, None if fault == "missing_member" else "source_error", "source_error"
+    )
+    if fault == "other_date":
+        source.trade_date += timedelta(days=1)
+    work, identity = await _owned_closed_work(test_session, source)
+
+    with pytest.raises(queue.ProviderWorkError) as raised:
+        await queue.settle(test_session, outcome="partial", proof={}, **identity)
 
     assert raised.value.code == "PROVIDER_WORK_INVALID_PROOF"
     assert work.state == "running"

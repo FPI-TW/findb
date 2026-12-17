@@ -1069,13 +1069,24 @@ class _SettleOwner:
     def request(self, *_):
         return {}
 
-    def prepared_keys(self):
-        return []
+    # Prepared deliveries Source has not accepted, and the settlements it refuses.
+    unaccepted: list[str] = []
+    refuses: dict[str, str] = {}
+
+    def prepared_keys(self, *, pending_only=False):
+        return list(self.unaccepted) if pending_only else []
 
     def settle(self, desired, **kwargs):
         self.settled.append((desired, kwargs.get("failure_code")))
         self.delays.append(kwargs.get("delay"))
         self.proofs.append(kwargs.get("proof"))
+        if desired in self.refuses:
+            from findb_fetcher.full_market_client import FullMarketProtocolError
+            from findb_fetcher.provider_work import ProviderWorkRecoveryBlockedError
+
+            raise ProviderWorkRecoveryBlockedError(
+                "provider settlement requires recovery"
+            ) from FullMarketProtocolError("refused", code=self.refuses[desired])
 
 
 @pytest.mark.parametrize(
@@ -1140,22 +1151,18 @@ def test_a_plan_lacking_only_unavailable_members_settles_completed(tmp_path):
         runtime.close()
 
 
-@pytest.mark.parametrize(
-    "summary",
-    [
-        # Another member is blocked for its own reason beside an unavailable one.
-        {
-            "missing": 0,
-            "blocked": 1,
-            "unavailable": 1,
-            "mapping_gap": 1,
-            "gaps": [_gap("AAPL"), _gap("MSFT", "blocked", "source_error")],
-        },
-        # Source still misses a member.
-        {"missing": 1, "blocked": 0, "unavailable": 1, "mapping_gap": 1, "gaps": [_gap("AAPL")]},
-    ],
-)
-def test_an_incomplete_plan_with_nothing_left_to_acquire_still_fails(tmp_path, summary):
+# Every member has a result: one is unavailable, the other blocked for its own reason.
+_ALL_RESULTED = {
+    "missing": 0,
+    "blocked": 1,
+    "unavailable": 1,
+    "mapping_gap": 1,
+    "gaps": [_gap("AAPL"), _gap("MSFT", "blocked", "source_error")],
+}
+
+
+def _settled_incomplete(tmp_path, summary, owner):
+    """Settle a round with nothing left to acquire whose plan Source calls incomplete."""
     runtime, source, _ = _runtime(tmp_path)
     plan = _plan()
     runtime.state.record_plan(plan, runtime.provider)
@@ -1166,13 +1173,66 @@ def test_an_incomplete_plan_with_nothing_left_to_acquire_still_fails(tmp_path, s
     }
     runtime.state.finish("fp1:123:AAPL", status="manual", reason="mapping_gap")
     runtime.state.finish("fp1:123:MSFT", status="manual", reason="member_unavailable")
-    owner = _SettleOwner()
     try:
         runtime._settle_queued_round(owner)
-        assert owner.settled == [("failed", "MANUAL_INTERVENTION_REQUIRED")]
-        assert "mapping_gaps" not in owner.proofs[0]
     finally:
         runtime.close()
+    return owner
+
+
+def test_a_cohort_with_a_result_for_every_member_settles_partial(tmp_path):
+    """Members still lacking data are gaps of the date, not a failure of the work (#932)."""
+    owner = _settled_incomplete(tmp_path, _ALL_RESULTED, _SettleOwner())
+
+    assert owner.settled == [("partial", None)]
+    assert "manual_reason" not in owner.proofs[0]
+    assert "mapping_gaps" not in owner.proofs[0]
+
+
+def test_a_member_source_has_no_result_for_still_fails_the_work(tmp_path):
+    summary = {"missing": 1, "blocked": 0, "unavailable": 1, "mapping_gap": 1}
+    owner = _settled_incomplete(tmp_path, {**summary, "gaps": [_gap("AAPL")]}, _SettleOwner())
+
+    assert owner.settled == [("failed", "MANUAL_INTERVENTION_REQUIRED")]
+    assert owner.proofs[0]["manual_reason"] == "frozen_scope_requires_manual_review"
+
+
+def test_a_delivery_source_refused_still_fails_the_work(tmp_path):
+    owner = _SettleOwner()
+    owner.unaccepted = ["fp1:123:MSFT"]
+
+    _settled_incomplete(tmp_path, _ALL_RESULTED, owner)
+
+    assert owner.settled == [("failed", "MANUAL_INTERVENTION_REQUIRED")]
+
+
+def test_a_backend_that_predates_partial_gets_the_older_failed_settlement(tmp_path):
+    owner = _SettleOwner()
+    owner.refuses = {"partial": "PROVIDER_WORK_INVALID_PROOF"}
+
+    _settled_incomplete(tmp_path, _ALL_RESULTED, owner)
+
+    assert owner.settled == [("partial", None), ("failed", "MANUAL_INTERVENTION_REQUIRED")]
+    assert owner.proofs[1]["manual_reason"] == "frozen_scope_requires_manual_review"
+
+
+@pytest.mark.parametrize(
+    "refuses",
+    [
+        {"partial": "PROVIDER_WORK_FENCE_MISMATCH"},
+        {"partial": "PROVIDER_WORK_INVALID_PROOF", "failed": "PROVIDER_WORK_INVALID_PROOF"},
+    ],
+)
+def test_any_other_refused_settlement_still_requires_recovery(tmp_path, refuses):
+    from findb_fetcher.provider_work import ProviderWorkRecoveryBlockedError
+
+    owner = _SettleOwner()
+    owner.refuses = refuses
+
+    with pytest.raises(ProviderWorkRecoveryBlockedError):
+        _settled_incomplete(tmp_path, _ALL_RESULTED, owner)
+
+    assert [outcome for outcome, _ in owner.settled] == ["partial", "failed"][: len(refuses)]
 
 
 def test_exhaustion_through_another_failure_after_no_data_still_blocks(tmp_path):
