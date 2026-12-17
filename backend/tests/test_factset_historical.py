@@ -265,6 +265,7 @@ async def test_request_cohort_stays_frozen_and_partial_day_continues(
     assert loaded.completed_at is not None
     from app.models.registry import DailyDeliveryMember, DailyDeliveryPlan
     from app.services.full_market import _historical_repairs
+    from tests.test_provider_work_prepared_reads import statements
 
     plan = DailyDeliveryPlan(
         dataset_key="hk_equity_eod", provider="factset", trade_date=date(2026, 10, 16)
@@ -277,17 +278,30 @@ async def test_request_cohort_stays_frozen_and_partial_day_continues(
         )
         for m in frozen["members"]
     ]
-    assert await _historical_repairs(test_session, plan, daily_members) == {"00001"}
+
+    async def repaired(members=daily_members):
+        """One part's lookup and the whole plan's find the same writes."""
+        whole = await _historical_repairs(test_session, plan, members)
+        assert await _historical_repairs(test_session, plan, members, scoped=True) == whole
+        return whole
+
+    assert await repaired() == {"00001"}
+    # A part of unwritten members never reads the date's runs: their rows are wide and
+    # every run of a backfill asks this (#932).
+    with statements(test_session) as seen:
+        unwritten = daily_members[1:]
+        assert await _historical_repairs(test_session, plan, unwritten, scoped=True) == set()
+    assert len(seen) == 1 and "ingestion_run" not in seen[0]
     daily_members[0].provider_symbol = "CCCCCC-L"
-    assert await _historical_repairs(test_session, plan, daily_members) == set()
+    assert await repaired() == set()
     # A member the plan froze as a mapping gap has no symbol to hold the work to:
     # the mapped symbol the historical work froze counts, whatever the plan kept.
     daily_members[0].mapping_status = "gap"
-    assert await _historical_repairs(test_session, plan, daily_members) == {"00001"}
+    assert await repaired() == {"00001"}
     daily_members[0].provider_symbol = "AAAAAA-L"
     daily_members[0].mapping_status = "mapped"
     plan.trade_date = date(2026, 10, 17)
-    assert await _historical_repairs(test_session, plan, daily_members) == set()
+    assert await repaired() == set()
 
 
 def test_twelve_data_credentials_cannot_reach_hk():
