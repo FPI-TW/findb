@@ -10,7 +10,8 @@ gap, and in a current-release cohort a member no release in effect on the date
 listed yet (#593). A missing member the exchange's own feed recorded halted for
 the date is no-data, not a gap either. A historical intraday date freezes
 ``intraday_partition``: a member the provider served no partition for is no-data
-when the same provider's daily bar shows it traded no board lot (#731).
+when the same provider's daily bar shows it traded no board lot (#731). A
+historical date's missing member the complement feed wrote is not a gap (#852).
 """
 
 from collections.abc import Collection
@@ -439,6 +440,20 @@ async def validate_eod_completion(
         )
     )
     gaps -= halted.keys()
+    # A historical date completes once the complement feed wrote every member still
+    # missing (#852); ``complete_item`` decides its outcome by the same rule.
+    complemented = (
+        await complemented_members(
+            db,
+            provider=work.provider,
+            dataset_key=work.dataset_key,
+            evidence=evidence,
+            exclude=unavailable.keys() | halted.keys(),
+        )
+        if work.kind == "historical"
+        else set()
+    )
+    gaps -= complemented
     # A Fetcher cannot tell a not-yet-listed member or the exchange's halt record,
     # and one released before mapping gaps became unavailable counts them: any of
     # them may still report such a date partial.
@@ -446,7 +461,7 @@ async def validate_eod_completion(
         outcome == "completed"
         and gaps
         or outcome == "partial"
-        and not (gaps or unavailable or halted)
+        and not (gaps or unavailable or halted or complemented)
     ):
         raise ValueError("partial requires gaps; completed requires full coverage")
     return {
