@@ -11,7 +11,7 @@ from typing import Literal, cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.execution_profiles import ExecutionProfile, execution_profile, scheduler_key
@@ -1530,6 +1530,46 @@ async def _has_historical_items(db: AsyncSession, plan: DailyDeliveryPlan) -> bo
     )
 
 
+async def _historical_member_runs(
+    db: AsyncSession, plan: DailyDeliveryPlan, member_keys: list[str]
+) -> set[UUID]:
+    """Runs of the date's historical works that recorded evidence for these members.
+
+    Every run of a backfill asks this for its part. Starting from the date's runs
+    read each wide ``ingestion_run`` row, thousands of disk pages, usually to find
+    nothing; the works' receipts are narrow, and evidence is keyed by run.
+    """
+    from app.config import get_settings
+    from app.models.provider_work import ProviderWork, ProviderWorkReceipt
+
+    works = select(ProviderWork.work_id).where(
+        ProviderWork.kind == "historical",
+        ProviderWork.environment == get_settings().APP_ENVIRONMENT,
+        ProviderWork.provider == plan.provider,
+        ProviderWork.dataset_key == plan.dataset_key,
+        ProviderWork.trade_date == plan.trade_date,
+    )
+    # OFFSET 0 keeps the lookup per run: joined freely, a low row estimate or a large
+    # work lets the planner read the whole evidence table instead.
+    written = (
+        select(DeliveryMemberEvidence.member_key)
+        .where(
+            DeliveryMemberEvidence.run_id == ProviderWorkReceipt.run_id,
+            DeliveryMemberEvidence.member_key.in_(member_keys),
+        )
+        .correlate(ProviderWorkReceipt)
+        .offset(0)
+        .lateral()
+    )
+    return set(
+        await db.scalars(
+            select(ProviderWorkReceipt.run_id)
+            .join(written, true())
+            .where(ProviderWorkReceipt.work_id.in_(works))
+        )
+    )
+
+
 async def _historical_repairs(
     db: AsyncSession,
     plan: DailyDeliveryPlan,
@@ -1572,8 +1612,12 @@ async def _historical_repairs(
         )
     )
     if scoped:
+        keys = [member.member_key for member in members]
+        runs = await _historical_member_runs(db, plan, keys)
+        if not runs:
+            return set()
         query = query.where(
-            DeliveryMemberEvidence.member_key.in_([member.member_key for member in members])
+            IngestionRun.run_id.in_(runs), DeliveryMemberEvidence.member_key.in_(keys)
         )
     evidence = (await db.execute(query)).all()
     # None: a mapping gap, which accepts whatever mapped symbol the work froze.

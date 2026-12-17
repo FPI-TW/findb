@@ -151,6 +151,8 @@ errors、drift warning 皆 0，summary 與完整 reconcile 一致。當版計時
   交付名單外標的的 feed 仍查整個 plan），已確認寫入的成員不再查歷史回補的寫入與無資料證明。2026-12-17
   staging（5,860 檔、同日已累積 13,000 筆以上 run）量測，原本每筆 run 掃整張 `delivery_member_evidence`，
   `reconcile_ms` 平均約 300～1,000 ms；證據查詢改後由 322～474 ms 降到 13～49 ms。
+  仍有未確認成員的 part 由該日期歷史工作的收據找出寫過這些成員的 run（`_historical_member_runs`），找到才讀
+  `ingestion_run`：原本從該日期的 run 出發，17,539 列寬資料列要讀約 6,000 頁，每筆 run 約 1.4～1.8 秒。
 - **Missing-delivery 掃描（已實作，#683）**：原本每次掃描都對每個逾期 plan 完整分類，2026-11-24
   production 合計約 80 秒，30 秒的 `DELIVERY_MONITOR_TIMEOUT_SECONDS` 每次超時，只掃得到前 3 個
   dataset。改讀已存摘要後，同一份資料唯讀實測：202 個逾期 plan 讀摘要 0.7 秒，稽核 10 個 plan 3.6 秒。
