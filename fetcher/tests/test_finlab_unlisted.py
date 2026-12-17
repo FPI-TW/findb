@@ -76,3 +76,43 @@ def test_company_and_etf_nav_data_classify_listed_equities_and_etfs():
     assert security_symbols(finlab.FINLAB_ETF_NAV_DATASET, nav) == ("0050", "00999B")
     with pytest.raises(finlab.FinLabSdkError):
         security_symbols(finlab.FINLAB_COMPANY_DATASET, nav)
+
+
+def test_an_empty_symbol_is_searched_by_column_not_by_cell(monkeypatch):
+    """The last close of a symbol empty on the date reads its column once.
+
+    Unlisted columns are padded with empty rows over the table's whole history; one
+    label lookup per cell made each backfilled date spend about three minutes here.
+    """
+    rows = 400
+    index = pandas.bdate_range(end=pandas.Timestamp(DAY), periods=rows)
+    nan = float("nan")
+    frame = pandas.DataFrame(
+        {
+            "2330": [1000.0] * rows,
+            "3085": [nan] * 5 + [25.4] + [nan] * (rows - 6),
+            "6666": [nan] * (rows - 3) + [5.0, float("inf"), nan],
+            "7799": [nan] * rows,
+        },
+        index=index,
+    )
+    lookups = []
+    loc = type(frame.loc)
+    read = loc.__getitem__
+
+    def counted(self, key):
+        lookups.append(key)
+        return read(self, key)
+
+    monkeypatch.setattr(loc, "__getitem__", counted)
+    table = _table_from_dataframe(
+        frame, target_date=DAY, reviewed_symbols=tuple(frame.columns), carry_previous=True
+    )
+    # The target row is read cell by cell; the history behind an empty one is not.
+    assert len(lookups) == len(frame.columns)
+    assert table.previous == (
+        ("3085", index[5].date().isoformat(), 25.4),
+        ("6666", index[-3].date().isoformat(), 5.0),
+    )
+    # Plain floats, as a cell lookup gave: the values enter the journal and raw evidence.
+    assert [type(close) for _, _, close in table.previous] == [float, float]

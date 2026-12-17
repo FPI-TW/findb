@@ -277,6 +277,14 @@ Fetcher 沒有 OOM，日 K 容器峰值 902 MiB、盤中 277 MiB。Production 11
 加更多執行線或並行前，先量 FinDB 主機 CPU、DB 連線與 Serve 延遲、Fetcher `memory.peak`／swap／PSI／OOM，以及共用
 governor SQLite 的等鎖時間與 `local_state_busy` 次數。
 
+### FinLab 日線歷史回補的單日固定成本
+
+2026-12-17 唯讀讀取 production 近 14 天的 `delivery_timing`：FinLab 日線回補每個日期的 `step provider_acquire`
+約 190～210 秒，與成員數無關，其中 SDK 下載五張表只有約 25 秒。其餘幾乎都在收盤價表下載後的本機處理：目標日
+沒有值的代號要往前找最近一個收盤價，原本對每一格各做一次 `DataFrame.loc`；名單外代號的欄位又以空列補齊整張表
+的歷史，所以每個找不到收盤價的代號都讀完約 4,900 列。改為每個代號只取一次整欄（`_column_reader`），同規模的表
+在本機由 13～16 秒降到約 0.2 秒，結果相同。對整張表逐格查詢的程式一律先取整欄。
+
 ## 2026-09-15 baseline
 
 量測使用staging既有資料，只執行唯讀SQL、`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`與
