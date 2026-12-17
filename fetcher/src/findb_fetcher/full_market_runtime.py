@@ -2632,6 +2632,18 @@ class FullMarketRuntime:
                 ):
                     # Deterministic for this member alone (e.g. outside the plan's
                     # coverage): retrying cannot change it, and the others go on.
+                    if failure.absent and self._report_final_no_data(
+                        plan,
+                        part,
+                        member_key,
+                        lambda: self.adapter.no_data_evidence(
+                            member, self._acquisition_context(plan, part, release, feed)
+                        ),
+                    ):
+                        # The exchange lists it halted through the date: it had no
+                        # session, which is why the provider has no record of it.
+                        self.state.finish(key, status="complete", reason="source_proven_no_trade")
+                        continue
                     self.source.outcome(
                         plan["plan_id"],
                         work_item_id=part["work_item_id"],

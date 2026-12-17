@@ -50,6 +50,9 @@ class ProviderFailure:
     reason: str = "source_error"
     # The member failure counts toward its no-data budget and breaker.
     no_data: bool = False
+    # The provider's published data has no record of the member. Before it is
+    # reported blocked, ``no_data_evidence`` may prove it had no session.
+    absent: bool = False
     # ROUND_RETRY without charging the member: ``publication`` waits for the provider
     # to publish the target date, ``outage`` for a report every member shares.
     wait: Literal["publication", "outage"] | None = None
@@ -334,9 +337,10 @@ class ProviderAdapter:
     def no_data_evidence(
         self, member: Mapping[str, Any], context: AcquisitionContext
     ) -> dict[str, Any] | None:
-        """Official evidence that a member which used every no-data retry had no session.
+        """Official evidence that a member the provider has nothing for had no session.
 
-        Asked once, after the last retry; ``None`` leaves the outcome blocked.
+        Asked once: after the last no-data retry, or when published data has no record
+        of the member (``ProviderFailure.absent``). ``None`` leaves the outcome blocked.
         """
         return None
 

@@ -159,6 +159,24 @@ def nasdaq_halt(body: bytes, symbol: str, day: date) -> dict[str, str] | None:
     return None
 
 
+def nasdaq_halt_evidence(
+    body: bytes, *, symbol: str, source_symbol: str, day: date, observed_at: datetime
+) -> dict[str, str] | None:
+    """Source no-data evidence for a listing ``nasdaq_halt`` finds halted through ``day``."""
+    halt = nasdaq_halt(body, symbol, day)
+    if halt is None:
+        return None
+    return {
+        "url": NASDAQ_HALTS_URL,
+        "sha256": checksum(body),
+        "observed_at": observed_at.isoformat(),
+        "source_symbol": source_symbol,
+        "trade_date": day.isoformat(),
+        "source_status": "halted",
+        "source_excerpt": canonical_bytes(halt).decode()[:500],
+    }
+
+
 def canonical_bytes(value: object) -> bytes:
     return json.dumps(
         value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False

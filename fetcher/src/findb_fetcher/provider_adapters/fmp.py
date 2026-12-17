@@ -22,8 +22,10 @@ from findb_fetcher.full_market_errors import (
     retryable_http_status,
 )
 from findb_fetcher.full_market_universe import (
+    NASDAQ_HALTS_URL,
     NASDAQ_URLS,
     nasdaq_effective_date,
+    nasdaq_halt_evidence,
     parse_nasdaq,
 )
 from findb_fetcher.provider_adapters.base import (
@@ -402,7 +404,7 @@ class FMPAdapter(ProviderAdapter):
             )
         if isinstance(exc, FMPBulkRowMissingError) and phase == "member":
             # A published whole-market file without the listing will not gain it.
-            return ProviderFailure(FailureKind.MEMBER, code="fmp_no_source_row")
+            return ProviderFailure(FailureKind.MEMBER, code="fmp_no_source_row", absent=True)
         if isinstance(exc, FMPRowProvisionalError) and phase == "member":
             # FMP's placeholder before the full bar: wait for it like an absent row.
             return ProviderFailure(
@@ -442,6 +444,24 @@ class FMPAdapter(ProviderAdapter):
             else FailureKind.WORK_FAILED,
             http=True,
             status_code=exc.status_code,
+        )
+
+    def no_data_evidence(
+        self, member: Mapping[str, Any], context: AcquisitionContext
+    ) -> dict[str, Any] | None:
+        """A US listing Nasdaq lists as halted before the trade date and not yet resumed.
+
+        FMP writes no row for a listing that did not trade, so the file alone cannot
+        tell a halt from a row it lacks.
+        """
+        if context.dataset_key != EQUITY_DATASET:
+            return None
+        return nasdaq_halt_evidence(
+            context.snapshot(NASDAQ_HALTS_URL),
+            symbol=str(member["symbol"]),
+            source_symbol=member["provider_symbol"],
+            day=context.trade_date,
+            observed_at=context.fetched_at,
         )
 
     def member_outcome(self, exc: BaseException) -> tuple[str, str | None] | None:

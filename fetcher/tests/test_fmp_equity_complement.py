@@ -14,7 +14,11 @@ import httpx
 import pytest
 
 from findb_fetcher.full_market_errors import MemberUnavailableError, ReadinessBlockedError
-from findb_fetcher.full_market_universe import NASDAQ_URLS, official_snapshot_dataset
+from findb_fetcher.full_market_universe import (
+    NASDAQ_HALTS_URL,
+    NASDAQ_URLS,
+    official_snapshot_dataset,
+)
 from findb_fetcher.provider_adapters.base import FailureKind
 from findb_fetcher.provider_adapters.fmp import (
     EQUITY_DATASET,
@@ -140,10 +144,49 @@ def test_bulk_failures_hold_the_date_or_end_one_member() -> None:
     adapter = FMPAdapter()
     waiting = adapter.classify(FMPBulkNotPublishedError("x"), "member")
     assert (waiting.kind, waiting.wait) == (FailureKind.ROUND_RETRY, "publication")
-    assert adapter.classify(FMPBulkRowMissingError("x"), "member").kind is FailureKind.MEMBER
+    absent = adapter.classify(FMPBulkRowMissingError("x"), "member")
+    # The file has no record of the listing: a halt may be why (``no_data_evidence``).
+    assert (absent.kind, absent.absent) == (FailureKind.MEMBER, True)
     # A listing absent from a published file stays missing; an unpublished file retries.
     assert adapter.member_outcome(FMPBulkRowMissingError("x")) == ("missing", "no_source_row")
     assert adapter.member_outcome(FMPBulkNotPublishedError("x")) is None
+
+
+def test_a_listing_nasdaq_halted_through_the_date_is_evidence_of_no_session() -> None:
+    """FMP writes no row for a halted listing; Nasdaq's halts feed says why (#932)."""
+    from test_no_data_final_evidence import DAY as HALT_DAY
+    from test_no_data_final_evidence import HALTS
+
+    fetched = []
+
+    def snapshot(url, **_):
+        fetched.append(url)
+        return HALTS
+
+    context, _, _ = _context(_FMP(), dataset_key=EQUITY_DATASET, trade_date=HALT_DAY)
+    context = replace(context, snapshot=snapshot)
+    adapter = FMPAdapter()
+
+    evidence = adapter.no_data_evidence(_equity("SVA"), context)
+    assert evidence is not None
+    assert {key: evidence[key] for key in ("url", "source_symbol", "trade_date")} == {
+        "url": NASDAQ_HALTS_URL,
+        "source_symbol": "SVA",
+        "trade_date": HALT_DAY.isoformat(),
+    }
+    assert (
+        evidence["source_status"] == "halted"
+        and '"ReasonCode":"T12"' in (evidence["source_excerpt"])
+    )
+    assert evidence["sha256"] == hashlib.sha256(HALTS).hexdigest()
+    # Halted on the date itself, resumed on it, or not listed as halted at all.
+    for symbol in ("PASG", "RSMD", "AAPL"):
+        assert adapter.no_data_evidence(_equity(symbol), context) is None
+    assert official_snapshot_dataset(NASDAQ_HALTS_URL, [EQUITY_DATASET]) == EQUITY_DATASET
+    # An index has no listing to halt: the feed is not read for it.
+    fetched.clear()
+    index = replace(context, dataset_key="us_index_eod")
+    assert adapter.no_data_evidence(_equity("SVA"), index) is None and fetched == []
 
 
 def test_a_historical_date_reads_one_file_for_its_whole_cohort(monkeypatch, tmp_path):
@@ -162,13 +205,20 @@ def test_a_historical_date_reads_one_file_for_its_whole_cohort(monkeypatch, tmp_
             "delivery": {"slot_id": "western_markets_window"},
         },
     )
+    from test_no_data_final_evidence import HALTS
+
     requested: list[str] = []
+    halts: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == NASDAQ_HALTS_URL:
+            halts.append(str(request.url))
+            return httpx.Response(200, content=HALTS)
         requested.append(request.url.params["date"])
         return httpx.Response(200, content=SERVED)
 
-    members = [_equity("BIO.B"), _equity("MOG.B"), _equity("ABSENT")]
+    # SVA has been halted since 2019; the file has no row for it or for ABSENT.
+    members = [_equity("BIO.B"), _equity("MOG.B"), _equity("ABSENT"), _equity("SVA")]
     item = _item("fmp", EQUITY_DATASET, members)
     # Each date borrows Twelve Data's release for that date (a dated cohort).
     item = replace(
@@ -201,7 +251,8 @@ def test_a_historical_date_reads_one_file_for_its_whole_cohort(monkeypatch, tmp_
         runner.close()
 
     assert requested == [DAY.isoformat()]
-    assert len(s3.puts) == 1
+    # The halts feed is read once for the date and kept as the evidence's raw object.
+    assert len(halts) == 1 and len(s3.puts) == 2
     outcomes = {row["member_key"]: row for row in result.result_evidence["members"]}
     assert outcomes["BIO.B"]["outcome"] == outcomes["MOG.B"]["outcome"] == "data"
     # A listing the published file lacks is missing, citing that file.
@@ -213,6 +264,9 @@ def test_a_historical_date_reads_one_file_for_its_whole_cohort(monkeypatch, tmp_
         outcomes["ABSENT"]["raw"]["sha256"]
         == hashlib.sha256(gzip.compress(SERVED, mtime=0)).hexdigest()
     )
+    # A listing Nasdaq halted through the date had no session (#932): proven no-data.
+    assert outcomes["SVA"]["outcome"] == "no_data" and "reason" not in outcomes["SVA"]
+    assert outcomes["SVA"]["raw"]["sha256"] == hashlib.sha256(HALTS).hexdigest()
     volumes = {body["payload"]["data"][0]["symbol"]: body["payload"]["data"][0]["volume"]
                for body in delivery.prepared}  # fmt: skip
     assert volumes == {"BIO.B": 27, "MOG.B": 35}
