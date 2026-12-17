@@ -830,24 +830,22 @@ class FullMarketRuntime:
             if feed["dataset_key"] in zones
         }
         now = datetime.now(timezone.utc)
-        groups = self.adapter.build_universe(
-            feeds,
-            UniverseContext(
-                dataset_keys=dataset_keys,
-                observed_at=now,
-                zones=zones,
-                snapshot=self._listing_snapshot,
-                catalogue=self._catalogue,
-                catalogue_evidence=self._catalogue_evidence_for,
-                persist=self._persist,
-                observe_response=self._observed_response,
-                snapshot_objects=self.snapshot_objects,
-                refresh_limits=self._ensure_proof,
-                pace=self._pace_after_call,
-                http=self.http,
-                target_date_lags=lags,
-            ),
+        context = UniverseContext(
+            dataset_keys=dataset_keys,
+            observed_at=now,
+            zones=zones,
+            snapshot=self._listing_snapshot,
+            catalogue=self._catalogue,
+            catalogue_evidence=self._catalogue_evidence_for,
+            persist=self._persist,
+            observe_response=self._observed_response,
+            snapshot_objects=self.snapshot_objects,
+            refresh_limits=self._ensure_proof,
+            pace=self._pace_after_call,
+            http=self.http,
+            target_date_lags=lags,
         )
+        groups = self.adapter.build_universe(feeds, context)
         result = []
         for feed in feeds:
             dataset = feed["dataset_key"]
@@ -874,7 +872,44 @@ class FullMarketRuntime:
                 supplementary=universe.supplementary,
             )
             result.append(self.source.submit(body))
+            self._submit_symbol_changes(dataset, context)
         return result
+
+    def _submit_symbol_changes(self, dataset: str, context: UniverseContext) -> None:
+        """Hand Source the ticker changes the provider lists for a refreshed universe.
+
+        The universe is already submitted and the list is read again with the next
+        refresh, so nothing that goes wrong here decides this one.
+        """
+        try:
+            listed = self.adapter.symbol_change_list(dataset, context)
+            if listed is None:
+                return
+            self._persist(listed.raw, dataset, "symbol_changes")
+            recorded = self.source.submit_symbol_changes(
+                {
+                    "version": 1,
+                    "dataset_key": dataset,
+                    "provider": self.provider,
+                    "observed_at": context.observed_at.isoformat(),
+                    "evidence": {"url": listed.url, "sha256": checksum(listed.raw)},
+                    "changes": listed.changes,
+                }
+            )
+            outcome = {
+                "listed": len(listed.changes),
+                "created": recorded.get("created"),
+                "recorded": recorded.get("recorded"),
+                "skipped": recorded.get("skipped"),
+            }
+        except Exception as exc:
+            outcome = {"error": type(exc).__name__}
+        print(
+            json.dumps(
+                {"symbol_change_list": {"dataset": dataset, **outcome}}, separators=(",", ":")
+            ),
+            flush=True,
+        )
 
     def _pace_after_call(self) -> None:
         """Space the next account call from the completion of a provider SDK call."""

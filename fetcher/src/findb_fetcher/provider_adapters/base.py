@@ -189,6 +189,17 @@ class UniverseSnapshot:
 
 
 @dataclass(frozen=True)
+class SymbolChangeList:
+    """The ticker changes a provider publishes for one listing dataset, as observed."""
+
+    url: str
+    # The exact observed bytes; the runtime persists them and submits their hash.
+    raw: bytes
+    # ``old_symbol``, ``new_symbol`` and ``effective_date`` (ISO) per listed change.
+    changes: list[dict[str, str]]
+
+
+@dataclass(frozen=True)
 class UniverseContext:
     """Everything ``build_universe`` may use during one owned universe refresh."""
 
@@ -341,6 +352,16 @@ class ProviderAdapter:
 
         Asked once: after the last no-data retry, or when published data has no record
         of the member (``ProviderFailure.absent``). ``None`` leaves the outcome blocked.
+        """
+        return None
+
+    def symbol_change_list(
+        self, dataset_key: str, context: UniverseContext
+    ) -> SymbolChangeList | None:
+        """The ticker changes the provider lists for a dataset whose universe it owns.
+
+        Read after the dataset's universe is submitted; Source records the changes
+        that are certain. ``None`` for a dataset the provider lists no changes for.
         """
         return None
 

@@ -381,6 +381,8 @@ Control protocol v1 定義在 `backend/app/schemas/full_market.py`，與 ingest 
 - `/source/universes` 提交／列出不可變 release，`/{release_id}` 讀取完整成員與 evidence。
   Catch-up 使用 `GET /source/universes?dataset_key=...&as_of=YYYY-MM-DD` 取得該日適用 release；
   不以今天的 published universe 改寫過去分母。
+- `/source/symbol-changes` 提交 provider 觀測到的代號變更清單（僅限逐檔行情的 feed）；Source 只登記沒有疑義的列，
+  回應新增、已登記與依原因略過的筆數。規則見[Full market 操作指南](../operations/full_market.md)。
 - `/source/delivery-plans` 建立／列出交易日 plan，`/{plan_id}` 讀取 frozen parts。
   列表依交易日降冪，`start_date`／`end_date` 為包含端點的日期篩選，`limit` 為 1–100；
   以 `start_date=end_date=目標日` 與 `limit=1` 找回原 frozen plan，provider 由 Source key 決定。

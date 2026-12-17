@@ -35,6 +35,10 @@ FMP_DEFAULT_BASE_URL = "https://financialmodelingprep.com"
 FMP_DAILY_PATH = "/stable/historical-price-eod/full"
 FMP_INDEX_LIST_PATH = "/stable/index-list"
 FMP_EOD_BULK_PATH = "/stable/eod-bulk"
+FMP_SYMBOL_CHANGE_PATH = "/stable/symbol-change"
+# The newest rows of the list one refresh reads: about five months of changes, so a
+# change is still listed long after the new symbol's first row made it a listing.
+FMP_SYMBOL_CHANGE_ROWS = 200
 # Journal identity of one index's daily response; never rename.
 FMP_DAILY_RESPONSE = "fmp_index_daily"
 FMP_INDEX_LIST_RESPONSE = "fmp_index_list"
@@ -297,6 +301,38 @@ def index_list(raw: bytes) -> dict[str, dict[str, Any]]:
     return listed
 
 
+_LISTED_SYMBOL = re.compile(r"[A-Za-z0-9._:-]{1,50}")
+
+
+def symbol_changes(raw: bytes) -> list[dict[str, str]]:
+    """``/stable/symbol-change`` as old symbol, new symbol and effective date.
+
+    The list repeats what the exchanges announce, units and notes included. A row
+    without two symbols and a date FinDB can hold is skipped: it names no listing.
+    """
+    try:
+        value = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise FMPPayloadError("malformed FMP symbol change JSON") from exc
+    if not isinstance(value, list) or not all(isinstance(row, dict) for row in value):
+        raise FMPPayloadError("FMP symbol change list must be a JSON list of objects")
+    changes = []
+    for row in value:
+        old, new, day = row.get("oldSymbol"), row.get("newSymbol"), row.get("date")
+        if not all(isinstance(item, str) for item in (old, new, day)):
+            continue
+        old, new = old.strip(), new.strip()
+        try:
+            effective = date.fromisoformat(day.strip())
+        except ValueError:
+            continue
+        if _LISTED_SYMBOL.fullmatch(old) and _LISTED_SYMBOL.fullmatch(new):
+            changes.append(
+                {"old_symbol": old, "new_symbol": new, "effective_date": effective.isoformat()}
+            )
+    return changes
+
+
 def _level(value: object) -> Decimal:
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         raise FMPRowError("FMP_VALUE_INVALID")
@@ -545,6 +581,22 @@ class FMPClient:
         return self._get(
             FMP_INDEX_LIST_PATH,
             {},
+            max_response_bytes=max_response_bytes,
+            on_http_rate_limited=on_http_rate_limited,
+            on_observed_bytes=on_observed_bytes,
+        )
+
+    def symbol_changes_raw(
+        self,
+        *,
+        max_response_bytes: int | None = None,
+        on_http_rate_limited: Callable[[], None] | None = None,
+        on_observed_bytes: Callable[[int], None] | None = None,
+    ) -> bytes:
+        """The exact bytes of FMP's newest symbol changes, as the exchanges announced them."""
+        return self._get(
+            FMP_SYMBOL_CHANGE_PATH,
+            {"limit": str(FMP_SYMBOL_CHANGE_ROWS)},
             max_response_bytes=max_response_bytes,
             on_http_rate_limited=on_http_rate_limited,
             on_observed_bytes=on_observed_bytes,

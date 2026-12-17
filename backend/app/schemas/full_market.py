@@ -144,6 +144,39 @@ class UniverseSubmitRequest(FullMarketModel):
         return value.astimezone(timezone.utc)
 
 
+class ListedSymbolChange(FullMarketModel):
+    old_symbol: str = Field(min_length=1, max_length=50, pattern=r"^[A-Za-z0-9._:-]+$")
+    new_symbol: str = Field(min_length=1, max_length=50, pattern=r"^[A-Za-z0-9._:-]+$")
+    # The first trade date under the new symbol.
+    effective_date: date
+
+
+# The ticker changes a listing feed's provider publishes, as one observed list.
+class SymbolChangeListRequest(FullMarketModel):
+    version: Literal[1]
+    dataset_key: str = Field(pattern=r"^[a-z0-9_]{1,50}$")
+    provider: str = Field(pattern=r"^[a-z0-9_]{1,50}$")
+    observed_at: datetime
+    # The list's URL and the hash of the bytes kept in raw storage.
+    evidence: EvidenceReference
+    changes: list[ListedSymbolChange] = Field(max_length=2000)
+
+    @field_validator("observed_at")
+    @classmethod
+    def aware_observed_at(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("observed_at must be timezone-aware")
+        return value.astimezone(timezone.utc)
+
+
+class SymbolChangeListResponse(FullMarketModel):
+    created: list[ListedSymbolChange]
+    # Listed changes a live record already holds.
+    recorded: int
+    # Rows left for the Owner, counted by reason.
+    skipped: dict[str, int]
+
+
 class UniverseReleaseResponse(FullMarketModel):
     release_id: UUID
     dataset_key: str

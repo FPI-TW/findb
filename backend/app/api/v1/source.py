@@ -30,6 +30,8 @@ from app.schemas.full_market import (
     DeliveryPlanCreateRequest,
     DeliveryPlanResponse,
     DeliverySummaryResponse,
+    SymbolChangeListRequest,
+    SymbolChangeListResponse,
     UniverseListResponse,
     UniverseReleaseDetailResponse,
     UniverseReleaseResponse,
@@ -111,6 +113,7 @@ from app.services.scheduler_control import (
     scheduler_dataset_keys,
 )
 from app.services.slot_identity import CanonicalSlotId
+from app.services.symbol_change_list import submit_symbol_changes
 from app.services.universe_refresh import owning_refresh
 from app.utils import utc_now
 
@@ -356,6 +359,25 @@ async def submit_universe_endpoint(
         )
     except FullMarketError as exc:
         raise _full_market_http_error(exc) from exc
+
+
+@router.post(
+    "/symbol-changes",
+    response_model=SymbolChangeListResponse,
+    summary="Submit listed symbol changes / 提交清單上的代號變更",
+)
+async def submit_symbol_changes_endpoint(
+    body: SymbolChangeListRequest,
+    _api_key: str = Depends(verify_source_api_key),
+    db: AsyncSession = Depends(get_db),
+) -> SymbolChangeListResponse:
+    _, datasets = _full_market_source_scope(db, body.provider)
+    try:
+        result = await submit_symbol_changes(db, body, allowed_datasets=datasets)
+    except FullMarketError as exc:
+        raise _full_market_http_error(exc) from exc
+    await db.commit()
+    return result
 
 
 @router.get(
