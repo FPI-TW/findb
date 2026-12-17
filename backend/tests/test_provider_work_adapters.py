@@ -41,7 +41,7 @@ async def native_runtime(request, client, test_session, test_engine, monkeypatch
     try:
         yield harness
     finally:
-        harness.allow_confirm.set()
+        harness.allow_ingest.set()
         harness.allow_terminal.set()
         harness.release_process_lock()
 
@@ -144,11 +144,11 @@ async def _assert_historical_completed(h):
     [("finlab", "tw_equity_eod"), ("taifex", "tw_futures_eod")],
     indirect=True,
 )
-async def test_cancel_after_local_prepared_save_before_confirmation_drains_exact_bytes_and_blocks_next_owner(
+async def test_cancel_after_local_prepared_save_before_ingest_drains_exact_bytes_and_blocks_next_owner(
     native_runtime, admin_headers, test_engine
 ):
     h = native_runtime
-    h.confirm_barrier, h.hold_terminal = True, True
+    h.ingest_barrier, h.hold_terminal = True, True
     task = asyncio.create_task(h.run())
     await asyncio.wait_for(h.prepared.wait(), 15)
     calls = h.native_calls()
@@ -216,7 +216,7 @@ async def test_cancel_after_local_prepared_save_before_confirmation_drains_exact
         },
     )
     assert invented_intent.status_code == 409
-    h.allow_confirm.set()
+    h.allow_ingest.set()
     await h.draining()
     with pytest.raises(h.queue.ProviderWorkWaitingError):
         with h.queue.host_lock(h.provider):
@@ -296,7 +296,7 @@ async def test_preparation_intent_transaction_serializes_cancel_before_local_sav
     from app.services.historical_backfill import cancel_request
 
     h = native_runtime
-    h.confirm_barrier, h.hold_terminal = True, True
+    h.ingest_barrier, h.hold_terminal = True, True
     intent_written, allow_commit, cancel_started = (asyncio.Event() for _ in range(3))
     register = provider_work.register_prepared
 
@@ -327,7 +327,7 @@ async def test_preparation_intent_transaction_serializes_cancel_before_local_sav
         await asyncio.wait_for(cancellation, 15)
         await asyncio.wait_for(h.prepared.wait(), 15)
         calls = h.native_calls()
-        h.allow_confirm.set()
+        h.allow_ingest.set()
         await h.draining()
         await h.normalize()
         h.hold_terminal = False
@@ -338,7 +338,7 @@ async def test_preparation_intent_transaction_serializes_cancel_before_local_sav
         assert h.runs and h.native_calls() == calls
     finally:
         allow_commit.set()
-        h.allow_confirm.set()
+        h.allow_ingest.set()
         h.allow_terminal.set()
         await asyncio.gather(runtime, cancellation, return_exceptions=True)
 
@@ -584,9 +584,7 @@ async def test_cancel_queued_prepared_retry_preserves_executable_drain_without_n
     h.db.expire_all()
     work = await h.db.get(ProviderWork, work_id)
     assert work.state == "cancelled" and h.native_calls() == calls
-    assert work.manifest == frozen and (await prepared_map(h.db, work.work_id)) == {
-        key: {**value, "confirmed": True} for key, value in original.items()
-    }
+    assert work.manifest == frozen and (await prepared_map(h.db, work.work_id)) == original
     assert (await h.db.get(HistoricalBackfillRequest, h.request_id)).status == "cancelled"
     assert (
         await h.db.get(ProviderWorkOwner, (h.environment, h.provider, "default"))

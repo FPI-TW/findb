@@ -138,9 +138,10 @@ Daily 首次 enqueue 凍結 published calendar close；重複 enqueue 不因後�
 normalization 與 completion proof 共用整個 owner，不能以一次 Source `202` 作為釋放條件。
 
 同一 owner session 內，相同 bytes（與 job binding）的每個 prepared stage（`intent`、`confirm`）只送一次：
-acquisition 先記 intent，delivery prepare 再 confirm；ingest 送出前不再重送 confirm，因為 Source 對重複
-stage 只做 fence 檢查，ingest 本身也以同一 fence 驗證並在 fence 不符時回 `PROVIDER_WORK_FENCE`。略過的
-stage 仍做本機 fence 檢查；stage 失敗不記為已確認，下次照常重送。每個 body 都已有 run 的成員重訪時只
+acquisition 先記 intent；本 session 已知 Source 保留了相同 bytes（intent 已接受，或剛從 Source 讀回）的 body
+不再送 confirm，因為 ingest 會以同一 fence、保留的 SHA-256 與凍結範圍重新驗證，fence 不符時回
+`PROVIDER_WORK_FENCE`。其他 body 交付前仍送 confirm。略過的 stage 仍做本機 fence 檢查；stage 失敗不記為
+已確認，下次照常重送。每個 body 都已有 run 的成員重訪時只
 GET run status，不重新 prepare，也不占 daily `max_members`（`max_seconds` 照常計時）。部署中的 runtime
 不設定 daily batch policy，`max_members`／`max_seconds` 只在測試或日後設定時生效。
 同一輪成員迴圈中，acquisition gate（停止、暫停或窗口外）一旦回報不可抓取即視為本輪已關閉：之後沒有
@@ -326,8 +327,10 @@ Source acquisition authorization、acceptance、completion 都檢查 owner fence
 
 Prepared 使用兩階段邊界：在任何 adapter／profile 保存本地 immutable bytes **之前**，先以
 `/prepare` 的 `intent` 階段持久化原始 body、SHA-256、固定 job／member 與 frozen scope；本地保存後
-以 `confirm` 階段確認同一 descriptor。Intent、停止／取消與 owner close 共用 provider transaction lock。
-因此 local save 後、confirm 前發生取消仍可確認並交付原 bytes；intent 已 commit 但 ACK 遺失或
+才交付。同一 session 已知 Source 保留相同 bytes 的 body 直接交付，其他 body 先以 `confirm` 階段確認同一
+descriptor。
+Descriptor 的 `confirmed` 只表示收過 confirm，沒有程式以它判斷能否交付、排空或結案。Intent、停止／取消與
+owner close 共用 provider transaction lock。因此 local save 後、ingest 前發生取消仍可交付原 bytes；intent 已 commit 但 ACK 遺失或
 local save crash 時，復原先從受保護 `/prepared` 讀回 server 原 body，不能重建 timestamp／idempotency
 或重新抓取。Generation 旋轉仍綁定原 work；closed／draining 不得新增 intent，停止／取消後不能以
 新 body 或新 member 冒充 prepared。

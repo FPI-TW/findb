@@ -299,7 +299,7 @@ async def test_factset_prepared_drain_preserves_terminal_domain_and_completion_a
     from tests.test_factset_historical import NOW
 
     h = await factset_harness(client, test_session, test_engine, monkeypatch, tmp_path)
-    h.confirm_barrier = True
+    h.ingest_barrier = True
     original_handle = h.handle
     acknowledgements = []
 
@@ -321,7 +321,7 @@ async def test_factset_prepared_drain_preserves_terminal_domain_and_completion_a
         else:
             await expire_requests(test_session, provider="factset", now=NOW + timedelta(days=40))
         await test_session.commit()
-        h.allow_confirm.set()
+        h.allow_ingest.set()
         assert await asyncio.wait_for(task, 25), h.failure
         request = await test_session.get(
             HistoricalBackfillRequest, h.request_id, populate_existing=True
@@ -334,7 +334,7 @@ async def test_factset_prepared_drain_preserves_terminal_domain_and_completion_a
         )
         assert owner.attempt_id is None
     finally:
-        h.allow_confirm.set()
+        h.allow_ingest.set()
         if not task.done():
             await asyncio.wait_for(task, 25)
         h.release_process_lock()

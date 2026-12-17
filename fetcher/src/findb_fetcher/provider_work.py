@@ -624,6 +624,8 @@ class ProviderWorkSession:
         # treats a repeated stage as a no-op fence check and ingest re-checks the
         # fence itself, so one acknowledgement per stage is the durable evidence.
         self._acknowledged: set[tuple[str, str, str | None]] = set()
+        # SHA-256 of each body Source accepted as an intent, or returned, in this session.
+        self._retained_digests: set[str] = set()
         # The identities Source retains bodies under: what it listed plus what this
         # session registered since. ``None`` until asked (and after a registration
         # whose answer was lost); ``False`` when Source keeps no such list.
@@ -795,9 +797,19 @@ class ProviderWorkSession:
         self.acknowledge(body, "intent", job_key=job_key)
 
     def acknowledge(self, body: str, stage: str, *, job_key: str | None = None) -> None:
-        """Send one durable preparation stage once per session for identical bytes."""
-        identity = (stage, hashlib.sha256(body.encode()).hexdigest(), job_key)
-        if identity in self._acknowledged:
+        """Send one durable preparation stage once per session for identical bytes.
+
+        The confirmation says the bytes Source retains were also saved here. Once
+        this session knows Source retains these exact bytes (it accepted them as an
+        intent, or returned them), ingest repeats everything the confirmation checks
+        (the owner fence, the retained SHA-256 and the frozen scope), so the round
+        trip is skipped. Any other bytes are still confirmed before delivery.
+        """
+        digest = hashlib.sha256(body.encode()).hexdigest()
+        identity = (stage, digest, job_key)
+        if identity in self._acknowledged or (
+            stage == "confirm" and digest in self._retained_digests
+        ):
             self._check_local_fence()
             return
         try:
@@ -807,6 +819,8 @@ class ProviderWorkSession:
             self._retained = None
             raise
         self._acknowledged.add(identity)
+        if stage == "intent":
+            self._retained_digests.add(digest)
         self._registered(response, job_key)
 
     def drain_prepared(self, *, pending_only: bool = False, skip: set[str] | None = None) -> list:
@@ -829,6 +843,8 @@ class ProviderWorkSession:
                         "original prepared identity is ambiguous"
                     )
                 body = bodies[0]
+                # Read back from Source itself: these are its retained bytes.
+                self._retained_digests.add(hashlib.sha256(body.encode()).hexdigest())
                 request = json.loads(body)
                 prepared = PreparedDelivery(
                     body.encode(),

@@ -54,9 +54,9 @@ class RuntimeHarness:
         self.historical_days = historical_days
         self.loop = asyncio.get_running_loop()
         self.trace = path / "native-calls.jsonl"
-        self.confirm_barrier = False
+        self.ingest_barrier = False
         self.prepared = asyncio.Event()
-        self.allow_confirm = asyncio.Event()
+        self.allow_ingest = asyncio.Event()
         self.accepted = asyncio.Event()
         self.allow_terminal = asyncio.Event()
         self.hold_terminal = False
@@ -196,25 +196,21 @@ class RuntimeHarness:
         body = json.loads(request.content) if request.content else {}
 
         async def invoke():
-            if (
-                request.url.path.endswith("/prepare")
-                and body.get("stage") == "confirm"
-                and self.crash_after_local_save
-            ):
+            if request.url.path == "/api/v1/source/ingest" and self.crash_after_local_save:
+                # The body is saved locally and Source has not accepted it.
                 self.crash_after_local_save = False
-                self.saved_body = body["body"].encode()
+                self.saved_body = request.content
                 raise self.queue.ProviderWorkRecoveryBlockedError(
                     "simulated process death after local save"
                 )
             if (
-                request.url.path.endswith("/prepare")
-                and body.get("stage") == "confirm"
-                and self.confirm_barrier
+                request.url.path == "/api/v1/source/ingest"
+                and self.ingest_barrier
                 and not self.prepared.is_set()
             ):
-                self.saved_body = body["body"].encode()
+                self.saved_body = request.content
                 self.prepared.set()
-                await asyncio.wait_for(self.allow_confirm.wait(), 15)
+                await asyncio.wait_for(self.allow_ingest.wait(), 15)
             if (
                 request.url.path.startswith("/api/v1/source/runs/")
                 and request.method == "GET"
