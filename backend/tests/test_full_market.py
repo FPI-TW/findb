@@ -297,6 +297,27 @@ async def _source_headers(db, provider="taifex", datasets=None):
 
 
 @pytest.mark.asyncio
+async def test_full_market_authorization_projects_the_admission_once(test_session, client):
+    """A cohort asks before every member; the answer is one projection, not two (#932)."""
+    import re
+
+    from tests.test_provider_work_prepared_reads import statements
+
+    await _activated_plan(test_session, count=1)
+    headers = await _source_headers(test_session)
+    await test_session.commit()
+    with statements(test_session) as seen:
+        response = await client.get(
+            "/api/v1/source/full-market/authorization",
+            params={"consumer": "full_market"},
+            headers=headers,
+        )
+    assert response.status_code == 200 and response.json()["acquisition_allowed"] is True
+    admissions = [text for text in seen if re.search(r"FROM full_market_admission\b(?!_)", text)]
+    assert len(admissions) == 1, seen
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "scope",
     [

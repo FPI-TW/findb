@@ -173,6 +173,29 @@ async def prepared_keys(db: AsyncSession, work_id: UUID) -> list[str]:
     return list(await db.scalars(_prepared(ProviderWorkPrepared.delivery_key, work_id=work_id)))
 
 
+async def prepared_identities(db: AsyncSession, work_id: UUID) -> dict[str, list[str]]:
+    """Every member and job key a retained body can be restored by.
+
+    A consumer reads this once and then asks for bodies only by an identity listed
+    here, instead of asking Source about each member of the cohort in turn.
+    """
+    members = await db.scalars(
+        select(func.jsonb_array_elements_text(ProviderWorkPrepared.descriptor["canonical_members"]))
+        .where(
+            ProviderWorkPrepared.work_id == work_id,
+            func.jsonb_typeof(ProviderWorkPrepared.descriptor["canonical_members"]) == "array",
+        )
+        .distinct()
+    )
+    job_key = ProviderWorkPrepared.descriptor["job_key"].astext
+    jobs = await db.scalars(
+        select(job_key)
+        .where(ProviderWorkPrepared.work_id == work_id, job_key.is_not(None))
+        .distinct()
+    )
+    return {"member_keys": sorted(members), "job_keys": sorted(jobs)}
+
+
 async def has_prepared(db: AsyncSession, work_id: UUID) -> bool:
     return bool(await db.scalar(select(exists().where(ProviderWorkPrepared.work_id == work_id))))
 
@@ -1101,8 +1124,12 @@ async def _unlisted_scope(db: AsyncSession, work: ProviderWork, symbols: set[str
 
 async def register_prepared(
     db: AsyncSession, *, body: str, stage: str, job_key: str | None, **identity
-) -> None:
-    """Bind immutable bytes before stop/cancel, under the cancellation lock."""
+) -> list[str]:
+    """Bind immutable bytes before stop/cancel, under the cancellation lock.
+
+    Returns the members the body delivers: with ``prepared_identities`` it lets the
+    consumer know every identity that has a retained body without asking per member.
+    """
     from app.schemas.ingress import delivered_members
     from app.services.ingestion import _month_window, payload_sha256
     from app.services.ingress_contracts import validate_ingress_request
@@ -1129,10 +1156,11 @@ async def register_prepared(
         or not (members <= expected or await _unlisted_scope(db, work, members - expected))
     ):
         raise ProviderWorkError("prepared delivery is outside frozen expected scope")
+    canonical = sorted(members)
     descriptor = {
         "body_sha256": hashlib.sha256(body.encode()).hexdigest(),
         "payload_sha256": payload_sha256(payload),
-        "canonical_members": sorted(members),
+        "canonical_members": canonical,
     }
     previous = (await prepared_descriptors(db, work.work_id, request.idempotency_key)).get(
         request.idempotency_key
@@ -1144,7 +1172,7 @@ async def register_prepared(
             raise ProviderWorkError("prepared delivery descriptor cannot change")
         if stage == "confirm" and not previous.get("confirmed"):
             await confirm_prepared(db, work.work_id, request.idempotency_key)
-        return
+        return canonical
     if stage != "intent":
         raise ProviderWorkError("durable preparation intent is required before local save")
     if job_key is not None and await prepared_descriptors(db, work.work_id, job_key=job_key):
@@ -1174,6 +1202,7 @@ async def register_prepared(
         request.idempotency_key,
         {**descriptor, "body": body, "job_key": job_key, "confirmed": False},
     )
+    return canonical
 
 
 async def associate_receipt(

@@ -327,6 +327,9 @@ async def test_daily_historical_handoff_with_real_fenced_source_and_proofs(
             def acquire(member, plan, part, release, feed):
                 owner = coordinator.active()
                 assert owner and owner.work["execution_profile"] == profile
+                # What dispatching a provider request does first: the checks between
+                # members may be a few seconds old, the one before a request never is.
+                coordinator.require_acquisition("finlab")
                 events.append((f"{profile}-acquisition", owner.work["work_id"]))
                 with pytest.raises(coordinator.ProviderWorkWaitingError):
                     with coordinator.host_lock("finlab"):

@@ -227,8 +227,13 @@ async def full_market_authorization(
 ) -> dict:
     provider, _ = _full_market_source_scope(db)
     projection = await admission_projection(db, provider, source=True, profile=execution_profile)
-    account = await account_authorization(
-        db, provider, consumer, declaration_sha256, runtime_id, profile=execution_profile
+    # A full-market consumer's account authorization is this same projection.
+    account = (
+        projection
+        if consumer == "full_market"
+        else await account_authorization(
+            db, provider, consumer, declaration_sha256, runtime_id, profile=execution_profile
+        )
     )
     checked_at = utc_now()
     _authorization_headers(response, checked_at.isoformat())

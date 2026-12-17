@@ -134,3 +134,100 @@ async def test_prepared_lookup_returns_bodies_matching_any_identity(test_session
     )
     assert await queue.has_prepared(db, work.work_id)
     assert set(await queue.prepared_descriptors(db, work.work_id, job_key="j1")) == {"by-key"}
+
+
+@pytest.mark.asyncio
+async def test_retained_identities_are_listed_once_without_the_bodies(client, test_session):
+    """One read tells a consumer which members and jobs have a body to restore (#932)."""
+    from app.services.source_clients import create_source_client
+
+    db = test_session
+    work, claimed, _, values = await _claimed(db)
+    assert await queue.prepared_identities(db, work.work_id) == {"member_keys": [], "job_keys": []}
+    rows = {
+        "one": {**_retained("one-body"), "canonical_members": ["B", "A"], "job_key": "j1"},
+        "two": {**_retained("two-body"), "canonical_members": ["A"], "job_key": None},
+        # A descriptor kept before members were recorded restores by its key alone.
+        "old": {"body": "old-body", "body_sha256": "a" * 64, "payload_sha256": "b" * 64},
+    }
+    for key, row in rows.items():
+        await queue.store_prepared(db, work.work_id, key, row)
+
+    with statements(db) as seen:
+        listed = await queue.prepared_identities(db, work.work_id)
+    assert listed == {"member_keys": ["A", "B"], "job_keys": ["j1"]}
+    assert len(seen) == 2 and not [text for text in seen if BODY_TRANSFER.search(text)]
+    # Exactly the identities a lookup by member or job would find a body for.
+    for member in ("A", "B", "C"):
+        found = await queue.prepared_bodies(db, work.work_id, member_key=member)
+        assert bool(found) == (member in listed["member_keys"])
+    for job in ("j1", "j2"):
+        found = await queue.prepared_bodies(db, work.work_id, job_key=job)
+        assert bool(found) == (job in listed["job_keys"])
+
+    _, key = await create_source_client(
+        db,
+        name="finlab",
+        source_name="finlab",
+        allowed_datasets=[values["dataset_key"]],
+        rate_limit_requests=1000,
+        rate_limit_window=60,
+        commit=False,
+    )
+    await db.commit()
+    fence = identity(claimed)
+    response = await client.post(
+        f"/api/v1/source/provider-work/{work.work_id}/prepared",
+        headers={"X-API-Key": key},
+        json={
+            "generation": fence["generation"],
+            "token": str(fence["token"]),
+            "identities_only": True,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"retained": listed}
+
+
+@pytest.mark.asyncio
+async def test_a_registration_answers_with_the_members_its_body_delivers(client, test_session):
+    """With the list, it tells the consumer every identity a body is retained under."""
+    from app.services.source_clients import create_source_client
+
+    db = test_session
+    work, claimed, body, values = await _claimed(db)
+    delivered = sorted(row["symbol"] for row in body["payload"]["data"])
+    fence = identity(claimed)
+    for stage in ("intent", "confirm", "confirm"):
+        members = await queue.register_prepared(
+            db, **fence, body=json.dumps(body), stage=stage, job_key="job"
+        )
+        assert members == delivered
+    assert await queue.prepared_identities(db, work.work_id) == {
+        "member_keys": delivered,
+        "job_keys": ["job"],
+    }
+
+    _, key = await create_source_client(
+        db,
+        name="finlab",
+        source_name="finlab",
+        allowed_datasets=[values["dataset_key"]],
+        rate_limit_requests=1000,
+        rate_limit_window=60,
+        commit=False,
+    )
+    await db.commit()
+    response = await client.post(
+        f"/api/v1/source/provider-work/{work.work_id}/prepare",
+        headers={"X-API-Key": key},
+        json={
+            "generation": fence["generation"],
+            "token": str(fence["token"]),
+            "body": json.dumps(body),
+            "stage": "confirm",
+            "job_key": "job",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["canonical_members"] == delivered
