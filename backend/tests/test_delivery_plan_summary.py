@@ -716,11 +716,12 @@ async def test_mapping_gap_outcome_keeps_counts_and_mapping_gap_total(test_sessi
 async def test_alert_check_classifies_only_the_run_part(test_session, monkeypatch):
     from app.services.delivery_plan_summary import plan_complete_with_part
 
-    dataset, _, plan = await _activated_plan(test_session, count=1)
+    dataset, _, response = await _activated_plan(test_session, count=1)
+    plan = await test_session.get(DailyDeliveryPlan, response.plan_id)
     member = await _first_member(test_session, plan.plan_id)
     parts: list[int] = []
     calls, _ = _count_reconciles(monkeypatch, parts)
-    part_id = plan.parts[0].part_id
+    part_id = response.parts[0].part_id
     assert not await plan_complete_with_part(test_session, plan, part_id)
     run = await IngestionService(test_session).create_ingestion_run(
         dataset.dataset_key,
@@ -749,7 +750,7 @@ async def test_alert_check_classifies_only_the_run_part(test_session, monkeypatc
     await normalizer.process({"data": [_quote(session=member.session)]}, run.run_id, commit=False)
     assert await plan_complete_with_part(test_session, plan, part_id)
     assert (await summary(test_session, plan.plan_id)).data_count == 0
-    assert calls == [] and set(parts) == {len(plan.parts[0].member_keys)}
+    assert calls == [] and set(parts) == {len(response.parts[0].member_keys)}
 
 
 @pytest.mark.asyncio
@@ -816,9 +817,10 @@ async def test_part_classification_matches_full_cohort_across_parts(test_session
         "volume": 5,
     }
     await normalizer.process({"data": [row]}, run.run_id)
+    stored_plan = await test_session.get(DailyDeliveryPlan, plan.plan_id)
     full = {
         item.member.member_key: (item.state, item.reason)
-        for item in await classify_plan(test_session, plan)
+        for item in await classify_plan(test_session, stored_plan)
     }
     assert full[symbol] == ("data", None)
     for frozen in plan.parts:
@@ -827,7 +829,7 @@ async def test_part_classification_matches_full_cohort_across_parts(test_session
                 select(DailyDeliveryMember).where(DailyDeliveryMember.part_id == frozen.part_id)
             )
         )
-        scoped = await classify_plan(test_session, plan, members)
+        scoped = await classify_plan(test_session, stored_plan, members)
         assert {item.member.member_key: (item.state, item.reason) for item in scoped} == {
             key: full[key] for key in frozen.member_keys
         }

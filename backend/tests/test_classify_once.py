@@ -1,4 +1,4 @@
-"""A write classifies its plan once; historical lookups run only for backfilled dates (#725)."""
+"""A write classifies its plan once, at the cost of its part, not of its plan or date (#725, #932)."""
 
 import pytest
 from sqlalchemy import select
@@ -190,3 +190,146 @@ async def test_historical_lookups_run_only_for_a_backfilled_date(test_session, m
     after = await full_market.classify_plan(test_session, plan)
     assert lookups == ["repairs", "no_data"]
     assert [state.state for state in after] == [state.state for state in before]
+
+
+async def _write(db, feed, provider, symbol, *, part_id=None):
+    """One member's row written by a run of the given part, or of none (a backfill)."""
+    from app.services.normalize.contracts import MarketEODContractNormalizer
+
+    dataset_key, config, currency = feed
+    run = await IngestionService(db).create_ingestion_run(
+        dataset_key,
+        source=provider,
+        delivery_part_id=part_id,
+        schema_id="market_eod",
+        schema_version=1,
+        batch_data_date=DAY,
+    )
+    row = {
+        "symbol": symbol,
+        "source_symbol": symbol,
+        "trade_date": DAY.isoformat(),
+        "currency": currency,
+        "open": "100",
+        "high": "110",
+        "low": "90",
+        "close": "105",
+        "volume": 5,
+    }
+    normalizer = MarketEODContractNormalizer(db, {**config, "_ingest_source": provider})
+    await normalizer.process({"data": [row]}, run.run_id)
+    return run
+
+
+async def _part_members(db, part_id):
+    return list(
+        await db.scalars(
+            select(DailyDeliveryMember)
+            .where(DailyDeliveryMember.part_id == part_id)
+            .order_by(DailyDeliveryMember.member_key)
+        )
+    )
+
+
+def _feed(dataset):
+    """What a write needs of the dataset, read before a commit expires it."""
+    currency = "USD" if dataset.market == "US" else "TWD"
+    return dataset.dataset_key, dict(dataset.config), currency
+
+
+def _states(states):
+    return {item.member.member_key: (item.state, item.reason) for item in states}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("dataset_key", "parts_read"),
+    # FinLab delivers rows of symbols outside its list, so any part's run may name a member.
+    [("us_equity_eod", 1), ("tw_equity_eod", 2)],
+)
+async def test_a_part_reads_the_evidence_of_its_own_runs_only(
+    test_session, twelve_data_daily, dataset_key, parts_read
+):
+    """A backfill that overwrote a member's row leaves it written, found without the plan's runs.
+
+    Each run of a 5,860-member backfill classified its part by reading the evidence of
+    every part's runs: the whole evidence table, once per run.
+    """
+    from tests.test_provider_work_prepared_reads import statements
+
+    dataset, body, response = await _activated_plan(test_session, dataset_key, count=51)
+    plan = await test_session.get(full_market.DailyDeliveryPlan, response.plan_id)
+    first, second = response.parts
+    symbol, feed = second.member_keys[0], _feed(dataset)
+    await _write(test_session, feed, body.provider, symbol, part_id=second.part_id)
+    # The backfill's run now owns the canonical row; only the evidence still names the part.
+    await _write(test_session, feed, body.provider, symbol)
+    await test_session.refresh(plan)
+    full = _states(await full_market.classify_plan(test_session, plan))
+    assert full[symbol] == ("data", None)
+
+    for part in (first, second):
+        members = await _part_members(test_session, part.part_id)
+        with statements(test_session) as seen:
+            scoped = _states(await full_market.classify_plan(test_session, plan, members))
+        assert scoped == {key: full[key] for key in part.member_keys}
+        evidence = [
+            text
+            for text in seen
+            if "FROM delivery_member_evidence JOIN ingestion_run" in text
+            and "delivery_part_id IN" in text
+        ]
+        assert len(evidence) == 1
+        bound = evidence[0].split("delivery_part_id IN (")[1].split(")")[0]
+        assert bound.count("$") == parts_read
+
+
+@pytest.mark.asyncio
+async def test_a_member_already_proven_written_asks_no_historical_lookup(
+    test_session, twelve_data_daily, monkeypatch
+):
+    """The historical lookups scan the date's backfill runs; a written member needs none."""
+    dataset, body, response = await _activated_plan(test_session, "us_equity_eod", count=51)
+    plan = await test_session.get(full_market.DailyDeliveryPlan, response.plan_id)
+    first, second = response.parts
+    symbol, feed = second.member_keys[0], _feed(dataset)
+    request = HistoricalBackfillRequest(
+        request_key="this-feed",
+        provider=body.provider,
+        dataset_key=dataset.dataset_key,
+        market="US",
+        start_date=DAY,
+        end_date=DAY,
+        created_by="owner",
+    )
+    test_session.add(request)
+    await test_session.flush()
+    test_session.add(HistoricalBackfillItem(request_id=request.request_id, trade_date=DAY))
+    await test_session.flush()
+    asked: list[tuple[str, list[str]]] = []
+    repairs, no_data = full_market._historical_repairs, full_market._historical_no_data
+
+    async def counted_repairs(db, plan, members, **kwargs):
+        asked.append(("repairs", [member.member_key for member in members]))
+        return await repairs(db, plan, members, **kwargs)
+
+    async def counted_no_data(db, plan, members):
+        asked.append(("no_data", [member.member_key for member in members]))
+        return await no_data(db, plan, members)
+
+    monkeypatch.setattr(full_market, "_historical_repairs", counted_repairs)
+    monkeypatch.setattr(full_market, "_historical_no_data", counted_no_data)
+    written = await _part_members(test_session, second.part_id)
+    before = _states(await full_market.classify_plan(test_session, plan, written))
+    assert asked == [("repairs", [symbol]), ("no_data", [symbol])]
+
+    await _write(test_session, feed, body.provider, symbol, part_id=second.part_id)
+    await test_session.refresh(plan)
+    asked.clear()
+    after = _states(await full_market.classify_plan(test_session, plan, written))
+    assert asked == [] and before[symbol][0] == "missing" and after[symbol] == ("data", None)
+
+    # The whole plan asks only about the members still unproven.
+    whole = _states(await full_market.classify_plan(test_session, plan))
+    assert asked == [("repairs", sorted(first.member_keys)), ("no_data", sorted(first.member_keys))]
+    assert whole[symbol] == ("data", None)
