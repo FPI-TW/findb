@@ -820,7 +820,7 @@ FMP 的 Source credential 只在範圍恰為三條指數 dataset 時放寬；部
      方式啟動。
   6. `full_market_twelve_data_v1` 維持停止：它沒有每日資料集，啟動會被 `full_market_scope_invalid` 擋下。
      Twelve Data 的補缺是回補，不需要這個 control 在執行。
-- **切換後的第一個交易日**要核對：17:30 的 daily 只下載一次檔案、檔案裡沒有的成員回報為受阻且沒有逐成員重試；收盤後 4 小時的
+- **切換後的第一個交易日**要核對：17:30 的 daily 只下載一次檔案、檔案裡沒有的成員回報為受阻且沒有逐成員重試，工作以 `partial` 結算；收盤後 4 小時的
   `same-day-overwrite` 回補在時間到才開始，並更新已寫入的值；次日 05:15 的 `complement:us_equity_eod:<日期>` 只請求
   沒有列的成員；期限後沒有未完成告警。
 - **退回 Twelve Data 每日抓取**：以新的 PR 把 catalog 的兩條 feed 與 `OVERWRITE_FEEDS` 改回去（Twelve Data 的每日

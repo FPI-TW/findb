@@ -187,7 +187,11 @@ Daily 結算：plan 尚有未結成員時，`mapping_gap` 與 `no_data_exhausted
 `failed`／`MANUAL_INTERVENTION_REQUIRED`。Breaker 連續觸發 5 次且其間沒有取得任何資料時同樣 `failed`；取得資料
 即重新計算，provider 恢復後可接續。全面無資料時，breaker 中斷後接續同一輪的未抓成員，累計 5 次即結束 plan：大型
 plan 約 100 次呼叫（5 × 20 個 member），小型 plan 另含每輪未滿 20 個、未觸發 breaker 的尾端成員。
-沒有未結成員且 plan 未完整時也是 `failed`，缺漏由 Source canonical evidence 判定，不計為成功或 no_data。
+沒有未結成員且 plan 未完整時，整份名單已處理完：每個成員在 Source 都有結果（資料、無資料證明、已知取不到，或受阻的
+原因）、Source 也收下每一筆準備好的交付時，工作以 `partial` 結算（#932）。缺的成員是當天的缺漏，由 Source canonical
+evidence 判定，之後同一天的抓取（完整覆蓋、補缺、回補）可以補上，不計為成功或 no_data。還有成員沒有任何結果、或有
+Source 拒收的交付時，仍是 `failed`／`MANUAL_INTERVENTION_REQUIRED`。較舊的 Backend 不接受這個結算
+（`PROVIDER_WORK_INVALID_PROOF`）時，Fetcher 改以 `failed` 結算。
 對應缺口（`mapping_gap`）在 plan 統計中是 `unavailable`，不是 blocked（#593）：provider 沒有這個代號，不會呼叫
 provider，也沒有重試能解決。Plan 只缺 unavailable 成員時就是完整，daily work 以 `completed` 結算。之後 universe
 取得對應時，以 historical 回補該日期；回補實際寫入後，該成員在 plan 上算 data（見

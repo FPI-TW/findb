@@ -1697,6 +1697,8 @@ class FullMarketRuntime:
                     "counts": progress["counts"],
                     "failures": progress["failures"],
                 }
+        from findb_fetcher.provider_work import ProviderWorkRecoveryBlockedError
+
         while True:
             desired = outcome
             if desired is None:
@@ -1712,7 +1714,9 @@ class FullMarketRuntime:
                     "completed"
                     if plan["status"] == "complete"
                     else "failed"
-                    if (manual and not self.daily_policy) or not pending
+                    if manual and not self.daily_policy
+                    else ("partial" if self._cohort_processed(owner, plan) else "failed")
+                    if not pending
                     else "retry"
                 )
                 no_data_retry_at = self.state.no_data_retry_at(plan["plan_id"])
@@ -1759,18 +1763,26 @@ class FullMarketRuntime:
                 if desired == "retry" and pending_errors:
                     proof["pending_source_errors"] = pending_errors
                 proof.update(diagnostic or {})
-                owner.settle(
-                    desired,
-                    delay=retry_delay_seconds,
-                    failure_code=failure_code
-                    or ("MANUAL_INTERVENTION_REQUIRED" if desired == "failed" else None),
-                    proof=proof,
-                )
+                try:
+                    owner.settle(
+                        desired,
+                        delay=retry_delay_seconds,
+                        failure_code=failure_code
+                        or ("MANUAL_INTERVENTION_REQUIRED" if desired == "failed" else None),
+                        proof=proof,
+                    )
+                except ProviderWorkRecoveryBlockedError as exc:
+                    if desired != "partial" or (
+                        getattr(exc.__cause__, "code", None) != "PROVIDER_WORK_INVALID_PROOF"
+                    ):
+                        raise
+                    # A Backend from before this outcome refuses it without settling
+                    # the round: close the work the way that Backend expects.
+                    outcome = "failed"
+                    continue
                 return
             except FullMarketProtocolError as exc:
                 if exc.code != "PROVIDER_WORK_DRAINING":
-                    from findb_fetcher.provider_work import ProviderWorkRecoveryBlockedError
-
                     raise ProviderWorkRecoveryBlockedError(
                         "provider settlement requires recovery"
                     ) from exc
@@ -1779,6 +1791,23 @@ class FullMarketRuntime:
                 time.sleep(2)
                 if owner.failed.is_set():
                     raise ReadinessBlockedError("provider ownership recovery required")
+
+    @staticmethod
+    def _cohort_processed(owner: Any, plan: dict[str, Any]) -> bool:
+        """Whether an incomplete daily plan ends ``partial`` and not ``failed``.
+
+        Nothing is left to acquire. The round ran its whole cohort when Source holds
+        a result for every member (data, proof of no data, or the reason it is
+        blocked) and accepted every delivery prepared for it. The members still
+        lacking data are gaps of the date, which later fetches of the date may fill;
+        a member Source knows nothing about, or a delivery it refused, still needs
+        review and ends the work ``failed``.
+        """
+        return (
+            owner.work["kind"] == "daily"
+            and plan["summary"]["missing"] == 0
+            and not owner.prepared_keys(pending_only=True)
+        )
 
     def _existing_plan(self, feed: dict[str, Any], day: date) -> dict[str, Any] | None:
         plans = self.source.plans_for_date(dataset=feed["dataset_key"], trade_date=day.isoformat())[
