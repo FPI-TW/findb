@@ -1236,6 +1236,22 @@ def _catalogue_from_dataframe(
     )
 
 
+def _column_reader(
+    frame: Any, index_values: tuple[object, ...], symbol: str
+) -> Callable[[int], object]:
+    """Read one column's cells by row position.
+
+    A symbol empty on the target date can be empty over the table's whole history
+    (an unlisted column is padded with empty rows), so the search for its last close
+    reads thousands of cells. One label lookup per cell took about three minutes a
+    date; the column is taken once instead.
+    """
+    if hasattr(frame, "iloc"):
+        column = frame[symbol].to_numpy()
+        return lambda position: column[position]
+    return lambda position: frame.loc[index_values[position], symbol]
+
+
 def _table_from_dataframe(
     frame: object,
     *,
@@ -1309,10 +1325,11 @@ def _table_from_dataframe(
             for symbol, value in zip(reviewed_symbols, row, strict=True):
                 if not unobserved(value):
                     continue
+                cell = _column_reader(frame, index_values, symbol)
                 for day, position in earlier:
-                    observed = loc[index_values[position], symbol]
-                    if not unobserved(observed):
-                        previous.append((symbol, day.isoformat(), _snapshot_scalar(observed)))
+                    close = cell(position)
+                    if not unobserved(close):
+                        previous.append((symbol, day.isoformat(), _snapshot_scalar(close)))
                         break
         except FinLabSdkError:
             raise
