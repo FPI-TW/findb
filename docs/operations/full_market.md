@@ -1577,7 +1577,8 @@ Twelve Data 每日抓取、FMP 補缺（#852）。兩個 dataset 寫入同一張
 - **切換前的日期**（Twelve Data 的 plan）：
   - `us_equity_fmp_eod` 已完成的 run 寫入的成員，`classify_plan` 記為 `data`，理由 `fmp_complement`；#827 的
     缺口判斷不再選它，Twelve Data 回補日期的完成判斷把它算入（proof 另記 `complemented`），只剩 FMP 已補成員的
-    回補日期由 `partial` 改為 `completed`（`recheck_citing_dates`）。
+    回補日期由 `partial` 改為 `completed`（`recheck_citing_dates`）。回補結案時另一方已寫完剩餘缺口的日期，
+    直接以 `completed` 結算。這兩項判斷對兩個方向都適用。
   - 這些日期不再自動排入補缺：期限前的自動排入只對 catalog 有每日抓取的那一方做。要補時由 Owner 建立
     `us_equity_fmp_eod` 的回補。
 

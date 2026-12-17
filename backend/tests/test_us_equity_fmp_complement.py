@@ -6,12 +6,14 @@ dates since and Twelve Data fills them. Most tests use a Twelve Data plan.
 
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
+from uuid import UUID
 
 import pytest
 from sqlalchemy import select, update
 
 from app.execution_profiles import scheduler_key
 from app.models.canonical import Instrument, MarketDataEOD
+from app.models.provider_work import ProviderWorkAttempt
 from app.models.registry import (
     DailyDeliveryMember,
     DailyDeliveryPlan,
@@ -401,6 +403,82 @@ async def test_a_partial_primary_date_completes_once_the_complement_wrote_its_ga
         # CCC is still a member Twelve Data could supply: the date stays partial.
         assert settled == []
         assert (item.status, request.status) == ("partial", "partial")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("filled", "outcome"), [(2, "completed"), (1, "partial")])
+async def test_a_date_whose_gaps_the_complement_already_wrote_settles_on_its_report(
+    client, test_session, monkeypatch, filled, outcome
+):
+    """The Fetcher reports partial; a 409 here restarts the same date forever."""
+    headers, body, _ = await setup(test_session, monkeypatch, "twelve_data")
+    request, _ = await historical_backfill.create_request(
+        test_session,
+        provider=PRIMARY[0],
+        dataset_key=PRIMARY[1],
+        start_date=FIRST,
+        end_date=FIRST,
+        request_key=f"already-complemented-{filled}",
+        created_by="owner",
+        member_scope="all",
+    )
+    request_id = request.request_id
+    keys = [member.symbol for member in body.members[:2]]
+    for key in keys[:filled]:
+        await _fmp_row(test_session, key, FIRST)
+    await test_session.commit()
+    owner, work_headers, item = await test_member_historical._claim(client, headers)
+    snapshot = item["universe_snapshot"]
+    assert [member["member_key"] for member in snapshot["members"]] == keys
+    frozen = await client.post(
+        f"/api/v1/source/provider-work/{owner['work_id']}/manifest",
+        headers=headers,
+        json={
+            "generation": owner["generation"],
+            "token": owner["token"],
+            "manifest": {
+                "mode": "canonical",
+                "contract": {"schema_id": "market_eod", "schema_version": 1},
+                "universe_release_id": snapshot["release_id"],
+                "members": [
+                    {
+                        "key": member["member_key"],
+                        "source_symbol": member["provider_symbol"],
+                        "mapping_status": member["mapping_status"],
+                    }
+                    for member in snapshot["members"]
+                ],
+            },
+        },
+    )
+    assert frozen.status_code == 200, frozen.text
+    report = {
+        "status": "partial",
+        "lease_token": owner["token"],
+        "result_evidence": {
+            "version": 2,
+            "schema_id": "market_eod",
+            "schema_version": 1,
+            "trade_date": FIRST.isoformat(),
+            "item_id": item["item_id"],
+            "request_id": str(request_id),
+            "members": [
+                {"member_key": key, "outcome": "missing", "reason": "no_source_row"} for key in keys
+            ],
+        },
+    }
+    path = f"/api/v1/source/historical-backfills/{item['item_id']}/complete"
+    for _ in range(2):  # The second is the Fetcher's retry of a lost answer.
+        response = await client.post(path, headers=work_headers, json=report)
+        assert response.status_code == 200, response.text
+
+    stored = await test_session.get(HistoricalBackfillRequest, request_id, populate_existing=True)
+    assert stored.status == outcome
+    attempt = await test_session.scalar(
+        select(ProviderWorkAttempt).where(ProviderWorkAttempt.work_id == UUID(owner["work_id"]))
+    )
+    assert (attempt.state, attempt.outcome) == ("settled", outcome)
+    assert attempt.proof["complemented"] == keys[:filled]
 
 
 @pytest.mark.asyncio
