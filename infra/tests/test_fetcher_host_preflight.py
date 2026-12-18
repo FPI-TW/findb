@@ -261,35 +261,15 @@ class FetcherHostPreflightTests(unittest.TestCase):
 
     LANE_CONSUMER = "/findb-full-market-intraday-finlab"
     HISTORICAL_LANE_CONSUMER = "/findb-historical-intraday-finlab"
-    # FMP's equity lane, which bundle v11 first installs.
+    # FMP's equity lane, which bundle v11 first installed.
     EQUITY_LANE = ("/findb-full-market-equity-fmp", "/findb-historical-equity-fmp")
-    EQUITY_MARKER = "# fmp-equity-lane-v1:"
-    # The topology markers the v8–v10 bundles added to the deploy script; v10 (the floor) has all.
+    # The topology markers the v8–v11 bundles added to the deploy script; v11 (the floor) has all.
     MARKERS = (
         "# finlab-intraday-lane-v1:",
         "# twse-tpex-consumers-v1:",
         "# historical-lanes-v1:",
+        "# fmp-equity-lane-v1:",
     )
-
-    def install_v10(self):
-        """Make the installed release the floor bundle: without v11's topology marker."""
-        script = self.root / "infra/deploy/runtime-secrets/deploy_fetcher_aws.sh"
-        script.write_text(
-            "".join(
-                line
-                for line in script.read_text().splitlines(keepends=True)
-                if not line.startswith(self.EQUITY_MARKER)
-            )
-        )
-        self.manifest["fetcher_bundle_version"] = 10
-        with release.SourceBundleReader(self.root) as source:
-            self.manifest["deployment_source_bundle_sha256"] = (
-                source.deployment_source_bundle_sha256("fetcher", 4, 10)
-            )
-        self.write_manifest()
-
-    def without(self, *names):
-        return [row for row in self.rows if row["Name"] not in names]
 
     TW_OFFICIAL = {
         provider: {f"/findb-full-market-{provider}", f"/findb-historical-{provider}"}
@@ -324,45 +304,12 @@ class FetcherHostPreflightTests(unittest.TestCase):
             tuple(self.TW_OFFICIAL["tpex"]),
             self.EQUITY_LANE,
             self.EQUITY_LANE[:1],
-        ):
-            with self.subTest(missing=missing):
-                self.rows = [row for row in everything if row["Name"] not in missing]
-                with self.assertRaisesRegex(ValueError, "unknown consumer"):
-                    self.check()
-
-    def test_a_v10_host_may_lack_the_whole_equity_lane_group(self):
-        self.install_v10()
-        everything = self.rows
-        # Before this release installs them, the lane's two consumers are absent...
-        self.rows = self.without(*self.EQUITY_LANE)
-        self.assertEqual(self.check(), "drained")
-        # ...or, after a release that installed them but kept the v10 pointer, complete.
-        self.rows = everything
-        self.assertEqual(self.check(), "drained")
-        # Never one of the two, and every older consumer stays required.
-        for missing in (
-            self.EQUITY_LANE[:1],
             self.EQUITY_LANE[1:],
-            (*self.EQUITY_LANE, self.LANE_CONSUMER),
-            (*self.EQUITY_LANE, "/findb-historical-fmp"),
         ):
             with self.subTest(missing=missing):
                 self.rows = [row for row in everything if row["Name"] not in missing]
                 with self.assertRaisesRegex(ValueError, "unknown consumer"):
                     self.check()
-
-    def test_a_bundle_whose_version_and_equity_marker_disagree_is_rejected(self):
-        # A v10 manifest over the v11 script...
-        self.manifest["fetcher_bundle_version"] = 10
-        self.write_manifest()
-        with self.assertRaisesRegex(Exception, "topology"):
-            self.check()
-        # ...and a v11 manifest over a script without the marker.
-        self.install_v10()
-        self.manifest["fetcher_bundle_version"] = 11
-        self.write_manifest()
-        with self.assertRaisesRegex(Exception, "topology"):
-            self.check()
 
     def test_a_bundle_without_a_topology_marker_is_rejected(self):
         script = self.root / "infra/deploy/runtime-secrets/deploy_fetcher_aws.sh"
@@ -378,7 +325,7 @@ class FetcherHostPreflightTests(unittest.TestCase):
                 )
                 with release.SourceBundleReader(self.root) as source:
                     self.manifest["deployment_source_bundle_sha256"] = (
-                        source.deployment_source_bundle_sha256("fetcher", 4, 10)
+                        source.deployment_source_bundle_sha256("fetcher", 4, 11)
                     )
                 self.write_manifest()
                 with self.assertRaisesRegex(Exception, "topology"):
@@ -538,9 +485,9 @@ class FetcherHostPreflightTests(unittest.TestCase):
                     self.check()
                 self.rows = rows
 
-    def test_pre_v10_hosts_are_below_the_rollback_floor(self):
-        # v10 (fetcher-v0.1.62) is the rollback floor; every earlier bundle is refused.
-        for version in (1, 2, 3, 4, 5, 6, 7, 8, 9):
+    def test_pre_v11_hosts_are_below_the_rollback_floor(self):
+        # v11 (fetcher-v0.1.71) is the rollback floor; every earlier bundle is refused.
+        for version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
             with self.subTest(version=version):
                 self.manifest["fetcher_bundle_version"] = version
                 self.write_manifest()

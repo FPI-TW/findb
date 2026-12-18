@@ -374,25 +374,17 @@ Backend API 以 `exec uvicorn` 接收停止訊號，dispatcher 使用 init 轉�
 各次變更累積的下限中，目前生效的是下列各項（兩環境均已 accepted）；更早的下限已被取代，
 低於這些下限的狀態不再支援，相關相容測試也一併移除：
 
-- Backend：migration `e28706e77614`（[TWSE 與 TPEx provider 加入](#twse-與-tpex-provider-加入)；兩環境
-  2026-11-28 起 accepted）。下限 Fetcher bundle v10 主機上的 TWSE／TPEx consumers 需要這個 revision 建立的 dataset、
-  control 與 Source credential 範圍，更舊的 Backend 會拒絕它們的 claim。Migration 測試從前一版 `e0649188f071`
-  開始，container regression 從此 revision 升級。
-- Fetcher：`fetcher-v0.1.62` 與 bundle v10（十八個 consumers，見
-  [盤中執行線的回補 consumer](#盤中執行線的回補-consumer)；兩環境 2026-12-02 起 accepted，#691 第 3c 步）。CD 只部署
-  bundle v11（[FMP 美股每日 feed 與 equity 執行線](#fmp-美股每日-feed-與-equity-執行線)）；host preflight 接受已安裝
-  v10 或 v11：v10 主機可以整組缺少 FMP `equity` 執行線的兩個 consumers（只有其中一個則拒絕），v11 主機必須二十個
-  齊全，部署後的 runtime recovery 同樣容許尚未安裝的這一組。v11 的 manifest 必須帶 v2–v11 的全部 topology
-  markers，v10 的不得帶 v11 的。兩環境都 accepted bundle v11 與 migration `a4c6e8f0b2d5` 之後，下限前進到這兩項，
-  host preflight 改為只接受 v11。主機上只能有這些 consumers：
+- Backend：migration `a4c6e8f0b2d5`（[FMP 美股每日 feed 與 equity 執行線](#fmp-美股每日-feed-與-equity-執行線)；
+  staging 2026-12-16、production 2026-12-18 起 accepted）。下限 Fetcher bundle v11 主機上 FMP `equity` 執行線的
+  consumers 需要這個 revision 建立的 owner 與 dataset 設定，更舊的 Backend 會拒絕它們的 claim。Migration 測試從前一版
+  `741a8915182d` 開始，container regression 從此 revision 升級。
+- Fetcher：`fetcher-v0.1.71` 與 bundle v11（二十個 consumers，見
+  [FMP 美股每日 feed 與 equity 執行線](#fmp-美股每日-feed-與-equity-執行線)；staging 2026-12-16、production
+  2026-12-18 起 accepted）。CD 只部署 v11，host preflight 也只接受已安裝 v11 的主機，二十個 consumers 必須齊全，
+  manifest 必須帶 v2–v11 的全部 topology markers。主機上只能有這些 consumers：
   Pilot／Shioaji 殘留與統一版以前的 scheduler 一律以 unknown consumer 拒絕，部署不再自動封存或移除它們。
   這個版本已包含 provider-work journal 與 Full checkpoint 分檔（`fetcher-v0.1.51`，見下節）、historical 跟著
   feed 的執行線，且不含舊 historical executor。
-- Runtime configuration：#891 以前的 Fetcher 版本（production 為 `fetcher-v0.1.67` 以前，包含下限
-  `fetcher-v0.1.62`）把 `FETCHER_SCHEDULER_CONTROL_POLL_SECONDS` 列為必填鍵；兩環境已於 2026-12-09 從
-  `findb/<environment>/fetcher/runtime/configuration` 刪除這個鍵（#889）。Rollback 到這些版本前，要先在該 secret
-  加回這個鍵（1～30 秒，原預設 30），否則部署前檢查以 `secret_required_key_missing` 失敗；之後再部署
-  #891 以後的版本前要再刪掉，現行 catalog 不接受這個鍵（`secret_schema_invalid`）。
 
 下限前進時，同步更新本節、`AGENTS.md`、`backend/tests/migration_database.py` 的 template 與
 `infra/tests/test_backend_runtime_container.py` 的升級基線。
@@ -805,8 +797,8 @@ FMP 的 Source credential 只在範圍恰為三條指數 dataset 時放寬；部
 - **Downgrade**：`us_equity_fmp_eod` 已有每日的 plan、decision、admission 或 dataset state，或 FMP `equity` owner 已被
   使用（generation 大於 0 或持有 attempt）時拒絕；否則還原三項變更並刪除未使用的 owner。回退到舊 Backend image 前
   必須先 downgrade 到 `741a8915182d`；每日抓取開始後只能往前修。
-- **Fetcher bundle v11**（marker `# fmp-equity-lane-v1:`）：安裝二十個 consumers，CD 只接受 v11。Host preflight
-  與部署後的 runtime recovery 接受還沒有這一組的 v10 主機（見[現行 rollback 下限](#現行-rollback-下限)）。
+- **Fetcher bundle v11**（marker `# fmp-equity-lane-v1:`）：安裝二十個 consumers，是現行的
+  [rollback 下限](#現行-rollback-下限)。
   新執行線的 checkpoint（`state-fmp-equity.sqlite3`）與 host lock 由 `release_fetcher_provider.sh` 的
   `--initialize-state` 建立；第一次 claim 時 Backend 自動登記 host lock（audit `register_host_lock`）。
 - **部署順序**（選在美股當天的補缺已經結束、下一次排程之前；冬令大約是台北 18:30 到隔天 05:00 之間）：
@@ -863,8 +855,8 @@ historical consumer，第十八個 consumer 是 `findb-historical-intraday-finla
 共用 intraday 的 host lock 與 work journal（一次只有一個在跑），與 `findb-historical-finlab` 共用 historical
 目錄、SDK cache 與 Source key。沒有 migration。
 
-- **Fetcher bundle v10**（marker `# historical-lanes-v1:`）：十八個 consumers，是現行的
-  [rollback 下限](#現行-rollback-下限)；CD 現在部署的是 v11。
+- **Fetcher bundle v10**（marker `# historical-lanes-v1:`）：十八個 consumers；已低於
+  [rollback 下限](#現行-rollback-下限) v11。
 - **依賴**：image 須含 historical CLI 的 `--lane`；Backend 要有 historical 跟著 lane 的 claim，否則這個 consumer 只會閒置。
 - **盤中回補的 catalog 開關**（四條盤中 feed 為 `historical: executable`）：沒有 migration，Backend 的 metadata 與
   Fetcher 的 descriptors 都由 catalog 重產，改動時兩個 unit 都要部署，順序是**先 Fetcher、後 FinDB**：
@@ -892,8 +884,8 @@ Historical 目錄是 `/var/lib/findb-twse-fetcher/historical` 與 `/var/lib/find
 平台速率：TWSE 每分鐘 10 次（實測連續請求間隔 2 秒會被擋約 3.5 分鐘），TPEx 每分鐘 30 次。
 
 - **Backend migration `e28706e77614`** 建立兩個 dataset、兩個 stopped control（`full_market_twse_v1`、
-  `full_market_tpex_v1`，台北 14:15，`taiwan_market_window`）與各自的 scheduler 範圍。它是現行 Backend rollback 下限，
-  不支援 downgrade 到更早的 revision。
+  `full_market_tpex_v1`，台北 14:15，`taiwan_market_window`）與各自的 scheduler 範圍。它已低於現行 Backend
+  [rollback 下限](#現行-rollback-下限) `a4c6e8f0b2d5`。
 - **部署順序**與 HKEX 相同（未登記的 Source key 回 401，新 consumer 會結束、部署失敗），登記的 hash 是 `fetcher-twse`
   範圍 `tw_twse_index_eod`、`fetcher-tpex` 範圍 `tw_tpex_index_eod`；兩個 provider 的 host lock 在第一次 claim 時自動登記。
 - 第一份 baseline 各一檔固定成員，證據是交易所當月的指數回應；Owner start 之後才建立回補。

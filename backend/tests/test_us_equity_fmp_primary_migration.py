@@ -69,7 +69,7 @@ async def _owner(db, lane: str, *, attempt_id=None, generation: int = 0) -> None
 @pytest.mark.asyncio
 async def test_upgrade_moves_the_dataset_and_downgrade_restores_it():
     async with get_active_migration_database_factory().clone(
-        "e0649188f071", "us_equity_fmp_primary"
+        "741a8915182d", "us_equity_fmp_primary"
     ) as (url, engine):
         await run_alembic(url, PREVIOUS)
         async with engine.begin() as db:
@@ -132,7 +132,7 @@ async def test_upgrade_moves_the_dataset_and_downgrade_restores_it():
 @pytest.mark.parametrize("case", ["running", "owned", "started"])
 async def test_upgrade_refuses_work_the_default_consumer_still_holds_or_began(case):
     async with get_active_migration_database_factory().clone(
-        "e0649188f071", f"us_equity_fmp_primary_{case}"
+        "741a8915182d", f"us_equity_fmp_primary_{case}"
     ) as (url, engine):
         await run_alembic(url, PREVIOUS)
         async with engine.begin() as db:
@@ -156,7 +156,7 @@ async def test_upgrade_refuses_work_the_default_consumer_still_holds_or_began(ca
 @pytest.mark.asyncio
 async def test_an_operators_schedule_is_never_replaced():
     async with get_active_migration_database_factory().clone(
-        "e0649188f071", "us_equity_fmp_primary_operator"
+        "741a8915182d", "us_equity_fmp_primary_operator"
     ) as (url, engine):
         await run_alembic(url, PREVIOUS)
         async with engine.begin() as db:
@@ -182,7 +182,7 @@ async def test_an_operators_schedule_is_never_replaced():
 @pytest.mark.parametrize("case", ["enabled", "lane_used"])
 async def test_downgrade_refuses_once_the_feed_or_its_lane_was_used(case):
     async with get_active_migration_database_factory().clone(
-        "e0649188f071", f"us_equity_fmp_primary_down_{case}"
+        "741a8915182d", f"us_equity_fmp_primary_down_{case}"
     ) as (url, engine):
         await run_alembic(url, REVISION)
         async with engine.begin() as db:
