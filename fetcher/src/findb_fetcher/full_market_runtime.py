@@ -1774,12 +1774,22 @@ class FullMarketRuntime:
             if desired is None:
                 plan = self.source.evaluate(owner.journal.manifest()["plan_id"])
                 self.state.evaluate(plan)
-                manual = self.state.has_blocking_manual(plan["plan_id"])
                 with self.state.connection() as db:
                     pending = db.execute(
                         "SELECT 1 FROM full_work WHERE plan_id=? AND status NOT IN ('complete','manual') LIMIT 1",
                         (plan["plan_id"],),
                     ).fetchone()
+                manual = self.state.has_blocking_manual(
+                    plan["plan_id"],
+                    # Once a daily round ran its whole cohort, a member whose values DQ
+                    # refused is one gap of the date, which a later fetch of it may
+                    # fill (#932); ``_cohort_processed`` still asks Source for its result.
+                    member_scoped=(
+                        ("normalization_failed",)
+                        if not pending and owner.work["kind"] == "daily"
+                        else ()
+                    ),
+                )
                 desired = (
                     "completed"
                     if plan["status"] == "complete"

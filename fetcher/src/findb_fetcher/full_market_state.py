@@ -937,20 +937,26 @@ class FullMarketState:
         with self.connection() as db:
             db.execute("DELETE FROM full_provider_outage WHERE plan_id=?", (plan_id,))
 
-    def has_blocking_manual(self, plan_id: str) -> bool:
+    def has_blocking_manual(self, plan_id: str, *, member_scoped: tuple[str, ...] = ()) -> bool:
         """Whether a manual member needs review before the rest of the plan may continue.
 
         A mapping gap, a symbol out of no-data retries, a member whose own values
         are unusable or a member-published one never published concerns only that member, and so does any other no-data reply
         until the breaker keeps tripping with no data in between. Any other manual reason may be systemic, so it still ends the
-        plan at once.
+        plan at once, unless the caller names it in ``member_scoped``.
         """
+        reasons = (
+            "mapping_gap",
+            "no_data_exhausted",
+            "member_unavailable",
+            "member_not_published",
+            *member_scoped,
+        )
         with self.connection() as db:
             manual = db.execute(
                 "SELECT 1 FROM full_work WHERE plan_id=? AND status='manual' "
-                "AND COALESCE(reason,'') NOT IN ('mapping_gap','no_data_exhausted','member_unavailable',"
-                "'member_not_published') LIMIT 1",
-                (plan_id,),
+                f"AND COALESCE(reason,'') NOT IN ({','.join('?' * len(reasons))}) LIMIT 1",
+                (plan_id, *reasons),
             ).fetchone()
             trips = db.execute(
                 "SELECT trips FROM full_no_data_trip WHERE plan_id=?", (plan_id,)

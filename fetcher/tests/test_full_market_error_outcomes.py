@@ -1161,7 +1161,7 @@ _ALL_RESULTED = {
 }
 
 
-def _settled_incomplete(tmp_path, summary, owner):
+def _settled_incomplete(tmp_path, summary, owner, reason="member_unavailable"):
     """Settle a round with nothing left to acquire whose plan Source calls incomplete."""
     runtime, source, _ = _runtime(tmp_path)
     plan = _plan()
@@ -1172,7 +1172,7 @@ def _settled_incomplete(tmp_path, summary, owner):
         "summary": {**plan["summary"], **summary},
     }
     runtime.state.finish("fp1:123:AAPL", status="manual", reason="mapping_gap")
-    runtime.state.finish("fp1:123:MSFT", status="manual", reason="member_unavailable")
+    runtime.state.finish("fp1:123:MSFT", status="manual", reason=reason)
     try:
         runtime._settle_queued_round(owner)
     finally:
@@ -1187,6 +1187,35 @@ def test_a_cohort_with_a_result_for_every_member_settles_partial(tmp_path):
     assert owner.settled == [("partial", None)]
     assert "manual_reason" not in owner.proofs[0]
     assert "mapping_gaps" not in owner.proofs[0]
+
+
+def test_a_member_whose_values_dq_refused_leaves_a_processed_daily_cohort_partial(tmp_path):
+    """A member Source's DQ blocked waits for the date's full overwrite (#932).
+
+    Staging 2026-12-17: FMP's first values of three members failed DQ and the
+    round ended ``failed`` although every member had a result.
+    """
+    owner = _settled_incomplete(tmp_path, _ALL_RESULTED, _SettleOwner(), "normalization_failed")
+
+    assert owner.settled == [("partial", None)]
+    assert "manual_reason" not in owner.proofs[0]
+
+
+@pytest.mark.parametrize("reason", ["source_rejected", "retry_exhausted", None])
+def test_a_possibly_systemic_manual_still_fails_a_processed_daily_cohort(tmp_path, reason):
+    owner = _settled_incomplete(tmp_path, _ALL_RESULTED, _SettleOwner(), reason)
+
+    assert owner.settled == [("failed", "MANUAL_INTERVENTION_REQUIRED")]
+
+
+def test_a_dq_refused_member_still_fails_work_that_is_not_daily(tmp_path):
+    """Outside a daily round the refusal may still be systemic and ends the work."""
+    owner = _SettleOwner()
+    owner.work = {"kind": "maintenance"}
+
+    _settled_incomplete(tmp_path, _ALL_RESULTED, owner, "normalization_failed")
+
+    assert owner.settled == [("failed", "MANUAL_INTERVENTION_REQUIRED")]
 
 
 def test_a_member_source_has_no_result_for_still_fails_the_work(tmp_path):
