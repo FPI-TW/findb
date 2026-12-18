@@ -29,6 +29,14 @@ SCOPES = {
 DATASETS_ADDED = sorted(key for scope in SCOPES.values() for key in scope if "institutional" in key)
 
 
+def _declared(key: str) -> dict:
+    """Seed's declaration as of this revision: 567a2df20b6e later moved the clocks to 22:00."""
+    config = deepcopy(next(item for item in DATASETS if item["dataset_key"] == key)["config"])
+    installed = import_module("migrations.versions.54a916bdb18f_twse_tpex_institutional_feeds")
+    config["delivery_expectation"]["schedule"]["local_time"] = installed.NEW_FEEDS[key][2]
+    return config
+
+
 async def _report(engine) -> dict[str, str]:
     async with engine.connect() as db:
         report, _, _ = await db.run_sync(
@@ -120,7 +128,7 @@ async def test_the_feeds_join_their_controls_with_the_config_seed_declares():
             assert {field: row[field] for field in fields} == {
                 field: definition[field] for field in fields
             }
-            assert row["is_active"] is True and row["config"] == definition["config"]
+            assert row["is_active"] is True and row["config"] == _declared(key)
         assert scopes == SCOPES
         # Each control still shows its earliest feed, the index.
         assert clocks == dict.fromkeys(SCOPES, "14:15:00")
@@ -133,10 +141,8 @@ async def test_the_feeds_join_their_controls_with_the_config_seed_declares():
         assert all(status == "already_compliant" for status in report.values())
 
         # A clock this revision did not install is an unknown difference for the deploy.
-        tpex = next(
-            item for item in DATASETS if item["dataset_key"] == "tw_tpex_institutional_stock"
-        )
-        changed = deepcopy(tpex["config"])
+        tpex = _declared("tw_tpex_institutional_stock")
+        changed = deepcopy(tpex)
         changed["delivery_expectation"]["schedule"]["local_time"] = "15:00:00"
         async with engine.begin() as db:
             await db.execute(
@@ -155,7 +161,7 @@ async def test_the_feeds_join_their_controls_with_the_config_seed_declares():
                     "UPDATE dataset_registry SET config = CAST(:config AS jsonb) "
                     "WHERE dataset_key = 'tw_tpex_institutional_stock'"
                 ),
-                {"config": json.dumps(tpex["config"])},
+                {"config": json.dumps(tpex)},
             )
 
         # Once a dataset has been used, a schema rollback would orphan its history.
