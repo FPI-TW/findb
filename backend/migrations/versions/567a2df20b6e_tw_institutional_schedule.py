@@ -42,10 +42,12 @@ DATASETS = {
     "tw_tpex_institutional_summary": ("tpex", "17:30:00"),
     "tw_tpex_institutional_stock": ("tpex", "17:30:00"),
 }
-# provider: scheduler key, old clock, new clock (its earliest feed's)
+# provider: scheduler key, known old clocks (oldest first), new clock (its earliest feed's).
+# A database at the rollback floor still has the 14:15 clock b7d9e1f3a5c8 moves later in
+# the same upgrade, so the preflight must accept it too; a downgrade restores the last one.
 MOVED_CONTROLS = {
-    "twse": ("full_market_twse_v1", time(15, 30), time(18, 15)),
-    "tpex": ("full_market_tpex_v1", time(17, 30), time(18, 15)),
+    "twse": ("full_market_twse_v1", (time(14, 15), time(15, 30)), time(18, 15)),
+    "tpex": ("full_market_tpex_v1", (time(14, 15), time(17, 30)), time(18, 15)),
 }
 FEEDS = {
     **previous.FEEDS,
@@ -57,8 +59,8 @@ FEEDS = {
 CONTROLS = {
     **previous.CONTROLS,
     **{
-        provider: (ZONE, new.isoformat(), ((ZONE, old.isoformat()),))
-        for provider, (_, old, new) in MOVED_CONTROLS.items()
+        provider: (ZONE, new.isoformat(), tuple((ZONE, clock.isoformat()) for clock in olds))
+        for provider, (_, olds, new) in MOVED_CONTROLS.items()
     },
 }
 
@@ -96,8 +98,8 @@ def _changes(connection, *, lock, reverse):
         report.append({"kind": "dataset", "key": key, "status": status})
         if status == "known_old_default":
             datasets.append({"key": key, "config": projected})
-    for provider, (key, old, new) in MOVED_CONTROLS.items():
-        target, current_old = (old, new) if reverse else (new, old)
+    for provider, (key, olds, new) in MOVED_CONTROLS.items():
+        target, current_olds = (olds[-1], (new,)) if reverse else (new, olds)
         for row in connection.execute(
             sa.text(
                 "SELECT timezone, scheduled_local_time, slot_id, provider, execution_profile "
@@ -109,7 +111,7 @@ def _changes(connection, *, lock, reverse):
             if row[2:] == (SLOT, provider, "full_market") and row[0] == ZONE:
                 if row[1] == target:
                     status = "already_compliant"
-                elif row[1] == current_old:
+                elif row[1] in current_olds:
                     status = "known_old_default"
                     controls.append({"key": key, "clock": target})
             report.append({"kind": "control", "key": key, "status": status})

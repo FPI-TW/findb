@@ -58,8 +58,17 @@ def test_the_preflight_inspects_the_latest_schedule_revision():
         )
     # The institutional feeds wait for the same-day revisions (#948); each control keeps
     # its earliest feed's clock, the index's again.
-    assert module.CONTROLS["twse"] == ("Asia/Taipei", "18:15:00", (("Asia/Taipei", "15:30:00"),))
-    assert module.CONTROLS["tpex"] == ("Asia/Taipei", "18:15:00", (("Asia/Taipei", "17:30:00"),))
+    # The rollback floor still holds 14:15, which b7d9e1f3a5c8 moves in the same upgrade.
+    assert module.CONTROLS["twse"] == (
+        "Asia/Taipei",
+        "18:15:00",
+        (("Asia/Taipei", "14:15:00"), ("Asia/Taipei", "15:30:00")),
+    )
+    assert module.CONTROLS["tpex"] == (
+        "Asia/Taipei",
+        "18:15:00",
+        (("Asia/Taipei", "14:15:00"), ("Asia/Taipei", "17:30:00")),
+    )
     for key, provider, old in (
         ("tw_twse_institutional_summary", "twse", "15:30:00"),
         ("tw_twse_institutional_stock", "twse", "16:45:00"),
@@ -292,3 +301,18 @@ async def test_tw_institutional_schedule_upgrade_and_downgrade_preserve_operator
             assert (await db.execute(control_query, {"keys": list(controls)})).all() == [
                 tuple(row) for row in original_controls
             ]
+
+
+@pytest.mark.asyncio
+async def test_the_preflight_accepts_a_database_at_the_rollback_floor():
+    """A deploy upgrades from as old as the floor, before b7d9e1f3a5c8 moved the controls."""
+    module = migration_module()
+    async with get_active_migration_database_factory().clone(
+        "e0649188f071", "tw_institutional_floor"
+    ) as (url, engine):
+        await run_alembic(url, "e28706e77614")
+        async with engine.connect() as db:
+            report, _, controls = await db.run_sync(module.inspect)
+        assert not [row for row in report if row["status"] == "unknown_difference"]
+        moved = {row["key"]: row["clock"] for row in controls}
+        assert moved["full_market_twse_v1"] == moved["full_market_tpex_v1"] == time(18, 15)
