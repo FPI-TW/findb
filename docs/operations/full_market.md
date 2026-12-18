@@ -1521,7 +1521,7 @@ Twelve Data 每日抓取、FMP 補缺（#852）。兩個 dataset 寫入同一張
     無交易，所以不記 no_data。留給完整覆蓋與 Twelve Data 補缺。清單讀不到、內容無效或 Source 拒收證據時也是受阻。
     2026-12-16 對照正式名單的量測：收盤後 4 小時的檔案只缺名單 5,520 檔中的十幾檔（多為 Nasdaq 的小型外國發行人）。
   - 整份名單處理完、還有成員沒有資料時，這份 daily 工作以 `partial` 結算（所有逐成員抓取的每日工作都一樣，見
-    [provider work](../architecture/provider_work.md)）。當天的最終結果看期限時的 plan，不看這份工作的狀態。
+    [provider work](../architecture/provider_work.md)），初值被 DQ 擋下的成員也一樣。當天的最終結果看期限時的 plan，不看這份工作的狀態。
 - **完整覆蓋**（`app/services/same_day_overwrite.py`）：FMP 在收盤後 1.5 小時的開高低收約九成已定案，3 小時後約
   97%（#926 的量測），所以每天再抓一次。
   - 建立 daily plan 時排入一筆同一天、`member_scope=all` 的回補，可執行時間設在收盤後 4 小時（提早收盤日依當天的
