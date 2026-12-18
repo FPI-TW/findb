@@ -1635,9 +1635,9 @@ def test_bundle_allowlist_rejects_untrusted_format_before_selecting_files(versio
         release_manifest.bundle_paths("fetcher", 4, version)
 
 
-@pytest.mark.parametrize("version", [1, 3, 4, 5, 6, 7, 8, 9])
+@pytest.mark.parametrize("version", [1, 3, 4, 5, 6, 7, 8, 9, 10])
 def test_fetcher_bundle_below_the_rollback_floor_is_rejected(version) -> None:
-    # v10 (fetcher-v0.1.62) is the rollback floor; older formats cannot be deployed.
+    # v11 (fetcher-v0.1.71) is the rollback floor; older formats cannot be deployed.
     manifest = _manifest("fetcher")
     manifest["fetcher_bundle_version"] = version
     with pytest.raises(release_manifest.ManifestError, match="fetcher_bundle_version"):
@@ -1647,13 +1647,9 @@ def test_fetcher_bundle_below_the_rollback_floor_is_rejected(version) -> None:
 
 
 def test_bundle_file_set_is_identical_for_every_deployable_fetcher_format() -> None:
-    # v10, the rollback floor, and v11 ship the same files: only the consumers differ.
-    assert (
-        release_manifest.MIN_FETCHER_BUNDLE_VERSION,
-        release_manifest.FETCHER_BUNDLE_VERSION,
-    ) == (10, 11)
+    # The floor is the format this tree builds: v11 is the only deployable one.
+    assert release_manifest.MIN_FETCHER_BUNDLE_VERSION == release_manifest.FETCHER_BUNDLE_VERSION
     expected = release_manifest.bundle_paths("fetcher")
-    assert release_manifest.bundle_paths("fetcher", 4, 10) == expected
     assert release_manifest.bundle_paths("fetcher", 4, 11) == expected
     assert set(release_manifest.FETCHER_RUNTIME_SECRET_FILES) >= {
         "infra/deploy/inspect_full_market_installation.py",
@@ -1675,13 +1671,13 @@ def test_bundle_file_set_is_identical_for_every_deployable_fetcher_format() -> N
 def test_fetcher_bundle_version_binds_its_deployment_topology(tmp_path, marker) -> None:
     """A bundle states the topology it installs: v5 retired Pilot, v6 HKEX's, v7 FMP's,
     v8 FinLab's intraday lane, v9 TWSE's and TPEx's, v10 a historical consumer per lane,
-    v11 FMP's equity lane. This tree builds v11, so its script must carry every marker."""
+    v11 FMP's equity lane. v11 is the floor, so its script must carry every marker."""
     root = tmp_path / "source"
     _write_selected_source_bundle(root, "fetcher")
     manifest = _manifest("fetcher")
     with release_manifest.SourceBundleReader(root) as source:
         manifest["deployment_source_bundle_sha256"] = source.deployment_source_bundle_sha256(
-            "fetcher", 4, 10
+            "fetcher", 4, 11
         )
         release_manifest.validate_manifest(manifest, CONTRACT_DATA, source)
     script = root / "infra/deploy/runtime-secrets/deploy_fetcher_aws.sh"
@@ -1694,37 +1690,10 @@ def test_fetcher_bundle_version_binds_its_deployment_topology(tmp_path, marker) 
     )
     with release_manifest.SourceBundleReader(root) as source:
         manifest["deployment_source_bundle_sha256"] = source.deployment_source_bundle_sha256(
-            "fetcher", 4, 10
+            "fetcher", 4, 11
         )
         with pytest.raises(release_manifest.ManifestError, match="deployment topology"):
             release_manifest.validate_manifest(manifest, CONTRACT_DATA, source)
     assert release_manifest.bundle_paths("fetcher", 4) == release_manifest.bundle_paths(
-        "fetcher", 4, 10
+        "fetcher", 4, 11
     )
-
-
-def test_the_rollback_floor_bundle_is_the_one_without_the_equity_lane(tmp_path) -> None:
-    """A v10 manifest validates only against a v10 script: one that lacks v11's marker."""
-    root = tmp_path / "source"
-    _write_selected_source_bundle(root, "fetcher")
-    manifest = _manifest("fetcher")
-    manifest["fetcher_bundle_version"] = 10
-    script = root / "infra/deploy/runtime-secrets/deploy_fetcher_aws.sh"
-
-    def validate() -> None:
-        with release_manifest.SourceBundleReader(root) as source:
-            manifest["deployment_source_bundle_sha256"] = source.deployment_source_bundle_sha256(
-                "fetcher", 4, 10
-            )
-            release_manifest.validate_manifest(manifest, CONTRACT_DATA, source)
-
-    with pytest.raises(release_manifest.ManifestError, match="deployment topology"):
-        validate()
-    script.write_text(
-        "".join(
-            line
-            for line in script.read_text().splitlines(keepends=True)
-            if not line.startswith("# fmp-equity-lane-v1:")
-        )
-    )
-    validate()

@@ -254,8 +254,8 @@ FinDB CI 將測試分成三個 jobs：`backend` 保留 format／lint／type chec
 suites（Fetcher inventory、full-market repair 與 checkpoint entry）放在 `infra/tests`。
 GitHub 4 vCPU runner 上 Backend 與 Infra 固定四個
 workers；migration job 維持序列執行。Migration tests 只涵蓋 Backend rollback 下限
-`e28706e77614`（見 `docs/operations/deployment.md` 的現行 rollback 下限）及之後的 revisions；
-session template 停在下限前一版 `e0649188f071`，讓測試能在下限 migration 執行前建立種子。
+`a4c6e8f0b2d5`（見 `docs/operations/deployment.md` 的現行 rollback 下限）及之後的 revisions；
+session template 停在下限前一版 `741a8915182d`，讓測試能在下限 migration 執行前建立種子。
 下限前進時，同時前移 template，並刪除只驗證下限以前 revisions 的測試；部署 preflight 載入的
 schedule inspection 由 `test_catalog_schedule_preflight_migration.py` 驗證。
 `test_schema_drift_migration.py` 比對 `alembic upgrade head` 與 ORM metadata 的結構、CHECK
@@ -276,7 +276,7 @@ Fetcher deployment transaction harness 以 fake Docker／sudo／sleep 驗證 gen
 Migration job 另以正式 `backend/Dockerfile` 建置 image，執行
 `infra/tests/test_backend_runtime_container.py`。測試從 deploy helper 擷取實際 migration container
 argv，在獨立 internal Docker network 與 PostgreSQL 16 上驗證空 DB、從 rollback 下限
-`e28706e77614` 升級、exact head、重跑與 sentinel 保留。Runtime image 不掛 repo、不含 Fetcher／
+`a4c6e8f0b2d5` 升級、exact head、重跑與 sentinel 保留。Runtime image 不掛 repo、不含 Fetcher／
 pytest，不允許對外網路或寫入 root filesystem；fixture 只清理自己建立的 containers／network。
 一般 Infra suite 未指定 image 時略過這兩個案例；CI migration job 明確設定 image，不能略過。
 本機重現：
@@ -604,6 +604,5 @@ calendar、plan、prepared bytes 與收據；只有同一 daily identity 的明�
 Fetcher CI 在三個實際 images 中禁止網路、以唯讀 root 對八個 providers 執行 `--check`、
 `full_market` 的 `--initialize-state`／`--health` 與 historical `--check`（FinLab 另含 `intraday` lane、FMP 另含 `equity` lane），並確認 image 不含舊排程檔。
 跨環境 frozen membership 的 parity 測試以 installed descriptor 的全部 acquisition feeds 參數化。
-部署測試涵蓋 bundle v11 的 bootstrap／inventory allowlist、未知／缺失 consumer 拒絕（v10 主機可以整組缺少 FMP
-`equity` 執行線），以及 apply 失敗時
+部署測試涵蓋 bundle v11 的 bootstrap／inventory allowlist、未知／缺失 consumer 拒絕（低於下限 v11 的主機一律拒絕），以及 apply 失敗時
 還原原 container、image、pointer 與 checkpoint。

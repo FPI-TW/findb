@@ -39,20 +39,6 @@ CONSUMERS = (
 EXPECTED_RUNTIMES = tuple(row[0] for row in CONSUMERS)
 # END GENERATED PROVIDER INVENTORY
 
-# A lane a bundle first installs: an older host lacks its consumers as a whole.
-LANE_SINCE_BUNDLE = {("fmp", "equity"): 11}
-
-
-def required_consumers(version, names):
-    required = set(EXPECTED_RUNTIMES)
-    for key, since in LANE_SINCE_BUNDLE.items():
-        group = {row[0] for row in CONSUMERS if (row[1], row[3]) == key}
-        if version < since and not names & group:
-            required -= group
-        elif not group <= names:
-            return None
-    return required
-
 
 def require_root_directory(path):
     info = path.lstat()
@@ -80,10 +66,10 @@ def installed_manifest(base, validator, target, registry):
         raise ValueError("release root mode invalid")
     with validator.SourceBundleReader(root) as source:
         manifest = validator._load_manifest_bytes(source.read("release-manifest.json"))
-        if type(manifest.get("fetcher_bundle_version")) is not int or manifest[
-            "fetcher_bundle_version"
-        ] not in (10, 11):
-            # v10 is the rollback floor (fetcher-v0.1.62); see LANE_SINCE_BUNDLE.
+        if type(manifest.get("fetcher_bundle_version")) is not int or (
+            manifest["fetcher_bundle_version"] != 11
+        ):
+            # v11, every consumer installed, is the rollback floor (fetcher-v0.1.71).
             raise ValueError("installed fetcher bundle format identity invalid")
         contracts = source.load_selected_contract_manifest(root / "contracts/manifest.json")
         validator.validate_manifest(manifest, contracts, source)
@@ -198,14 +184,11 @@ def check_host(target, registry, validator, base=Path("/opt/fetcher")):
         raise ValueError("container inventory incomplete")
     manifest = installed_manifest(base, validator, target, registry)
     names = {row["Name"].removeprefix("/"): row for row in rows}
-    # Only the current consumers may exist: retired providers and profiles fail here too.
-    required = required_consumers(manifest["fetcher_bundle_version"], set(names))
-    if required is None or set(names) != required or len(names) != len(rows):
+    # Exactly the current consumers: retired providers and profiles fail here too.
+    if set(names) != set(EXPECTED_RUNTIMES) or len(names) != len(rows):
         print("fetcher_host_eligibility=failed reason=consumer_inventory_mismatch")
         raise ValueError("missing, duplicate or unknown consumer")
     for name, provider, profile, lane, image_key in CONSUMERS:
-        if name not in names:
-            continue
         image = manifest["images"][image_key]
         try:
             require_runtime(names[name], image, target, provider, profile, lane)
