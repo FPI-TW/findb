@@ -833,7 +833,7 @@
         "source": true
       },
       "completion_deadline": {
-        "local_time": "05:30",
+        "local_time": "10:00",
         "timezone": "Asia/Taipei",
         "trade_date_day_offset": 1
       },
@@ -857,7 +857,7 @@
       "market": "TW",
       "provider": "tpex",
       "schedule": {
-        "local_time": "17:30",
+        "local_time": "22:00",
         "target_date_lag_days": 0,
         "timezone": "Asia/Taipei"
       },
@@ -878,7 +878,7 @@
         "source": true
       },
       "completion_deadline": {
-        "local_time": "05:30",
+        "local_time": "10:00",
         "timezone": "Asia/Taipei",
         "trade_date_day_offset": 1
       },
@@ -902,7 +902,7 @@
       "market": "TW",
       "provider": "tpex",
       "schedule": {
-        "local_time": "17:30",
+        "local_time": "22:00",
         "target_date_lag_days": 0,
         "timezone": "Asia/Taipei"
       },
@@ -1005,7 +1005,7 @@
         "source": true
       },
       "completion_deadline": {
-        "local_time": "04:45",
+        "local_time": "10:00",
         "timezone": "Asia/Taipei",
         "trade_date_day_offset": 1
       },
@@ -1029,7 +1029,7 @@
       "market": "TW",
       "provider": "twse",
       "schedule": {
-        "local_time": "16:45",
+        "local_time": "22:00",
         "target_date_lag_days": 0,
         "timezone": "Asia/Taipei"
       },
@@ -1050,7 +1050,7 @@
         "source": true
       },
       "completion_deadline": {
-        "local_time": "03:30",
+        "local_time": "10:00",
         "timezone": "Asia/Taipei",
         "trade_date_day_offset": 1
       },
@@ -1074,7 +1074,7 @@
       "market": "TW",
       "provider": "twse",
       "schedule": {
-        "local_time": "15:30",
+        "local_time": "22:00",
         "target_date_lag_days": 0,
         "timezone": "Asia/Taipei"
       },
@@ -1322,5 +1322,5 @@
       "tw_twse_institutional_summary"
     ]
   },
-  "source_sha256": "d5ab7cb0f87fe813f5ef09d77dea67a35820261a616502a7b036bb8fe5e8afd7"
+  "source_sha256": "9182bac30ca20835999dff988a880e4793c4bce2eb050bf1d5fef3f5f32d02bb"
 }

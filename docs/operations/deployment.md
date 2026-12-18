@@ -628,8 +628,9 @@ first dates、既有 plan／work／receipts，retired rows 不動。既有 froze
 新 plan 使用 catalog。FMP control 的顯示時鐘與 slot 隨同一交易日期最早的 feed，這次改為香港 20:00、
 `asia_pacific_markets_window`。各 feed 沿用自己的 slot。
 
-最新一個改排程的 migration 同時是部署前的 schedule inspection，目前是 `a4c6e8f0b2d5`（FMP 美股日線加入每日排程，
-紐約 17:30，#932；其餘沿用 `b7d9e1f3a5c8` 的規則：兩檔台股指數台北 18:15，TWSE control 15:30、TPEx 17:30，#928）。
+最新一個改排程的 migration 同時是部署前的 schedule inspection，目前是 `567a2df20b6e`（四個台股三大法人 feed 改到
+台北 22:00，TWSE、TPEx control 改為指數的 18:15，#948；其餘沿用 `a4c6e8f0b2d5` 的規則：FMP 美股日線紐約 17:30，#932；
+兩檔台股指數台北 18:15，#928）。
 `us_equity_eod` 與 Twelve Data control 不再由 catalog 排程，檢查仍接受它們切換前的時間。部署時 Schema-v4
 coordinator 在 candidate one-shot migration block 以既有 migration credential wrapper 執行
 `python /app/scripts/preflight_catalog_schedule.py`（唯讀 transaction，逐列分類為 `known_old_default`、
@@ -904,14 +905,16 @@ Migration `54a916bdb18f` 新增四個 dataset，每個交易所的每張表各�
 
 | Dataset | 契約 | 排程（台北，當天） | 期限 |
 | --- | --- | --- | --- |
-| `tw_twse_institutional_summary`（BFI82U） | `institutional_flow_summary.v1` | 15:30 | 隔日 03:30 |
-| `tw_twse_institutional_stock`（T86，含權證） | `institutional_flow_stock.v1` | 16:45 | 隔日 04:45 |
-| `tw_tpex_institutional_summary` | `institutional_flow_summary.v1` | 17:30 | 隔日 05:30 |
-| `tw_tpex_institutional_stock` | `institutional_flow_stock.v1` | 17:30 | 隔日 05:30 |
+| `tw_twse_institutional_summary`（BFI82U） | `institutional_flow_summary.v1` | 22:00 | 隔日 10:00 |
+| `tw_twse_institutional_stock`（T86，含權證） | `institutional_flow_stock.v1` | 22:00 | 隔日 10:00 |
+| `tw_tpex_institutional_summary` | `institutional_flow_summary.v1` | 22:00 | 隔日 10:00 |
+| `tw_tpex_institutional_stock` | `institutional_flow_stock.v1` | 22:00 | 隔日 10:00 |
 
-- 排程依 11-25～27 的發布觀測：TPEx 每天約 17:15 修正一次外資買進與賣出金額，所以排在修正之後。
+- 安裝時依 11-25～27 的發布觀測排在 TWSE 彙總 15:30、個股 16:45、TPEx 17:30；交易所在這些時間之後還會修正
+  投信數字，`567a2df20b6e` 先把四個都改到 22:00（#948）。
 - 四個 dataset 綁到既有的 stopped control `full_market_twse_v1`、`full_market_tpex_v1`，control 時鐘是
-  最早的 feed：安裝時是指數的 14:15；`b7d9e1f3a5c8` 把指數移到 18:15 後，TWSE 是 15:30、TPEx 是 17:30。
+  最早的 feed：安裝時是指數的 14:15；`b7d9e1f3a5c8` 把指數移到 18:15 後是 TWSE 15:30、TPEx 17:30；
+  `567a2df20b6e` 之後兩個都是指數的 18:15。
 - `fetcher-twse`／`fetcher-tpex` 的 Source credential 範圍只在正好是該交易所的指數 dataset 時擴為三個 dataset；
   其他範圍（例如人工改過的）保留不動。
 - 已有使用紀錄時拒絕 downgrade；與所有 migration 相同，回退到舊 Backend image 前必須先 downgrade 到 `e28706e77614`。

@@ -139,11 +139,11 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         "us_dollar_index_eod": ("America/New_York", "17:15", "America/New_York", "05:15", 1),
         "tw_twse_index_eod": ("Asia/Taipei", "18:15", "Asia/Taipei", "06:15", 1),
         "tw_tpex_index_eod": ("Asia/Taipei", "18:15", "Asia/Taipei", "06:15", 1),
-        # After each table's last observed change (TPEx revises at about 17:15).
-        "tw_twse_institutional_summary": ("Asia/Taipei", "15:30", "Asia/Taipei", "03:30", 1),
-        "tw_twse_institutional_stock": ("Asia/Taipei", "16:45", "Asia/Taipei", "04:45", 1),
-        "tw_tpex_institutional_summary": ("Asia/Taipei", "17:30", "Asia/Taipei", "05:30", 1),
-        "tw_tpex_institutional_stock": ("Asia/Taipei", "17:30", "Asia/Taipei", "05:30", 1),
+        # After the exchanges' same-day revisions of the investment trust figures (#948).
+        "tw_twse_institutional_summary": ("Asia/Taipei", "22:00", "Asia/Taipei", "10:00", 1),
+        "tw_twse_institutional_stock": ("Asia/Taipei", "22:00", "Asia/Taipei", "10:00", 1),
+        "tw_tpex_institutional_summary": ("Asia/Taipei", "22:00", "Asia/Taipei", "10:00", 1),
+        "tw_tpex_institutional_stock": ("Asia/Taipei", "22:00", "Asia/Taipei", "10:00", 1),
     }
     assert feeds["us_index_eod"].schedule.target_date_lag_days == 0
     # HSIL's index reference documents are index datasets too, without a calendar rule.

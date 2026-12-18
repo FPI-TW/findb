@@ -1122,12 +1122,12 @@
       },
       "schedule": {
         "timezone": "Asia/Taipei",
-        "local_time": "15:30",
+        "local_time": "22:00",
         "target_date_lag_days": 0
       },
       "completion_deadline": {
         "timezone": "Asia/Taipei",
-        "local_time": "03:30",
+        "local_time": "10:00",
         "trade_date_day_offset": 1
       },
       "bounded_monitor": {
@@ -1167,12 +1167,12 @@
       },
       "schedule": {
         "timezone": "Asia/Taipei",
-        "local_time": "16:45",
+        "local_time": "22:00",
         "target_date_lag_days": 0
       },
       "completion_deadline": {
         "timezone": "Asia/Taipei",
-        "local_time": "04:45",
+        "local_time": "10:00",
         "trade_date_day_offset": 1
       },
       "bounded_monitor": {
@@ -1212,12 +1212,12 @@
       },
       "schedule": {
         "timezone": "Asia/Taipei",
-        "local_time": "17:30",
+        "local_time": "22:00",
         "target_date_lag_days": 0
       },
       "completion_deadline": {
         "timezone": "Asia/Taipei",
-        "local_time": "05:30",
+        "local_time": "10:00",
         "trade_date_day_offset": 1
       },
       "bounded_monitor": {
@@ -1257,12 +1257,12 @@
       },
       "schedule": {
         "timezone": "Asia/Taipei",
-        "local_time": "17:30",
+        "local_time": "22:00",
         "target_date_lag_days": 0
       },
       "completion_deadline": {
         "timezone": "Asia/Taipei",
-        "local_time": "05:30",
+        "local_time": "10:00",
         "trade_date_day_offset": 1
       },
       "bounded_monitor": {

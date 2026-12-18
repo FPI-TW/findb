@@ -1404,10 +1404,8 @@ HK 新抓取使用 FactSet 與 `market_eod.v2`；Twelve Data 只負責 US，HK �
 | FMP `us_equity_fmp_eod` | 紐約 17:30（台北次日冬令 06:30、夏令 05:30） | 18:30（美國夏令時間 17:30） |
 | FMP `us_index_eod` | 紐約 19:15（台北次日冬令 08:15、夏令 07:15） | 冬令 20:15、夏令 19:15 |
 | FMP `us_dollar_index_eod` | 紐約 17:15 | 18:15（美國夏令時間 17:15） |
-| TWSE `tw_twse_institutional_summary` | 台北 15:30 | 03:30 |
-| TWSE `tw_twse_institutional_stock` | 台北 16:45 | 04:45 |
-| TPEx `tw_tpex_institutional_summary`、`tw_tpex_institutional_stock` | 台北 17:30 | 05:30 |
 | TWSE `tw_twse_index_eod`、TPEx `tw_tpex_index_eod` | 台北 18:15 | 06:15 |
+| TWSE、TPEx 四個三大法人 feed | 台北 22:00 | 10:00 |
 
 既有 plan 以儲存的 `deadline_at` 判定，不因後續
 catalog 修改提早或延後告警。Bounded US 09:15 是另一政策，使用自己的 timezone／day offset。
@@ -1748,12 +1746,16 @@ Serve 端點（`/serve/eod/bias-ratios`、`/serve/institutional-flows`、`/ranki
 | --- | --- | --- | --- |
 | `tw_twse_index_eod`（`^TWII`） | `/rwd/zh/TAIEX/MI_5MINS_HIST`＋`/rwd/zh/afterTrading/FMTQIK`（月資料） | 18:15 | 隔日 06:15 |
 | `tw_tpex_index_eod`（`^TWOII`） | `/www/zh-tw/indexInfo/inx`＋`/www/zh-tw/afterTrading/tradingIndexRpk`（月資料） | 18:15 | 隔日 06:15 |
-| `tw_twse_institutional_summary` | `/rwd/zh/fund/BFI82U` | 15:30 | 隔日 03:30 |
-| `tw_twse_institutional_stock` | `/rwd/zh/fund/T86` | 16:45 | 隔日 04:45 |
-| `tw_tpex_institutional_summary` | `/www/zh-tw/insti/summary` | 17:30 | 隔日 05:30 |
-| `tw_tpex_institutional_stock` | `/www/zh-tw/insti/dailyTrade` | 17:30 | 隔日 05:30 |
+| `tw_twse_institutional_summary` | `/rwd/zh/fund/BFI82U` | 22:00 | 隔日 10:00 |
+| `tw_twse_institutional_stock` | `/rwd/zh/fund/T86` | 22:00 | 隔日 10:00 |
+| `tw_tpex_institutional_summary` | `/www/zh-tw/insti/summary` | 22:00 | 隔日 10:00 |
+| `tw_tpex_institutional_stock` | `/www/zh-tw/insti/dailyTrade` | 22:00 | 隔日 10:00 |
 
-- 排程取 2026-11-25～27 每分鐘觀測的最後一次變動時間加 15 分鐘，再進位到 15 分；期限是排程後 12 小時。
+- 期限都是排程後 12 小時。
+- 四張三大法人表原本排在 TWSE 彙總 15:30、個股 16:45、TPEx 17:30，取 2026-11-25～27 每分鐘觀測的最後一次變動
+  時間加 15 分鐘，再進位到 15 分。2026-12-17 發現交易所在這些時間之後還會修正當天的投信買進、賣出（兩邊的彙總與
+  TWSE 個股表都有，12-04～12-17 每天都不同；隔天才抓的日期則一致），所以 2026-12-18 先全部改到 22:00，等量出
+  最後一次修正的時間再調整（#948）。下表是 11-25～27 的觀測：
 
   | 端點 | 第一次出現 | 最後一次變動 |
   | --- | --- | --- |
