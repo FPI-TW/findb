@@ -26,8 +26,10 @@ tag 解析／binding 共用 `production-release.yml`，跨帳號 digest 複製�
 
 Staging build／reuse immutable commit images；production 複製 staging 已 accepted 的同一組 digests，不重新建置。
 Production 的 annotated immutable tag 必須指向 main history 中的相同 commit，tag object、commit、bundle、
-image digests 與 acceptance 全部一致。Backend 與 Fetcher 分別發布，跨 unit 變更採 Backend-first。
-同 SHA 自動部署時，Fetcher 先等待 FinDB CD 結果；manual promotion 也必須遵循此順序。
+image digests 與 acceptance 全部一致。FinDB 與 Fetcher 分別發布。人工發布與回退前，先核對過渡期間
+新舊兩端的契約、execution-config、DB 與 checkpoint 相容性，再決定順序。若舊 Fetcher 不能接受新設定，
+須先更新 Fetcher（見[盤中整月大量回補](#盤中整月大量回補)）；若新 Fetcher 需要新版 Source，則先更新 FinDB。
+Staging 同 SHA 的自動部署固定先等 FinDB CD，需反向發布的變更應拆成相容的階段。
 
 Repo 僅保存 bootstrap 定位資訊。部署控制從 AWS SSM 讀取，應用設定從 Secrets Manager 的
 `runtime/configuration` 讀取；credentials 維持獨立 secret。每個 consumer 的必填、選填與預設值在
@@ -83,13 +85,13 @@ docker exec findb-worker python scripts/check_r2_access.py worker --delete <同�
 | 觸發 | push main 後由 `change_policy.py` 比對同 workflow 最後一次成功 push run 的 SHA 判斷受影響 unit，找不到可信基準時全選；也可人工 dispatch | 僅人工 dispatch，選擇 `promote` 或 `rollback`；push tag 不會觸發 |
 | 版本選擇 | 完整 commit SHA；人工指定版本必須在 main history 中 | `findb-vMAJOR.MINOR.PATCH`／`fetcher-vMAJOR.MINOR.PATCH` annotated tag，指向 main history 中的 commit |
 | 人工確認 | 手動新 candidate 要輸入 `deploy-new-candidate`；預設模式是 accepted replay | 必填 `PROMOTE_FINDB_PRODUCTION`／`PROMOTE_FETCHER_PRODUCTION`；不是 GitHub Environment 審批 |
-| CI | candidate 部署前執行指定 SHA 的 unit CI，自動入口依變更範圍選擇，tree 相同且 PR 已完整通過該 unit CI 時復用 PR 結果；accepted replay 不重跑 CI | promotion 在 tag binding 驗證後重跑指定 SHA 的 unit CI；rollback 只驗證既有 binding 與 production acceptance record，不重跑 CI |
+| CI | candidate 部署前執行指定 SHA 的 unit CI，自動入口依變更範圍選擇，tree 相同且 PR 已完整通過該 unit CI 時復用 PR 結果；accepted replay 不重跑 CI | promotion 查驗相同 SHA 的 staging CI，證據不足時在 binding 後執行完整 unit CI。Rollback 核對既有 binding、acceptance 與提交證據，免重跑 CI |
 | 發布 images | 依 commit tag 建置，已存在則重用；部署固定 digest | 從 staging accepted bundle 複製 exact digests 至 production ECR，綁定版本 tag；不重建發布 images，CI 仍可能建置測試 images |
 | 發布契約 | manifest 的 `release_tag` 為空；建立 staging candidate bundle | 額外保存 tag object／commit／staging accepted bundle 的 immutable binding；產生帶 production identity 與 promotion source 的新 bundle |
 | 環境位置 | AWS account `439622209937`；`findb/staging/*` ECR 與 `/findb/staging/<unit>/deployment` SSM | AWS account `289112218471`；`findb/production/*` ECR 與 `/findb/production/<unit>/deployment` SSM；另需 staging reader 與 production promotion role |
 | Accepted bundle key | `<unit>/accepted/<sha>/<bundle-sha256>.tar` | `<unit>/production/accepted/<sha>/<bundle-sha256>.tar`；images digest 相同不代表兩環境 bundle checksum 相同 |
 | 回退 | 人工 `deployment_mode=replay`，指定該 SHA 的 staging accepted bundle 與相同 `image_tag` | 人工 `mode=rollback`，指定 production accepted bundle、對應 tag 與既有 binding；共用部署器以 `replay` 執行 |
-| 跨 unit 順序 | Fetcher 的 push candidate 會等待同 SHA 的 FinDB CD 成功；手動 dispatch 沒有此等待 | 兩個 production workflows 獨立，Backend-first 由操作順序維持，沒有跨 workflow 自動等待 |
+| 跨 unit 順序 | Fetcher 的 push candidate 會等待同 SHA 的 FinDB CD 成功；手動 dispatch 沒有此等待 | 兩個 production workflows 獨立，依新舊版本相容性決定先後，沒有跨 workflow 自動等待 |
 | 部署失敗回報 | 兩個 staging 入口皆有 failure／cancelled job，發布 `FinDB/Staging` 的 `DeploymentFailure` metric | 兩個 production 入口在 CI／promotion／deploy 任一 failure 或 cancelled 時發布 `FinDB/Production` 的 `DeploymentFailure`（`DeploymentUnit=<unit>,Resource=github-actions`）；`release`（tag 解析與 binding）失敗不回報。每個 unit 一個 alarm，單一 datapoint 即告警、缺值視為正常 |
 
 兩環境都在 `ap-southeast-1`，共用 `findb-deploy.yml`／`fetcher-deploy.yml` 和主機部署腳本。
@@ -111,7 +113,7 @@ checkpoint 完整性及 activation health 並未因 staging 而放寬。兩環�
 主機更新、健康檢查及提交。Verify/test 與純跨 unit 等待另列；不能把主機健康檢查改名為 verify
 來排除。冷快取、dependencies 大幅更新、大型 migration 與故障復原另列實測。
 
-流程為 `preflight → apply → 健康檢查 → runner acceptance → finalize`。Preflight 不重複拉取
+流程為 `preflight → apply → 健康檢查 → runner acceptance → finalize → committed receipt`。Preflight 不重複拉取
 images；apply 只更新一次服務。FinDB 在停止 writers 並核對 graceful shutdown 後執行 migration／
 reconciliation，nginx mounts 就緒後只建立一次，保留 queue、worker、API、Dashboard、公開入口及
 lookup key probe。Fetcher 以 provider 分組載入 credentials，同組 consumers 序列替換；所有
@@ -119,8 +121,8 @@ runtimes 共用至少 25 秒健康觀察。部署不變更 Owner desired control
 
 FinDB Backend／Dashboard images 及 production digest 複製平行執行，所有子程序成功才發布
 bundle；各 publisher／deploy／promotion reader 的 IAM role 邊界不變。Staging selection 合併到
-policy，仍須通過 CI 或可信 PR evidence；production verify 保留。Fetcher 仍遵守 Backend-first，
-之後只對實際 restarting runtimes 有界等待，不固定空等 60 秒；OOM、未知身分或非正常退出仍阻擋。
+policy，仍須通過 CI 或可信 PR evidence；production 未取得可復用證據時仍須完整 verify。Staging push 的 Fetcher 等待 FinDB 後，
+只對實際 restarting runtimes 有界等待，不固定空等 60 秒；OOM、未知身分或非正常退出仍阻擋。
 
 縮短耗時的現行實作，安全／健康檢查不因省時而移除：
 
@@ -154,7 +156,15 @@ policy，仍須通過 CI 或可信 PR evidence；production verify 保留。Fetc
   舊 acceptance 不能提交新 attempt。Instance role 只有讀取權，無新增寫入權。
 - Finalize 與 watchdog 使用同一主機鎖，核對本次 decision、container IDs／images／啟動時間及健康，
   才更新 pointer、啟用 restart policy 並提交 journal；不重新啟動服務。已提交舊容器清理可重試。
-- Runner 中斷或 acceptance 不可確認時，watchdog 停止未提交容器。Fetcher 還原原 runtime IDs 與
+- Runner 收到 finalize 的確切 SSM 成功標記後，在 accepted bundle 旁條件寫入
+  `<bundle-sha>.<run-id>-<attempt>.committed.json`，包含原 decision、committed phase 及另一筆
+  finalize command ID。Promotion 綁定與 replay 以首次 immutable acceptance 對照該 attempt 的證明。
+  未帶 `commit_proof` 的舊紀錄只接受 GitHub 可核實之原 workflow、run、attempt 的 finalize 成功步驟。
+  查無資料即阻擋，不能改用其他 attempt。主機已提交但 runner 未寫入證明時，先核對原 SSM command、
+  journal、receipt 與 pointer。在可信 runner 上重驗同一 instance 的成功標記後，才可沿用原 run、
+  attempt 和已驗證的 manifest 重試 `deployment_receipt.py --finalize-command`。只有 watchdog 完成時，
+  先對原交易重試冪等 finalize 並取得成功標記。保留既有物件，禁止手工編造或覆寫證明。
+- Runner 中斷後，watchdog 先嘗試提交已健康且有有效 decision 的交易。無法確認時停止未提交容器。Fetcher 還原原 runtime IDs 與
   pointer；FinDB 只在舊 release 的 exact DB revision 檢查通過後復原，絕不 downgrade schema。
   長時間 FinDB 復原亦持久化 child PID／boot identity，避免 SSM 中斷留下無主部署程序。
   不能復原或容器未 graceful shutdown 時記錄 `recovery_required`，不自動重啟異常關閉的舊 runtime；
@@ -168,6 +178,22 @@ policy，仍須通過 CI 或可信 PR evidence；production verify 保留。Fetc
 可由 root 執行 release 內的 `python3 infra/deploy/deployment_transaction.py finalize --root <release-root>`
 重試提交；`abort --root <release-root>` 會先確認是否已有有效 decision，存在則完成提交，否則復原。
 不得刪除 journal／checkpoint 或重置 controls 來繞過未解決的 transaction。
+
+### FinDB 復原與 schema 相容性
+
+1. `host_stage` 依序記錄 `preflight → rendering → stopping → stopped → database → schema_verified → starting`。
+   拉取與 DB 唯讀檢查在渲染公用設定前執行。若 preflight 失敗且原容器身分和狀態完全相同，直接結束交易，
+   不重啟服務。之後的階段可能已改寫共用檔案，須核對 journal、實際 revision 與容器，不能只看 stage。
+2. 遇到 `recovery_required` 先凍結發布，保持 controls 停止並確認無活動 writer。比對 RDS endpoint、
+   可還原時間、備份與實際 Alembic revision，保存原始 journal、pointer、SSM command ID、manifest、
+   容器 ID、image digest、mount、退出狀態和本次 decision。不匯出 secrets。查明失敗原因再處理。
+3. 確認舊版 exact revision 相容後才可用原交易的 `abort` 重試復原。若 migration 已改變 revision，
+   保持阻擋，先在隔離的備份還原環境驗證修復及資料一致性。還原環境啟用 Fetcher 前依
+   [緊急停止程序](full_market.md#緊急停止) 停止 controls。由維運人員審核 DB 修復或還原計畫與資料落差，
+   不自動 downgrade，也不直接改 journal。若只能向前修復且舊版不再相容，現有 abort 無法安全解鎖，
+   需另行審核復原方案。新增 migration 採 expand-contract，先交付相容讀寫，再移除舊欄位。
+4. 僅在原交易已 committed／aborted，pointer、runtime 身分、認證查詢、queue、worker、資料指紋均正常後
+   才恢復發布。Scheduler 由 Owner 另行決定何時啟動。
 
 Deploy role 可以取消自己的 SSM 部署命令。`ssm:CancelCommand` 沒有 resource-level IAM 支援，因此獨立 statement
 使用 `Resource="*"`，並以 `aws:RequestedRegion` 限制為 `ap-southeast-1`；SendCommand 仍限制各 unit 的主機。
@@ -198,6 +224,10 @@ summary：總牆鐘、僅 verify/test 阻塞、僅跨 unit 等待、部署淨耗
 部署工作的 verify／等待區間不扣除；超過 300 秒標示 warning，失敗紀錄也保留。起點為首個 job
 開始，結束為部署 jobs 完成，初始 Actions queue 與 summary job 本身不列入。Fetcher 等待同 revision
 FinDB 的 step 另列排除；恢復狀態、preflight、健康、cache 生成、acceptance 與 finalize 仍計入。
+JSON 依 attempt 分開，保留部署 job／step 的 UTC 起訖。首次執行另列觸發到部署完成和初始排隊時間，
+重試不把兩次之間的等待算入 queue。FinDB apply 期間由 runner 每約 5 秒請求一次公開的
+`/dashboard/lookup`，記錄 HTTP 狀態（0 表示請求失敗）、最後成功、首次失敗及恢復時間。沒有基線或
+尚未恢復的區間保留空值。取樣僅反映該路徑在觀測期間的可用性，可能受快取或網路影響。
 
 初始預算為編排 45、建置／promotion 75、preflight 30、apply／health 130、commit 15 秒，共 295 秒。
 重構前（2026-11-09）成功基準：FinDB staging 約 9:01、Fetcher staging 約 10:46（已扣純 FinDB wait）、
@@ -210,7 +240,7 @@ Linux CI 額外執行真實 Docker 替換／復原及 systemd watchdog 測試。
 主機重啟與正式 rollback 演練。
 
 已量到的主要成本：apply／健康檢查占部署淨耗時最大部分（各次實測 FinDB 約 86–168 秒、Fetcher 約 128–187 秒），其中
-Fetcher 依 provider 序列替換與共同觀察下限是刻意保留的；production 另有 promotion 準備與 digest 複製的波動。
+以上 Fetcher 樣本採用逐一替換，改為兩組並行後仍保留共同觀察下限；production 另有 promotion 準備與 digest 複製的波動。
 後續候選為與 image digest 綁定的 migration revision metadata（避免 runner 再拉 image 解析 `alembic heads`）
 與細部 health probes 平行化，先累積實際增量的分布再決定，不縮短安全／健康觀察下限。
 
@@ -225,7 +255,15 @@ Push 入口在 change policy 選到某 unit 的 CI 時，先以 `infra/deploy/ci
 合併 commit 必須對應唯一、同 repo、base 為 main 的已合併 PR，其 tree 與 PR head 完全相同；該 head 最新一次
 `Required CI` 必須成功，且該 unit CI workflow 的每個 job 於最新 attempt 皆為 success（PR 略過該 unit 時不算）。
 符合時跳過 `verify` 並在 log 輸出 `ci_evidence=reused` 與 PR／run ID；任何不符或 API 錯誤都輸出
-`ci_evidence=unavailable reason=...` 並照常執行 CI。手動 dispatch 與 production promotion 不使用此復用。
+`ci_evidence=unavailable reason=...` 並照常執行 CI。Staging 手動 candidate 仍跑完整 CI。
+
+Production promotion 由 protected main 的 driver 核對 staging acceptance、提交證據與 manifest。
+僅限同 repo、main push、同 unit、同 SHA 且建立 bundle 的 run 及其最新 attempt 成功，並核實
+policy、publish、deploy、finalize 和完整的 unit jobs。Staging 若跳過 verify，則須另由 acceptance
+記錄的 PR run ID 追溯並重驗上述 Required CI。發布 SHA 的 unit CI 和 Required CI 定義須和 driver
+一致。Summary 列出來源、staging attempt、tree、workflow 摘要或重跑原因。
+CI 查證失敗時重跑 verify。身分、digest、binding 或提交證據不符則阻擋發布。
+取消、失敗或無證據的 skipped verify 都不能進入 promotion。兩個 production 入口仍可獨立執行。
 `verify` 可能被跳過，因此其下游 job（`publish`、`deploy`）的 `if` 都必須含
 `!cancelled()` 或 `always()`，否則隱含的 `success()` 會因上游 skipped 而連帶略過部署。
 
@@ -236,6 +274,11 @@ Fetcher CD 的 `Wait for same-revision FinDB staging rollout` 若回報
 target instance 和 region 唯讀查詢 `ssm get-command-invocation` 的 stdout／stderr；
 必要時查對應 CloudWatch output。Exit code 本身不足以判定是 migration、configuration 或 health check。
 重試前須確認 command 已終止與主機恢復狀態；未取得遠端輸出時，不宣稱已回滾或服務健康。
+
+SSM 輸出保存在 `/findb/<environment>/<unit>/ssm`，staging 保留 30 天，production 設定為 90 天。
+以 command ID 對照 preflight、apply 和 finalize 的 stdout 及實際產生的 stderr。若有成功 invocation
+卻找不到 log stream，核對 instance role 的 `logs:DescribeLogGroups` 與各自群組的寫入權限及 CloudTrail 拒絕紀錄。
+修正權限不會補齊歷史資料。
 
 SSM gate 只轉印固定文法的診斷，不直接輸出任意 stdout、stderr、Source 回應、Docker Error、environment 或
 credentials；其他失敗保留安全通用訊息及 command ID：
@@ -278,9 +321,10 @@ Staging replay 不執行 image publish；FinDB／Fetcher CD 的 deploy job 使�
 
 1. 解析指定版本與 AWS 設定，驗證 schema、account、instance tags／instance profile、SSM Online、
    registry、release manifest 與 exact image digests。RDS 需 available、備份保留至少一天，且可還原時間不超過一小時。
-   RDS 在每日自動備份期間不是 available，此時部署會以 `rds_backup=failed` 中止（`infra/deploy/check_rds_backup.py`），
-   不是程式問題：待備份結束、狀態回到 available 後重跑失敗的 job；Fetcher CD 等待同一 revision 的 FinDB 部署，
-   會一併取消，FinDB 成功後也要重跑。兩環境的備份與維護時段：
+   Production FinDB promotion 在 tag binding 前先檢查一次，部署前再檢查。`rds_backup_in_progress`
+   須等備份結束再重試，`rds_recovery_point_stale` 需查還原時間，`rds_identity_invalid` 需核對帳號與目標。
+   Staging push 若因等待 FinDB 失敗而中止，FinDB 成功後再重跑 Fetcher。Production Fetcher 獨立發布不查 RDS。
+   下表列出兩環境的備份與維護時段。
 
    | 環境 | RDS | 每日備份（UTC／台北） | 每週維護（UTC） | 保留 | 設定位置 |
    | --- | --- | --- | --- | --- | --- |
@@ -290,12 +334,12 @@ Staging replay 不執行 image publish；FinDB／Fetcher CD 的 deploy job 使�
    備份時段避開白天合併後的自動部署。調整任一環境的時段時同步更新此表。
 2. 以實際 image 執行 configuration、DB migration compatibility、credential reconciliation 的唯讀 preflight。
    SQLite checkpoint 必須存在且完整；已安裝 runtime 的 checkpoint 遺失不得被當成新主機初始化。
-3. Backend apply 停止公開 nginx、舊讀寫服務，優雅停止 writers；以 migration role 升級、核對 exact revision、
+3. Backend apply 停止公開 nginx、舊讀寫服務，優雅停止 writers；若前版與目標環境及 revision 一致且 DB 已通過 exact 檢查，可略過 Alembic upgrade。其餘 candidate 以 migration role 升級。仍須再核對 exact revision、
    校準 DB grants、deployment credentials 與 registry。兩環境執行相同步驟；不執行 calendar seed 或 completeness gate。
    既有 plans、first dates、prepared deliveries 與凍結的日曆與政策快照完整保留。
 4. Schema-v4 Backend apply 只更新一次服務，驗證 API、Dashboard、RabbitMQ durable topology、worker
    ping／heartbeat、queue health、公開入口與 Serve key 注入。Fetcher 在 offline config、controls
-   stopped 與 checkpoint 驗證後序列替換各 runtime，保持 controls 停止，完成共同健康觀察。
+   stopped 與 checkpoint 驗證後按 provider 分批替換各 runtime，保持 controls 停止，完成共同健康觀察。
 5. Runner 保存 immutable accepted bundle／record 及本次 transaction decision，綁定 commit、unit、
    target、digests、SSM command 與成功結果。SSM timeout、結果不明或缺少成功 marker 均不得視為 acceptance。
    Provider 安裝抑制 Docker image pull 的例行 stdout，避免超過 SSM 回應上限而截斷終態 marker；
@@ -352,6 +396,21 @@ Historical Twelve Data／FinLab 以 Backend request／item lease 為持久狀態
 所有 acquiring consumers 使用同一帳號 governor mount，保留 credential pins、
 quota debt、unknown liability、cooldown 與 prepared delivery。不同環境仍使用各自帳號與儲存。
 容器 UID/GID 為 10001，state directories `0700`、SQLite `0600`；provider credentials 不跨 consumer 注入。
+
+### Fetcher 全域預檢與替換
+
+首次採用此版部署腳本時，既有主機所連的 Source 必須先提供
+`GET /api/v1/source/scheduler-controls/{scheduler_key}/deployment-readiness`。
+此相容性要求只涉及端點可用性，未建立跨 production workflow 的順序限制。
+使用各 provider 的 Source key，唯讀檢查 desired、所有 catalog lane 的 observed 與最近三個預期週期內的心跳、
+未結算 owner、historical、prepared work 及處理中的 run。探測不回報 heartbeat。缺少執行線、
+回應過期、身分不符或任何一組未排空，均在登記或替換前拒絕。無既有 Full runtime 的全新安裝無心跳可查，
+仍須通過逐一的停止及 checkpoint 檢查。
+
+兩環境共用同一 bundle 腳本。先登記全部原容器，完整安裝每批最多兩個 provider。
+同一 provider 的 Full、historical 與各 lane 依序更新，共用目錄與 raw marker 的設定持鎖。
+安裝不完整時逐組執行。任一失敗即停止派新批次，父程序等待同批退出後統一復原。全部 20 個 consumers
+仍須共同健康觀察至少 25 秒。部署並行不開啟抓取，staging 測試一次仍只開一個 provider。
 
 部署前 Owner 必須停止所有 controls，等待 desired／observed 都 stopped，取消或等待 historical／maintenance
 acquiring work 完成。Idle daemon 仍顯示 running 是正常狀態；helper 會優雅停止並確認 exit 0、非 OOM、無 Docker error。
@@ -676,7 +735,7 @@ first dates、既有 plan／work／receipts，retired rows 不動。既有 froze
 `us_equity_eod` 與 Twelve Data control 不再由 catalog 排程，檢查仍接受它們切換前的時間。部署時 Schema-v4
 coordinator 在 candidate one-shot migration block 以既有 migration credential wrapper 執行
 `python /app/scripts/preflight_catalog_schedule.py`（唯讀 transaction，逐列分類為 `known_old_default`、
-`already_compliant` 或 `unknown_difference`），成功才執行 Alembic、exact revision check、privilege／credential／registry
+`already_compliant` 或 `unknown_difference`），成功後按 revision 判斷是否執行 Alembic，再做 exact revision check、privilege／credential／registry
 reconciliation；exit 1 表示未知差異，須先查明，不直接覆寫，也不輸出 secrets 或 operator notes。
 Activation／replay 只核對 exact revision，不重跑 migration 或 provisioning。Migration 後回退到舊 Backend image 前，
 必須先 downgrade 到該 image 的 revision，否則舊 inspection 會把新值判為 `unknown_difference` 而中止部署。

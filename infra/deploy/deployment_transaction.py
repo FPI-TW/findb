@@ -25,17 +25,38 @@ from pathlib import Path
 from deployment_receipt import validate as validate_receipt
 
 # BEGIN GENERATED PROVIDER INVENTORY
-PROVIDERS = ("factset", "finlab", "fmp", "hkex", "taifex", "tpex", "twelve_data", "twse")
+PROVIDERS = (
+    "factset",
+    "finlab",
+    "fmp",
+    "hkex",
+    "taifex",
+    "tpex",
+    "twelve_data",
+    "twse",
+)
 CONSUMERS = (
     ("findb-full-market-equity-fmp", "fmp", "full_market", "equity", "twelve_data"),
     ("findb-full-market-factset", "factset", "full_market", "default", "factset"),
     ("findb-full-market-finlab", "finlab", "full_market", "default", "finlab"),
     ("findb-full-market-fmp", "fmp", "full_market", "default", "twelve_data"),
     ("findb-full-market-hkex", "hkex", "full_market", "default", "twelve_data"),
-    ("findb-full-market-intraday-finlab", "finlab", "full_market", "intraday", "finlab"),
+    (
+        "findb-full-market-intraday-finlab",
+        "finlab",
+        "full_market",
+        "intraday",
+        "finlab",
+    ),
     ("findb-full-market-taifex", "taifex", "full_market", "default", "twelve_data"),
     ("findb-full-market-tpex", "tpex", "full_market", "default", "twelve_data"),
-    ("findb-full-market-twelve-data", "twelve_data", "full_market", "default", "twelve_data"),
+    (
+        "findb-full-market-twelve-data",
+        "twelve_data",
+        "full_market",
+        "default",
+        "twelve_data",
+    ),
     ("findb-full-market-twse", "twse", "full_market", "default", "twelve_data"),
     ("findb-historical-equity-fmp", "fmp", "historical", "equity", "twelve_data"),
     ("findb-historical-factset", "factset", "historical", "default", "factset"),
@@ -45,7 +66,13 @@ CONSUMERS = (
     ("findb-historical-intraday-finlab", "finlab", "historical", "intraday", "finlab"),
     ("findb-historical-taifex", "taifex", "historical", "default", "twelve_data"),
     ("findb-historical-tpex", "tpex", "historical", "default", "twelve_data"),
-    ("findb-historical-twelve-data", "twelve_data", "historical", "default", "twelve_data"),
+    (
+        "findb-historical-twelve-data",
+        "twelve_data",
+        "historical",
+        "default",
+        "twelve_data",
+    ),
     ("findb-historical-twse", "twse", "historical", "default", "twelve_data"),
 )
 EXPECTED_RUNTIMES = tuple(row[0] for row in CONSUMERS)
@@ -54,7 +81,15 @@ EXPECTED_RUNTIMES = tuple(row[0] for row in CONSUMERS)
 FETCHER_NAMES = EXPECTED_RUNTIMES
 FINDB_NAMES = tuple(
     f"findb-{service}"
-    for service in ("nginx", "dashboard", "serve", "ingest", "dispatcher", "worker", "raw-cleanup")
+    for service in (
+        "nginx",
+        "dashboard",
+        "serve",
+        "ingest",
+        "dispatcher",
+        "worker",
+        "raw-cleanup",
+    )
 )
 ENV_NAMES = (
     "AWS_REGION",
@@ -222,7 +257,9 @@ class Transaction:
             if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
                 raise ValueError("transaction directory unsafe")
         fd = os.open(
-            self.base / "transactions" / "lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
+            self.base / "transactions" / "lock",
+            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
+            0o600,
         )
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
@@ -276,7 +313,8 @@ class Transaction:
             pointer = self.base / "current"
             previous_root = str(pointer.readlink()) if pointer.is_symlink() else None
             if previous_root and not re.fullmatch(
-                rf"/opt/{self.unit}/releases/[0-9a-f]{{64}}-[A-Za-z0-9._-]+", previous_root
+                rf"/opt/{self.unit}/releases/[0-9a-f]{{64}}-[A-Za-z0-9._-]+",
+                previous_root,
             ):
                 raise ValueError("previous pointer invalid")
             rows = inventory()
@@ -302,8 +340,8 @@ class Transaction:
                 "mode": mode,
                 "healthy": [],
             }
-            self.save(journal)
-            self.install_watchdog()
+            if self.unit == "findb":
+                journal["host_stage"] = "preflight"
             environment = {
                 **os.environ,
                 "DEPLOYMENT_TRANSACTION_ID": self.tx,
@@ -312,17 +350,34 @@ class Transaction:
                 "DEPLOYMENT_REPLAY": str(mode == "replay").lower(),
             }
             if self.unit == "findb":
+                previous = {}
+                if previous_root:
+                    previous = json.loads(
+                        (Path(previous_root) / "release-manifest.json").read_text()
+                    )
+                unchanged = (
+                    previous.get("deployment_target") == self.manifest["deployment_target"]
+                    and previous.get("migration_revision") == self.manifest["migration_revision"]
+                )
+                environment["FINDB_SCHEMA_UNCHANGED"] = str(unchanged).lower()
                 override = {
                     "services": {
-                        name.removeprefix("findb-"): {"restart": "no", "labels": {LABEL: self.tx}}
+                        name.removeprefix("findb-"): {
+                            "restart": "no",
+                            "labels": {LABEL: self.tx},
+                        }
                         for name in self.names
                     }
                 }
                 atomic_json(self.directory / "compose.json", override)
                 environment["FINDB_TRANSACTION_COMPOSE_FILE"] = str(self.directory / "compose.json")
             command = self.root / f"infra/deploy/runtime-secrets/deploy_{self.unit}_aws.sh"
+            self.save(journal)
             try:
+                self.install_watchdog()
                 self.execute_host(command, environment, journal)
+                if self.unit == "findb":
+                    journal["host_stage"] = self.load()["host_stage"]
                 deadline = time.monotonic() + 60
                 while True:
                     try:
@@ -339,6 +394,30 @@ class Transaction:
                 self.abort_locked(journal)
                 raise
         print("deployment_transaction=healthy", flush=True)
+
+    def record_stage(self, stage: str) -> None:
+        # The parent owns the lock and waits synchronously for this child.
+        # Accept only forward transitions from its own apply process group.
+        journal = self.load()
+        stages = (
+            "preflight",
+            "rendering",
+            "stopping",
+            "stopped",
+            "database",
+            "schema_verified",
+            "starting",
+        )
+        if (
+            self.unit != "findb"
+            or journal["phase"] != "applying"
+            or journal["child_pid"] != os.getpgrp()
+            or process_identity(journal["child_pid"]) != journal["child_start"]
+            or stage != dict(zip(stages[:-1], stages[1:], strict=True)).get(journal["host_stage"])
+        ):
+            raise ValueError("invalid host stage")
+        journal["host_stage"] = stage
+        self.save(journal)
 
     def execute_host(self, command: Path, environment: dict, journal: dict) -> None:
         # Apply and long-running FinDB recovery both need a durable process
@@ -394,7 +473,10 @@ class Transaction:
         )
         receipt = json.loads(raw)
         validate_receipt(
-            receipt, self.manifest, bundle_sha=self.tx.split("-", 1)[0], transaction_id=self.tx
+            receipt,
+            self.manifest,
+            bundle_sha=self.tx.split("-", 1)[0],
+            transaction_id=self.tx,
         )
         return receipt
 
@@ -431,7 +513,13 @@ class Transaction:
         temporary.symlink_to(self.root)
         os.replace(temporary, self.base / "current")
         sync_directory(self.base)
-        run("docker", "update", "--restart", "unless-stopped", *[r["id"] for r in current])
+        run(
+            "docker",
+            "update",
+            "--restart",
+            "unless-stopped",
+            *[r["id"] for r in current],
+        )
         journal["phase"] = "committed"
         self.save(journal)
         self.cleanup_committed(journal)
@@ -468,6 +556,22 @@ class Transaction:
     def _abort_locked(self, journal: dict) -> None:
         if journal["phase"] in TERMINAL:
             return
+        if self.unit == "findb" and "host_stage" in journal:
+            journal["host_stage"] = self.load()["host_stage"]
+            if journal["host_stage"] == "preflight":
+                # No shared files or services touched. Never restart a healthy
+                # release merely because credentials or an image pull failed.
+                current = [
+                    summary(r) for r in inventory() if r["Name"].removeprefix("/") in self.names
+                ]
+                journal["phase"] = (
+                    "aborted"
+                    if sorted(current, key=lambda r: r["id"])
+                    == sorted(journal["originals"], key=lambda r: r["id"])
+                    else "recovery_required"
+                )
+                self.save(journal)
+                return
         journal["phase"] = "aborting"
         self.save(journal)
         rows = inventory()
@@ -475,7 +579,13 @@ class Transaction:
             if owned(row, self.tx):
                 ended_by_itself = self.unit == "fetcher" and not row["State"]["Running"]
                 run("docker", "update", "--restart", "no", row["Id"])
-                run("docker", "stop", "--time", "90" if self.unit == "fetcher" else "30", row["Id"])
+                run(
+                    "docker",
+                    "stop",
+                    "--time",
+                    "90" if self.unit == "fetcher" else "30",
+                    row["Id"],
+                )
                 stopped = json.loads(run("docker", "inspect", row["Id"]))[0]
                 state = stopped["State"]
                 allowed_exit_codes = (0,) if self.unit == "fetcher" else (0, 143)
@@ -507,7 +617,8 @@ class Transaction:
                     raise ValueError("original runtime shutdown not graceful")
                 if row["Name"].removeprefix("/") != original["name"]:
                     run("docker", "rename", original["id"], original["name"])
-                run("docker", "update", "--restart", original["restart"], original["id"])
+                if row["HostConfig"]["RestartPolicy"]["Name"] != original["restart"]:
+                    run("docker", "update", "--restart", original["restart"], original["id"])
                 if original["running"] and not row["State"]["Running"]:
                     run("docker", "start", original["id"])
             journal["phase"] = "aborted"
@@ -531,6 +642,7 @@ class Transaction:
                     "DEPLOYMENT_TRANSACTION_ID",
                     "FINDB_TRANSACTION_COMPOSE_FILE",
                     "DEPLOYMENT_REPLAY",
+                    "FINDB_SCHEMA_UNCHANGED",
                 ):
                     env.pop(key, None)
                 try:
@@ -604,9 +716,12 @@ class Transaction:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("apply", "finalize", "abort", "recover", "health"))
+    parser.add_argument(
+        "action", choices=("apply", "finalize", "abort", "recover", "health", "stage")
+    )
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--bucket")
+    parser.add_argument("--stage", default="")
     parser.add_argument("--observe-seconds", type=float, default=0)
     parser.add_argument("--mode", choices=("candidate", "replay"), default="candidate")
     args = parser.parse_args()
@@ -615,6 +730,8 @@ def main() -> int:
     tx = Transaction(args.root)
     if args.action == "apply":
         tx.apply(args.bucket or "", args.mode)
+    elif args.action == "stage":
+        tx.record_stage(args.stage)
     elif args.action == "finalize":
         with tx.lock():
             tx.finalize_locked(tx.load())
@@ -631,5 +748,8 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
-        print("deployment_transaction=failed reason=transaction_incomplete", file=sys.stderr)
+        print(
+            "deployment_transaction=failed reason=transaction_incomplete",
+            file=sys.stderr,
+        )
         raise SystemExit(1) from None

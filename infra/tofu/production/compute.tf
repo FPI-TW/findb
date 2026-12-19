@@ -34,6 +34,12 @@ data "aws_iam_policy_document" "instance_base" {
     resources = ["*"]
 
   }
+  # SSM Agent discovers the pre-created group before opening a stream.
+  statement {
+    sid       = "DescribeSsmLogGroups"
+    actions   = ["logs:DescribeLogGroups"]
+    resources = ["*"]
+  }
   statement {
     sid       = "WriteOwnLogs"
     actions   = ["logs:CreateLogStream", "logs:DescribeLogStreams", "logs:PutLogEvents"]

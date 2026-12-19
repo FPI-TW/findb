@@ -104,6 +104,109 @@ async def test_exact_scheduler_authorization_is_read_only_and_scoped(client, tes
     ).status_code == 404
 
 
+@pytest.mark.asyncio
+async def test_deployment_readiness_requires_fresh_stopped_lanes_and_no_owner(client, test_session):
+    from app.models.provider_work import (
+        ProviderWork,
+        ProviderWorkAttempt,
+        ProviderWorkOwner,
+        ProviderWorkPrepared,
+    )
+    from app.models.registry import HistoricalBackfillRequest
+    from app.utils import uuid7
+
+    row = await _add_scheduler(test_session, scheduler_key="full_market_finlab_v1")
+    _, key = await create_source_client(
+        test_session,
+        name="deployment-probe",
+        owner="tests",
+        source_name="finlab",
+        allowed_datasets=["tw_equity_eod"],
+        rate_limit_requests=100,
+        rate_limit_window=60,
+        commit=False,
+    )
+    path = f"/api/v1/source/scheduler-controls/{row.scheduler_key}/deployment-readiness"
+    assert (await client.get(path)).status_code == 401
+
+    async def ready():
+        await test_session.flush()
+        response = await client.get(path, headers={"X-API-Key": key})
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        return response.json()["ready"]
+
+    now = utc_now()
+    row.last_heartbeat_at = now
+    assert not await ready()
+    lane = SchedulerControlLane(
+        scheduler_key=row.scheduler_key,
+        lane="intraday",
+        observed_state="stopped",
+        last_heartbeat_at=now,
+        updated_at=now,
+    )
+    test_session.add(lane)
+    assert await ready()
+    lane.last_heartbeat_at = now - timedelta(minutes=10)
+    assert not await ready()
+    lane.last_heartbeat_at = now
+    lane.observed_state = "running"
+    assert not await ready()
+    lane.observed_state = "stopped"
+    row.desired_state = "running"
+    assert not await ready()
+    row.desired_state = "stopped"
+    history = HistoricalBackfillRequest(
+        request_key="deployment-test",
+        provider="finlab",
+        dataset_key="tw_equity_eod",
+        market="TW",
+        start_date=now.date(),
+        end_date=now.date(),
+        created_by="test",
+    )
+    test_session.add(history)
+    assert not await ready()
+    history.status = "running"
+    assert not await ready()
+    history.status = "completed"
+    assert await ready()
+    work = ProviderWork(
+        environment=get_settings().APP_ENVIRONMENT,
+        provider="finlab",
+        stable_key="deployment-test",
+        kind="daily",
+        dataset_key="tw_equity_eod",
+    )
+    test_session.add(work)
+    await test_session.flush()
+    attempt = ProviderWorkAttempt(work_id=work.work_id)
+    test_session.add(attempt)
+    assert await ready()  # Queued daily work can wait for the next Owner start.
+    attempt.drain_only = True
+    assert not await ready()
+    attempt.drain_only = False
+    prepared = ProviderWorkPrepared(
+        work_id=work.work_id, delivery_key="member", descriptor={}, body="retained"
+    )
+    test_session.add(prepared)
+    assert not await ready()
+    await test_session.delete(prepared)
+    assert await ready()
+    test_session.add(
+        ProviderWorkOwner(
+            environment=get_settings().APP_ENVIRONMENT,
+            provider="finlab",
+            lane="intraday",
+            recovery_reason="pending",
+            token=uuid7(),
+        )
+    )
+    assert not await ready()
+    await test_session.refresh(row)
+    assert row.last_heartbeat_at == now
+
+
 def test_scheduler_dataset_keys_uses_loaded_association_only() -> None:
     row = SchedulerControl(
         scheduler_key=SCHEDULER_KEY,

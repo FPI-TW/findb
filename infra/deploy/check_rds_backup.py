@@ -14,9 +14,11 @@ def validate(value: dict, account: str, identifier: str, now: datetime) -> str:
     if (
         row.get("DBInstanceIdentifier") != identifier
         or row.get("DBInstanceArn") != f"arn:aws:rds:ap-southeast-1:{account}:db:{identifier}"
-        or row.get("DBInstanceStatus") != "available"
-        or row.get("BackupRetentionPeriod", 0) < 1
     ):
+        raise ValueError("rds_identity_invalid")
+    if row.get("DBInstanceStatus") == "backing-up":
+        raise ValueError("rds_backup_in_progress")
+    if row.get("DBInstanceStatus") != "available" or row.get("BackupRetentionPeriod", 0) < 1:
         raise ValueError("rds_backup_unavailable")
     restored = datetime.fromisoformat(row["LatestRestorableTime"].replace("Z", "+00:00"))
     if restored.tzinfo is None or not 0 <= (now - restored).total_seconds() <= 3600:
@@ -40,8 +42,17 @@ def main() -> None:
             args.identifier,
             datetime.now(timezone.utc),
         )
-    except (ValueError, KeyError, TypeError, OSError):
-        raise SystemExit("rds_backup=failed") from None
+    except (ValueError, KeyError, TypeError, OSError, AttributeError) as exc:
+        reason = str(exc)
+        if reason not in {
+            "rds_identity_invalid",
+            "rds_backup_in_progress",
+            "rds_backup_unavailable",
+            "rds_recovery_point_stale",
+            "rds_endpoint_invalid",
+        }:
+            reason = "rds_evidence_invalid"
+        raise SystemExit(f"rds_backup=failed reason={reason}") from None
     print(endpoint)
 
 

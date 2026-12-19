@@ -176,7 +176,7 @@ def test_production_rollback_replays_acceptance_without_rerunning_ci() -> None:
             encoding="utf-8"
         )
         verify = workflow.split("  verify:", 1)[1].split("  promote:", 1)[0]
-        assert "if: ${{ inputs.mode == 'promote' }}" in verify
+        assert "inputs.mode == 'promote' && needs.release.outputs.ci_evidence == ''" in verify
         rollback = workflow.split("  deploy-rollback:", 1)[1].split(
             "  report-production-deployment-failure:", 1
         )[0]
@@ -185,6 +185,12 @@ def test_production_rollback_replays_acceptance_without_rerunning_ci() -> None:
         assert "mode: replay" in rollback
         promote = workflow.split("  promote:", 1)[1].split("  deploy-promotion:", 1)[0]
         assert "needs.verify.result == 'success'" in promote
+        assert "!cancelled()" in promote and "needs.release.result == 'success'" in promote
+        assert (
+            "needs.verify.result == 'skipped' && needs.release.outputs.ci_evidence != ''" in promote
+        )
+        deploy = workflow.split("  deploy-promotion:", 1)[1].split("  deploy-rollback:", 1)[0]
+        assert "!cancelled()" in deploy and "needs.promote.result == 'success'" in deploy
 
 
 def test_both_fetcher_hosts_keep_one_four_gib_swap_file() -> None:

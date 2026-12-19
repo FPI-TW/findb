@@ -23,9 +23,13 @@ name: Production release binding
     outputs:
       revision:
         value: ${{ jobs.resolve.outputs.revision }}
+      ci_evidence:
+        value: ${{ jobs.bind-release-tag.outputs.ci_evidence }}
       tag_ref_oid:
         value: ${{ jobs.resolve.outputs.tag_ref_oid }}
 permissions:
+  actions: read
+  pull-requests: read
   contents: read
   id-token: write
 jobs:
@@ -82,6 +86,8 @@ jobs:
     permissions:
       contents: read
   bind-release-tag:
+    outputs:
+      ci_evidence: ${{ steps.evidence.outputs.ci_evidence }}
     needs: resolve
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -106,6 +112,12 @@ jobs:
       env:
         EXPECTED_SHA: ${{ needs.resolve.outputs.revision }}
       run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+    - name: Check production database readiness before binding
+      if: ${{ inputs.unit == 'findb' && inputs.mode == 'promote' }}
+      run: |
+        set -euo pipefail
+        aws rds describe-db-instances --db-instance-identifier "$RDS_DB_INSTANCE_IDENTIFIER" --output json > "$RUNNER_TEMP/early-rds.json"
+        python3 .deployment-driver/infra/deploy/check_rds_backup.py --input "$RUNNER_TEMP/early-rds.json" --account "$AWS_ACCOUNT_ID" --identifier "$RDS_DB_INSTANCE_IDENTIFIER" >/dev/null
     - name: Configure staging binding-source reader credentials
       if: ${{ inputs.mode == 'promote' }}
       uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c
@@ -120,6 +132,7 @@ jobs:
         UNIT: ${{ inputs.unit }}
         REVISION: ${{ needs.resolve.outputs.revision }}
         BUNDLE_KEY: ${{ inputs.accepted_bundle_key }}
+        GH_TOKEN: ${{ github.token }}
         SOURCE_BUCKET: ${{ env.STAGING_DEPLOY_BUNDLE_BUCKET }}
         SOURCE_ACCOUNT: ${{ env.STAGING_AWS_ACCOUNT_ID }}
       run: |
@@ -136,7 +149,18 @@ jobs:
         aws s3api get-object --bucket "$SOURCE_BUCKET" --key "$BUNDLE_KEY" "$RUNNER_TEMP/staging-binding-bundle.tar" >/dev/null
         python3 .deployment-driver/infra/deploy/release_manifest.py validate-bundle --bundle "$RUNNER_TEMP/staging-binding-bundle.tar" --expected-bundle-sha256 "$bundle_sha256" --unit "$UNIT"
         tar -xOf "$RUNNER_TEMP/staging-binding-bundle.tar" release-manifest.json > "$RUNNER_TEMP/staging-binding-manifest.json"
-        python3 .deployment-driver/infra/deploy/deployment_receipt.py --manifest "$RUNNER_TEMP/staging-binding-manifest.json" --record "$RUNNER_TEMP/staging-binding-acceptance.json" --bundle-sha "$bundle_sha256"
+        python3 .deployment-driver/infra/deploy/deployment_receipt.py --manifest "$RUNNER_TEMP/staging-binding-manifest.json" --record "$RUNNER_TEMP/staging-binding-acceptance.json" --bundle-sha "$bundle_sha256" --bucket "$SOURCE_BUCKET"
+    - name: Check staging CI evidence for this exact release
+      id: evidence
+      if: ${{ inputs.mode == 'promote' }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REVISION: ${{ needs.resolve.outputs.revision }}
+        UNIT: ${{ inputs.unit }}
+      run: |
+        set -euo pipefail
+        python3 .deployment-driver/infra/deploy/ci_evidence.py --repository "$GITHUB_REPOSITORY" --revision "$REVISION" --unit "$UNIT" --ci-workflow ".github/workflows/$UNIT-ci.yml" --staging-record "$RUNNER_TEMP/staging-binding-acceptance.json" --staging-manifest "$RUNNER_TEMP/staging-binding-manifest.json" --github-output "$GITHUB_OUTPUT" | tee "$RUNNER_TEMP/ci-evidence.log"
+        cat "$RUNNER_TEMP/ci-evidence.log" >> "$GITHUB_STEP_SUMMARY"
     - name: Configure production release-binding credentials
       uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c
       with:
@@ -166,3 +190,5 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      actions: read
+      pull-requests: read

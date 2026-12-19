@@ -5,6 +5,8 @@
 
 ## CI/CD 五分鐘部署驗收
 
+- [ ] 依[部署復原與耗時改善計畫](deployment-reliability.md)驗收 production SSM 日誌、提交證據、CI 復用和雙環境 Fetcher
+  分批替換。量測 FinDB 中斷時間，驗證 Dashboard 獨立切換的可行性。
 - [ ] Single-pass v4 已部署兩環境。FinDB／Fetcher × staging／production 各累積五筆一般增量成功樣本，
   每筆部署淨耗時小於 300 秒；保留超標、失敗與特殊情境樣本，不以空 commit 或 replay 補足。
   計時口徑、歷史基準、故障復原與驗收限制見[部署操作](../operations/deployment.md)。

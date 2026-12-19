@@ -11,6 +11,7 @@ def test_source_openapi_contains_only_retained_operational_routes() -> None:
         "/api/v1/source/execution-config",
         "/api/v1/source/scheduler-controls/{scheduler_key}/poll",
         "/api/v1/source/scheduler-controls/{scheduler_key}/authorization",
+        "/api/v1/source/scheduler-controls/{scheduler_key}/deployment-readiness",
         "/api/v1/source/historical-backfills/{item_id}/authorization",
         "/api/v1/source/symbol-changes",
         "/api/v1/source/universes",

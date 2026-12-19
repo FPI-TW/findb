@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # findb_environment_contract=app-environment-v1
-# Transactional Fetcher staging deployment. Secrets are loaded independently
+# Transactional Fetcher staging and production deployment. Secrets are loaded independently
 # for each provider by the instance role and never cross this host boundary.
 
 set -Eeuo pipefail
@@ -300,7 +300,7 @@ run_runtime() {
   done
   sudo --preserve-env="$preserve_env" "$runtime_command" \
     --catalog "$catalog" --region "$AWS_REGION" --deployment-target "$APP_ENVIRONMENT" --aws-account-id "$AWS_ACCOUNT_ID" "$@" || status=$?
-  printf 'deployment_runtime unit=fetcher consumers=%s seconds=%s status=%s\n' "$consumers" "$((SECONDS - started))" "$status"
+  printf 'deployment_runtime unit=fetcher consumers=%s seconds=%s status=%s operation=%s\n' "$consumers" "$((SECONDS - started))" "$status" "${operation:-prepare}"
   return "$status"
 }
 
@@ -551,7 +551,11 @@ rollback_processed() {
 }
 abort_transaction() {
   local status="${1:-$?}"
-  trap - ERR INT TERM HUP
+  trap - ERR
+  trap '' INT TERM HUP
+  # A signal can interrupt wait between launch and PID registration. Reap
+  # every worker before touching the shared recovery inventory.
+  wait || true
   runtime_inventory_recovery=transaction_recovery
   # The current pointer is never touched here: deployment_transaction.py owns it.
   rollback_processed || status=1
@@ -646,17 +650,63 @@ export FETCHER_IMAGES_PREPARED=true FETCHER_HEALTH_MODE=coordinator
 # twse-tpex-consumers-v1: accepted installations require the TWSE and TPEx consumers (eight providers, seventeen consumers).
 # historical-lanes-v1: accepted installations require a historical consumer per provider lane (eight providers, eighteen consumers).
 # fmp-equity-lane-v1: accepted installations require FMP's equity-lane consumers (eight providers, twenty consumers).
-for provider in "${providers[@]}"; do
+# No --poll or --require-stopped here: the old workers still own their
+# heartbeat. Only pass Source credentials into each ephemeral check.
+probe_provider() {
+  local provider="$1" image key
   image="$(provider_image "$provider")"
-  layout="$(provider_host_layout "$provider")"
-  read -r history cache <<< "$layout"
-  lanes="$(provider_lanes "$provider")"
+  key="FETCHER_$(printf '%s' "$provider" | tr 'a-z-' 'A-Z_')_SOURCE_CLIENT_KEY"
+  run_runtime --consumer "$provider" --map "$key=SOURCE_CLIENT_KEY" --map FETCHER_SOURCE_API_URL=SOURCE_API_URL -- \
+    docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --env APP_ENVIRONMENT --env SOURCE_API_URL --env FETCHER_SOURCE_PRIVATE_IP --env SOURCE_CLIENT_KEY \
+    "$image" python -m findb_fetcher.deployment_check "${provider//-/_}" || {
+      echo "fetcher_aws_deploy=failed reason=deployment_not_ready runtime=$provider" >&2
+      return 1
+    }
+}
+
+# The coordinator alone owns recovery. Join the entire pair on any error;
+# no new work starts until both wrappers and their children have exited.
+provider_batches() {
+  local operation="$1" limit="$2" provider pid failed=0
+  local -a workers=()
+  for provider in "${providers[@]}"; do
+    ( trap - ERR INT TERM HUP; "$operation" "$provider" ) &
+    workers+=("$!")
+    if [ "${#workers[@]}" -eq "$limit" ]; then
+      for pid in "${workers[@]}"; do wait "$pid" || failed=1; done
+      [ "$failed" -eq 0 ] || return 1
+      workers=()
+    fi
+  done
+  for pid in ${workers[@]+"${workers[@]}"}; do wait "$pid" || failed=1; done
+  return "$failed"
+}
+
+# A fresh installation has no heartbeats. Existing hosts must pass every
+# readiness check before registration can rename even a retained backup.
+if [ "$retained_full_market" = true ]; then
+  provider_batches probe_provider 2
+fi
+parallelism=2
+for provider in "${providers[@]}"; do
   stables=()
   while IFS= read -r name; do stables+=("$name"); done < <(provider_full_names "$provider")
   while IFS= read -r name; do stables+=("$name"); done < <(provider_historical_names "$provider")
   for stable in "${stables[@]}"; do
+    # A first installation can write the shared raw marker.
+    if ! initial_runtime_exists "$stable" || initial_runtime_exists "${stable}-previous"; then
+      parallelism=1
+    fi
     register_provider "$stable" "${stable}-previous"
   done
+done
+replace_provider() {
+  local provider="$1" image layout history cache lanes
+  image="$(provider_image "$provider")"
+  layout="$(provider_host_layout "$provider")"
+  read -r history cache <<< "$layout"
+  lanes="$(provider_lanes "$provider")"
   run_runtime --consumer "$provider" -- bash -s -- "$provider_helper" "$provider" "$image" "$full_market_state" "$history" "$cache" "$lanes" <<'PROVIDER_PROFILES'
 set -euo pipefail
 helper="$1"; provider="$2"; image="$3"; full="$4"; history="$5"; cache="$6"; lanes="$7"
@@ -694,7 +744,8 @@ for consumer in "${consumers[@]}"; do
   "$helper" "$provider" "$image" "$state" "$checkpoint" "$stable" "$stable-candidate" "$stable-previous" "$stable-preflight" "$cache" "${command[@]}"
 done
 PROVIDER_PROFILES
-done
+}
+provider_batches replace_provider "$parallelism"
 
 # Originals and the current pointer remain intact until the runner decision;
 # deployment_transaction.py observes every consumer, then finalizes or cancels.

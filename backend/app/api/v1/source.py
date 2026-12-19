@@ -54,6 +54,7 @@ from app.schemas.source import (
     RunStatusResponse,
     SchedulerControlPollRequest,
     SchedulerControlPollResponse,
+    SchedulerDeploymentReadiness,
 )
 from app.services.canonical_ingestion import (
     CanonicalIngestRejectionError,
@@ -108,6 +109,7 @@ from app.services.scheduler_control import (
     SchedulerControlLaneError,
     SchedulerControlNotFoundError,
     SchedulerControlScopeError,
+    deployment_ready,
     get_scheduler_control,
     poll_scheduler_control,
     scheduler_dataset_keys,
@@ -250,6 +252,34 @@ async def full_market_authorization(
 def _authorization_headers(response: Response, checked_at: str) -> None:
     response.headers["X-FinDB-Acquisition-Checked-At"] = checked_at
     response.headers["Cache-Control"] = "no-store"
+
+
+@router.get(
+    "/scheduler-controls/{scheduler_key}/deployment-readiness",
+    response_model=SchedulerDeploymentReadiness,
+    summary="Check deployment readiness / 檢查部署就緒狀態",
+)
+async def scheduler_deployment_readiness(
+    scheduler_key: str,
+    response: Response,
+    _api_key: str = Depends(verify_source_api_key),
+    db: AsyncSession = Depends(get_db),
+) -> SchedulerDeploymentReadiness:
+    """Check stopped lanes and pending provider work without reporting a heartbeat.
+
+    唯讀檢查各執行線是否停止及供應商工作是否排空，不回報心跳。
+    """
+    row = await get_scheduler_control(db, scheduler_key)
+    if row is None or not unified_scheduler(scheduler_key):
+        raise HTTPException(status_code=404, detail="Scheduler not found")
+    try:
+        ready = await deployment_ready(db, row)
+    except SchedulerControlScopeError as exc:
+        raise HTTPException(status_code=403, detail="Source scheduler scope denied") from exc
+    response.headers["Cache-Control"] = "no-store"
+    return SchedulerDeploymentReadiness(
+        provider=row.provider, scheduler_key=scheduler_key, ready=ready, checked_at=utc_now()
+    )
 
 
 @router.get(

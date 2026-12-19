@@ -11,6 +11,7 @@ data or API failure reports ``unavailable`` so the caller runs CI normally.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -103,9 +104,10 @@ def find_evidence(
     if run.get("status") != "completed" or run.get("conclusion") != "success":
         raise EvidenceUnavailableError("required_ci_not_successful")
 
-    jobs = fetch(f"repos/{repository}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100")[
-        "jobs"
-    ]
+    response = fetch(f"repos/{repository}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100")
+    jobs = response["jobs"]
+    if response.get("total_count", len(jobs)) != len(jobs):
+        raise EvidenceUnavailableError("unit_ci_incomplete")
     conclusions: dict[str, str | None] = {}
     for job in jobs:
         name = job.get("name")
@@ -122,7 +124,11 @@ def find_evidence(
     if observed != expected or any(conclusions[name] != "success" for name in expected):
         raise EvidenceUnavailableError("unit_ci_incomplete")
 
-    return {"pull_request": pull.get("number"), "head_sha": head_sha, "run_id": run["id"]}
+    return {
+        "pull_request": pull.get("number"),
+        "head_sha": head_sha,
+        "run_id": run["id"],
+    }
 
 
 def github_fetch(token: str, api_url: str) -> Fetch:
@@ -135,10 +141,80 @@ def github_fetch(token: str, api_url: str) -> Fetch:
                 "X-GitHub-Api-Version": "2022-11-28",
             },
         )
-        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
+        with urllib.request.urlopen(request, timeout=8) as response:  # noqa: S310
             return json.load(response)
 
     return fetch
+
+
+def deployment_jobs(fetch: Fetch, repository: str, record: dict, *, reuse: bool) -> list[dict]:
+    """Read the exact acceptance attempt. A later rerun cannot certify an earlier one."""
+    unit = record["unit"]
+    production = record["deployment_target"] == "production"
+    suffix = "-production" if production else ""
+    run_id = record["workflow_run_id"]
+    attempt = record["workflow_run_attempt"]
+    if not re.fullmatch(r"[0-9]+", run_id) or not re.fullmatch(r"[0-9]+", attempt):
+        raise EvidenceUnavailableError("run_identity_invalid")
+    base = f"repos/{repository}/actions/runs/{run_id}"
+    run = fetch(base if reuse else f"{base}/attempts/{attempt}")
+    if (
+        run["repository"]["full_name"] != repository
+        or run["path"] != f".github/workflows/{unit}{suffix}-cd.yml"
+        or run["head_branch"] != "main"
+        or str(run["id"]) != run_id
+        or str(run["run_attempt"]) != attempt
+        or run["status"] != "completed"
+        or run["event"]
+        not in ({"workflow_dispatch"} if production else {"push", "workflow_dispatch"})
+        or (
+            reuse
+            and (
+                production
+                or run["head_sha"] != record["commit_sha"]
+                or run["event"] != "push"
+                or run["conclusion"] != "success"
+            )
+        )
+    ):
+        raise EvidenceUnavailableError("deployment_run_mismatch")
+    response = fetch(f"{base}/attempts/{attempt}/jobs?per_page=100")
+    jobs = response["jobs"]
+    if response["total_count"] != len(jobs) or len({job["name"] for job in jobs}) != len(jobs):
+        raise EvidenceUnavailableError("deployment_jobs_incomplete")
+    name = "deploy-promotion / deploy" if production else "deploy / deploy"
+    deploy = next((job for job in jobs if job["name"] == name), None)
+    if not deploy or not any(
+        s["name"] == "Finalize healthy single-pass transaction" and s["conclusion"] == "success"
+        for s in deploy["steps"]
+    ):
+        raise EvidenceUnavailableError("finalize_not_confirmed")
+    return jobs
+
+
+def verify_legacy_finalize(record: dict) -> None:
+    fetch = github_fetch(os.environ["GH_TOKEN"], os.environ["GITHUB_API_URL"])
+    deployment_jobs(fetch, os.environ["GITHUB_REPOSITORY"], record, reuse=False)
+
+
+def production_evidence(fetch: Fetch, repository: str, record: dict, ci_jobs: set[str]) -> str:
+    jobs = deployment_jobs(fetch, repository, record, reuse=True)
+    observed = {job["name"]: job["conclusion"] for job in jobs}
+    if any(observed.get(name) != "success" for name in ("policy", "publish", "deploy / deploy")):
+        raise EvidenceUnavailableError("staging_incomplete")
+    verify = {name for name in observed if name.startswith("verify / ")}
+    if verify:
+        if verify != {f"verify / {job}" for job in ci_jobs} or any(
+            observed[n] != "success" for n in verify
+        ):
+            raise EvidenceUnavailableError("staging_ci_incomplete")
+        return "staging-" + record["workflow_run_id"]
+    if observed.get("verify") != "skipped" or not record.get("pr_ci_run_id"):
+        raise EvidenceUnavailableError("missing_pr_evidence")
+    pr = find_evidence(fetch, repository, record["commit_sha"], record["unit"], ci_jobs)
+    if str(pr["run_id"]) != record["pr_ci_run_id"]:
+        raise EvidenceUnavailableError("pr_run_changed")
+    return "pr-" + str(pr["run_id"])
 
 
 def main(argv: list[str] | None = None, fetch: Fetch | None = None) -> int:
@@ -148,6 +224,8 @@ def main(argv: list[str] | None = None, fetch: Fetch | None = None) -> int:
     parser.add_argument("--unit", choices=UNITS, required=True)
     parser.add_argument("--ci-workflow", type=Path, required=True)
     parser.add_argument("--github-output", type=Path)
+    parser.add_argument("--staging-record", type=Path)
+    parser.add_argument("--staging-manifest", type=Path)
     args = parser.parse_args(argv)
     try:
         if fetch is None:
@@ -156,6 +234,31 @@ def main(argv: list[str] | None = None, fetch: Fetch | None = None) -> int:
                 raise EvidenceUnavailableError("token_missing")
             fetch = github_fetch(token, os.environ.get("GITHUB_API_URL", "https://api.github.com"))
         ci_jobs = unit_ci_jobs(args.ci_workflow.read_text(encoding="utf-8"))
+        if args.staging_record:
+            # The preceding protected driver step validated acceptance, manifest and digests.
+            record = json.loads(args.staging_record.read_text())
+            driver = Path(__file__).resolve().parents[2]
+            for path in (args.ci_workflow, Path(".github/workflows/required-ci.yml")):
+                if path.read_bytes() != (driver / path).read_bytes():
+                    raise EvidenceUnavailableError("workflow_changed")
+            if record["commit_sha"] != args.revision or record["unit"] != args.unit:
+                raise EvidenceUnavailableError("release_mismatch")
+            manifest = json.loads(args.staging_manifest.read_text())
+            if manifest["created_by_run_id"] != record["workflow_run_id"]:
+                raise EvidenceUnavailableError("staging_origin_mismatch")
+            source = production_evidence(fetch, args.repository, record, ci_jobs)
+            if not re.fullmatch(r"(staging|pr)-[0-9]+", source):
+                raise EvidenceUnavailableError("run_identity_invalid")
+            tree = _tree(fetch, args.repository, args.revision)
+            workflow_sha = hashlib.sha256(args.ci_workflow.read_bytes()).hexdigest()
+            print(
+                f"ci_evidence=reused unit={args.unit} source={source} "
+                f"staging_run={record['workflow_run_id']} staging_attempt={record['workflow_run_attempt']} "
+                f"tree={tree} workflow_sha256={workflow_sha}"
+            )
+            with args.github_output.open("a", encoding="utf-8") as output:
+                output.write(f"ci_evidence={source}\n")
+            return 0
         evidence = find_evidence(fetch, args.repository, args.revision, args.unit, ci_jobs)
     except EvidenceUnavailableError as exc:
         print(f"ci_evidence=unavailable unit={args.unit} reason={exc}")

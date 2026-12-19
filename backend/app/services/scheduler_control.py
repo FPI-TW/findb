@@ -17,6 +17,7 @@ from app.models.registry import (
     AdminAuditEvent,
     DatasetRegistry,
     FullMarketAdmission,
+    HistoricalBackfillRequest,
     SchedulerControl,
     SchedulerControlLane,
     SchedulerDataset,
@@ -320,6 +321,40 @@ def _check_source_scope(db: AsyncSession, row: SchedulerControl) -> None:
     )
     if not provider_matches or not datasets_match:
         raise SchedulerControlScopeError("Source credential is not authorized for this scheduler")
+
+
+async def deployment_ready(db: AsyncSession, row: SchedulerControl) -> bool:
+    """Do not poll, acknowledge or mutate a control on behalf of a running consumer."""
+    from app.services.provider_work import deployment_work_pending
+
+    _check_source_scope(db, row)
+    if row.retired_at is not None or row.desired_state != "stopped":
+        return False
+    lanes = {report.lane: report for report in row.lanes}
+    if {DEFAULT_LANE, *lanes} != set(provider_lanes(row.provider)):
+        return False
+    now = utc_now()
+    limit = 3 * get_settings().SCHEDULER_EXPECTED_CYCLE_INTERVAL_SECONDS
+    reports: list[SchedulerControl | SchedulerControlLane] = [row, *lanes.values()]
+    for report in reports:
+        heartbeat = report.last_heartbeat_at
+        if (
+            report.observed_state != "stopped"
+            or heartbeat is None
+            or not 0 <= (now - ensure_utc(heartbeat)).total_seconds() <= limit
+        ):
+            return False
+    historical = (
+        select(HistoricalBackfillRequest.request_id)
+        .where(
+            HistoricalBackfillRequest.provider == row.provider,
+            HistoricalBackfillRequest.status.in_(("running", "queued")),
+        )
+        .exists()
+    )
+    if await db.scalar(select(historical)):
+        return False
+    return not await deployment_work_pending(db, row.provider)
 
 
 async def poll_scheduler_control(

@@ -167,6 +167,7 @@ Scope或reviewed workload不一致時consumer必須fail closed。
 
 ```http
 GET  /api/v1/source/scheduler-controls/{scheduler_key}/authorization
+GET  /api/v1/source/scheduler-controls/{scheduler_key}/deployment-readiness
 GET  /api/v1/source/full-market/authorization?consumer=full_market
 GET  /api/v1/source/full-market/authorization?consumer=maintenance
 POST /api/v1/source/historical-backfills/{item_id}/authorization
