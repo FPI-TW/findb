@@ -29,6 +29,8 @@ export const reasonLabels: Record<string, string> = {
   rate_limited: "來源請求頻率受限",
   halted: "暫停交易",
   no_trade: "無成交紀錄",
+  no_source_row: "來源檔案沒有此標的",
+  normalization_failed: "資料檢查未通過",
   pending: "尚待交付",
   permission_denied: "權限不足",
   source_error: "來源錯誤",

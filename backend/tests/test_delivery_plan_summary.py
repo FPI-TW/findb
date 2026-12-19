@@ -21,7 +21,7 @@ from app.services.delivery_plan_summary import (
     backfill_missing_summaries,
     refresh_plan_summary,
 )
-from app.services.full_market import record_outcome
+from app.services.full_market import classify_plan, record_outcome
 from app.services.ingestion import IngestionService
 from app.services.market_freshness import list_market_freshness
 from app.services.normalize.contracts import (
@@ -106,6 +106,53 @@ async def test_outcome_and_actual_write_override_update_summary(test_session):
     assert (stored.data_count, stored.no_data_count, stored.missing_count) == (1, 0, 1)
     assert stored.latest_run_id == run.run_id and stored.last_completed_at is not None
     assert member.outcome == "no_data"  # Original durable evidence remains immutable.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["no_source_row", "normalization_failed"])
+async def test_a_blocked_member_keeps_the_reason_it_was_reported_with(test_session, reason):
+    """No row in the provider's file and a row Source refused are not source errors (#932)."""
+    dataset, _, plan = await _activated_plan(test_session, count=1)
+    member = await test_session.scalar(
+        select(DailyDeliveryMember)
+        .where(DailyDeliveryMember.plan_id == plan.plan_id)
+        .order_by(DailyDeliveryMember.member_key)
+    )
+    blocked = DeliveryOutcomeRequest(
+        version=1,
+        work_item_id=plan.parts[0].work_item_id,
+        member_key=member.member_key,
+        outcome="blocked",
+        reason=reason,
+    )
+    await record_outcome(
+        test_session,
+        plan.plan_id,
+        blocked,
+        provider="taifex",
+        allowed_datasets=[dataset.dataset_key],
+    )
+    stored = await summary(test_session, plan.plan_id)
+    assert (stored.blocked_count, stored.missing_count) == (1, 1)
+    stored_plan = await test_session.get(DailyDeliveryPlan, plan.plan_id)
+    states = {
+        item.member.member_key: (item.state, item.reason)
+        for item in await classify_plan(test_session, stored_plan)
+    }
+    assert states[member.member_key] == ("blocked", reason)
+
+
+@pytest.mark.parametrize("reason", ["no_source_row", "normalization_failed"])
+def test_the_new_reasons_only_block(reason):
+    with pytest.raises(ValueError, match="no_data requires"):
+        DeliveryOutcomeRequest(
+            version=1,
+            work_item_id="part",
+            member_key="MPU",
+            outcome="no_data",
+            reason=reason,
+            evidence=None,
+        )
 
 
 @pytest.mark.asyncio

@@ -26,6 +26,9 @@ NO_DATA_NOT_CORROBORATED = "no_data_not_corroborated"
 DATED_UNIVERSE_REQUIRED = "taifex_dated_universe_required"
 # Plan conflict for a calendar-required feed whose date has no published calendar.
 CALENDAR_UNPUBLISHED = "CALENDAR_UNPUBLISHED"
+# Blocked reasons that name what ``source_error`` used to cover: the provider's shared
+# file has no row for the member, or Source refused the delivered row (#932).
+SOURCE_ERROR_REFINEMENTS = frozenset({"no_source_row", "normalization_failed"})
 # Only fixed protocol vocabulary may enter logs; response details can contain
 # private scope or credentials and must never be copied into an exception.
 PROVIDER_WORK_CONFLICT_CODES = frozenset(
@@ -397,4 +400,12 @@ class FullMarketSourceClient:
         }
         if evidence is not None:
             body["evidence"] = evidence
-        return self.request("POST", f"delivery-plans/{plan_id}/outcomes", body)
+        path = f"delivery-plans/{plan_id}/outcomes"
+        try:
+            return self.request("POST", path, body)
+        except FullMarketProtocolError as exc:
+            if exc.status_code != 422 or reason not in SOURCE_ERROR_REFINEMENTS:
+                raise
+        # A Source before these reasons (findb-v0.1.82 and earlier) records the member
+        # as a source error, as it did before.
+        return self.request("POST", path, {**body, "reason": "source_error"})

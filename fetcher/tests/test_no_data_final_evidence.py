@@ -191,7 +191,7 @@ def test_evidence_source_refuses_falls_back_to_the_final_blocked_outcome(tmp_pat
     assert [reason for _, reason, _ in reports[-2:]] == ["halted", "no_data_exhausted"]
 
 
-def _absent(tmp_path, monkeypatch, evidence, *, absent=True, outcome=None):
+def _absent(tmp_path, monkeypatch, evidence, *, absent=True, outcome=None, failure=None):
     """Run a round in which the provider's published data has no record of ACA."""
     from findb_fetcher.provider_adapters.base import FailureKind, ProviderFailure
 
@@ -211,7 +211,7 @@ def _absent(tmp_path, monkeypatch, evidence, *, absent=True, outcome=None):
         type(runtime.adapter),
         "classify",
         lambda self, exc, phase: (
-            ProviderFailure(FailureKind.MEMBER, code="no_source_row", absent=absent)
+            (failure or ProviderFailure(FailureKind.MEMBER, code="no_source_row", absent=absent))
             if isinstance(exc, NoRecordError)
             else classify(self, exc, phase)
         ),

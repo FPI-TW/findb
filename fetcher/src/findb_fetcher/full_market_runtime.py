@@ -2528,11 +2528,12 @@ class FullMarketRuntime:
                     ):
                         self.state.finish(key, status="manual", reason="normalization_failed")
                         if run.status != "completed" or run.failed_records:
+                            # Source refused the row itself (e.g. a DQ error), not the provider.
                             self.source.outcome(
                                 plan["plan_id"],
                                 work_item_id=part["work_item_id"],
                                 member_key=member_key,
-                                reason="source_error",
+                                reason="normalization_failed",
                             )
                         normalizing = True
                         saved_run = None

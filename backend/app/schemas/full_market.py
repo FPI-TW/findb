@@ -298,6 +298,10 @@ class DeliveryOutcomeRequest(FullMarketModel):
         "empty_response",
         # Final: the member used its last no-data retry.
         "no_data_exhausted",
+        # The provider's published shared file has no row for the member.
+        "no_source_row",
+        # Source refused the member's delivered row (DQ error or failed records).
+        "normalization_failed",
     ]
     evidence: OutcomeEvidence | None = None
 
@@ -319,6 +323,8 @@ class DeliveryOutcomeRequest(FullMarketModel):
             "source_error",
             "empty_response",
             "no_data_exhausted",
+            "no_source_row",
+            "normalization_failed",
         }:
             raise ValueError("blocked requires a failure reason")
         return self
