@@ -222,7 +222,7 @@ KRAQ→NTAQ），當天仍是缺口。
 
 它們不算 missing 或 blocked，不讓 plan 逾時、不開缺漏告警、不影響 freshness，也不計入 FactSet
 連續缺漏；summary 的 `unavailable` 與 `mapping_gap` 分別是總數與其中 mapping gap 的數量，`gaps` 以
-`status = unavailable` 列出這些成員。`is_late` 只看抓取進度：超過 deadline 時仍有 missing 或 blocked。
+`status = unavailable` 列出這些成員。`is_late` 只看抓取進度：超過 deadline 時仍有 missing 或 blocked。Admin 對待補缺的 FMP 美股個股暫時回傳 `is_late=false`。
 
 ## 啟動契約
 
@@ -330,10 +330,9 @@ Claim 不重算政策；可先建立當日請求，但必須到凍結快照的�
 
 FinLab daily 回傳 target-not-ready，或 FactSet daily 成功查詢但出現 `no_source_row` 時，以
 該交易日的排程時刻（work 凍結的 feed 的 `scheduled_time`、`source_timezone` 與 `target_date_lag_days`）加上
-發布重試窗口作為 immutable publication deadline。窗口不是逐 feed 設定，而是由完成期限推算：排程後 12 小時的
-期限減 30 分鐘，即 41,400 秒（`PUBLICATION_RETRY_WINDOW_SECONDS`；最後一輪與無資料的最後一輪同為期限前
-30 分鐘，留給最後的交付完成 normalization）。所以只有完成期限一個時間點結束當日任務，期限前不會出現沒有任何
-執行的空檔（Owner 於 2026-11-25 決定，#708）。Source execution-config 仍以 `publication_retry_window_seconds`
+發布重試窗口作為 immutable publication deadline。窗口不是逐 feed 設定，而是由完成期限推算：排程後 6 小時的
+期限減 30 分鐘，即 19,800 秒（`PUBLICATION_RETRY_WINDOW_SECONDS`；最後一輪與無資料的最後一輪同為期限前
+30 分鐘，留給最後的交付完成 normalization）。Source execution-config 仍以 `publication_retry_window_seconds`
 發布這個推算值（Fetcher runtime 內部的 feed 欄位是 `completion_window_seconds`）；work 建立時凍結 feed，
 部署前建立的 work 沿用當時的窗口。不從 work 建立時間起算：停止後補抓的過去日期，排程窗口早已過去，
 缺列即為最終結果，不會再等一整個窗口。
@@ -388,7 +387,7 @@ Fetcher checkpoint 與 Source 回報的成員狀態代表：
 | `source_rejected` | Source 拒收該檔的交付內容（409、422）：該檔轉 manual 並阻擋 plan，但同一輪其他成員照常交付，連續 3 檔才結束這一輪。401、403、5xx 是憑證或 Source 的問題，仍立即結束這一輪 |
 | `member_not_published` | 逐檔發布的 provider（FMP）在重試窗口結束時仍未發布該檔：只影響該檔，不阻擋 plan，其他成員完成後工作以 `partial` 結算。整份一起發布的 provider 在窗口結束時記 `target_not_ready`，仍阻擋 plan |
 | `no_data` | Twelve Data 回報該檔該日無資料，或單檔回 404（`not_found`，例如清單已列出但日線尚未提供的新代號），不停止其他成員；依額度重試，不算成功或 no_data。兩者以 Fetcher SQLite `full_work_diagnostic.category` 分辨，Admin API 與 Dashboard 都只顯示 `source_error` |
-| `no_data_exhausted` | `no_data` 額度耗盡（共 6 次：plan 重試輪每輪結算後依序等待 30、60、60、120 分鐘，最後一輪固定在截止時間前 30 分鐘，也就是開始後 11 小時 30 分；進度見 Fetcher SQLite `full_no_data_round`），缺漏須另行回補；只影響該檔。Breaker 連續觸發 5 次且其間沒有資料才結束 plan，此時先查是否為未發布休市日 |
+| `no_data_exhausted` | `no_data` 額度耗盡（共 6 次：plan 重試輪每輪結算後依序等待 30、60、60、120 分鐘，最後一輪固定在截止時間前 30 分鐘，也就是開始後 5 小時 30 分；進度見 Fetcher SQLite `full_no_data_round`），缺漏須另行回補；只影響該檔。Breaker 連續觸發 5 次且其間沒有資料才結束 plan，此時先查是否為未發布休市日 |
 | `prepared/normalizing` | 應查 Backend run 與序列收據；可能已完成，不能據此宣稱 queue 卡住 |
 | `source_proven_no_trade` | 已完成。FinLab 當日四個價格全空、成交量為空或 0，視為當日沒有成交，附整張表 bundle 的 SHA-256 回報 `no_trade` 證據；TAIFEX 依報表的無成交列。<br>FinLab 價格全空但成交量大於 0 不算無成交，而是照常交付一列日 K（成員狀態為一般的已完成）：開、高、低、收都填該成員最近一個有值的收盤價（不限前一個交易日，除權息日也一樣），成交量照 FinLab 的值。這種成員每個交易日都有，成交股數多半不足一張。共用的五表 bundle raw 保留原始空值，並在 `close.previous` 記下所用的收盤價與其日期 |
 | `member_unavailable` | Provider 回應本身正常，但只有該成員不能使用，或 provider 明確表示只有該檔不能取得（例如 FMP 方案不含該指數，`FailureKind.MEMBER`）。只擋下該檔，不重試、不重新下載共用表或報表、不結束這一輪；Backend 記為 blocked，細分原因看 `full_work_diagnostic.category` 的 `member:<code>`：<br>FinLab：部分價格欄位空值、價格全空且成交量大於 0 卻沒有任何較早的收盤價、OHLC 越界、成交量非整數（`source_error`），或表中還沒有這個代號，例如剛上市（`member:missing_symbol`，`empty_response`）。<br>Twelve Data：回應屬於同代號的另一個掛牌，也就是幣別與凍結 release 成員不同、商品類型不在允許的股票類型內，或指定交易所／MIC 時回應的交易所／MIC 不符（`member:identity_mismatch`，`source_error`）。例如 2026-12-07 剛在 Nasdaq 上市的 TSGB，Twelve Data 回的是倫敦交易所的同代號 ETF；該檔的日線值不能用：開盤或收盤落在最高、最低之外，或最高低於最低（`member:ohlc_bounds`）、價格不是數字（`member:non_numeric`）、不是有限值（`member:non_finite`）、為負（`member:negative`）、成交量非整數（`member:volume_not_integer`），都記 `source_error`。回應格式本身的錯誤（status、meta、日期格式等）可能影響所有成員，依 `retry_exhausted` 的規則：該檔扣額度、其他成員照常抓，連續 3 檔才結束這一輪。<br>TAIFEX：該列沒有任何觀測值（`member:no_observation`，`source_error`）；plan 凍結的是同一交易日的 dated universe，而當日報表沒有該 contract／session（`member:missing_contract`，`empty_response`）。#307 之前以較舊 universe 凍結的 plan 缺 contract 時，可能是 universe 落後於轉倉，以一般 `source_error` 扣該檔額度並重試，同一輪其他 contract 照常交付 |
@@ -428,7 +427,7 @@ FinLab 的價格表每天台北 15:32、16:32、18:32、21:32 各更新一次，
   2026-11-16 到 11-26 的版本都在 18:48–18:54 出現；11-13 以前的第二版在 21:32 那次（21:48–21:53）才出現。
 - 日 K 排程是台北 19:30（2026-11-26 起，原本 18:00）：一般日子第一次嘗試就拿到最終版，不再每天白等三輪。
 - 到台北 22:15 仍不是最終版（18:32 與 21:32 兩次都沒有發布）時照樣取表，並輸出一行
-  `{"finlab_final_publication_missing": {...}}`，欄位相同。日 K 的發布等待持續到完成期限前 30 分鐘（隔日 07:00），
+  `{"finlab_final_publication_missing": {...}}`，欄位相同。日 K 的發布等待持續到完成期限前 30 分鐘（隔日 01:00），
   所以 22:15 之後一定還有一輪。這種日子的成交量可能偏小，隔天的改值偵測會列出來。
 - 補抓過去的日期與 historical 回補讀到的表，發布時間都晚於該日 18:32，不受影響。
 - 等待期間日 K 的重試排到佇列尾端。四條盤中 feed 在自己的 `intraday` 執行線（#691），不和日 K 共用佇列，
@@ -463,7 +462,7 @@ FinLab daily 的抓表失敗是整個 cohort 共用的失敗，不記在任何�
 | `quota` | 整個 plan 等 30 分鐘後重試，結算為 `retry`／`DAILY_PROVIDER_UNAVAILABLE` |
 | 其他（`network`、`timeout`、`killed`、表格無法通過驗證等） | 整個 plan 等 5 分鐘後重試，同上 |
 
-抓表失敗會一直重試到 plan 凍結的完成期限（`deadline_at`，排程後 12 小時），到期仍未成功時，work 以
+抓表失敗會一直重試到 plan 凍結的完成期限（`deadline_at`，排程後 6 小時），到期仍未成功時，work 以
 `failed`／`DAILY_PROVIDER_OUTAGE_EXHAUSTED` 結束。所有 provider 的 outage 都用這個期限，不再有各自的固定時數。Work 結束後成員仍是 pending，
 缺漏以 historical 回補。「目標日期尚未發布」不屬於這裡，仍走上面的發布等待。Historical 的抓表失敗本來就以日期為單位重試
 （每個日期最多 5 次），沒有改變。TAIFEX 的報表 outage 同樣到完成期限為止，但只延後當下那個成員，不讓整個 plan 一起等待。
@@ -751,7 +750,7 @@ Production 每日執行四條 feed，Serve 查詢見
   （`classification_gap`，常見於新上市或轉上櫃的第一天）是例外：名單更新時只對這些成員查一次 FinLab 日 K
   價格表，有該代碼就是 mapped，和日 K 的規則相同；價格表沒有或查詢失敗就維持 gap（#767）。這次查詢的表存成
   該 dataset 的 `price-close` 證據；帳號或額度錯誤時，名單更新照日 K 的規則停止。
-- **排程**：台北 19:35，完成期限為隔日 07:35（開始後 12 小時）。四條盤中 feed 在 FinLab 的 `intraday`
+- **排程**：台北 19:35，完成期限為隔日 01:35（開始後 6 小時）。四條盤中 feed 在 FinLab 的 `intraday`
   [執行線](../architecture/provider_work.md#權威範圍與排序)，由 `findb-full-market-intraday-finlab` 執行，有自己的
   佇列與 owner；日 K（19:30）、名單更新與 historical 在 `default`，由 `findb-full-market-finlab` 執行，不再排在
   4–6 小時的盤中工作後面。兩條 lane 共用 FinLab 帳號的額度、cooldown 與同一個 control：Owner 的 start／stop 同時
@@ -1389,23 +1388,23 @@ HK 新抓取使用 FactSet 與 `market_eod.v2`；Twelve Data 只負責 US，HK �
 ### Catalog 排程與 frozen deadline
 
 新 plan deadline 與沒有 plan 的 missing-delivery 判定共用 Backend `feed_schedule` resolver。
-所有 feed 同一條規則：排程開始後 12 小時，以排程的時區計算（catalog 載入時檢查，不符即失敗）。
-換算成台北時間（皆為交易日的次日）：
+所有 feed 同一條規則：排程開始後 6 小時，以排程的時區計算（catalog 載入時檢查，不符即失敗）。
+換算成台北時間（TAIFEX 為交易日當天，其餘為交易日的下一個日曆日）：
 
 | Feed | 排程 | 完成期限（台北） |
 | --- | --- | --- |
-| TAIFEX `tw_futures_eod` | 台北 17:00 | 05:00 |
-| FinLab `tw_equity_eod`、`tw_etf_eod` | 台北 19:30 | 07:30 |
-| FinLab 四條盤中 | 台北 19:35 | 07:35 |
-| FinLab `tw_market_panel_early` | 台北 20:00 | 08:00 |
-| FinLab `tw_market_panel_late` | 台北 22:00 | 10:00 |
-| FactSet `hk_equity_eod`、FMP `hk_index_eod` | 香港 20:00 | 08:00 |
-| HKEX `hk_equity_official_eod`、`hk_index_constituents`、`hk_index_changes` | 香港 21:05 | 09:05 |
-| FMP `us_equity_fmp_eod` | 紐約 17:30（台北次日冬令 06:30、夏令 05:30） | 18:30（美國夏令時間 17:30） |
-| FMP `us_index_eod` | 紐約 19:15（台北次日冬令 08:15、夏令 07:15） | 冬令 20:15、夏令 19:15 |
-| FMP `us_dollar_index_eod` | 紐約 17:15 | 18:15（美國夏令時間 17:15） |
-| TWSE `tw_twse_index_eod`、TPEx `tw_tpex_index_eod` | 台北 18:15 | 06:15 |
-| TWSE、TPEx 四個三大法人 feed | 台北 22:00 | 10:00 |
+| TAIFEX `tw_futures_eod` | 台北 17:00 | 23:00 |
+| FinLab `tw_equity_eod`、`tw_etf_eod` | 台北 19:30 | 01:30 |
+| FinLab 四條盤中 | 台北 19:35 | 01:35 |
+| FinLab `tw_market_panel_early` | 台北 20:00 | 02:00 |
+| FinLab `tw_market_panel_late` | 台北 22:00 | 04:00 |
+| FactSet `hk_equity_eod`、FMP `hk_index_eod` | 香港 20:00 | 02:00 |
+| HKEX `hk_equity_official_eod`、`hk_index_constituents`、`hk_index_changes` | 香港 21:05 | 03:05 |
+| FMP `us_equity_fmp_eod` | 紐約 17:30（台北次日冬令 06:30、夏令 05:30） | 12:30（美國夏令時間 11:30） |
+| FMP `us_index_eod` | 紐約 19:15（台北次日冬令 08:15、夏令 07:15） | 冬令 14:15、夏令 13:15 |
+| FMP `us_dollar_index_eod` | 紐約 17:15 | 12:15（美國夏令時間 11:15） |
+| TWSE `tw_twse_index_eod`、TPEx `tw_tpex_index_eod` | 台北 18:15 | 00:15 |
+| TWSE、TPEx 四個三大法人 feed | 台北 22:00 | 04:00 |
 
 既有 plan 以儲存的 `deadline_at` 判定，不因後續
 catalog 修改提早或延後告警。Bounded US 09:15 是另一政策，使用自己的 timezone／day offset。
@@ -1419,9 +1418,9 @@ FMP 提供 76 檔市場指數的日線（港股 3、美股 72、美元指數 1�
 
 | Dataset | 指數 | 排程 | 完成期限 | 交易日曆 |
 | --- | --- | --- | --- | --- |
-| `hk_index_eod` | `^HSI`、`^HSCE`、`512.HK` | 香港時間 20:00，當天 | 隔天 08:00 HKT | HK |
-| `us_index_eod` | 第一批 8（`^GSPC`、`^NDX`、`^DJI`、`^IXIC`、`^RUT`、`^VIX`、`^SOX`、`^NYA`）、主要指數與羅素 12、S&P 500 類股與精選類股 22、產業 10、波動率 14、利率 5、商品 1（`^SPGSCI`） | 紐約 19:15，當天 | 隔天 07:15（紐約） | US |
-| `us_dollar_index_eod` | `DX-Y.NYB` | 紐約時間 17:15，當天 | 隔天 05:15（紐約） | US |
+| `hk_index_eod` | `^HSI`、`^HSCE`、`512.HK` | 香港時間 20:00，當天 | 隔天 02:00 HKT | HK |
+| `us_index_eod` | 第一批 8（`^GSPC`、`^NDX`、`^DJI`、`^IXIC`、`^RUT`、`^VIX`、`^SOX`、`^NYA`）、主要指數與羅素 12、S&P 500 類股與精選類股 22、產業 10、波動率 14、利率 5、商品 1（`^SPGSCI`） | 紐約 19:15，當天 | 隔天 01:15（紐約） | US |
+| `us_dollar_index_eod` | `DX-Y.NYB` | 紐約時間 17:15，當天 | 當天 23:15（紐約） | US |
 
 - 三條 feed 共用一個 control `full_market_fmp_v1`，控制列顯示同一交易日期最早啟動的 feed（香港 20:00）。
 - **美元指數獨立排程**（Owner 於 2026-11-25 決定，#713）：`DX-Y.NYB` 幾乎 24 小時交易，紐約約 20:00 之後 FMP 會以
@@ -1447,9 +1446,9 @@ FMP 提供 76 檔市場指數的日線（港股 3、美股 72、美元指數 1�
   沿用前一交易日收盤（`^W5000` 2026-12-02、12-07 各出現一次，正確值由隔天重抓前一交易日補上）。這種列開盤落在高低區間外，
   DQ 一定擋，所以 Fetcher 把它當成尚未發布（`fmp_row_provisional`）：每日工作照上一點重試，回應不存成可重用的回應，
   下一輪重新問 FMP；歷史回補的過去日期記為 `invalid`／`row_structure_invalid`。開高低收全部相等的列是真的沒有變動，照常寫入。
-- **重試窗口與完成期限**：完成期限與所有 feed 相同，固定為排程後 12 小時
+- **重試窗口與完成期限**：完成期限與所有 feed 相同，固定為排程後 6 小時
   （`COMPLETION_DEADLINE_HOURS_AFTER_SCHEDULE`）；尚未發布的指數每 15 分鐘重試，直到期限前 30 分鐘
-  （美股組到紐約次日 06:45，台北冬令 19:45、夏令 18:45、港股組到隔天 07:30 HKT），期限時仍有缺漏或受阻成員就判為逾時。
+  （美股組到紐約次日 00:45，台北冬令 13:45、夏令 12:45、港股組到隔天 01:30 HKT），期限時仍有缺漏或受阻成員就判為逾時。
 - **只有收盤可信的指數**（`app/services/index_quality.py` 的 `CLOSE_ONLY_INDICES`，Owner 於 2026-11-25 決定，#713）：
   `^NYA`、`^RUT`、`^RUA`、`^RLG`、`^RLV`、`^SPXEW`、`^PSE`、`^XAX`。2026-10-20～11-24 與 Yahoo 比對，收盤全部一致，
   開高低在 25 天中有 13～21 天不同；這些指數沒有可靠的官方開盤價，各家自行補值（Yahoo 多半填前一天收盤），
@@ -1488,18 +1487,18 @@ Twelve Data 每日抓取、FMP 補缺（#852）。兩個 dataset 寫入同一張
 | 切換前的日期 | `twelve_data`／`us_equity_eod` | `fmp`／`us_equity_fmp_eod` |
 
 對照表在 `app/services/complement_feeds.py`（`COMPLEMENT_FEEDS`），兩個方向都列：每一組記錄補缺的 feed、它的代號寫法、
-成員被補到時的理由，以及在期限前多久排入。一個日期的主要來源是擁有當天每日計畫的 feed。
+成員被補到時的理由與補缺排程規則。一個日期的主要來源是擁有當天每日計畫的 feed。
 
 ### 每個交易日的流程
 
-時間都是紐約時間，隨美國夏令時間移動；台北時間冬令加 13 小時、夏令加 12 小時。
+除 Twelve Data 補缺外，時間都是紐約時間，隨美國夏令時間移動；台北時間冬令加 13 小時、夏令加 12 小時。
 
 | 時間 | 動作 | 由誰執行 |
 | --- | --- | --- |
 | 17:30（收盤後 1.5 小時） | 第一次抓取：下載一次 `eod-bulk`，把檔案裡有的成員逐檔交付，約 40 分鐘 | `findb-full-market-equity-fmp` |
 | 20:00（收盤後 4 小時） | 完整覆蓋：同一天全部成員再抓一次，覆蓋已寫入的值並補上新出現的成員 | `findb-historical-equity-fmp` |
-| 次日 05:15（期限前 15 分鐘） | Twelve Data 補缺：只抓當天沒有任何列的成員，一輪結束 | `findb-historical-twelve-data` |
-| 次日 05:30 | 完成期限（排程加 12 小時） | |
+| 23:30 | FMP 交付截止。完整即完成，仍有缺口則顯示「待補缺」 | |
+| 台北次日 18:00 | Twelve Data 補缺，只抓缺口 | `findb-historical-twelve-data` |
 
 - **名單**：FMP 的 maintenance 在排程前讀 Nasdaq 兩份官方清單，建立並發布當天名單，規則與 Twelve Data 的名單共用
   （`full_market_universe.parse_nasdaq`）；`provider_symbol` 是代號把 `.` 換成 `-`（`BIO.B` → `BIO-B`）。
@@ -1529,13 +1528,15 @@ Twelve Data 每日抓取、FMP 補缺（#852）。兩個 dataset 寫入同一張
   - 它是一般的回補，走 FMP `equity` 執行線的 historical consumer：較新的抓取覆蓋同一家較舊的列。完成後這一天
     FMP 不再抓。排入失敗只記 `same_day_overwrite=failed`，不影響當天的 daily。
 - **Twelve Data 補缺**（`app/services/complement_backfill.py`）：
-  - 日期在 FMP plan 完成期限前 15 分鐘到期（紐約次日 05:15，台北冬令 18:15、夏令 17:15），排入一筆
+  - 自美股交易日下一個日曆日的台北時間 18:00 起排入一筆
     `us_equity_eod` 的回補，request key `complement:us_equity_eod:<日期>`，建立者 `system:complement-backfill`。
   - 名單借用 FMP 同日 plan 的 release；預設只補缺口：當天已有列的成員（不論來源）與已有 no_data 證據的成員不抓。
   - Dispatcher 的監控迴圈每輪（`DELIVERY_MONITOR_SECONDS`，預設 60 秒）在掃描前排入到期的日期，只在 FMP 的
     scheduler control 為 running 時排；FMP 每建立一個 plan 也排一次（不含這份 plan 自己），停機後恢復時補上期間
     到期的日期。每次回看最近 7 個已到期的 plan，每個日期只排一次。
-  - Twelve Data 的回補要排隊時可能在期限後才完成，這天會短暫告警，補完後恢復。建立失敗只記
+  - 週五交易日於週六補缺，全年固定 UTC 10:00。實際抓取時間取決於佇列與配額。
+  - FMP 截止後仍有缺口，在等待排入、排隊或執行期間顯示「待補缺」，不計逾時。補缺完成、部分完成、失敗或取消後，
+    監控依 FMP 的最新摘要判定，仍缺才告警。沒有 plan 或未排入且已超過七個 plan 回看範圍的日期照常告警。建立失敗只記
     `complement_backfill=failed`，不影響 FMP 的 plan，下一輪再排。
 - **完整度**：FMP 的 plan 把 Twelve Data 寫入的成員算成有資料（`classify_plan` 記為 `data`，理由
   `twelve_data_complement`；成員原本記錄的 outcome 不變），Twelve Data 的 run 寫入後重算該 plan 的摘要。
@@ -1577,7 +1578,7 @@ Twelve Data 每日抓取、FMP 補缺（#852）。兩個 dataset 寫入同一張
     缺口判斷不再選它，Twelve Data 回補日期的完成判斷把它算入（proof 另記 `complemented`），只剩 FMP 已補成員的
     回補日期由 `partial` 改為 `completed`（`recheck_citing_dates`）。回補結案時另一方已寫完剩餘缺口的日期，
     直接以 `completed` 結算。這兩項判斷對兩個方向都適用。
-  - 這些日期不再自動排入補缺：期限前的自動排入只對 catalog 有每日抓取的那一方做。要補時由 Owner 建立
+  - 這些日期不再自動排入補缺：自動排入只對 catalog 有每日抓取的那一方做。要補時由 Owner 建立
     `us_equity_fmp_eod` 的回補。
 
 ### FMP 檔案與數值
@@ -1628,7 +1629,7 @@ HSICS 產業分類與恒指各指數的成分股。Source provider 名稱維持 
 
 ### 排程與完成判定
 
-- 兩條 feed 都是固定成員的 daily plan，香港 21:05 抓當天、期限隔日 09:05，和 `hk_equity_official_eod` 共用
+- 兩條 feed 都是固定成員的 daily plan，香港 21:05 抓當天、期限隔日 03:05，和 `hk_equity_official_eod` 共用
   `full_market_hkex_v1`：
   - `hk_index_constituents`（`index_constituents.v1`）：成員 `HSI`、`HSCI`，各為當天的成分股表現 PDF。
   - `hk_index_changes`（`index_constituent_changes.v1`）：成員是 18 個指數代碼，各為變動 xlsx 的一個 sheet。
@@ -1744,14 +1745,14 @@ Serve 端點（`/serve/eod/bias-ratios`、`/serve/institutional-flows`、`/ranki
 
 | Dataset | 來源端點 | 排程（台北） | 完成期限 |
 | --- | --- | --- | --- |
-| `tw_twse_index_eod`（`^TWII`） | `/rwd/zh/TAIEX/MI_5MINS_HIST`＋`/rwd/zh/afterTrading/FMTQIK`（月資料） | 18:15 | 隔日 06:15 |
-| `tw_tpex_index_eod`（`^TWOII`） | `/www/zh-tw/indexInfo/inx`＋`/www/zh-tw/afterTrading/tradingIndexRpk`（月資料） | 18:15 | 隔日 06:15 |
-| `tw_twse_institutional_summary` | `/rwd/zh/fund/BFI82U` | 22:00 | 隔日 10:00 |
-| `tw_twse_institutional_stock` | `/rwd/zh/fund/T86` | 22:00 | 隔日 10:00 |
-| `tw_tpex_institutional_summary` | `/www/zh-tw/insti/summary` | 22:00 | 隔日 10:00 |
-| `tw_tpex_institutional_stock` | `/www/zh-tw/insti/dailyTrade` | 22:00 | 隔日 10:00 |
+| `tw_twse_index_eod`（`^TWII`） | `/rwd/zh/TAIEX/MI_5MINS_HIST`＋`/rwd/zh/afterTrading/FMTQIK`（月資料） | 18:15 | 隔日 00:15 |
+| `tw_tpex_index_eod`（`^TWOII`） | `/www/zh-tw/indexInfo/inx`＋`/www/zh-tw/afterTrading/tradingIndexRpk`（月資料） | 18:15 | 隔日 00:15 |
+| `tw_twse_institutional_summary` | `/rwd/zh/fund/BFI82U` | 22:00 | 隔日 04:00 |
+| `tw_twse_institutional_stock` | `/rwd/zh/fund/T86` | 22:00 | 隔日 04:00 |
+| `tw_tpex_institutional_summary` | `/www/zh-tw/insti/summary` | 22:00 | 隔日 04:00 |
+| `tw_tpex_institutional_stock` | `/www/zh-tw/insti/dailyTrade` | 22:00 | 隔日 04:00 |
 
-- 期限都是排程後 12 小時。
+- 期限都是排程後 6 小時。
 - 四張三大法人表原本排在 TWSE 彙總 15:30、個股 16:45、TPEx 17:30，取 2026-11-25～27 每分鐘觀測的最後一次變動
   時間加 15 分鐘，再進位到 15 分。2026-12-17 發現交易所在這些時間之後還會修正當天的投信買進、賣出（兩邊的彙總與
   TWSE 個股表都有，12-04～12-17 每天都不同；隔天才抓的日期則一致），所以 2026-12-18 先全部改到 22:00，等量出

@@ -39,9 +39,8 @@ class Complement:
     reason: str
     # This provider's symbol of a canonical one.
     symbol: Callable[[str], str]
-    # How long before the primary plan's deadline a date is queued; see
-    # ``complement_backfill``.
-    lead: timedelta
+    # Legacy reverse direction only. Twelve Data runs at a fixed Taipei time.
+    lead: timedelta | None
 
     @property
     def feed(self) -> tuple[str, str]:
@@ -73,9 +72,7 @@ COMPLEMENT_FEEDS: dict[tuple[str, str], Complement] = {
         dataset_key="us_equity_eod",
         reason="twelve_data_complement",
         symbol=_unchanged,
-        # Once, long after FMP's last fetch of the date, and settled before the
-        # deadline makes the date overdue.
-        lead=timedelta(minutes=15),
+        lead=None,
     ),
 }
 _COMPLETED_RUNS = ("completed", "completed_with_errors")

@@ -1874,7 +1874,7 @@ async def get_market_freshness(
                 slot_id=cast(CanonicalSlotId, row.slot_id),
                 scheduled_local_time=row.scheduled_local_time,
                 timezone=row.timezone,
-                status=row.status,
+                status="partial" if row.status == "pending_complement" else row.status,
                 expected_data_date=row.expected_data_date,
                 coverage_data_date=row.coverage_data_date,
                 last_successful_update_at=row.last_successful_update_at,

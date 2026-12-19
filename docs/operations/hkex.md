@@ -65,7 +65,7 @@ Fetcher 只持有 FinDB 簽發的 HKEX Source key（`fetcher-hkex`），使用 T
 整點前後一分鐘內才第一次取得；換網址參數並送 `Cache-Control: no-cache` 也一樣。21:00 前的 404 來自 HKEX 的網站伺服器
 （`Cache-Control: private`），不是 CDN 存下的回應，所以 `Last-Modified` 只代表檔案產生時間。
 
-因此排程為香港時間 21:05、完成期限隔天 09:05（排程加 12 小時）。FactSet 港股是 20:00、隔天 08:00；兩者的合併結果與寫入
+因此排程為香港時間 21:05、完成期限隔天 03:05（排程加 6 小時）。FactSet 港股是 20:00、隔天 02:00；兩者的合併結果與寫入
 順序無關。
 
 ## 合併方式

@@ -112,8 +112,7 @@ async def delivery_monitor_loop(
 ) -> None:
     """Run monitor scans independently and serially with one immediate startup scan.
 
-    Each round also queues the complement backfills due before a primary feed's
-    deadline, so their gaps fill before the scan would alert on them.
+    Each round queues due complement backfills before evaluating delivery alerts.
     """
     while True:
         await queue_complement_backfills_safely(session_factory)

@@ -37,7 +37,7 @@ release ID、members、parts 及 checksum 未變。單日重跑或本機 fixture
 需明確執行上述維護入口。既有發布差異門檻與人工例外規則維持。
 
 Daily 排程為香港時間 20:00，與 HKEX 每日報表同一時段；FactSet 不另設抓取窗口，完成期限沿用全
-provider 共用的排程後 12 小時（隔天 08:00）。
+provider 共用的排程後 6 小時（隔天 02:00）。
 Daily plan 凍結完整 published cohort。`FACTSET_SKIP_NON_TRADING_DAYS=true` 是預設值；
 daily 與歷史回補（含 preview）都依這個開關略過休市日。缺少已發布日曆時沿用既有週一至週五規則。
 
@@ -128,7 +128,7 @@ FactSet 一次整批載入一個市場日，停牌的 listing 不會有列；港
 （約 4%）。若要求全部到齊，每天都要等滿重試期限。已發布的 snapshot 立即成為 authoritative，
 沒有列的成員記為 `missing`／`no_source_row`，daily work 結算為 `partial`。
 
-Daily work 在該交易日排程時刻（20:00）加 `completion_window_seconds`（期限前 30 分鐘，即隔天 07:30）的截止前，只要該日尚未發布，
+Daily work 在該交易日排程時刻（20:00）加 `completion_window_seconds`（期限前 30 分鐘，即隔天 01:30）的截止前，只要該日尚未發布，
 就只將該次結果保存為 observation，不保存可 replay 的成功 snapshot；work
 安全 close／drain 後排到 provider FIFO 尾端，最長 15 分鐘後重新查詢來源。這類等待不消耗
 local `FULL_WORK_MAX_ATTEMPTS`，但每次查詢及其 hash、計數與時間仍保留稽核。截止後仍未發布

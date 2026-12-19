@@ -80,7 +80,7 @@ X-API-Key: <source-client-key>
 `execution_profile` 必填且只接受 `full_market`（已退役的 `pilot` 回 422），`schema_version` 預設 1。
 Provider 與 feeds 依 credential 的非空合法 scope 決定，不接受 provider／environment override。
 回應為完整快照，含環境、profile、schema version、schedule digest、逐 feed 當地觸發時間與時區，
-另列 completion deadline、bounded monitor 及發布重試窗口（由期限推算，為排程後 11.5 小時）；`Cache-Control: no-store`。
+另列 completion deadline、bounded monitor 及發布重試窗口（由期限推算，為排程後 5.5 小時）；`Cache-Control: no-store`。
 沒有／無效 credential 回 401／403，無效 scope 回 403，不支援的查詢參數回 422。
 此 API 不授予抓取權限，不改 controls、first dates、plans 或 historical lease。
 設定欄位、digest 與 Admin 逐 feed 投影見 [provider metadata](../architecture/provider_metadata.md#backend-排程發布)。
@@ -233,6 +233,10 @@ feed 的市場）、`slot_ids`（control 底下各 feed 的 slot，排序後的�
 `include_feeds=false` 仍保留待啟用前提。
 `overdue` 表示 enabled 範圍內有 feed 已過完成期限仍未 fresh；Feed 明細各有自己的 `overdue`。
 `status=partial` 也涵蓋 daily 仍在交付、尚未到期限的情況，CloudWatch freshness 告警只看 `overdue`。
+FMP 美股個股到期仍有缺口且等待 Twelve Data 補缺時，Admin 顯示 `pending_complement`。
+此時該 feed 的 `overdue=false`，不計入 `late_feed_count`，其他 feed 仍各自判定。完整性矩陣、freshness feed、
+計畫列表與單日摘要以 `complement_at` 回傳預定補缺時間（美股交易日次日台北 18:00），其餘狀態為 null。
+Serve 的市場摘要沿用 `partial` 表示待補缺。
 Feed 明細新增 `runtime_eligible` 與 `activation_blockers`；全市場 aggregate freshness、
 coverage 與 feed counts 只計入 enabled 範圍，歷史 fetched／completed 與 Feed 明細仍可查詢。
 `configuration_status=ready` 不代表已啟用、已部署或通過 full-market acceptance。

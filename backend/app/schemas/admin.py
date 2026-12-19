@@ -751,6 +751,7 @@ class UniverseReleaseDiffResponse(BaseModel):
 
 
 class MarketFreshnessFeedResponse(BaseModel):
+    complement_at: datetime | None = None
     schedule: FeedScheduleView | None = None
     dataset_key: str
     source: str
@@ -770,7 +771,9 @@ class MarketFreshnessFeedResponse(BaseModel):
     configuration_error: Optional[str] = None
     runtime_eligible: bool = True
     activation_blockers: list[str] = Field(default_factory=list)
-    status: Literal["not_due", "fresh", "partial", "late", "failed", "never_received"]
+    status: Literal[
+        "not_due", "fresh", "partial", "pending_complement", "late", "failed", "never_received"
+    ]
     # Not fresh past the completion deadline; ``partial`` alone may still be delivering.
     overdue: bool = False
 
@@ -807,7 +810,9 @@ class MarketFreshnessResponse(BaseModel):
     activation_state: Optional[Literal["not_activated", "activated", "deactivated"]] = None
     active_dataset_keys: list[str] = Field(default_factory=list)
     pending_feeds: list[PendingMarketFeedResponse] = Field(default_factory=list)
-    status: Literal["not_due", "fresh", "partial", "late", "failed", "never_received"]
+    status: Literal[
+        "not_due", "fresh", "partial", "pending_complement", "late", "failed", "never_received"
+    ]
     expected_data_date: Optional[date] = None
     coverage_data_date: Optional[date] = None
     last_fetched_at: Optional[datetime] = None
@@ -1293,6 +1298,7 @@ class AdminDeliveryPlanResponse(DeliveryPlanResponse):
     """
 
     counts_synced: bool = True
+    complement_at: datetime | None = None
 
 
 class AdminDeliverySummaryResponse(DeliverySummaryResponse):
@@ -1302,6 +1308,7 @@ class AdminDeliverySummaryResponse(DeliverySummaryResponse):
     """
 
     gaps_total: int = 0
+    complement_at: datetime | None = None
 
 
 class DeliveryPlanListResponse(BaseModel):
@@ -1318,6 +1325,7 @@ class PaginatedDeliveryPlanListResponse(DeliveryPlanListResponse):
 CompletenessState = Literal[
     "complete",
     "incomplete",
+    "pending_complement",
     "late",
     "not_due",
     "not_planned",
@@ -1347,6 +1355,7 @@ class CompletenessCell(BaseModel):
 
     trade_date: date
     state: CompletenessState
+    complement_at: datetime | None = None
     plan_id: Optional[UUID] = None
     deadline_at: Optional[datetime] = None
     counts: Optional[CompletenessCounts] = None

@@ -20,6 +20,7 @@ from app.schemas.admin import (
 )
 from app.schemas.common import PaginationInfo
 from app.schemas.full_market import DeliverySummaryResponse
+from app.services.complement_backfill import complement_at, pending_complement_plans
 from app.services.effective_calendar import PROVIDER_CALENDAR_SWITCHES, execution_policy
 from app.services.full_market import _skip_response, plan_complete, plan_response, summary_response
 
@@ -91,6 +92,16 @@ def stored_summary(
     )
 
 
+def apply_complement_wait(
+    plan: DailyDeliveryPlan, summary: DeliverySummaryResponse, pending: bool
+) -> datetime | None:
+    """Keep the acquisition deadline but defer Admin lateness until the fill settles."""
+    if not pending or plan_complete(summary):
+        return None
+    summary.is_late = False
+    return complement_at(plan.trade_date)
+
+
 async def _stored_plan_rows(
     db: AsyncSession, plans_statement: Any, *, now: datetime
 ) -> list[AdminDeliveryPlanResponse]:
@@ -111,7 +122,7 @@ async def _stored_plan_rows(
         )
     ).all()
     result = []
-    for plan, stored, mapping_gap, part_unsynced in rows:
+    for plan, pending, stored, mapping_gap, part_unsynced in rows:
         summary = stored_summary(plan, stored, mapping_gap, now=now)
         result.append(
             AdminDeliveryPlanResponse(
@@ -125,6 +136,7 @@ async def _stored_plan_rows(
                 status="complete" if plan_complete(summary) else "incomplete",
                 # Lists never carry part or member detail; the summary read does.
                 parts=[],
+                complement_at=apply_complement_wait(plan, summary, pending),
                 summary=summary,
                 counts_synced=stored_counts_synced(stored, mapping_gap, part_unsynced),
             )
@@ -163,7 +175,9 @@ async def list_delivery_plans(
         else 0
     )
     stmt = (
-        select(DailyDeliveryPlan)
+        select(
+            DailyDeliveryPlan, DailyDeliveryPlan.plan_id.in_(pending_complement_plans(evaluated_at))
+        )
         .where(*filters)
         .order_by(
             DailyDeliveryPlan.trade_date.desc(),
@@ -180,10 +194,11 @@ async def list_delivery_plans(
         data = await _stored_plan_rows(db, stmt, now=evaluated_at)
     else:
         # Admin reads history; Source provider scope must not hide retired providers.
-        data = [
-            AdminDeliveryPlanResponse(**(await plan_response(db, plan)).model_dump())
-            for plan in (await db.scalars(stmt)).all()
-        ]
+        data = []
+        for plan, pending in (await db.execute(stmt)).all():
+            response = await plan_response(db, plan)
+            scheduled = apply_complement_wait(plan, response.summary, pending)
+            data.append(AdminDeliveryPlanResponse(**response.model_dump(), complement_at=scheduled))
     skips = select(DailyExecutionDecision).where(
         DailyExecutionDecision.execution_profile == profile,
         DailyExecutionDecision.kind == "skipped_calendar",

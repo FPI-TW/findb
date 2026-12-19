@@ -41,7 +41,7 @@ Historical runner／planner 不讀 daily 排程 API，也不再依賴本機排�
 - Contract 明列 current／accepted versions，並核對 `contracts/manifest.json` 與實際 artifact checksum。
   FactSet 新交付為 market_eod v2，accepted 為 v1／v2。
 - Schedule 定義交易所當地時間與 date lag；completion deadline 保留自己的 timezone／trade-date day offset 欄位，
-  但值必須是排程開始後 12 小時、與排程同時區（`COMPLETION_DEADLINE_HOURS_AFTER_SCHEDULE`），catalog 載入時
+  但值必須是排程開始後 6 小時、與排程同時區（`COMPLETION_DEADLINE_HOURS_AFTER_SCHEDULE`），catalog 載入時
   檢查。Fetcher 的 `no_data` 最後一輪重試依這個期限排定。Bounded monitor 的 US 次日 09:15、
   TW equity 當日 17:00 另行保存；其它目前停用。Publication retry window 不代表 delivery SLA。
 - Backend 的 market→時區只由 `app.services.effective_calendar.MARKETS` 維護，包含 `TAIFEX` 這類
@@ -180,11 +180,11 @@ compact separators、ASCII escape 編碼再做 SHA-256；排序後的 feed 陣�
 
 每條 feed 提供 identity、contract、`scheduled_time`、`source_timezone`、`target_date_lag_days`、
 `publication_retry_window_seconds`、獨立 `completion_deadline` 及 `bounded_monitor`。
-`publication_retry_window_seconds` 不在 catalog 設定，由完成期限推算（排程後 12 小時減 30 分鐘，41,400 秒），
+`publication_retry_window_seconds` 不在 catalog 設定，由完成期限推算（排程後 6 小時減 30 分鐘，19,800 秒），
 所以尚未發布的日期一路重試到期限前最後一輪；catalog 若宣告這個欄位即載入失敗。
 `source_timezone` 可以和交易所時區不同：目標日期是排程時區當天往前 `target_date_lag_days` 天的交易所日期，
 收盤、日曆與休市判斷仍依交易所時區，完成期限依排程時區與 lag 計算（例如美股指數於紐約 19:15 抓當天行情，
-期限為紐約次日 07:15）。`asset_class` 可為 `equity`、`etf`、`future` 或 `index`；指數名單成員的代號沿用
+期限為紐約次日 01:15）。`asset_class` 可為 `equity`、`etf`、`future` 或 `index`；指數名單成員的代號沿用
 provider 的寫法，只有 `index` 可以用 `^` 開頭（例如 `^GSPC`）。
 不包含 slot；發布窗口不是 deadline。此 endpoint 不檢查 running、universe readiness、
 quota 或 historical lease，也不建立 plan／work；取得設定不代表取得 acquisition authorization。

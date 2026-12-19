@@ -995,9 +995,9 @@ def test_only_member_published_adapters_let_a_round_pass_a_late_member() -> None
     ("since_start", "status", "retry_in"),
     [
         # Within the last quarter hour before the final round, the wait shortens to it.
-        (41400 - 600, "pending", 600),
+        (19800 - 600, "pending", 600),
         # The final round has passed: 30 minutes before the deadline, the date stops.
-        (41400 + 1, "manual", None),
+        (19800 + 1, "manual", None),
     ],
 )
 def test_an_unpublished_date_is_retried_until_30_minutes_before_its_deadline(
@@ -1010,9 +1010,9 @@ def test_an_unpublished_date_is_retried_until_30_minutes_before_its_deadline(
     from execution_config_support import publication
 
     runtime, _, _, clock, context = _finlab_runtime(tmp_path, monkeypatch, "tw_equity_eod")
-    # The window Source publishes: 12 hours to the deadline, less the final 30 minutes.
+    # The window Source publishes: 6 hours to the deadline, less the final 30 minutes.
     window = publication("finlab")["feeds"][0]["publication_retry_window_seconds"]
-    assert window == 12 * 3600 - 1800
+    assert window == 6 * 3600 - 1800
     member_key = context.plan["parts"][0]["member_keys"][0]
     context.plan["parts"][0]["member_keys"] = [member_key]
     runtime._acquire = lambda *args, **kwargs: (_ for _ in ()).throw(
@@ -1049,7 +1049,7 @@ def test_an_unpublished_date_is_retried_until_30_minutes_before_its_deadline(
         ).fetchone()
     assert (row["status"], row["reason"]) == (status, "target_not_ready")
     if retry_in is not None:
-        # The last retry lands exactly 30 minutes before the 12-hour deadline.
-        deadline = start + timedelta(hours=12)
+        # The last retry lands exactly 30 minutes before the 6-hour deadline.
+        deadline = start + timedelta(hours=6)
         assert row["next_at"] == pytest.approx((deadline - timedelta(minutes=30)).timestamp())
     runtime.http.close()

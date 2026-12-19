@@ -157,8 +157,8 @@ async def test_overdue_unplanned_date_reports_the_unpublished_calendar(test_sess
     await historical_admission(test_session, dataset, baseline, DAY, None)
     await test_session.commit()
 
-    # TAIFEX starts 17:00 Taipei and is due 12 hours later, 21:00 UTC.
-    evaluated_at = datetime(2026, 7, 21, 21, 1, tzinfo=timezone.utc)
+    # TAIFEX starts 17:00 Taipei and is due 6 hours later, 15:00 UTC.
+    evaluated_at = datetime(2026, 7, 21, 15, 1, tzinfo=timezone.utc)
     await delivery_monitor.scan_missing_deliveries(test_session, now=evaluated_at)
 
     alert = await test_session.scalar(
@@ -167,4 +167,4 @@ async def test_overdue_unplanned_date_reports_the_unpublished_calendar(test_sess
     assert alert is not None
     assert alert.details["code"] == "CALENDAR_UNPUBLISHED"
     assert alert.details["calendar_market"] == "TAIFEX"
-    assert alert.details["completion_deadline_at"] == "2026-07-21T21:00:00+00:00"
+    assert alert.details["completion_deadline_at"] == "2026-07-21T15:00:00+00:00"

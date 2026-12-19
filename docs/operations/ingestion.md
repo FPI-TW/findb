@@ -165,7 +165,7 @@ reference、run／job 與 canonical lineage。
 `data + no_data + unavailable = expected` 且 missing／blocked 均為零才 complete；unavailable 是 provider 無法提供的
 已知情境（無 mapping）。
 
-每條 feed 的 deadline 都是排程開始後 12 小時（逐 feed 的台北時間見
+每條 feed 的 deadline 都是排程開始後 6 小時（逐 feed 的台北時間見
 [Catalog 排程與 frozen deadline](full_market.md#catalog-排程與-frozen-deadline)）；Source 202、provider fetch
 成功、container running 都不能取代 canonical completion。API 權限、mapping、平台 quota 或資料驗證
 失敗仍保留缺口；不以 readiness、expiry 或 capacity proof 阻擋新抓取，也不縮小 universe。

@@ -497,6 +497,7 @@ export const STATUS_LABELS: Record<FreshnessStatus, string> = {
   not_due: "尚未到期",
   fresh: "已更新",
   partial: "部分完成",
+  pending_complement: "待補缺",
   late: "延遲",
   failed: "失敗",
   never_received: "從未收到",
@@ -504,7 +505,12 @@ export const STATUS_LABELS: Record<FreshnessStatus, string> = {
 
 export function freshnessVariant(status: FreshnessStatus) {
   if (status === "fresh") return "default" as const
-  if (status === "not_due" || status === "partial") return "warning" as const
+  if (
+    status === "not_due" ||
+    status === "partial" ||
+    status === "pending_complement"
+  )
+    return "warning" as const
   return "destructive" as const
 }
 
@@ -521,6 +527,12 @@ export function FeedDetails({ feeds }: { feeds: MarketFreshness["feeds"] }) {
               <Badge variant={freshnessVariant(feed.status)}>
                 {STATUS_LABELS[feed.status]}
               </Badge>
+              {feed.complement_at && (
+                <span>
+                  Twelve Data 預定補缺時間（台北）
+                  {formatDate(feed.complement_at)}
+                </span>
+              )}
               {!feed.runtime_eligible && (
                 <Badge variant="secondary">待啟用範圍</Badge>
               )}

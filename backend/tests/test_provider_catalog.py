@@ -104,7 +104,7 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
     filler = feeds["us_equity_eod"]
     assert (filler.capabilities.acquisition, filler.capabilities.historical) == (False, "declared")
     assert (filler.schedule, filler.completion_deadline, filler.lane) == (None, None, "default")
-    # One rule for every acquiring feed: due 12 wall-clock hours after its scheduled start.
+    # One rule for every acquiring feed: due 6 wall-clock hours after its scheduled start.
     assert {
         f.dataset_key: (
             f.schedule.timezone,
@@ -116,34 +116,34 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         for f in catalog.feeds
         if f.capabilities.acquisition
     } == {
-        "us_equity_fmp_eod": ("America/New_York", "17:30", "America/New_York", "05:30", 1),
-        "hk_equity_eod": ("Asia/Hong_Kong", "20:00", "Asia/Hong_Kong", "08:00", 1),
+        "us_equity_fmp_eod": ("America/New_York", "17:30", "America/New_York", "23:30", 0),
+        "hk_equity_eod": ("Asia/Hong_Kong", "20:00", "Asia/Hong_Kong", "02:00", 1),
         # HKEX's report is downloadable around 21:00.
-        "hk_equity_official_eod": ("Asia/Hong_Kong", "21:05", "Asia/Hong_Kong", "09:05", 1),
-        "hk_index_constituents": ("Asia/Hong_Kong", "21:05", "Asia/Hong_Kong", "09:05", 1),
-        "hk_index_changes": ("Asia/Hong_Kong", "21:05", "Asia/Hong_Kong", "09:05", 1),
-        "tw_equity_eod": ("Asia/Taipei", "19:30", "Asia/Taipei", "07:30", 1),
-        "tw_etf_eod": ("Asia/Taipei", "19:30", "Asia/Taipei", "07:30", 1),
-        "tw_equity_bar_1m": ("Asia/Taipei", "19:35", "Asia/Taipei", "07:35", 1),
-        "tw_etf_bar_1m": ("Asia/Taipei", "19:35", "Asia/Taipei", "07:35", 1),
-        "tw_equity_tick": ("Asia/Taipei", "19:35", "Asia/Taipei", "07:35", 1),
-        "tw_etf_tick": ("Asia/Taipei", "19:35", "Asia/Taipei", "07:35", 1),
+        "hk_equity_official_eod": ("Asia/Hong_Kong", "21:05", "Asia/Hong_Kong", "03:05", 1),
+        "hk_index_constituents": ("Asia/Hong_Kong", "21:05", "Asia/Hong_Kong", "03:05", 1),
+        "hk_index_changes": ("Asia/Hong_Kong", "21:05", "Asia/Hong_Kong", "03:05", 1),
+        "tw_equity_eod": ("Asia/Taipei", "19:30", "Asia/Taipei", "01:30", 1),
+        "tw_etf_eod": ("Asia/Taipei", "19:30", "Asia/Taipei", "01:30", 1),
+        "tw_equity_bar_1m": ("Asia/Taipei", "19:35", "Asia/Taipei", "01:35", 1),
+        "tw_etf_bar_1m": ("Asia/Taipei", "19:35", "Asia/Taipei", "01:35", 1),
+        "tw_equity_tick": ("Asia/Taipei", "19:35", "Asia/Taipei", "01:35", 1),
+        "tw_etf_tick": ("Asia/Taipei", "19:35", "Asia/Taipei", "01:35", 1),
         # Daily panel tables, one dataset per publication-time group (#904).
-        "tw_market_panel_early": ("Asia/Taipei", "20:00", "Asia/Taipei", "08:00", 1),
-        "tw_market_panel_late": ("Asia/Taipei", "22:00", "Asia/Taipei", "10:00", 1),
-        "tw_futures_eod": ("Asia/Taipei", "17:00", "Asia/Taipei", "05:00", 1),
+        "tw_market_panel_early": ("Asia/Taipei", "20:00", "Asia/Taipei", "02:00", 1),
+        "tw_market_panel_late": ("Asia/Taipei", "22:00", "Asia/Taipei", "04:00", 1),
+        "tw_futures_eod": ("Asia/Taipei", "17:00", "Asia/Taipei", "23:00", 0),
         # Index groups by publication time; New York's is fetched the next Taipei morning.
-        "hk_index_eod": ("Asia/Hong_Kong", "20:00", "Asia/Hong_Kong", "08:00", 1),
-        "us_index_eod": ("America/New_York", "19:15", "America/New_York", "07:15", 1),
+        "hk_index_eod": ("Asia/Hong_Kong", "20:00", "Asia/Hong_Kong", "02:00", 1),
+        "us_index_eod": ("America/New_York", "19:15", "America/New_York", "01:15", 1),
         # The dollar index after its 17:00 settlement, before the next session.
-        "us_dollar_index_eod": ("America/New_York", "17:15", "America/New_York", "05:15", 1),
-        "tw_twse_index_eod": ("Asia/Taipei", "18:15", "Asia/Taipei", "06:15", 1),
-        "tw_tpex_index_eod": ("Asia/Taipei", "18:15", "Asia/Taipei", "06:15", 1),
+        "us_dollar_index_eod": ("America/New_York", "17:15", "America/New_York", "23:15", 0),
+        "tw_twse_index_eod": ("Asia/Taipei", "18:15", "Asia/Taipei", "00:15", 1),
+        "tw_tpex_index_eod": ("Asia/Taipei", "18:15", "Asia/Taipei", "00:15", 1),
         # After the exchanges' same-day revisions of the investment trust figures (#948).
-        "tw_twse_institutional_summary": ("Asia/Taipei", "22:00", "Asia/Taipei", "10:00", 1),
-        "tw_twse_institutional_stock": ("Asia/Taipei", "22:00", "Asia/Taipei", "10:00", 1),
-        "tw_tpex_institutional_summary": ("Asia/Taipei", "22:00", "Asia/Taipei", "10:00", 1),
-        "tw_tpex_institutional_stock": ("Asia/Taipei", "22:00", "Asia/Taipei", "10:00", 1),
+        "tw_twse_institutional_summary": ("Asia/Taipei", "22:00", "Asia/Taipei", "04:00", 1),
+        "tw_twse_institutional_stock": ("Asia/Taipei", "22:00", "Asia/Taipei", "04:00", 1),
+        "tw_tpex_institutional_summary": ("Asia/Taipei", "22:00", "Asia/Taipei", "04:00", 1),
+        "tw_tpex_institutional_stock": ("Asia/Taipei", "22:00", "Asia/Taipei", "04:00", 1),
     }
     assert feeds["us_index_eod"].schedule.target_date_lag_days == 0
     # HSIL's index reference documents are index datasets too, without a calendar rule.
@@ -178,8 +178,8 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         f.dataset_key: f.publication_retry_window_seconds
         for f in catalog.feeds
         if f.capabilities.acquisition
-    } == dict.fromkeys((f.dataset_key for f in catalog.feeds if f.capabilities.acquisition), 41400)
-    assert PUBLICATION_RETRY_WINDOW_SECONDS == 12 * 3600 - 1800
+    } == dict.fromkeys((f.dataset_key for f in catalog.feeds if f.capabilities.acquisition), 19800)
+    assert PUBLICATION_RETRY_WINDOW_SECONDS == 6 * 3600 - 1800
     for provider in catalog.providers:
         assert provider.calendar_switch_env in Settings.model_fields
 
@@ -336,7 +336,8 @@ def test_time_changes_do_not_republish_fetcher_dashboard_or_inventory(declaratio
     previous = build_artifacts(ProviderCatalog.model_validate(declaration))
     feed = next(row for row in declaration["feeds"] if row["dataset_key"] == "us_equity_fmp_eod")
     feed["schedule"]["local_time"] = "18:00"
-    feed["completion_deadline"]["local_time"] = "06:00"
+    feed["completion_deadline"]["local_time"] = "00:00"
+    feed["completion_deadline"]["trade_date_day_offset"] = 1
     current = build_artifacts(ProviderCatalog.model_validate(declaration))
     assert {path for path in previous if current[path] != previous[path]} == {
         Path("backend/app/generated/provider_metadata.v1.json"),

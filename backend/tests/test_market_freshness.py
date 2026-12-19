@@ -948,9 +948,9 @@ def test_serve_freshness_schema_has_a_closed_status_vocabulary():
 
 
 @pytest.mark.asyncio
-# Without a plan the catalog deadline applies: 12 hours after 19:30 Taipei, 23:30 UTC.
+# Without a plan the catalog deadline applies: 6 hours after 19:30 Taipei, 17:30 UTC.
 # A frozen plan deadline (hours after DAY 00:00 UTC) wins over it.
-@pytest.mark.parametrize("frozen_hour", [None, 22, 26])
+@pytest.mark.parametrize("frozen_hour", [None, 16, 26])
 @pytest.mark.parametrize("summary_pending", [False, True])
 async def test_profile_freshness_deadline_without_summary_uses_frozen_plan_first(
     test_session, frozen_hour, summary_pending
@@ -984,18 +984,18 @@ async def test_profile_freshness_deadline_without_summary_uses_frozen_plan_first
         test_session,
         feed,
         "full_market",
-        datetime.combine(DAY, time(23, 0), timezone.utc),
+        datetime.combine(DAY, time(17, 0), timezone.utc),
         DAY.isoformat(),
     )
     after = await _profile_feed_freshness(
         test_session,
         feed,
         "full_market",
-        datetime.combine(DAY, time(23, 45), timezone.utc),
+        datetime.combine(DAY, time(17, 45), timezone.utc),
         DAY.isoformat(),
     )
     overdue = "never_received" if summary_pending or frozen_hour is None else "late"
-    assert before.status == (overdue if frozen_hour == 22 else "not_due")
+    assert before.status == (overdue if frozen_hour == 16 else "not_due")
     assert after.status == ("not_due" if frozen_hour == 26 else overdue)
 
 

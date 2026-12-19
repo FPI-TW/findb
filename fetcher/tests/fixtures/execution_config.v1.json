@@ -4,7 +4,7 @@
     "environment": "local",
     "execution_profile": "full_market",
     "provider": "factset",
-    "schedule_digest": "d8aa1956357e491fa5aa5451445fd1e767d37a632be2e9d5df6ce095e7dfe9fc",
+    "schedule_digest": "9426af158a825b3d18525e0bb70910cdae33d16fb754e4f6e0e6891f300353ce",
     "feeds": [
       {
         "provider": "factset",
@@ -24,10 +24,10 @@
         "scheduled_time": "18:30",
         "source_timezone": "Asia/Hong_Kong",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Hong_Kong",
-          "local_time": "06:30",
+          "local_time": "00:30",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -42,7 +42,7 @@
     "environment": "local",
     "execution_profile": "full_market",
     "provider": "finlab",
-    "schedule_digest": "6148430bb494f23f1d1b476c1ca12c71b3c05878d68dad402d2792180aaa2e96",
+    "schedule_digest": "74f9c064eb4f1261634b5ee9ec73d9ce601cc10389fde6a0b0b42b2ca8789d53",
     "feeds": [
       {
         "provider": "finlab",
@@ -62,10 +62,10 @@
         "scheduled_time": "18:30",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "06:30",
+          "local_time": "00:30",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -90,10 +90,10 @@
         "scheduled_time": "18:00",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "06:00",
+          "local_time": "00:00",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -123,10 +123,10 @@
         "scheduled_time": "18:30",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "06:30",
+          "local_time": "00:30",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -152,10 +152,10 @@
         "scheduled_time": "18:30",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "06:30",
+          "local_time": "00:30",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -180,10 +180,10 @@
         "scheduled_time": "18:00",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "06:00",
+          "local_time": "00:00",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -209,10 +209,10 @@
         "scheduled_time": "18:30",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "06:30",
+          "local_time": "00:30",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -237,10 +237,10 @@
         "scheduled_time": "20:00",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "08:00",
+          "local_time": "02:00",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -265,10 +265,10 @@
         "scheduled_time": "22:00",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "10:00",
+          "local_time": "04:00",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -283,7 +283,7 @@
     "environment": "local",
     "execution_profile": "full_market",
     "provider": "fmp",
-    "schedule_digest": "7a00ef0dfc8f0c4966084b592ceb97f3ee9407652b2e46a9ca97e4065256ae33",
+    "schedule_digest": "9fb3dbd1126725100771d885259bdbc748389717633617dd696498d0e64b7c2d",
     "feeds": [
       {
         "provider": "fmp",
@@ -302,10 +302,10 @@
         "scheduled_time": "20:00",
         "source_timezone": "Asia/Hong_Kong",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Hong_Kong",
-          "local_time": "08:00",
+          "local_time": "02:00",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -330,11 +330,11 @@
         "scheduled_time": "17:15",
         "source_timezone": "America/New_York",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "America/New_York",
-          "local_time": "05:15",
-          "trade_date_day_offset": 1
+          "local_time": "23:15",
+          "trade_date_day_offset": 0
         },
         "bounded_monitor": {
           "enabled": false,
@@ -358,11 +358,11 @@
         "scheduled_time": "17:30",
         "source_timezone": "America/New_York",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "America/New_York",
-          "local_time": "05:30",
-          "trade_date_day_offset": 1
+          "local_time": "23:30",
+          "trade_date_day_offset": 0
         },
         "bounded_monitor": {
           "enabled": false,
@@ -386,10 +386,10 @@
         "scheduled_time": "19:15",
         "source_timezone": "America/New_York",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "America/New_York",
-          "local_time": "07:15",
+          "local_time": "01:15",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -422,10 +422,10 @@
         "scheduled_time": "21:05",
         "source_timezone": "Asia/Hong_Kong",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Hong_Kong",
-          "local_time": "09:05",
+          "local_time": "03:05",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -434,14 +434,14 @@
         }
       }
     ],
-    "schedule_digest": "d407a8ba5b6636041881d2ccfcce494fe29ab3aceb7b2fd0e4353c7994cd57b2"
+    "schedule_digest": "06d5693135e5b95b93df18fccc4733c02944b27a09ddff287071e9457bb98fc8"
   },
   "taifex": {
     "schema_version": 1,
     "environment": "local",
     "execution_profile": "full_market",
     "provider": "taifex",
-    "schedule_digest": "a58e29e03daa9c20249cedff41383b05cbb7ef7878ecfa150cf2e8690a74630e",
+    "schedule_digest": "ff271e1fb7045aabadb7f4487c4336f660507cd04376311e2c20288db14cce8a",
     "feeds": [
       {
         "provider": "taifex",
@@ -460,11 +460,11 @@
         "scheduled_time": "17:00",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "05:00",
-          "trade_date_day_offset": 1
+          "local_time": "23:00",
+          "trade_date_day_offset": 0
         },
         "bounded_monitor": {
           "enabled": false,
@@ -478,7 +478,7 @@
     "environment": "local",
     "execution_profile": "full_market",
     "provider": "tpex",
-    "schedule_digest": "69d690164253ed15fdbfa0d3407e06423d0948dea8891bc33d01cf668d9f00c1",
+    "schedule_digest": "2d17873f271eeb7cf32f41d43532071e4df2ef852ecf29cc4a8dff5f06e323cb",
     "feeds": [
       {
         "provider": "tpex",
@@ -497,10 +497,10 @@
         "scheduled_time": "18:15",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "06:15",
+          "local_time": "00:15",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -525,10 +525,10 @@
         "scheduled_time": "22:00",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "10:00",
+          "local_time": "04:00",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -553,10 +553,10 @@
         "scheduled_time": "22:00",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "10:00",
+          "local_time": "04:00",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -571,7 +571,7 @@
     "environment": "local",
     "execution_profile": "full_market",
     "provider": "twelve_data",
-    "schedule_digest": "f51100b7a9afcbde9ddaab54535368f173bbe72ee5718d82d47f5344075eec94",
+    "schedule_digest": "a7ebf7651cd59f597fb4a61cd3fed9ee11aaca4776a01fd2979df54fa612c50d",
     "feeds": [
       {
         "provider": "twelve_data",
@@ -590,11 +590,11 @@
         "scheduled_time": "17:00",
         "source_timezone": "America/New_York",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "America/New_York",
-          "local_time": "05:00",
-          "trade_date_day_offset": 1
+          "local_time": "23:00",
+          "trade_date_day_offset": 0
         },
         "bounded_monitor": {
           "enabled": true,
@@ -612,7 +612,7 @@
     "environment": "local",
     "execution_profile": "full_market",
     "provider": "twse",
-    "schedule_digest": "408a91b1bec75a0fdd89b394009ff8208cd9bc7ef99c04ef43fcd64ad4b51cfa",
+    "schedule_digest": "46a013ba09535af4976d81f7d9cddcb1ba577b100418d69fa4e63cb62e7c9f0f",
     "feeds": [
       {
         "provider": "twse",
@@ -631,10 +631,10 @@
         "scheduled_time": "18:15",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "06:15",
+          "local_time": "00:15",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -659,10 +659,10 @@
         "scheduled_time": "22:00",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "10:00",
+          "local_time": "04:00",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {
@@ -687,10 +687,10 @@
         "scheduled_time": "22:00",
         "source_timezone": "Asia/Taipei",
         "target_date_lag_days": 0,
-        "publication_retry_window_seconds": 41400,
+        "publication_retry_window_seconds": 19800,
         "completion_deadline": {
           "timezone": "Asia/Taipei",
-          "local_time": "10:00",
+          "local_time": "04:00",
           "trade_date_day_offset": 1
         },
         "bounded_monitor": {

@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import cast, exists, func, select, update
+from sqlalchemy import cast, exists, false, func, select, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +24,7 @@ from app.models.registry import (
     SchedulerControl,
     UniverseRelease,
 )
+from app.services.complement_backfill import FMP_PRIMARY, pending_complement_plans
 from app.services.delivery_plan_summary import (
     correct_summary_drift,
     plan_complete_with_part,
@@ -495,19 +496,23 @@ async def _scan_full_market_feed(
         start=start_date,
         end=through,
     )
-    plans = list(
-        (
-            await db.scalars(
-                select(DailyDeliveryPlan).where(
-                    DailyDeliveryPlan.dataset_key == dataset.dataset_key,
-                    DailyDeliveryPlan.provider == source,
-                    DailyDeliveryPlan.execution_profile == profile,
-                    DailyDeliveryPlan.trade_date >= start_date,
-                )
+    rows = (
+        await db.execute(
+            select(
+                DailyDeliveryPlan,
+                DailyDeliveryPlan.plan_id.in_(pending_complement_plans(evaluated_at))
+                if (source, dataset.dataset_key) == FMP_PRIMARY
+                else false(),
+            ).where(
+                DailyDeliveryPlan.dataset_key == dataset.dataset_key,
+                DailyDeliveryPlan.provider == source,
+                DailyDeliveryPlan.execution_profile == profile,
+                DailyDeliveryPlan.trade_date >= start_date,
             )
-        ).all()
-    )
-    by_date = {plan.trade_date: plan for plan in plans}
+        )
+    ).all()
+    by_date = {plan.trade_date: plan for plan, _ in rows}
+    awaiting_fill = {plan.trade_date for plan, pending in rows if pending}
     created = 0
     retired_resolved = 0
     for retired_date, retired in (
@@ -592,7 +597,7 @@ async def _scan_full_market_feed(
         )
         unplanned_streak = 0 if plan or backfilled else unplanned_streak + 1
         complete = backfilled or bool(summary and plan_complete(summary))
-        if complete:
+        if complete or trade_date in awaiting_fill:
             resolution = await db.execute(
                 update(MissingDeliveryAlert)
                 .where(
