@@ -44,6 +44,7 @@ PanelUnit = Literal[
     "minute",
     "text",
     "flag",
+    "date",
     "time",
 ]
 

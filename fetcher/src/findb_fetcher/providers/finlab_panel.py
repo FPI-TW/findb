@@ -56,6 +56,9 @@ PANEL_MAX_DAYS = 120
 PANEL_FULL_TABLE_DAYS = 40
 LEADING_COLUMNS = ("data_date", "symbol", "source_label")
 _SECURITY = re.compile(r"^[0-9A-Za-z]{1,20}$")
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# FinLab's text-typed date keys spell a missing date as one of these.
+_NO_DATE = frozenset({"", "None", "NaT"})
 _FAILURES = frozenset({"not_published", "label_conflict", "value_type", "bad_label", "too_large"})
 
 
@@ -573,7 +576,57 @@ def _value(value: object, kind: str) -> object:
         if number != math.floor(number) or abs(number) >= 2**63:
             raise FinLabPanelMappingError("value_type")
         return int(number)
+    if kind == "date32[day]":
+        return _date_value(value)
+    if kind == "timestamp[us, tz=UTC]":
+        return _timestamp_value(value)
     raise FinLabPanelMappingError("value_type")
+
+
+def _date_value(value: object) -> date | None:
+    """A calendar date: a midnight datetime without a zone, or ``YYYY-MM-DD`` text.
+
+    A datetime with a time of day or a zone is not a date, and is rejected
+    rather than cut to one.
+    """
+    if isinstance(value, str):
+        text = value.strip()
+        if text in _NO_DATE:
+            return None
+        if _ISO_DATE.fullmatch(text) is None:
+            raise FinLabPanelMappingError("value_type")
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            raise FinLabPanelMappingError("value_type") from None
+    if isinstance(value, datetime):
+        if value.tzinfo is not None or value.time() != time(0):
+            raise FinLabPanelMappingError("value_type")
+        return date(value.year, value.month, value.day)
+    if isinstance(value, date):
+        return value
+    raise FinLabPanelMappingError("value_type")
+
+
+def _timestamp_value(value: object) -> datetime | None:
+    """An instant in UTC; a time without a zone names no instant and is rejected."""
+    if isinstance(value, str):
+        text = value.strip()
+        if text in _NO_DATE:
+            return None
+        try:
+            value = datetime.fromisoformat(text)
+        except ValueError:
+            raise FinLabPanelMappingError("value_type") from None
+    if not isinstance(value, datetime) or value.utcoffset() is None:
+        raise FinLabPanelMappingError("value_type")
+    to_pydatetime = getattr(value, "to_pydatetime", None)
+    if callable(to_pydatetime):  # pandas keeps nanoseconds; Arrow stores microseconds
+        plain = to_pydatetime(warn=False)
+        if not isinstance(plain, datetime):
+            raise FinLabPanelMappingError("value_type")
+        value = plain
+    return value.astimezone(timezone.utc)
 
 
 def map_window(
@@ -711,7 +764,14 @@ def verify_panel_contract(contracts_dir: Path | None = None) -> None:
     import pyarrow.parquet as pq
 
     day = date(2026, 1, 5)
-    samples: dict[str, object] = {"int64": 3.0, "double": 1.5, "string": " a ", "bool": True}
+    samples: dict[str, object] = {
+        "int64": 3.0,
+        "double": 1.5,
+        "string": " a ",
+        "bool": True,
+        "date32[day]": pd.Timestamp("2026-01-02"),
+        "timestamp[us, tz=UTC]": pd.Timestamp("2026-01-05 09:00", tz="Asia/Taipei"),
+    }
     for table in load_panel_tables(contracts_dir).values():
         label = "2330 台積電" if table.label_format == "code_name" else "2330"
         if table.column_kind == "series":

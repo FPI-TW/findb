@@ -25,6 +25,18 @@ Canonical R2；PostgreSQL 只有索引表 `panel_partition`。兩個 dataset 是
 
 單位照 FinLab 的原值保存（張、股、元、%），不換算。FinLab 算出來的欄位只收旗標、彙總與市值，還原價不收。
 
+值的型別與 Fetcher 接受的 FinLab 值：
+
+| 型別 | 接受 | 拒絕（整張表以 `value_type` 失敗） |
+| --- | --- | --- |
+| `int64`、`double` | 數字；`int64` 必須是整數 | 布林、文字、無限大 |
+| `bool` | `true`／`false`、`0`／`1` | 其他值 |
+| `string` | 文字，去掉前後空白；空字串為 null | — |
+| `date32[day]`（單位 `date`） | 沒有時區的午夜時間、`YYYY-MM-DD` 文字；文字 `None` 為 null | 帶時刻或時區的時間、其他格式 |
+| `timestamp[us, tz=UTC]`（單位 `time`） | 帶時區的時間或 ISO 8601 文字，轉成 UTC | 沒有時區的時間（無法確定是哪個時刻） |
+
+日期與時間都不截斷：帶時刻的值寫成日期欄位會被拒絕，而不是只留日期。
+
 ## 抓取與轉換
 
 實作在 `fetcher/src/findb_fetcher/providers/finlab_panel.py`，轉換規則全部讀自發布的字典，程式裡沒有表名。

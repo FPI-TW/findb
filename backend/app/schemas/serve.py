@@ -2022,10 +2022,14 @@ class PanelFieldResponse(BaseModel):
     )
     unit: str = Field(
         description=(
-            "Unit of the value: `lot` (1,000 shares), `share`, `twd`, `percent`, `ratio`, "
-            "`count`, `text`, `flag` or `time`."
-            "\n\n值的單位：`lot`（張，1,000 股）、`share`（股）、`twd`（新台幣元）、`percent`（%）、"
-            "`ratio`（倍數）、`count`（筆數）、`text`（文字）、`flag`（旗標）或 `time`（時間）。"
+            "Unit of the value: `lot` (1,000 shares), `share`, `twd`, `thousand_twd` "
+            "(NT$1,000), `percent`, `ratio`, `count`, `contract` (futures contracts), `point` "
+            "(index points), `minute`, `text`, `flag`, `date` (a calendar date, `YYYY-MM-DD`) "
+            "or `time` (an instant in UTC)."
+            "\n\n值的單位：`lot`（張，1,000 股）、`share`（股）、`twd`（新台幣元）、`thousand_twd`"
+            "（新台幣千元）、`percent`（%）、`ratio`（倍數）、`count`（筆數）、`contract`（期貨口數）、"
+            "`point`（指數點數）、`minute`（分鐘）、`text`（文字）、`flag`（旗標）、`date`（日期，"
+            "`YYYY-MM-DD`）或 `time`（UTC 時間點）。"
         )
     )
     description_en: str = Field(
@@ -2117,7 +2121,7 @@ class PanelRowResponse(BaseModel):
             "有歧義的代號為 null。"
         ),
     )
-    values: dict[str, int | float | str | bool | datetime | None] = Field(
+    values: dict[str, int | float | str | bool | datetime | date | None] = Field(
         description=(
             "Field name to value, in the units given by `units`; null where the provider "
             "published no value."
