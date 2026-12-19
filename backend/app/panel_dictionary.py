@@ -41,6 +41,7 @@ PanelUnit = Literal[
     "count",
     "contract",
     "point",
+    "minute",
     "text",
     "flag",
     "time",
