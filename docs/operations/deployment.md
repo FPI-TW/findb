@@ -502,6 +502,10 @@ Fetcher。這個設定適用所有 provider 的 daily、盤中、historical 與�
 更換根憑證時同步更新 `cloudflare_origin_ca.pem` 和測試的 SHA-256 指紋。公開 443、provider 與 R2
 維持原本的 DNS 及憑證信任。私網失敗不自動改道。
 
+TAIFEX 回補進度檔以環境、Source 網址及金鑰雜湊辨識身分。僅限同環境指定的 Source 網域，
+8443 與公開 443 共用原有的公開網址身分。切換及回退時保留進度檔。若仍出現
+`historical checkpoint environment/Source identity differs`，先核對環境、網域與金鑰，勿刪除進度檔。
+
 **回退**時將 URL 還原為同網域的公開 HTTPS（移除 `:8443`）並重新部署 Fetcher，
 驗證公開路徑與控制輪詢正常。若需回到未支援新欄位的 bundle，先移除兩個選填 IP 欄位，
 避免舊版 runtime secret schema 拒絕載入。EC2 更換 IP 時重新核對 IaC、白名單及兩個設定值。

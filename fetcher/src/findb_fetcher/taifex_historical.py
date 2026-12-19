@@ -47,6 +47,7 @@ from findb_fetcher.raw_storage import (
     RawStorageUploadError,
     attach_raw_object,
 )
+from findb_fetcher.source_http import SOURCE_HOSTS
 from findb_fetcher.sqlite_space import prefer_incremental_vacuum, release_free_pages
 
 # A queued date's run is read again after these delays, the last one repeating.
@@ -100,6 +101,12 @@ class TaifexHistoricalRunner:
         config = replace(FetcherConfig.from_env(), max_attempts=1)
         registry = ContractRegistry(config.contracts_dir)
         target = app_environment()
+        # Both routes serve the same Source. Keep the public identity for rollback
+        # compatibility without changing the URL used by the HTTP client.
+        checkpoint_origin = config.source_api_url
+        host = SOURCE_HOSTS.get(target)
+        if host and checkpoint_origin == f"https://{host}:8443":
+            checkpoint_origin = f"https://{host}"
         metadata = historical_feed("taifex", "tw_futures_eod")
         feed = {"slot_id": metadata["delivery"]["slot_id"]}
         root = Path(os.getenv("FETCHER_HISTORICAL_STATE_DIR", "/var/lib/findb-historical-taifex"))
@@ -110,7 +117,7 @@ class TaifexHistoricalRunner:
             raw_store=R2RawPayloadStore(RawStorageConfig.from_env(), total_max_attempts=1),
             registry=registry,
             feed=feed,
-            identity=f"{target}:{config.source_api_url}:{sha256(config.source_client_key.encode()).hexdigest()}",
+            identity=f"{target}:{checkpoint_origin}:{sha256(config.source_client_key.encode()).hexdigest()}",
         )
 
     def prune_completed(self) -> dict[str, int] | None:
