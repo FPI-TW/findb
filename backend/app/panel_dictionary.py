@@ -31,7 +31,20 @@ PanelValueType = Literal[
     "date32[day]",
     "timestamp[us, tz=UTC]",
 ]
-PanelUnit = Literal["lot", "share", "twd", "percent", "ratio", "count", "text", "flag", "time"]
+PanelUnit = Literal[
+    "lot",
+    "share",
+    "twd",
+    "thousand_twd",
+    "percent",
+    "ratio",
+    "count",
+    "contract",
+    "point",
+    "text",
+    "flag",
+    "time",
+]
 
 
 class PanelColumn(NamedTuple):

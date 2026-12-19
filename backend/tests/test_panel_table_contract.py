@@ -251,19 +251,26 @@ def test_the_published_contract_lists_only_rules_that_apply_to_a_table() -> None
 def test_the_dictionary_defines_each_table_and_its_layout() -> None:
     dictionary = load_panel_dictionary()
 
-    assert {table.table for table in dictionary.tables} == {
-        "price",
-        "price_earning_ratio",
-        "margin_transactions",
-        "foreign_investors_shareholding",
-        "security_lending",
-    }
     # A dataset's tables are the members of its daily plan.
     assert [table.table for table in dictionary.tables_for("tw_market_panel_early")] == [
         "price",
         "price_earning_ratio",
+        "rotc_price",
+        "cb_price",
+        "intraday_odd_lot_trade",
+        "after_market_odd_lot_trade",
+        "tw_etf_nav_daily",
+        "market_transaction_info",
+        "limit_up_down_count",
+        "benchmark_return",
+        "futures_institutional_investors_trading_summary",
+        "futures_institutional_investors_trading_summary_after_hours",
     ]
-    assert len(dictionary.tables_for("tw_market_panel_late")) == 3
+    assert [table.table for table in dictionary.tables_for("tw_market_panel_late")] == [
+        "margin_transactions",
+        "foreign_investors_shareholding",
+        "security_lending",
+    ]
     margin = dictionary.table(TABLE)
     columns = margin.row_layout()
     assert columns[:3] == LEADING_COLUMNS
@@ -285,7 +292,29 @@ def test_the_dictionary_defines_each_table_and_its_layout() -> None:
         for field in table.fields
         if field.source_key.startswith("etl:adj_")
     ]
-    assert len({table.layout_sha256() for table in dictionary.tables}) == 5
+    # FinLab's own market score is not imported (only flags, totals and market value are).
+    assert "etl:finlab_tw_stock_market_ind" not in {
+        field.source_key for table in dictionary.tables for field in table.fields
+    }
+    assert len({table.layout_sha256() for table in dictionary.tables}) == len(dictionary.tables)
+
+
+def test_series_tables_keep_their_labels_and_amounts_state_their_scale() -> None:
+    dictionary = load_panel_dictionary()
+    futures = dictionary.table("futures_institutional_investors_trading_summary")
+    assert futures is not None
+    assert (futures.column_kind, futures.label_format) == ("series", "code")
+    units = {field.field: field.unit for field in futures.fields}
+    assert units["long_contracts"] == "contract"
+    # FinLab publishes these amounts in thousands; they are stored as published.
+    assert {name for name, unit in units.items() if unit == "thousand_twd"} == {
+        name for name in units if name.endswith("_value_thousand")
+    }
+    index = dictionary.table("market_transaction_info")
+    assert index is not None
+    assert {field.field: field.unit for field in index.fields}["close_index"] == "point"
+    renamed = dictionary.table("after_market_odd_lot_trade")
+    assert renamed is not None and renamed.label_format == "code_name"
 
 
 def test_the_published_dictionary_carries_what_a_producer_needs() -> None:

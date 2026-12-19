@@ -240,7 +240,9 @@ async def test_only_tables_of_active_datasets_are_listed_or_readable(
 
     listed = (await client.get("/api/v1/serve/panels")).json()["data"]
 
-    assert {item["table"] for item in listed} == {"price", "price_earning_ratio"}
+    assert {item["table"] for item in listed} == {
+        table.table for table in load_panel_dictionary().tables_for(EARLY)
+    }
     assert_error(
         await get_rows(client, key, "margin_transactions", symbol="2330"),
         404,
