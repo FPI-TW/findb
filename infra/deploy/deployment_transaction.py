@@ -25,38 +25,17 @@ from pathlib import Path
 from deployment_receipt import validate as validate_receipt
 
 # BEGIN GENERATED PROVIDER INVENTORY
-PROVIDERS = (
-    "factset",
-    "finlab",
-    "fmp",
-    "hkex",
-    "taifex",
-    "tpex",
-    "twelve_data",
-    "twse",
-)
+PROVIDERS = ("factset", "finlab", "fmp", "hkex", "taifex", "tpex", "twelve_data", "twse")
 CONSUMERS = (
     ("findb-full-market-equity-fmp", "fmp", "full_market", "equity", "twelve_data"),
     ("findb-full-market-factset", "factset", "full_market", "default", "factset"),
     ("findb-full-market-finlab", "finlab", "full_market", "default", "finlab"),
     ("findb-full-market-fmp", "fmp", "full_market", "default", "twelve_data"),
     ("findb-full-market-hkex", "hkex", "full_market", "default", "twelve_data"),
-    (
-        "findb-full-market-intraday-finlab",
-        "finlab",
-        "full_market",
-        "intraday",
-        "finlab",
-    ),
+    ("findb-full-market-intraday-finlab", "finlab", "full_market", "intraday", "finlab"),
     ("findb-full-market-taifex", "taifex", "full_market", "default", "twelve_data"),
     ("findb-full-market-tpex", "tpex", "full_market", "default", "twelve_data"),
-    (
-        "findb-full-market-twelve-data",
-        "twelve_data",
-        "full_market",
-        "default",
-        "twelve_data",
-    ),
+    ("findb-full-market-twelve-data", "twelve_data", "full_market", "default", "twelve_data"),
     ("findb-full-market-twse", "twse", "full_market", "default", "twelve_data"),
     ("findb-historical-equity-fmp", "fmp", "historical", "equity", "twelve_data"),
     ("findb-historical-factset", "factset", "historical", "default", "factset"),
@@ -66,13 +45,7 @@ CONSUMERS = (
     ("findb-historical-intraday-finlab", "finlab", "historical", "intraday", "finlab"),
     ("findb-historical-taifex", "taifex", "historical", "default", "twelve_data"),
     ("findb-historical-tpex", "tpex", "historical", "default", "twelve_data"),
-    (
-        "findb-historical-twelve-data",
-        "twelve_data",
-        "historical",
-        "default",
-        "twelve_data",
-    ),
+    ("findb-historical-twelve-data", "twelve_data", "historical", "default", "twelve_data"),
     ("findb-historical-twse", "twse", "historical", "default", "twelve_data"),
 )
 EXPECTED_RUNTIMES = tuple(row[0] for row in CONSUMERS)
