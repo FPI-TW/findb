@@ -9,13 +9,18 @@ from typing import Any
 import httpx
 
 from findb_fetcher.full_market_state import QuotaBlockedError
+from findb_fetcher.source_http import PrivateSourceTransport
 
 _guard = threading.Lock()
 
 
-def prepare_transport(client: httpx.Client, url: str) -> None:
+def prepare_transport(client: httpx.Client, url: str, *, source: bool = False) -> None:
     transport = client._transport_for_url(httpx.URL(url))
-    if type(transport) is httpx.HTTPTransport:
+    # The private Source transport forwards the original httpcore trace hooks.
+    # Keep provider invocation boundaries and unknown subclasses fail-closed.
+    if type(transport) is httpx.HTTPTransport or (
+        source and type(transport) is PrivateSourceTransport
+    ):
         return
     if type(transport) is not httpx.MockTransport:
         raise QuotaBlockedError("HTTP transport lacks a supported invocation boundary")

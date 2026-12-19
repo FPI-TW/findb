@@ -490,7 +490,9 @@ docker exec findb-full-market-equity-fmp python -m findb_fetcher.measure_source
 
 獲准試切後才將 `FETCHER_SOURCE_API_URL` 改為 `https://findb-staging.tingfong.com:8443` 並重新部署
 Fetcher。這個設定適用所有 provider 的 daily、盤中、historical 與控制請求。私網部署的
-`--check` 會先讀取 execution-config 並核對環境和 provider。只啟用 FMP，以相同版本、feed、成員範圍
+`--check` 會先核對環境與 provider。有每日抓取的供應商讀取 `execution-config`。只做回補的
+供應商（如 Twelve Data）讀取 `full-market/authorization` 核對身分與憑證綁定，無須啟動每日抓取。
+只啟用 FMP，以相同版本、feed、成員範圍
 及相同類型的交付比較兩輪 `delivery_timing`，按 Source 路由加總 total_ms 除以總呼叫次數，
 排除 step 計時，另記錄整輪經過時間、成員數、重試及錯誤數。完成即停止。若兩輪工作量不同，
 需註明差異，勿把唯讀延遲直接換算成整輪實測。

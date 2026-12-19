@@ -18,7 +18,7 @@ _NETWORKS = {"staging": "172.31.0.0/16", "production": "10.20.0.0/16"}
 _ORIGIN_CA = Path(__file__).with_name("cloudflare_origin_ca.pem")
 
 
-class _PrivateSourceTransport(httpx.HTTPTransport):
+class PrivateSourceTransport(httpx.HTTPTransport):
     def __init__(self, host: str, address: IPv4Address) -> None:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.load_verify_locations(cafile=str(_ORIGIN_CA))
@@ -56,7 +56,7 @@ def source_http_client(config: FetcherConfig) -> httpx.Client:
     except ValueError:
         raise ConfigError("FETCHER_SOURCE_PRIVATE_IP must belong to the target VPC") from None
     return httpx.Client(
-        transport=_PrivateSourceTransport(url.host, address),
+        transport=PrivateSourceTransport(url.host, address),
         timeout=config.request_timeout_seconds,
         trust_env=False,
     )
