@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
@@ -36,6 +37,7 @@ from findb_fetcher.providers.finlab_panel import (
     blob_name,
     evidence_bytes,
     fetch_table,
+    finished_without_date,
     load_panel_tables,
     map_window,
     native_panel,
@@ -119,6 +121,7 @@ def test_the_installed_dictionary_names_each_table_its_keys_and_its_layout() -> 
         "margin_buy",
     ]
     assert len(MARGIN.mapping_sha256) == 64
+    assert not any(table.sparse_days for table in TABLES.values())
     # Both panel datasets are installed adapter paths.
     assert {("finlab", table.dataset_key) for table in TABLES.values()} <= _IMPLEMENTED_ADAPTERS
 
@@ -132,6 +135,17 @@ def test_a_missing_or_malformed_dictionary_fails_closed(tmp_path) -> None:
     (tmp_path / "source" / "panel_dictionary.v1.json").write_text(json.dumps(document))
     with pytest.raises(FinLabConfigError):
         load_panel_tables(tmp_path)
+
+
+def test_a_table_marked_sparse_is_read_as_such(tmp_path) -> None:
+    document = json.loads((CONTRACTS / "source" / "panel_dictionary.v1.json").read_text())
+    document["tables"][0]["sparse_days"] = True
+    (tmp_path / "source").mkdir()
+    (tmp_path / "source" / "panel_dictionary.v1.json").write_text(json.dumps(document))
+    tables = load_panel_tables(tmp_path)
+    assert [name for name, table in tables.items() if table.sparse_days] == [
+        document["tables"][0]["table"]
+    ]
 
 
 def test_each_date_of_the_differential_becomes_rows_in_the_dictionary_layout() -> None:
@@ -213,6 +227,37 @@ def test_a_key_that_does_not_reach_the_trade_date_is_not_published_yet() -> None
 
     with pytest.raises(FinLabPanelNotPublishedError):
         mapped(RATIOS, frames)
+
+
+def test_a_date_known_to_have_no_rows_ends_the_window_without_rows() -> None:
+    # One key stops at D2: FinLab checked D3 and found nothing for it.
+    frames = ratio_frames({D2: {"2330 台積電": 25.4}, D3: {"2330 台積電": 26.3}})
+    frames[RATIOS.fields[0].source_key] = frame({D2: {"2330 台積電": 3.1}})
+    days, rows = map_window(
+        frames,
+        column_kind=RATIOS.column_kind,
+        label_format=RATIOS.label_format,
+        fields=fields(RATIOS),
+        columns=RATIOS.columns,
+        trade_date=D3,
+        empty_allowed=True,
+    )
+    table = pq.read_table(io.BytesIO(rows))
+    assert days == [(D2.isoformat(), 1), (D3.isoformat(), 1)]
+    assert table.column("dividend_yield_pct").to_pylist() == [3.1, None]
+
+    # No key reaches the date at all: it is still delivered, without rows.
+    stopped = {key: frame({D2: {"2330 台積電": 1.0}}) for key in frames}
+    days, rows = map_window(
+        stopped,
+        column_kind=RATIOS.column_kind,
+        label_format=RATIOS.label_format,
+        fields=fields(RATIOS),
+        columns=RATIOS.columns,
+        trade_date=D3,
+        empty_allowed=True,
+    )
+    assert days == [(D2.isoformat(), 1), (D3.isoformat(), 0)]
 
 
 def test_later_dates_are_left_out_and_the_window_starts_where_every_key_overlaps() -> None:
@@ -307,6 +352,61 @@ def test_the_public_index_says_whether_a_table_is_published_for_the_date() -> No
     assert publication(unknown, RATIOS, D3)[0] is None
     assert publication({"version": 1}, RATIOS, D3) == (None, None)
     assert publication(_index({keys[0]: "2026-12-08"}), RATIOS, D3) == (None, None)
+
+
+def _checked_index(
+    label_dates: dict[str, str],
+    completed_at: str,
+    schedule: str = "35 18 * * 1-6|35 21 * * 1-6",
+) -> dict:
+    """A publication index whose keys also say when FinLab last checked them."""
+    index = _index(label_dates)
+    for profile in index["publication_profiles"]:
+        profile["evidence"] = {
+            "sources": [
+                {
+                    "completed_at": completed_at,
+                    "schedule": schedule,
+                    "schedule_timezone": "Asia/Taipei",
+                }
+            ]
+        }
+    return index
+
+
+def test_a_date_is_known_empty_once_finlab_has_checked_it_for_the_last_time() -> None:
+    keys = [field.source_key for field in RATIOS.fields]
+    # D3 is a Tuesday; the last check of the day is 21:35 Taipei (13:35 UTC).
+    lagging = {keys[0]: "2026-12-07", keys[1]: "2026-12-08", keys[2]: "2026-12-07"}
+
+    assert finished_without_date(_checked_index(lagging, "2026-12-08T13:35:25+00:00"), RATIOS, D3)
+    # Only the 18:35 check has run: a later one may still publish the date.
+    assert not finished_without_date(
+        _checked_index(lagging, "2026-12-08T10:35:25+00:00"), RATIOS, D3
+    )
+    # The check of the day before says nothing about this one.
+    assert not finished_without_date(
+        _checked_index(lagging, "2026-12-07T13:35:25+00:00"), RATIOS, D3
+    )
+    # Several hours in one entry: the latest one counts.
+    assert not finished_without_date(
+        _checked_index(lagging, "2026-12-08T13:35:25+00:00", "32 15,16,18,22 * * *"), RATIOS, D3
+    )
+    # No check scheduled on the day, a schedule this does not read, no evidence at all.
+    for schedule in ("35 21 * * 6", "*/5 21 * * *", "35 21 1 * *", "35 21 * * 1-9"):
+        assert not finished_without_date(
+            _checked_index(lagging, "2026-12-08T15:00:00+00:00", schedule), RATIOS, D3
+        )
+    assert not finished_without_date(_index(lagging), RATIOS, D3)
+    # Sunday may be written 0 or 7.
+    sunday = date(2026, 12, 6)
+    assert finished_without_date(
+        _checked_index(
+            dict.fromkeys(keys, "2026-12-04"), "2026-12-06T13:00:00+00:00", "0 20 * * 7"
+        ),
+        RATIOS,
+        sunday,
+    )
 
 
 class _Metadata:
@@ -442,6 +542,9 @@ def test_the_worker_reports_an_unpublished_or_unmappable_table_by_its_class(monk
     with pytest.raises(FinLabNativeError) as raised:
         native_panel(_payload(), lambda: None)
     assert raised.value.native_failure_code == "not_published"
+    # Known to have nothing for the date: delivered without rows instead.
+    days, row_count, _, _, _ = native_panel({**_payload(), "empty_allowed": True}, lambda: None)
+    assert (days, row_count) == ([(D2.isoformat(), 1), (D3.isoformat(), 0)], 1)
 
     conflict = {
         f"{key}.recent": value
@@ -504,6 +607,7 @@ def test_the_gateway_call_returns_the_window_and_accounts_the_provider_bytes(ung
     ((operation, payload),) = calls
     assert operation == "finlab.panel"
     assert (payload["table"], payload["trade_date"]) == ("price_earning_ratio", D3.isoformat())
+    assert payload["empty_allowed"] is False
     assert [field["source_key"] for field in payload["fields"]] == [
         field.source_key for field in RATIOS.fields
     ]
@@ -593,7 +697,7 @@ def _adapter(monkeypatch, *, index: dict | Exception, window: PanelWindow | Exce
             raise index
         return index, b"{}"
 
-    def fetch(gateway, table, trade_date, *, published_at):
+    def fetch(gateway, table, trade_date, *, published_at, empty_allowed=False):
         fetched.append((table.table, trade_date, published_at))
         if isinstance(window, Exception):
             raise window
@@ -705,6 +809,37 @@ def test_a_table_the_index_shows_unpublished_waits_without_any_download(monkeypa
         True,
         "finlab_panel_not_published",
     )
+
+
+@pytest.mark.parametrize(
+    ("sparse", "completed_at", "delivered"),
+    [
+        (True, "2026-12-08T13:40:00+00:00", True),
+        (True, "2026-12-08T10:40:00+00:00", False),
+        (False, "2026-12-08T13:40:00+00:00", False),
+    ],
+)
+def test_a_sparse_table_checked_for_the_last_time_is_delivered_without_the_date(
+    monkeypatch, sparse, completed_at, delivered
+) -> None:
+    keys = [field.source_key for field in RATIOS.fields]
+    index = _checked_index(dict.fromkeys(keys, "2026-12-07"), completed_at)
+    adapter, _, _ = _adapter(monkeypatch, index=index, window=WINDOW)
+    adapter.panel = {"price_earning_ratio": dataclasses.replace(RATIOS, sparse_days=sparse)}
+    asked: list[bool] = []
+
+    def fetch(gateway, table, trade_date, *, published_at, empty_allowed=False):
+        asked.append(empty_allowed)
+        return WINDOW
+
+    monkeypatch.setattr(adapter_module, "fetch_table", fetch)
+    if delivered:
+        assert adapter.acquire(MEMBER, _context()[0]).request is not None
+        assert asked == [True]
+    else:
+        with pytest.raises(FinLabPanelNotPublishedError):
+            adapter.acquire(MEMBER, _context()[0])
+        assert asked == []
 
 
 def test_one_read_of_the_index_serves_the_tables_of_a_round(monkeypatch) -> None:

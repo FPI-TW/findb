@@ -81,6 +81,11 @@ class PanelTable(_Strict):
     # ``code_name`` labels read "<code> <name>" and can repeat a code after a rename.
     label_format: Literal["code", "code_name"]
     non_trading_days: bool
+    # Some trade dates have no row at all, and the provider publishes nothing for
+    # them; the producer delivers such a date without rows once the provider has
+    # checked it for the last time.  It decides when a date is delivered, not
+    # what a value is, so it is not part of the mapping fingerprint.
+    sparse_days: bool = False
     name_en: str = Field(min_length=1, max_length=200)
     name_zh: str = Field(min_length=1, max_length=200)
     fields: tuple[PanelField, ...] = Field(min_length=1, max_length=64)

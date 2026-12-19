@@ -265,13 +265,26 @@ Owner 定為 20:00 與 22:00 兩組：
 
 | dataset | 排程（台北） | 完成期限 | 成員 |
 | --- | --- | --- | --- |
-| `tw_market_panel_early` | 交易日 20:00 | 隔日 02:00 | 20:00 前發布的表，初步 23 張：`price`、`price_earning_ratio`、`rotc_price`、`cb_price`、零股兩張、ETF 淨值、期貨三大法人兩張、漲跌家數、整體市場成交資訊、注意與處置旗標等 |
-| `tw_market_panel_late` | 交易日 22:00 | 隔日 04:00 | 20:00 之後到凌晨發布的表，初步 18 張：融資券、借券、外資持股、當沖、ETF 申贖清單、信用交易、上櫃漲跌停未成交等 |
+| `tw_market_panel_early` | 交易日 20:00 | 隔日 02:00 | 20:00 前發布的表，22 張 |
+| `tw_market_panel_late` | 交易日 22:00 | 隔日 04:00 | 20:00 之後發布的表，19 張；其中 7 張在 22:00 之後才發布，由重試補齊 |
 
-- 初步分組的依據：2026-12-09 傍晚（台北 18:20 前後）的公開目錄快照中已有 12-09 資料的表，加上 FinLab 排程在
-  20:00 前的兩張（`market_transaction_info`、`broker_transactions` 的彙總欄位），歸 `early`；其餘歸 `late`。
-  上線前先用公開發布索引記錄一週各表的實際發布時間，再定案。
-- `sellable_lending_quota`（當日可借券賣出股數）在開盤前就發布當天的資料，歸 `early`。
+分組依 2026-12-11 到 12-18 六個交易日的實測（本機每 10 分鐘讀一次公開發布索引；每個 key 取資料日第一次涵蓋
+當天的發布時間，一張表取最晚的 key，下表是六天中最晚的一天，台北時間）。結果貼在
+[#904 的留言](https://github.com/FPI-TW/findb/issues/904#issuecomment-7870715386)。
+
+| 歸屬 | 表與最晚發布時間 |
+| --- | --- |
+| `early`（已上線 2 張） | `price` 15:50、`price_earning_ratio` 18:16 |
+| `early`（待加入 20 張） | `sellable_lending_quota` 07:17、`change_transaction` 08:14（兩張都在開盤前發布當天的資料）、`delayed_open_close` 14:17、`futures_institutional_investors_trading_summary` 15:19、`financial_statement`（只收 `etl:market_value`）15:55、`benchmark_return` 16:11、`intraday_odd_lot_trade` 17:01、`after_market_odd_lot_trade` 17:02、`rotc_price` 17:05、`cb_price` 17:25、`company_issued_share_history` 17:41、`futures_institutional_investors_trading_summary_after_hours` 18:11（平常 15:2x）、`tpex_cmode` 18:19、`trading_attention` 18:23、`tw_etf_nav_daily` 18:26、`esb_attention_disposal` 18:36、`limit_up_down_count` 18:39、`market_transaction_info` 19:14、`disposal_information` 19:32、`broker_transactions` 19:45 |
+| `late`（已上線 3 張） | `foreign_investors_shareholding` 21:04、`margin_transactions` 21:31、`security_lending` 21:34 |
+| `late`（待加入，22:00 前 9 張） | `intraday_lending_fee` 20:03、`intraday_trading_stat` 20:49、`intraday_trading` 21:06、`margin_balance` 21:09、`tw_credit_trading_daily` 21:18、`qfii_top_and_industry` 21:21、`margin_lending_auction` 21:30、`security_lending_sell` 21:30、`margin_short_sell_mark` 21:36 |
+| `late`（待加入，22:00 後 7 張） | `tw_tpex_etf_close_snapshot` 22:08、`tw_etf_primary_market_snapshot` 22:11、`tw_gov_bond_yield_curve_daily` 22:16、`tw_etf_pcf_daily` 22:40、`tw_etf_pcf_coverage` 23:01、`ceil_floor_unfilled` 23:41、`short_sell_value` 23:46 |
+
+- 22:00 之後發布的 7 張不另開 dataset：22:00 的第一輪先交付已發布的表，其餘由每 30 分鐘一次的重試在 00:00 前後
+  補齊，早於隔日 04:00 的期限。
+- `esb_attention_disposal` 在 12-16 沒有任何列，FinLab 不發布那天；它在字典中標為 `sparse_days`，FinLab 當天最後
+  一次檢查完成後以 0 列交付（見[抓取與轉換](../architecture/panel_tables.md#抓取與轉換)）。
+- 多數表每天的發布時間相差不到 5 分鐘；12-09、12-10 曾觀察到 `price` 晚到 21:49、18:49，晚於排程時由重試補上。
 - 兩個 dataset 都是 FinLab 的 `daily` feed，走現有的 `default` 執行線，排在 18:00 的日 K 之後；
   日曆市場是 TW。歷史回補先宣告為不支援，上線後再決定。
 - 成員是固定名單（表的清單），做法比照三大法人表與 HSIL 參考資料的固定成員，不需要 maintenance 刷新。
@@ -280,7 +293,7 @@ Owner 定為 20:00 與 22:00 兩組：
 
 | 項目 | 說明 |
 | --- | --- |
-| 其餘 36 張表 | 以字典 PR 分批加入，欄位的英文名稱由 Owner 在 PR 審閱。加入前先用公開發布索引記錄一週各表的實際發布時間，定案每張表屬於哪個 dataset |
+| 其餘 36 張表 | 以字典 PR 分批加入，欄位的英文名稱由 Owner 在 PR 審閱；各表的 dataset 已依實測定案（見上方） |
 | 原始差異檔的保留 | 預定在 Raw R2 保留 90 天，刪除機制尚未實作 |
 | 歷史回補 | 兩條 feed 目前宣告為不支援。做法是整張面板下載一次、直接轉成月檔；是否要做、涵蓋多久由 Owner 決定 |
 

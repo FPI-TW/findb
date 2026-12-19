@@ -79,6 +79,7 @@ from findb_fetcher.providers.finlab_panel import (
     evidence_bytes,
     fetch_revision_index,
     fetch_table,
+    finished_without_date,
     load_panel_tables,
     publication,
 )
@@ -689,11 +690,18 @@ class FinLabAdapter(ProviderAdapter):
                 gateway, context.http, on_observed_bytes=context.observe_response
             )
             self.revision_index = (now, index)
-        ready, published_at = publication(self.revision_index[1], table, day)
+        revisions = self.revision_index[1]
+        ready, published_at = publication(revisions, table, day)
+        empty_allowed = False
         if ready is False:
-            # Asked before any download: an unpublished table costs no quota.
-            raise FinLabPanelNotPublishedError("FinLab has not published the panel table")
-        window = fetch_table(gateway, table, day, published_at=published_at)
+            if not (table.sparse_days and finished_without_date(revisions, table, day)):
+                # Asked before any download: an unpublished table costs no quota.
+                raise FinLabPanelNotPublishedError("FinLab has not published the panel table")
+            # FinLab's last check of the date found nothing: it has no rows.
+            empty_allowed = True
+        window = fetch_table(
+            gateway, table, day, published_at=published_at, empty_allowed=empty_allowed
+        )
         stored = _persist_all(
             context, table.table, [(body, "feather") for _, body in window.originals]
         )

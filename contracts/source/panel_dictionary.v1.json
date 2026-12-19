@@ -124,6 +124,7 @@
       "name_zh": "上市櫃證券每日成交與最後揭示報價",
       "non_trading_days": false,
       "provider": "finlab",
+      "sparse_days": false,
       "table": "price"
     },
     {
@@ -203,6 +204,7 @@
       "name_zh": "本益比、殖利率及股價淨值比",
       "non_trading_days": false,
       "provider": "finlab",
+      "sparse_days": false,
       "table": "price_earning_ratio"
     },
     {
@@ -477,6 +479,7 @@
       "name_zh": "融資融券",
       "non_trading_days": false,
       "provider": "finlab",
+      "sparse_days": false,
       "table": "margin_transactions"
     },
     {
@@ -616,6 +619,7 @@
       "name_zh": "外資及陸資持股",
       "non_trading_days": false,
       "provider": "finlab",
+      "sparse_days": false,
       "table": "foreign_investors_shareholding"
     },
     {
@@ -725,6 +729,7 @@
       "name_zh": "借券",
       "non_trading_days": false,
       "provider": "finlab",
+      "sparse_days": false,
       "table": "security_lending"
     }
   ],
