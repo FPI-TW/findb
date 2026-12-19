@@ -293,7 +293,7 @@ Owner 定為 20:00 與 22:00 兩組：
 
 | 項目 | 說明 |
 | --- | --- |
-| 其餘 26 張表 | 以字典 PR 分批加入，欄位的英文名稱由 Owner 在 PR 審閱；各表的 dataset 已依實測定案（見上方）。第一批（`early` 的 10 張成交類表）在字典 PR 中，下一批是 `early` 其餘 10 張（旗標、注意處置、券商分點彙總等），最後是 `late` 的 16 張 |
+| 其餘 16 張表（`late`） | 以字典 PR 加入，欄位的英文名稱由 Owner 在 PR 審閱。`early` 的 20 張在兩個字典 PR 中。`late` 有兩個 key 的值是日期（`margin_lending_auction:標借日期`、`qfii_top_and_industry:來源資料日期`），要先讓 Fetcher 支援日期型欄位；ETF 快照表的爬取欄位（原始 JSON、抓取時間、來源網址等）依 Owner 2026-12-20 決定不收 |
 | 原始差異檔的保留 | 預定在 Raw R2 保留 90 天，刪除機制尚未實作 |
 | 歷史回補 | 兩條 feed 目前宣告為不支援。做法是整張面板下載一次、直接轉成月檔；是否要做、涵蓋多久由 Owner 決定 |
 
@@ -307,4 +307,7 @@ Owner 於 2026-12-09 確認：
 | dataset | `tw_market_panel_early`（交易日 20:00）與 `tw_market_panel_late`（交易日 22:00） |
 | 原始差異檔 | 存進 Raw R2，保留 90 天；每天約 135 MB，穩定後約 12 GB（刪除機制尚未實作） |
 | 欄位的英文名稱 | 隨第一個 PR 的字典起草，由 Owner 在 PR 審閱 |
+| 沒有差異檔的 key（2026-12-20） | 照樣收，每天整張下載；`broker_transactions` 的 4 個彙總欄位每天約 67 MB |
+| 爬取欄位（2026-12-20） | 不收：資料來源、FinLab 的紀錄版本、ETF 快照表的原始 JSON、抓取時間與來源網址 |
+| FinLab 自算的市場分數（`etl:finlab_tw_stock_market_ind`） | 不收（2026-12-20） |
 | 第一次上線的表 | 先上 5 張：`price` 其餘欄位、`margin_transactions`、`foreign_investors_shareholding`、`security_lending`、`price_earning_ratio`；staging 驗收通過後，其餘的表以字典 PR 分批加入 |

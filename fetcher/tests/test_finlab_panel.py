@@ -123,7 +123,9 @@ def test_the_installed_dictionary_names_each_table_its_keys_and_its_layout() -> 
         "margin_buy",
     ]
     assert len(MARGIN.mapping_sha256) == 64
-    assert not any(table.sparse_days for table in TABLES.values())
+    assert [name for name, table in TABLES.items() if table.sparse_days] == [
+        "esb_attention_disposal"
+    ]
     # Both panel datasets are installed adapter paths.
     assert {("finlab", table.dataset_key) for table in TABLES.values()} <= _IMPLEMENTED_ADAPTERS
 
@@ -145,9 +147,9 @@ def test_a_table_marked_sparse_is_read_as_such(tmp_path) -> None:
     (tmp_path / "source").mkdir()
     (tmp_path / "source" / "panel_dictionary.v1.json").write_text(json.dumps(document))
     tables = load_panel_tables(tmp_path)
-    assert [name for name, table in tables.items() if table.sparse_days] == [
-        document["tables"][0]["table"]
-    ]
+    assert document["tables"][0]["table"] in {
+        name for name, table in tables.items() if table.sparse_days
+    }
 
 
 def test_each_date_of_the_differential_becomes_rows_in_the_dictionary_layout() -> None:

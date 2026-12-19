@@ -1125,6 +1125,397 @@
           "description_zh": "多空交易契約金額淨額，單位：新台幣千元。"
         }
       ]
+    },
+    {
+      "table": "sellable_lending_quota",
+      "dataset_key": "tw_market_panel_early",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code",
+      "non_trading_days": false,
+      "name_en": "Shares available for securities-lending short sales",
+      "name_zh": "當日可借券賣出股數",
+      "fields": [
+        {
+          "field": "sellable_lending_shares",
+          "source_key": "sellable_lending_quota:可借券賣出股數",
+          "type": "int64",
+          "unit": "share",
+          "differential": "recent",
+          "description_en": "Shares that may be sold short with borrowed securities on data_date; published before the open of that day.",
+          "description_zh": "data_date 當天可借券賣出的股數；當天開盤前發布。"
+        }
+      ]
+    },
+    {
+      "table": "change_transaction",
+      "dataset_key": "tw_market_panel_early",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code",
+      "non_trading_days": false,
+      "name_en": "Altered trading, periodic call auction and full-cash delivery flags, listed and OTC",
+      "name_zh": "上市櫃變更交易、分盤交易與全額交割旗標",
+      "fields": [
+        {
+          "field": "altered_trading",
+          "source_key": "change_transaction:變更交易",
+          "type": "bool",
+          "unit": "flag",
+          "differential": "full",
+          "description_en": "True when the security trades under the altered trading method on data_date.",
+          "description_zh": "data_date 當天採變更交易方法時為 true。"
+        },
+        {
+          "field": "periodic_call_auction",
+          "source_key": "change_transaction:分盤交易",
+          "type": "bool",
+          "unit": "flag",
+          "differential": "full",
+          "description_en": "True when the security trades by periodic call auction on data_date.",
+          "description_zh": "data_date 當天採分盤集合競價時為 true。"
+        },
+        {
+          "field": "full_cash_delivery",
+          "source_key": "etl:full_cash_delivery_stock_filter",
+          "type": "bool",
+          "unit": "flag",
+          "differential": "full",
+          "description_en": "True when the security is under full-cash delivery on data_date, as flagged by FinLab.",
+          "description_zh": "data_date 當天為全額交割股時為 true（FinLab 整理的旗標）。"
+        }
+      ]
+    },
+    {
+      "table": "delayed_open_close",
+      "dataset_key": "tw_market_panel_early",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code",
+      "non_trading_days": false,
+      "name_en": "OTC securities with a delayed open or close",
+      "name_zh": "上櫃每日暫緩開盤／收盤股票",
+      "fields": [
+        {
+          "field": "security_name",
+          "source_key": "delayed_open_close:證券名稱",
+          "type": "string",
+          "unit": "text",
+          "differential": "recent",
+          "description_en": "Security name as published.",
+          "description_zh": "證券名稱，依發布值。"
+        },
+        {
+          "field": "open_delayed",
+          "source_key": "delayed_open_close:暫緩開盤",
+          "type": "bool",
+          "unit": "flag",
+          "differential": "recent",
+          "description_en": "True when the opening price was delayed on data_date.",
+          "description_zh": "data_date 當天暫緩開盤時為 true。"
+        },
+        {
+          "field": "close_delayed",
+          "source_key": "delayed_open_close:暫緩收盤",
+          "type": "bool",
+          "unit": "flag",
+          "differential": "recent",
+          "description_en": "True when the closing price was delayed on data_date.",
+          "description_zh": "data_date 當天暫緩收盤時為 true。"
+        }
+      ]
+    },
+    {
+      "table": "financial_statement",
+      "dataset_key": "tw_market_panel_early",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code",
+      "non_trading_days": true,
+      "name_en": "Daily total market value by company",
+      "name_zh": "上市櫃公司每日總市值",
+      "fields": [
+        {
+          "field": "market_value",
+          "source_key": "etl:market_value",
+          "type": "double",
+          "unit": "twd",
+          "differential": "recent",
+          "description_en": "Total market value of the company's shares, in New Taiwan dollars, as computed by FinLab; it can carry values on non-trading days.",
+          "description_zh": "公司股票總市值，單位：新台幣元，由 FinLab 計算；非交易日也可能有值。"
+        }
+      ]
+    },
+    {
+      "table": "company_issued_share_history",
+      "dataset_key": "tw_market_panel_early",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code",
+      "non_trading_days": true,
+      "name_en": "Company common shares outstanding, as observed each day",
+      "name_zh": "公司普通股股數每日觀測",
+      "fields": [
+        {
+          "field": "common_shares",
+          "source_key": "company_issued_share_history:公司普通股股數",
+          "type": "int64",
+          "unit": "share",
+          "differential": "recent",
+          "description_en": "Common shares of the company, as observed on data_date.",
+          "description_zh": "data_date 觀測到的公司普通股股數。"
+        },
+        {
+          "field": "daily_issued_shares",
+          "source_key": "company_issued_share_history:每日發行股數",
+          "type": "int64",
+          "unit": "share",
+          "differential": "recent",
+          "description_en": "Issued shares, as observed on data_date.",
+          "description_zh": "data_date 觀測到的發行股數。"
+        }
+      ]
+    },
+    {
+      "table": "tpex_cmode",
+      "dataset_key": "tw_market_panel_early",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code",
+      "non_trading_days": false,
+      "name_en": "OTC altered trading, periodic call auction, management and suspension status",
+      "name_zh": "上櫃變更交易、分盤、管理與停止交易狀態",
+      "fields": [
+        {
+          "field": "security_name",
+          "source_key": "tpex_cmode:證券名稱",
+          "type": "string",
+          "unit": "text",
+          "differential": "recent",
+          "description_en": "Security name as published.",
+          "description_zh": "證券名稱，依發布值。"
+        },
+        {
+          "field": "altered_trading",
+          "source_key": "tpex_cmode:變更交易",
+          "type": "bool",
+          "unit": "flag",
+          "differential": "recent",
+          "description_en": "True when the security trades under the altered trading method.",
+          "description_zh": "採變更交易方法時為 true。"
+        },
+        {
+          "field": "periodic_call_auction",
+          "source_key": "tpex_cmode:分盤交易",
+          "type": "bool",
+          "unit": "flag",
+          "differential": "recent",
+          "description_en": "True when the security trades by periodic call auction.",
+          "description_zh": "採分盤集合競價時為 true。"
+        },
+        {
+          "field": "managed_stock",
+          "source_key": "tpex_cmode:管理股票",
+          "type": "bool",
+          "unit": "flag",
+          "differential": "recent",
+          "description_en": "True when the security is a managed stock.",
+          "description_zh": "為管理股票時為 true。"
+        },
+        {
+          "field": "matching_cycle_minutes",
+          "source_key": "tpex_cmode:撮合循環時間",
+          "type": "int64",
+          "unit": "minute",
+          "differential": "recent",
+          "description_en": "Matching interval of the call auction, in minutes, as published; 0 when not applicable.",
+          "description_zh": "集合競價的撮合循環時間，單位：分鐘，依發布值；不適用時為 0。"
+        },
+        {
+          "field": "trading_halted",
+          "source_key": "tpex_cmode:停止交易",
+          "type": "bool",
+          "unit": "flag",
+          "differential": "recent",
+          "description_en": "True when trading in the security is halted.",
+          "description_zh": "停止交易時為 true。"
+        },
+        {
+          "field": "financial_focus_zone",
+          "source_key": "tpex_cmode:財務重點專區",
+          "type": "bool",
+          "unit": "flag",
+          "differential": "recent",
+          "description_en": "True when the security is in TPEx's financial focus zone.",
+          "description_zh": "列入財務重點專區時為 true。"
+        }
+      ]
+    },
+    {
+      "table": "trading_attention",
+      "dataset_key": "tw_market_panel_early",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code",
+      "non_trading_days": false,
+      "name_en": "Attention stock flag",
+      "name_zh": "注意股旗標",
+      "fields": [
+        {
+          "field": "attention_stock",
+          "source_key": "etl:noticed_stock_filter",
+          "type": "bool",
+          "unit": "flag",
+          "differential": "recent",
+          "description_en": "True when the exchange announced the security as an attention stock for data_date, as flagged by FinLab.",
+          "description_zh": "data_date 被交易所公布為注意股時為 true（FinLab 整理的旗標）。"
+        }
+      ]
+    },
+    {
+      "table": "esb_attention_disposal",
+      "dataset_key": "tw_market_panel_early",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code",
+      "non_trading_days": false,
+      "sparse_days": true,
+      "name_en": "Emerging Stock Board attention and disposal securities",
+      "name_zh": "興櫃注意與處置有價證券",
+      "fields": [
+        {
+          "field": "security_name",
+          "source_key": "esb_attention_disposal:證券名稱",
+          "type": "string",
+          "unit": "text",
+          "differential": "recent",
+          "description_en": "Security name as published.",
+          "description_zh": "證券名稱，依發布值。"
+        },
+        {
+          "field": "attention_stock",
+          "source_key": "esb_attention_disposal:注意有價證券",
+          "type": "bool",
+          "unit": "flag",
+          "differential": "full",
+          "description_en": "True when TPEx announced the security as an attention security on data_date.",
+          "description_zh": "data_date 被公布為注意有價證券時為 true。"
+        },
+        {
+          "field": "attention_info",
+          "source_key": "esb_attention_disposal:注意交易資訊",
+          "type": "string",
+          "unit": "text",
+          "differential": "recent",
+          "description_en": "Reason the security was announced, as published.",
+          "description_zh": "注意交易資訊，依發布原文。"
+        },
+        {
+          "field": "close_price",
+          "source_key": "esb_attention_disposal:收盤價",
+          "type": "double",
+          "unit": "twd",
+          "differential": "recent",
+          "description_en": "Closing price on data_date, as published with the announcement.",
+          "description_zh": "data_date 收盤價，依公告所附數值。"
+        },
+        {
+          "field": "disposal_stock",
+          "source_key": "esb_attention_disposal:處置有價證券",
+          "type": "bool",
+          "unit": "flag",
+          "differential": "full",
+          "description_en": "True when the security is under disposal measures on data_date.",
+          "description_zh": "data_date 列為處置有價證券時為 true。"
+        },
+        {
+          "field": "disposal_reason",
+          "source_key": "esb_attention_disposal:處置原因",
+          "type": "string",
+          "unit": "text",
+          "differential": "recent",
+          "description_en": "Reason for the disposal measures, as published.",
+          "description_zh": "處置原因，依發布原文。"
+        },
+        {
+          "field": "disposal_details",
+          "source_key": "esb_attention_disposal:處置內容",
+          "type": "string",
+          "unit": "text",
+          "differential": "recent",
+          "description_en": "Disposal measures and their period, as published.",
+          "description_zh": "處置內容與期間，依發布原文。"
+        }
+      ]
+    },
+    {
+      "table": "disposal_information",
+      "dataset_key": "tw_market_panel_early",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code",
+      "non_trading_days": false,
+      "name_en": "Disposal stock flag",
+      "name_zh": "處置股旗標",
+      "fields": [
+        {
+          "field": "disposal_stock",
+          "source_key": "etl:disposal_stock_filter",
+          "type": "bool",
+          "unit": "flag",
+          "differential": "recent",
+          "description_en": "True when the security is under disposal measures on data_date, as flagged by FinLab.",
+          "description_zh": "data_date 為處置股時為 true（FinLab 整理的旗標）。"
+        }
+      ]
+    },
+    {
+      "table": "broker_transactions",
+      "dataset_key": "tw_market_panel_early",
+      "provider": "finlab",
+      "column_kind": "security",
+      "label_format": "code",
+      "non_trading_days": false,
+      "name_en": "Net buying and selling of the top 15 broker branches by security",
+      "name_zh": "券商分點買賣超前 15 大彙總",
+      "fields": [
+        {
+          "field": "top15_net_buy",
+          "source_key": "etl:broker_transactions:top15_buy",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "full",
+          "description_en": "Sum of the net purchases of the 15 broker branches with the largest net purchases on data_date, in lots (張; 1 lot = 1,000 shares), as computed by FinLab.",
+          "description_zh": "data_date 買超前 15 大券商分點的買超合計，單位：張（1 張 = 1,000 股），由 FinLab 計算。"
+        },
+        {
+          "field": "top15_net_sell",
+          "source_key": "etl:broker_transactions:top15_sell",
+          "type": "int64",
+          "unit": "lot",
+          "differential": "full",
+          "description_en": "Sum of the net sales of the 15 broker branches with the largest net sales on data_date, in lots (張; 1 lot = 1,000 shares), as computed by FinLab.",
+          "description_zh": "data_date 賣超前 15 大券商分點的賣超合計，單位：張（1 張 = 1,000 股），由 FinLab 計算。"
+        },
+        {
+          "field": "top15_buy_sell_ratio",
+          "source_key": "etl:broker_transactions:buy_sell_ratio",
+          "type": "double",
+          "unit": "ratio",
+          "differential": "full",
+          "description_en": "top15_net_buy divided by top15_net_sell.",
+          "description_zh": "top15_net_buy 除以 top15_net_sell。"
+        },
+        {
+          "field": "top15_balance_index",
+          "source_key": "etl:broker_transactions:balance_index",
+          "type": "double",
+          "unit": "ratio",
+          "differential": "full",
+          "description_en": "top15_net_buy divided by the sum of top15_net_buy and top15_net_sell, between 0 and 1.",
+          "description_zh": "top15_net_buy 除以 top15_net_buy 與 top15_net_sell 的和，介於 0 與 1。"
+        }
+      ]
     }
   ]
 }

@@ -265,6 +265,16 @@ def test_the_dictionary_defines_each_table_and_its_layout() -> None:
         "benchmark_return",
         "futures_institutional_investors_trading_summary",
         "futures_institutional_investors_trading_summary_after_hours",
+        "sellable_lending_quota",
+        "change_transaction",
+        "delayed_open_close",
+        "financial_statement",
+        "company_issued_share_history",
+        "tpex_cmode",
+        "trading_attention",
+        "esb_attention_disposal",
+        "disposal_information",
+        "broker_transactions",
     ]
     assert [table.table for table in dictionary.tables_for("tw_market_panel_late")] == [
         "margin_transactions",
@@ -315,6 +325,37 @@ def test_series_tables_keep_their_labels_and_amounts_state_their_scale() -> None
     assert {field.field: field.unit for field in index.fields}["close_index"] == "point"
     renamed = dictionary.table("after_market_odd_lot_trade")
     assert renamed is not None and renamed.label_format == "code_name"
+
+
+def test_only_a_table_finlab_skips_dates_of_is_sparse_and_full_keys_are_marked() -> None:
+    dictionary = load_panel_dictionary()
+    # FinLab publishes nothing for a trade date without any attention or disposal security.
+    assert [table.table for table in dictionary.tables if table.sparse_days] == [
+        "esb_attention_disposal"
+    ]
+    # Keys FinLab publishes no differential for are read whole every day.
+    full = {
+        field.source_key
+        for table in dictionary.tables
+        for field in table.fields
+        if field.differential == "full"
+    }
+    assert full == {
+        "change_transaction:變更交易",
+        "change_transaction:分盤交易",
+        "etl:full_cash_delivery_stock_filter",
+        "esb_attention_disposal:注意有價證券",
+        "esb_attention_disposal:處置有價證券",
+        "etl:broker_transactions:top15_buy",
+        "etl:broker_transactions:top15_sell",
+        "etl:broker_transactions:buy_sell_ratio",
+        "etl:broker_transactions:balance_index",
+    }
+    # Scrape bookkeeping is not imported: the data source and FinLab's record version.
+    assert not {
+        "delayed_open_close:資料來源",
+        "company_issued_share_history:公司資料版本",
+    } & {field.source_key for table in dictionary.tables for field in table.fields}
 
 
 def test_the_published_dictionary_carries_what_a_producer_needs() -> None:
