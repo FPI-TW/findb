@@ -721,6 +721,67 @@ def _checkpoint_ids(path) -> set[str]:
         return {row[0] for row in db.execute("SELECT item_id FROM work")}
 
 
+@pytest.fixture
+def checkpoint_env(monkeypatch, tmp_path):
+    monkeypatch.delenv("DEPLOYMENT_TARGET", raising=False)
+    monkeypatch.setenv("APP_ENVIRONMENT", "staging")
+    monkeypatch.setenv("SOURCE_API_URL", "https://findb-staging.tingfong.com")
+    monkeypatch.setenv("SOURCE_CLIENT_KEY", "test-key")
+    monkeypatch.setenv("FETCHER_SOURCE_PRIVATE_IP", "172.31.0.7")
+    monkeypatch.setenv("FETCHER_HISTORICAL_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("FETCHER_CONTRACTS_DIR", str(ROOT / "contracts"))
+    monkeypatch.setenv("CLOUDFLARE_R2_ACCOUNT_ID", "a" * 32)
+    monkeypatch.setenv("CLOUDFLARE_R2_RAW_BUCKET", "findb-raw-test")
+    monkeypatch.setenv("CLOUDFLARE_R2_RAW_ACCESS_KEY_ID", "test")
+    monkeypatch.setenv("CLOUDFLARE_R2_RAW_SECRET_ACCESS_KEY", "test")
+
+
+@pytest.mark.parametrize(
+    ("environment", "origin", "ip"),
+    [
+        ("staging", "https://findb-staging.tingfong.com", "172.31.0.7"),
+        ("production", "https://findb.tingfong.com", "10.20.0.9"),
+    ],
+)
+@pytest.mark.parametrize("first_private", [False, True])
+def test_checkpoint_survives_source_route_switch(
+    checkpoint_env, monkeypatch, environment, origin, ip, first_private
+):
+    import sqlite3
+    from contextlib import closing
+    from hashlib import sha256
+
+    monkeypatch.setenv("APP_ENVIRONMENT", environment)
+    monkeypatch.setenv("FETCHER_SOURCE_PRIVATE_IP", ip)
+    legacy_identity = f"{environment}:{origin}:{sha256(b'test-key').hexdigest()}"
+    for index, private in enumerate((first_private, not first_private, first_private)):
+        url = origin + (":8443" if private else "")
+        monkeypatch.setenv("SOURCE_API_URL", url)
+        with closing(TaifexHistoricalRunner.from_env()) as runtime:
+            assert runtime.source._config.source_api_url == url
+            if index == 0:
+                _checkpoint_row(runtime.path, "running", None)
+            with sqlite3.connect(runtime.path) as db:
+                assert db.execute("SELECT value FROM identity").fetchall() == [(legacy_identity,)]
+            assert _checkpoint_ids(runtime.path) == {"running"}
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("APP_ENVIRONMENT", "production"),
+        ("SOURCE_API_URL", "https://other.example.com"),
+        ("SOURCE_API_URL", "https://findb-staging.tingfong.com:9443"),
+        ("SOURCE_CLIENT_KEY", "another-key"),
+    ],
+)
+def test_checkpoint_rejects_other_source_identities(checkpoint_env, monkeypatch, field, value):
+    TaifexHistoricalRunner.from_env().close()
+    monkeypatch.setenv(field, value)
+    with pytest.raises(ValueError, match="identity differs"):
+        TaifexHistoricalRunner.from_env()
+
+
 def test_checkpoint_drops_dates_completed_a_week_ago(tmp_path):
     import sqlite3
 
