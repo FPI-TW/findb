@@ -240,6 +240,7 @@ jobs:
       revision: ${{ needs.policy.outputs.revision }}
       mode: ${{ needs.policy.outputs.mode }}
       bundle_key: ${{ needs.policy.outputs.bundle_key }}
+      pr_ci_run_id: ${{ needs.policy.outputs.fetcher_ci_evidence }}
       prepare_candidate: ${{ needs.policy.outputs.mode == 'candidate' }}
       twelve_image: ${{ needs.publish.outputs.twelve_image }}
       finlab_image: ${{ needs.publish.outputs.finlab_image }}

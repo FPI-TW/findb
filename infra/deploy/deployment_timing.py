@@ -6,9 +6,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import signal
 import subprocess
-from datetime import datetime
+import time
+from datetime import datetime, timezone
 from pathlib import Path
+from threading import Event
 
 
 def timestamp(value: str) -> float:
@@ -49,7 +53,7 @@ def subtract(
     return result
 
 
-def report(jobs: list[dict]) -> dict:
+def report(jobs: list[dict], created_at: str | None = None) -> dict:
     selected = [
         j
         for j in jobs
@@ -78,6 +82,8 @@ def report(jobs: list[dict]) -> dict:
         phases = [
             {
                 "name": step["name"],
+                "started_at": step["started_at"],
+                "completed_at": step["completed_at"],
                 "seconds": timestamp(step["completed_at"]) - timestamp(step["started_at"]),
             }
             for step in job.get("steps", [])
@@ -85,11 +91,19 @@ def report(jobs: list[dict]) -> dict:
             and step.get("completed_at")
             and step.get("conclusion") != "skipped"
         ]
-        stages.append({"name": job["name"], "seconds": span[1] - span[0], "steps": phases})
+        stages.append(
+            {
+                "name": job["name"],
+                "started_at": job["started_at"],
+                "completed_at": job["completed_at"],
+                "seconds": span[1] - span[0],
+                "steps": phases,
+            }
+        )
     has_rollout = any(" / deploy" in j["name"] for j in selected)
-    total = max(timestamp(j["completed_at"]) for j in selected) - min(
-        timestamp(j["started_at"]) for j in selected
-    )
+    first = min(timestamp(j["started_at"]) for j in selected)
+    total = max(timestamp(j["completed_at"]) for j in selected) - first
+    queue = max(0, first - timestamp(created_at)) if created_at else None
     verify_only = subtract(verify, work)
     wait_only = subtract(waiting, work + verify_only)
     net = total - duration(verify_only) - duration(wait_only)
@@ -98,6 +112,8 @@ def report(jobs: list[dict]) -> dict:
         if all(j.get("conclusion") == "success" for j in selected)
         else "failed",
         "wall_seconds": total,
+        "queue_seconds": queue,
+        "trigger_to_completion_seconds": total + queue if queue is not None else None,
         "verify_seconds": duration(verify_only),
         "dependency_wait_seconds": duration(wait_only),
         "deployment_seconds": net,
@@ -108,32 +124,125 @@ def report(jobs: list[dict]) -> dict:
     }
 
 
+def availability(samples: list[tuple[str, int]]) -> dict:
+    # A missing baseline or recovery is an open interval, never zero downtime.
+    windows = []
+    last_success = None
+    for at, status in samples:
+        if status == 200:
+            last_success = at
+            if windows and windows[-1]["recovered"] is None:
+                windows[-1]["recovered"] = at
+        elif not windows or windows[-1]["recovered"] is not None:
+            windows.append(
+                {
+                    "last_success": last_success,
+                    "first_failure": at,
+                    "status": status,
+                    "recovered": None,
+                }
+            )
+    return {"sample_count": len(samples), "last_success": last_success, "windows": windows}
+
+
+def probe(host: str) -> None:
+    """Observe public availability independently of the SSM health gate."""
+    if not re.fullmatch(r"[a-zA-Z0-9.-]+", host):
+        raise ValueError("invalid deployment host")
+    stop = Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    samples = []
+    for _ in range(260):
+        started = time.monotonic()
+        at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        try:
+            response = subprocess.run(
+                [
+                    "curl",
+                    "-q",
+                    "-s",
+                    "--max-time",
+                    "3",
+                    "-o",
+                    "/dev/null",
+                    "-w",
+                    "%{http_code}",
+                    "-H",
+                    "Cache-Control: no-cache",
+                    f"https://{host}/dashboard/lookup",
+                ],
+                text=True,
+                capture_output=True,
+                timeout=4,
+                check=True,
+            )
+            status = int(response.stdout)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            status = 0
+        samples.append((at, status))
+        print(f"deployment_probe at={at} status={status}", flush=True)
+        if stop.wait(max(0, 5 - (time.monotonic() - started))):
+            break
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+        output.write("### Dashboard 公開入口取樣（目標間隔 5 秒，狀態 0 表示請求失敗）\n\n")
+        output.write("```json\n" + json.dumps(availability(samples), indent=2) + "\n```\n")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--repository", required=True)
-    parser.add_argument("--run-id", required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--probe-host")
+    parser.add_argument("--repository")
+    parser.add_argument("--run-id")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.probe_host:
+        probe(args.probe_host)
+        return
+    if not (args.repository and args.run_id and args.output):
+        parser.error("missing report arguments")
+    base = f"repos/{args.repository}/actions/runs/{args.run_id}"
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
     raw = subprocess.check_output(
         [
             "gh",
             "api",
             "--paginate",
             "--slurp",
-            f"repos/{args.repository}/actions/runs/{args.run_id}/jobs?per_page=100",
+            f"{base}/attempts/{attempt}/jobs?per_page=100",
         ],
         text=True,
     )
-    result = report([job for page in json.loads(raw) for job in page["jobs"]])
+    created_at = None
+    # Run creation belongs to the first attempt only. Do not charge time
+    # between retries to the runner queue.
+    if attempt == "1":
+        try:
+            created_at = json.loads(
+                subprocess.check_output(["gh", "api", base], text=True, timeout=15)
+            )["created_at"]
+            timestamp(created_at)
+        except (
+            KeyError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            OSError,
+            subprocess.SubprocessError,
+        ):
+            created_at = None
+    result = report([job for page in json.loads(raw) for job in page["jobs"]], created_at)
+    result["attempt"] = attempt
     args.output.write_text(json.dumps(result, indent=2) + "\n")
     lines = ["### 部署耗時", "", "| 項目 | 秒 |", "| --- | ---: |"]
     for key, label in (
+        ("trigger_to_completion_seconds", "觸發至部署完成"),
+        ("queue_seconds", "首次排隊"),
         ("wall_seconds", "總牆鐘"),
         ("verify_seconds", "僅 verify/test 阻塞"),
         ("dependency_wait_seconds", "僅跨單元等待"),
         ("deployment_seconds", "部署淨耗時"),
     ):
-        if key in result:
+        if result.get(key) is not None:
             lines.append(f"| {label} | {result[key]:.0f} |")
     lines += [
         "",

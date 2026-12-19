@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import stat
+import subprocess
+import tempfile
 from pathlib import Path
 
 PROTOCOL = "single-pass-v1"
@@ -63,16 +66,161 @@ def validate(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", type=Path, required=True)
-    parser.add_argument("--record", type=Path, required=True)
+    parser.add_argument("--record", type=Path)
+    parser.add_argument("--finalize-command")
+    parser.add_argument("--bucket")
     parser.add_argument("--bundle-sha", required=True)
     parser.add_argument("--transaction-id")
     args = parser.parse_args()
-    validate(
-        json.loads(args.record.read_text()),
-        json.loads(args.manifest.read_text()),
-        bundle_sha=args.bundle_sha,
-        transaction_id=args.transaction_id,
+    manifest = json.loads(args.manifest.read_text())
+    if args.finalize_command:
+        publish_commit(manifest, args.bundle_sha, args.finalize_command)
+        return
+    if not args.record:
+        parser.error("--record is required for validation")
+    record = json.loads(args.record.read_text())
+    validate(record, manifest, bundle_sha=args.bundle_sha, transaction_id=args.transaction_id)
+    if args.bucket:
+        if "commit_proof" in record:
+            require_commit(record, args.bucket)
+        else:
+            from ci_evidence import verify_legacy_finalize
+
+            verify_legacy_finalize(record)
+
+
+def put_once(bucket: str, kms_key: str, key: str, source: Path, work: Path) -> Path | None:
+    """Return the existing immutable object on a collision, never overwrite it."""
+    result = subprocess.run(
+        [
+            "aws",
+            "s3api",
+            "put-object",
+            "--bucket",
+            bucket,
+            "--key",
+            key,
+            "--body",
+            str(source),
+            "--if-none-match",
+            "*",
+            "--server-side-encryption",
+            "aws:kms",
+            "--ssekms-key-id",
+            kms_key,
+            "--cli-error-format",
+            "json",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
+    if result.returncode == 0:
+        return None
+    try:
+        error = json.loads(result.stderr)
+    except ValueError:
+        raise RuntimeError("acceptance upload failed") from None
+    if error.get("Code") != "PreconditionFailed":
+        raise RuntimeError("acceptance upload failed")
+    existing = work / "existing"
+    subprocess.run(
+        ["aws", "s3api", "get-object", "--bucket", bucket, "--key", key, str(existing)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=30,
+    )
+    return existing
+
+
+def proof_key(record: dict) -> str:
+    return (
+        record["bundle_key"][:-4]
+        + "."
+        + record["transaction_id"].split("-", 1)[1]
+        + ".committed.json"
+    )
+
+
+def verify_proof(proof: dict, record: dict) -> None:
+    if proof.get("decision") != record or proof.get("phase") != "committed":
+        raise ValueError("committed decision mismatch")
+    if not re.fullmatch(
+        r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+        proof.get("finalize_command_id", ""),
+    ):
+        raise ValueError("invalid finalize command")
+    if proof["finalize_command_id"] == record["ssm_command_id"]:
+        raise ValueError("finalize must be a separate command")
+
+
+def publish_commit(manifest: dict, sha: str, finalize_id: str) -> None:
+    """Called by the runner only after the exact SSM finalize marker."""
+    bucket = os.environ["DEPLOY_BUNDLE_BUCKET"]
+    tx = f"{sha}-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+    prefix = manifest["unit"] + (
+        "/production" if manifest["deployment_target"] == "production" else ""
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        path = work / "decision.json"
+        subprocess.run(
+            [
+                "aws",
+                "s3api",
+                "get-object",
+                "--bucket",
+                bucket,
+                "--key",
+                f"{prefix}/transactions/{tx}.json",
+                str(path),
+            ],
+            stdout=subprocess.DEVNULL,
+            check=True,
+            timeout=30,
+        )
+        record = json.loads(path.read_text())
+        validate(record, manifest, bundle_sha=sha, transaction_id=tx)
+        proof = {
+            "decision": record,
+            "phase": "committed",
+            "finalize_command_id": finalize_id,
+        }
+        verify_proof(proof, record)
+        path.write_text(json.dumps(proof, sort_keys=True))
+        existing = put_once(
+            bucket,
+            os.environ["DEPLOY_BUNDLE_KMS_KEY_ARN"],
+            proof_key(record),
+            path,
+            work,
+        )
+        if existing is not None and json.loads(existing.read_text()) != proof:
+            raise ValueError("commit proof collision")
+
+
+def require_commit(record: dict, bucket: str) -> None:
+    if record.get("commit_proof") != "finalize-v1":
+        raise ValueError("unsupported commit proof")
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "proof.json"
+        subprocess.run(
+            [
+                "aws",
+                "s3api",
+                "get-object",
+                "--bucket",
+                bucket,
+                "--key",
+                proof_key(record),
+                str(path),
+            ],
+            stdout=subprocess.DEVNULL,
+            check=True,
+            timeout=30,
+        )
+        verify_proof(json.loads(path.read_text()), record)
 
 
 def publish(
@@ -88,8 +236,6 @@ def publish(
 ) -> str:
     """Runner-only conditional publication, including a fresh decision for replay."""
     import hashlib
-    import subprocess
-    import tempfile
 
     manifest = json.loads(manifest_path.read_text())
     sha = hashlib.sha256(bundle_path.read_bytes()).hexdigest()
@@ -123,6 +269,8 @@ def publish(
         validator_sha256=validator_sha,
         state="accepted",
         phase="healthy",
+        commit_proof="finalize-v1",
+        pr_ci_run_id=os.environ.get("PR_CI_RUN_ID", ""),
     )
     validate(record, manifest, bundle_sha=sha, transaction_id=tx)
     with tempfile.TemporaryDirectory() as directory:
@@ -134,52 +282,20 @@ def publish(
             (accepted_key[:-4] + ".acceptance.json", body, False),
             (f"{prefix}/transactions/{tx}.json", body, True),
         ):
-            result = subprocess.run(
-                [
-                    "aws",
-                    "s3api",
-                    "put-object",
-                    "--bucket",
-                    bucket,
-                    "--key",
-                    key,
-                    "--body",
-                    str(source),
-                    "--if-none-match",
-                    "*",
-                    "--server-side-encryption",
-                    "aws:kms",
-                    "--ssekms-key-id",
-                    kms_key,
-                    "--cli-error-format",
-                    "json",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            if result.returncode == 0:
+            existing = put_once(bucket, kms_key, key, source, work)
+            if existing is None:
                 continue
-            try:
-                error = json.loads(result.stderr)
-            except ValueError:
-                raise RuntimeError("acceptance upload failed") from None
-            if error.get("Code") != "PreconditionFailed":
-                raise RuntimeError("acceptance upload failed")
-            existing = work / "existing"
-            subprocess.run(
-                ["aws", "s3api", "get-object", "--bucket", bucket, "--key", key, str(existing)],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=30,
-            )
             if key.endswith(".tar"):
                 if hashlib.sha256(existing.read_bytes()).hexdigest() != sha:
                     raise ValueError("accepted bundle collision")
             else:
                 value = json.loads(existing.read_text())
-                validate(value, manifest, bundle_sha=sha, transaction_id=tx if decision else None)
+                validate(
+                    value,
+                    manifest,
+                    bundle_sha=sha,
+                    transaction_id=tx if decision else None,
+                )
                 if decision and value != record:
                     raise ValueError("transaction decision collision")
     return accepted_key

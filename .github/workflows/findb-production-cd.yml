@@ -31,6 +31,11 @@ jobs:
   # Release binding and promotion are shared with the other unit; this caller
   # keeps the unit's dispatch inputs, concurrency, CI, deployer and alerting.
   release:
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      id-token: write
     uses: ./.github/workflows/production-release.yml
     with:
       unit: findb
@@ -43,7 +48,7 @@ jobs:
     # this SHA passed CI at promotion. Re-running today's CI definition against
     # an older SHA can fail on drift and only delays recovery.
     needs: release
-    if: ${{ inputs.mode == 'promote' }}
+    if: ${{ inputs.mode == 'promote' && needs.release.outputs.ci_evidence == '' }}
     uses: ./.github/workflows/findb-ci.yml
     with:
       revision: ${{ needs.release.outputs.revision }}
@@ -51,7 +56,10 @@ jobs:
     needs:
     - release
     - verify
-    if: ${{ inputs.mode == 'promote' && needs.verify.result == 'success' }}
+    if: |-
+      !cancelled() && inputs.mode == 'promote' && needs.release.result == 'success' &&
+      (needs.verify.result == 'success' ||
+       (needs.verify.result == 'skipped' && needs.release.outputs.ci_evidence != ''))
     uses: ./.github/workflows/production-promote.yml
     with:
       unit: findb
@@ -59,11 +67,15 @@ jobs:
       release_tag: ${{ inputs.release_tag }}
       accepted_bundle_key: ${{ inputs.accepted_bundle_key }}
   deploy-promotion:
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
     needs:
     - release
     - verify
     - promote
-    if: ${{ inputs.mode == 'promote' && needs.promote.result == 'success' }}
+    if: ${{ !cancelled() && inputs.mode == 'promote' && needs.release.result == 'success' && needs.promote.result == 'success' }}
     uses: ./.github/workflows/findb-deploy.yml
     with:
       deployment_target: production
@@ -72,6 +84,10 @@ jobs:
       bundle_key: ${{ needs.promote.outputs.candidate_bundle_key }}
       release_tag: ${{ inputs.release_tag }}
   deploy-rollback:
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
     needs:
     - release
     if: ${{ inputs.mode == 'rollback' && needs.release.result == 'success' }}

@@ -13,6 +13,13 @@ from app.services.slot_identity import CanonicalSlotId
 from app.utils import ensure_utc
 
 
+class SchedulerDeploymentReadiness(BaseModel):
+    provider: str
+    scheduler_key: str
+    ready: bool
+    checked_at: datetime
+
+
 class RunFailureCode(StrEnum):
     """Stable terminal normalization codes exposed by Source run status.
 

@@ -87,7 +87,7 @@ jobs:
         bundle_sha256="${BASH_REMATCH[1]}"
         aws s3api get-object --bucket "$SOURCE_BUCKET" --key "$BUNDLE_KEY" "$RUNNER_TEMP/staging-bundle.tar" >/dev/null
         [ "$(sha256sum "$RUNNER_TEMP/staging-bundle.tar" | cut -d ' ' -f1)" = "$bundle_sha256" ]
-        python3 infra/deploy/release_manifest.py validate-bundle --bundle "$RUNNER_TEMP/staging-bundle.tar" --expected-bundle-sha256 "$bundle_sha256" --unit "$UNIT"
+        python3 .deployment-driver/infra/deploy/release_manifest.py validate-bundle --bundle "$RUNNER_TEMP/staging-bundle.tar" --expected-bundle-sha256 "$bundle_sha256" --unit "$UNIT"
         tar -xOf "$RUNNER_TEMP/staging-bundle.tar" release-manifest.json > "$RUNNER_TEMP/staging-manifest.json"
         [ "$(jq -r .schema_version "$RUNNER_TEMP/staging-manifest.json")" = 4 ]
         [ "$(jq -r .deployment_protocol "$RUNNER_TEMP/staging-manifest.json")" = single-pass-v1 ]
@@ -97,15 +97,13 @@ jobs:
         [ "$(jq -r .account_id "$RUNNER_TEMP/staging-manifest.json")" = "$SOURCE_ACCOUNT" ]
         migration="$(jq -r .migration_revision "$RUNNER_TEMP/staging-manifest.json")"
         [ "$UNIT" != fetcher ] || [ "$migration" = none ]
-        image_args=()
         for entry in $IMAGES; do
           name="${entry%%:*}"
           image_ref="$(jq -r --arg name "$name" '.images[$name]' "$RUNNER_TEMP/staging-manifest.json")"
           [ "${image_ref%@*}" = "$SOURCE_REGISTRY/findb/staging/${entry#*:}" ]
           [[ "${image_ref##*@}" =~ ^sha256:[0-9a-f]{64}$ ]]
-          image_args+=(--image "$name=$image_ref")
         done
-        python3 infra/deploy/release_manifest.py validate-bundle --bundle "$RUNNER_TEMP/staging-bundle.tar" --expected-bundle-sha256 "$bundle_sha256" --unit "$UNIT" --commit-sha "$REVISION" --migration-revision "$migration" "${image_args[@]}"
+        [ "$(jq -r .commit_sha "$RUNNER_TEMP/staging-manifest.json")" = "$REVISION" ]
         aws s3api get-object --bucket "$SOURCE_BUCKET" --key "${BUNDLE_KEY%.tar}.acceptance.json" "$RUNNER_TEMP/staging-acceptance.json" >/dev/null
         jq -e --arg unit "$UNIT" --arg key "$BUNDLE_KEY" --arg sha "$bundle_sha256" --arg revision "$REVISION" --slurpfile manifest "$RUNNER_TEMP/staging-manifest.json" '
           type == "object" and .state == "accepted" and .unit == $unit and .commit_sha == $revision

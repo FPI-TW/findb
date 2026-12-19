@@ -286,7 +286,11 @@ def test_production_release_binding_precedes_all_deploy_paths():
     workflows = ROOT / ".github/workflows"
     release_text = (workflows / "production-release.yml").read_text()
     release = yaml.safe_load(release_text)
-    assert set(release["on"]["workflow_call"]["outputs"]) == {"revision", "tag_ref_oid"}
+    assert set(release["on"]["workflow_call"]["outputs"]) == {
+        "revision",
+        "tag_ref_oid",
+        "ci_evidence",
+    }
     jobs = release["jobs"]
     assert "tag_ref_oid" in jobs["resolve"]["outputs"]
     binding = jobs["bind-release-tag"]
@@ -507,9 +511,8 @@ def test_staging_callers_delegate_deployment_to_reusable_workflow() -> None:
             "contents": "read",
             "id-token": "write",
         }
-        if unit == "fetcher":
-            # The reusable deployment reads the same-revision FinDB rollout.
-            deploy_permissions["actions"] = "read"
+        # Both units verify exact historical finalize attempts for legacy replay.
+        deploy_permissions["actions"] = "read"
         assert workflow["jobs"]["deploy"]["permissions"] == deploy_permissions
         publish_block = re.search(
             r"^  publish:\n(?P<body>.*?)(?=^  [A-Za-z0-9_-]+:|\Z)", text, re.M | re.S
@@ -825,7 +828,13 @@ def test_bundle_validation_never_passes_an_incomplete_exact_input_contract() -> 
             if ("validate-bundle" in line or "materialize-bundle" in line)
             and "--commit-sha" in line
         ]
-        assert exact_calls
+        assert text.count(" validate-bundle ") == 1
+        assert "jq -r .commit_sha" in text and '= "$REVISION" ]' in text
+        if workflow_name == "production-promote.yml":
+            assert "image_ref%@*" in text and "image_ref##*@" in text
+            assert "deployment_receipt.py" in text
+        else:
+            assert exact_calls
         for call in exact_calls:
             assert "--migration-revision" in call
             # The shared promotion builds its unit's exact image list first.

@@ -97,7 +97,9 @@ def test_schema_3_evidence_is_no_longer_accepted(unit):
     legacy = {key: value for key, value in m.items() if key != "deployment_protocol"}
     with pytest.raises(ValueError, match="schema mismatch"):
         receipt.validate(
-            {**record, "schema_version": 3}, {**legacy, "schema_version": 3}, bundle_sha=SHA
+            {**record, "schema_version": 3},
+            {**legacy, "schema_version": 3},
+            bundle_sha=SHA,
         )
     with pytest.raises(ValueError, match="schema mismatch"):
         receipt.validate(record, legacy, bundle_sha=SHA)
@@ -310,6 +312,14 @@ def test_journal_is_atomic_private_and_does_not_reuse_stale_temp(tmp_path):
     assert path.stat().st_mode & 0o777 == 0o600
 
 
+def test_public_probe_preserves_open_windows_and_request_errors():
+    result = timing.availability([("a", 503), ("b", 200), ("c", 0), ("d", 502)])
+    assert result["windows"] == [
+        {"last_success": None, "first_failure": "a", "status": 503, "recovered": "b"},
+        {"last_success": "b", "first_failure": "c", "status": 0, "recovered": None},
+    ]
+
+
 def test_timing_subtracts_only_exclusive_wait_and_verify():
     def iso(second):
         return f"2026-11-09T00:{second // 60:02}:{second % 60:02}Z"
@@ -335,7 +345,10 @@ def test_timing_subtracts_only_exclusive_wait_and_verify():
         job("publish", 40, 80),
         job("deploy / deploy", 100, 250, [wait]),
     ]
-    result = timing.report(jobs)
+    result = timing.report(jobs, "2026-11-08T23:59:53Z")
+    assert result["queue_seconds"] == 7
+    assert result["trigger_to_completion_seconds"] == 257
+    assert result["stages"][-1]["steps"][0]["started_at"] == iso(100)
     assert result["wall_seconds"] == 250
     assert result["verify_seconds"] == 60
     assert result["dependency_wait_seconds"] == 80
@@ -538,7 +551,9 @@ def findb_restore_environment(host, monkeypatch):
     (previous_root / "docker-compose.prod.yml").write_text("services: {}\n")
     restore_environments = []
     monkeypatch.setattr(
-        tx, "execute_host", lambda command, env, journal: restore_environments.append(env)
+        tx,
+        "execute_host",
+        lambda command, env, journal: restore_environments.append(env),
     )
     tx.abort_locked(journal)
     assert len(restore_environments) == 1
@@ -578,9 +593,15 @@ def test_findb_host_script_rejects_retired_or_unknown_modes_before_any_host_acti
 
 
 @pytest.mark.parametrize(
-    ("mode", "replay"), [("activate", ""), ("apply", "true"), ("apply", "false")]
+    ("mode", "replay", "unchanged"),
+    [
+        ("activate", "", False),
+        ("apply", "true", False),
+        ("apply", "false", False),
+        ("apply", "false", True),
+    ],
 )
-def test_findb_restore_activation_never_upgrades_the_schema(tmp_path, mode, replay):
+def test_findb_restore_activation_never_upgrades_the_schema(tmp_path, mode, replay, unchanged):
     # Run both database blocks of the real script with Docker forwarding the
     # container command to logging python/alembic fakes.
     helper = FINDB_HOST_SCRIPT.read_text()
@@ -603,6 +624,7 @@ def test_findb_restore_activation_never_upgrades_the_schema(tmp_path, mode, repl
         "PREDEPLOY_EXPECTED_ALEMBIC_REVISION": "previous-revision",
         "PREDEPLOY_EXPECTED_RDS_ENDPOINT": "db.example.test",
     }
+    env["FINDB_SCHEMA_UNCHANGED"] = str(unchanged).lower()
     if replay:
         env["DEPLOYMENT_REPLAY"] = replay
     for block in ("MIGRATION_CHECK_SCRIPT", "MIGRATION_SCRIPT"):
@@ -618,6 +640,16 @@ def test_findb_restore_activation_never_upgrades_the_schema(tmp_path, mode, repl
         )
         assert completed.returncode == 0, completed.stderr
     logged = calls.read_text().splitlines()
+    if unchanged:
+        assert not any(line.startswith("alembic") for line in logged)
+        assert sum("--require-exact-alembic-revision" in line for line in logged) == 2
+        for script in (
+            "reconcile_database_privileges.py",
+            "reconcile_deployment_credentials.py",
+            "provision_registry.py",
+        ):
+            assert any(script in line and "--check-only" not in line for line in logged)
+        return
     if mode == "apply" and replay == "false":
         # Control: the same harness observes the schema upgrade of a new release.
         assert "alembic upgrade head" in logged
@@ -671,7 +703,8 @@ def test_findb_host_script_requires_a_mode_inside_the_database_blocks(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "module_name", ["deployment_receipt", "check_fetcher_host", "check_fetcher_runtime_recovery"]
+    "module_name",
+    ["deployment_receipt", "check_fetcher_host", "check_fetcher_runtime_recovery"],
 )
 def test_v4_host_evidence_requires_committed_receipt_and_exact_container(
     tmp_path, monkeypatch, module_name
@@ -804,7 +837,12 @@ def test_committed_cleanup_never_deletes_an_original_whose_identity_changed(host
 
 @pytest.mark.parametrize(
     "ending",
-    [{"ExitCode": 137}, {"ExitCode": 1}, {"OOMKilled": True}, {"Error": "private-error"}],
+    [
+        {"ExitCode": 137},
+        {"ExitCode": 1},
+        {"OOMKilled": True},
+        {"Error": "private-error"},
+    ],
 )
 def test_abort_never_restarts_an_original_that_did_not_stop_gracefully(host, ending):
     tx, journal, state = host
@@ -866,7 +904,101 @@ def test_transaction_owns_only_full_market_and_historical_consumers():
         assert f"findb-full-market-{lane}" in transaction.FETCHER_NAMES
         assert f"findb-historical-{lane}" in transaction.FETCHER_NAMES
     assert not any("pilot" in name for name in transaction.FETCHER_NAMES)
-    assert {name.split("-")[1] for name in transaction.FETCHER_NAMES} == {"full", "historical"}
+    assert {name.split("-")[1] for name in transaction.FETCHER_NAMES} == {
+        "full",
+        "historical",
+    }
     # The retired flag is never journaled or replayed into an older release.
     assert "FULL_MARKET_ENABLED" not in transaction.ENV_NAMES
     assert "PROVIDER_WORK_REQUIRED" in transaction.ENV_NAMES
+
+
+def test_finalized_proof_binds_attempt_and_decision():
+    accepted = decision()
+    proof = {
+        "decision": accepted,
+        "phase": "committed",
+        "finalize_command_id": COMMAND.replace("1", "2"),
+    }
+    receipt.verify_proof(proof, accepted)
+    assert receipt.proof_key(accepted).endswith(".12-1.committed.json")
+    for invalid in (
+        dict(proof, phase="healthy"),
+        dict(proof, finalize_command_id=COMMAND),
+        dict(proof, decision=decision(tx=SHA + "-12-2")),
+        dict(proof, decision=dict(accepted, release_tag="changed")),
+    ):
+        with pytest.raises(ValueError):
+            receipt.verify_proof(invalid, accepted)
+
+
+def test_database_preflight_failure_does_not_restart_previous_release(host):
+    tx, journal, state = host
+    tx.unit = "findb"
+    state["rows"] = [row(name, original=True) for name in tx.names]
+    journal.update(phase="applying", host_stage="preflight")
+    tx.save(journal)
+    tx.abort_locked(journal)
+    assert tx.load()["phase"] == "aborted"
+    assert not state["calls"]
+
+
+def test_ssm_log_discovery_does_not_grant_global_writes():
+    tf = (ROOT / "infra/tofu/production/compute.tf").read_text()
+    discovery = tf.split('sid       = "DescribeSsmLogGroups"', 1)[1].split("}", 1)[0]
+    assert (
+        'actions   = ["logs:DescribeLogGroups"]' in discovery and 'resources = ["*"]' in discovery
+    )
+    write = tf.split('sid       = "WriteOwnLogs"', 1)[1].split("\n  }", 1)[0]
+    assert "aws_cloudwatch_log_group.ssm[each.key].arn" in write
+    assert 'resources = ["*"]' not in write
+
+
+def test_host_stage_cannot_skip_or_change_process_group(host, monkeypatch):
+    tx, journal, _ = host
+    tx.unit = "findb"
+    journal.update(host_stage="preflight", child_pid=10, child_start="abc", phase="applying")
+    tx.save(journal)
+    monkeypatch.setattr(transaction, "process_identity", lambda pid: "abc")
+    monkeypatch.setattr(transaction.os, "getpgrp", lambda: 11)
+    with pytest.raises(ValueError):
+        tx.record_stage("rendering")
+    monkeypatch.setattr(transaction.os, "getpgrp", lambda: 10)
+    with pytest.raises(ValueError):
+        tx.record_stage("stopped")
+    for stage in ("rendering", "stopping", "stopped", "database", "schema_verified", "starting"):
+        tx.record_stage(stage)
+        assert tx.load()["host_stage"] == stage
+    with pytest.raises(ValueError):
+        tx.record_stage("preflight")
+
+
+def test_publish_commit_is_idempotent_and_rejects_mismatched_proof(monkeypatch):
+    record = dict(decision(), commit_proof="finalize-v1")
+    objects = {f"fetcher/transactions/{TX}.json": json.dumps(record)}
+
+    def aws(args, **kwargs):
+        key = args[args.index("--key") + 1]
+        if args[2] == "get-object":
+            Path(args[-1]).write_text(objects[key])
+        else:
+            assert args[2] == "put-object" and args[args.index("--if-none-match") + 1] == "*"
+            if key in objects:
+                return subprocess.CompletedProcess(args, 1, "", '{"Code":"PreconditionFailed"}')
+            objects[key] = Path(args[args.index("--body") + 1]).read_text()
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", aws)
+    for k, v in {
+        "DEPLOY_BUNDLE_BUCKET": "bucket",
+        "DEPLOY_BUNDLE_KMS_KEY_ARN": "kms",
+        "GITHUB_RUN_ID": "12",
+        "GITHUB_RUN_ATTEMPT": "1",
+    }.items():
+        monkeypatch.setenv(k, v)
+    for _ in range(2):
+        receipt.publish_commit(manifest(), SHA, COMMAND.replace("1", "2"))
+        receipt.require_commit(record, "bucket")
+    with pytest.raises(ValueError, match="collision"):
+        receipt.publish_commit(manifest(), SHA, COMMAND.replace("1", "3"))
+    assert len(objects) == 2

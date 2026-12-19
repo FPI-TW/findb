@@ -63,7 +63,7 @@ case "$deploy_mode" in
 esac
 # Only nonsecret deployment settings are preserved across sudo. The runtime
 # command itself creates and loads the secret environment after this boundary.
-preserve_env=DEPLOYMENT_TRANSACTION_ID,DEPLOYMENT_REPLAY,FINDB_TRANSACTION_COMPOSE_FILE,PROVIDER_WORK_REQUIRED,AWS_REGION,AWS_ACCOUNT_ID,APP_ENVIRONMENT,ECR_REGISTRY,FINDB_IMAGE_REF,DASHBOARD_IMAGE_REF,FINDB_PUBLIC_HOST,FINDB_NGINX_CONFIG_DIR,COMPOSE_FILE,COMPOSE_PROJECT_NAME,FINDB_RELEASE_ROOT,FINDB_DEPLOY_MODE,PREDEPLOY_EXPECTED_ALEMBIC_REVISION,PREDEPLOY_EXPECTED_RDS_ENDPOINT
+preserve_env=FINDB_SCHEMA_UNCHANGED,DEPLOYMENT_TRANSACTION_ID,DEPLOYMENT_REPLAY,FINDB_TRANSACTION_COMPOSE_FILE,PROVIDER_WORK_REQUIRED,AWS_REGION,AWS_ACCOUNT_ID,APP_ENVIRONMENT,ECR_REGISTRY,FINDB_IMAGE_REF,DASHBOARD_IMAGE_REF,FINDB_PUBLIC_HOST,FINDB_NGINX_CONFIG_DIR,COMPOSE_FILE,COMPOSE_PROJECT_NAME,FINDB_RELEASE_ROOT,FINDB_DEPLOY_MODE,PREDEPLOY_EXPECTED_ALEMBIC_REVISION,PREDEPLOY_EXPECTED_RDS_ENDPOINT
 
 run_runtime() {
   local started=$SECONDS status=0 consumers="" previous="" argument
@@ -184,6 +184,47 @@ if [ -n "${FINDB_RELEASE_ROOT:-}" ]; then
       exit 1
     fi
   done
+fi
+
+record_stage() {
+  if [ "$deploy_mode" = apply ]; then
+    python3 "$release_root/infra/deploy/deployment_transaction.py" stage --root "$release_root" --stage "$1"
+  fi
+}
+
+# Compose interpolation needs the compose consumer while pulling images. The
+# registry token is confined to the same tmpfs Docker config and command.
+run_runtime --consumer compose --ecr-registry "$ECR_REGISTRY" --docker-login -- bash -s -- "$compose_file" <<'PULL_SCRIPT'
+set -euo pipefail
+compose_file="$1"
+docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} pull
+PULL_SCRIPT
+
+run_runtime --consumer migration --consumer compose --consumer credentials \
+  --map DATABASE_URL=APPLICATION_DATABASE_URL \
+  --map MIGRATION_DATABASE_URL=DATABASE_URL \
+  -- bash -s -- "$compose_file" <<'MIGRATION_CHECK_SCRIPT'
+set -euo pipefail
+compose_file="$1"
+expected_revision="${PREDEPLOY_EXPECTED_ALEMBIC_REVISION:?target revision is required}"
+expected_rds_endpoint="${PREDEPLOY_EXPECTED_RDS_ENDPOINT:?RDS endpoint is required}"
+revision_policy=--allow-empty-database-bootstrap
+if [ "${FINDB_DEPLOY_MODE:?deployment mode is required}" = activate ] || [ "${DEPLOYMENT_REPLAY:-false}" = true ] || [ "${FINDB_SCHEMA_UNCHANGED:-false}" = true ]; then
+  revision_policy=--require-exact-alembic-revision
+fi
+docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} run --rm --no-deps \
+  -e APPLICATION_DATABASE_URL \
+  -e FINDB_QUEUE_HEALTH_ADMIN_API_KEY \
+  -e FINDB_LOOKUP_SERVE_API_KEY \
+  -e FINDB_STATIC_CACHE_SERVE_API_KEY ingest \
+  sh -euc '
+    python /app/scripts/predeploy_db_check.py --expected-alembic-revision "$1" --expected-rds-endpoint "$2" "$3"
+    python /app/scripts/reconcile_deployment_credentials.py --deployment-target "$4" --check-only
+  ' check "$expected_revision" "$expected_rds_endpoint" "$revision_policy" "$APP_ENVIRONMENT" </dev/null
+MIGRATION_CHECK_SCRIPT
+
+record_stage rendering
+if [ -n "$FINDB_RELEASE_ROOT" ]; then
     run_runtime --consumer deployment -- bash -s -- \
       "$release_root" "$nginx_config_dir" "$FINDB_PUBLIC_HOST" <<'RENDER_NGINX_SCRIPT'
 set -euo pipefail
@@ -216,14 +257,6 @@ for conf in nginx.conf source-allowlist.conf cloudflare-real-ip.conf; do
     fi
   fi
 done
-# Compose interpolation needs the compose consumer while pulling images. The
-# registry token is confined to the same tmpfs Docker config and command.
-run_runtime --consumer compose --ecr-registry "$ECR_REGISTRY" --docker-login -- bash -s -- "$compose_file" <<'PULL_SCRIPT'
-set -euo pipefail
-compose_file="$1"
-docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} pull
-PULL_SCRIPT
-
 # Render the live lookup-key and TLS files consumed by the fixed nginx container
 # into the tmpfs bind-mount source under /run.
 sudo --preserve-env="$preserve_env" "$nginx_runtime" "$catalog" "$AWS_REGION" "$FINDB_PUBLIC_HOST" "$APP_ENVIRONMENT" "$AWS_ACCOUNT_ID"
@@ -235,32 +268,10 @@ for tls_file in server.crt server.key; do
   fi
 done
 
-run_runtime --consumer migration --consumer compose --consumer credentials \
-  --map DATABASE_URL=APPLICATION_DATABASE_URL \
-  --map MIGRATION_DATABASE_URL=DATABASE_URL \
-  -- bash -s -- "$compose_file" <<'MIGRATION_CHECK_SCRIPT'
-set -euo pipefail
-compose_file="$1"
-expected_revision="${PREDEPLOY_EXPECTED_ALEMBIC_REVISION:?target revision is required}"
-expected_rds_endpoint="${PREDEPLOY_EXPECTED_RDS_ENDPOINT:?RDS endpoint is required}"
-revision_policy=--allow-empty-database-bootstrap
-if [ "${FINDB_DEPLOY_MODE:?deployment mode is required}" = activate ] || [ "${DEPLOYMENT_REPLAY:-false}" = true ]; then
-  revision_policy=--require-exact-alembic-revision
-fi
-docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} run --rm --no-deps \
-  -e APPLICATION_DATABASE_URL \
-  -e FINDB_QUEUE_HEALTH_ADMIN_API_KEY \
-  -e FINDB_LOOKUP_SERVE_API_KEY \
-  -e FINDB_STATIC_CACHE_SERVE_API_KEY ingest \
-  sh -euc '
-    python /app/scripts/predeploy_db_check.py --expected-alembic-revision "$1" --expected-rds-endpoint "$2" "$3"
-    python /app/scripts/reconcile_deployment_credentials.py --deployment-target "$4" --check-only
-  ' check "$expected_revision" "$expected_rds_endpoint" "$revision_policy" "$APP_ENVIRONMENT" </dev/null
-MIGRATION_CHECK_SCRIPT
-
 # Migration and internal health precede immutable acceptance. Stop the public
 # entry and all old application readers/writers before changing the schema.
 release_services_may_have_started=1
+record_stage stopping
 writer_services=(nginx dashboard serve ingest dispatcher worker raw-cleanup)
 run_runtime --consumer compose -- bash -s -- "$compose_file" "${writer_services[*]}" <<'STOP_SCRIPT'
 set -euo pipefail
@@ -289,6 +300,7 @@ for service in "${writer_services[@]}"; do
 done
 echo "findb_aws_deploy=writers_stopped"
 STOP_SCRIPT
+record_stage stopped
 
 # Keep the migration URL confined to one-shot commands. It is mapped to the
 # compose DATABASE_URL name only for this invocation and never for a long-lived
@@ -297,6 +309,7 @@ STOP_SCRIPT
 # migration URL to DATABASE_URL. The reconciliation command needs both
 # identities, while neither migration credential is exposed to long-lived
 # services.
+record_stage database
 run_runtime --consumer migration --consumer compose --consumer credentials \
   --map DATABASE_URL=APPLICATION_DATABASE_URL \
   --map MIGRATION_DATABASE_URL=DATABASE_URL \
@@ -317,16 +330,20 @@ fi
 docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} run --rm --no-deps \
   -e APPLICATION_DATABASE_URL -e FINDB_QUEUE_HEALTH_ADMIN_API_KEY \
   -e FINDB_LOOKUP_SERVE_API_KEY -e FINDB_STATIC_CACHE_SERVE_API_KEY \
-  -e PREDEPLOY_EXPECTED_ALEMBIC_REVISION -e PREDEPLOY_EXPECTED_RDS_ENDPOINT -e APP_ENVIRONMENT \
+  -e PREDEPLOY_EXPECTED_ALEMBIC_REVISION -e PREDEPLOY_EXPECTED_RDS_ENDPOINT -e APP_ENVIRONMENT -e FINDB_SCHEMA_UNCHANGED \
   ingest sh -euc '
     python /app/scripts/preflight_catalog_schedule.py
-    alembic upgrade head
+    if [ "${FINDB_SCHEMA_UNCHANGED:-false}" != true ]; then
+      alembic upgrade head
+    fi
     python /app/scripts/predeploy_db_check.py --expected-alembic-revision "$PREDEPLOY_EXPECTED_ALEMBIC_REVISION" --expected-rds-endpoint "$PREDEPLOY_EXPECTED_RDS_ENDPOINT" --require-exact-alembic-revision
     python /app/scripts/reconcile_database_privileges.py
     python /app/scripts/reconcile_deployment_credentials.py --deployment-target "$APP_ENVIRONMENT"
     python /app/scripts/provision_registry.py --deployment-target "$APP_ENVIRONMENT"
   ' </dev/null
 MIGRATION_SCRIPT
+record_stage schema_verified
+record_stage starting
 
 if [ -n "${FINDB_RELEASE_ROOT:-}" ]; then
   release_services_may_have_started=1
@@ -382,6 +399,9 @@ for service in dispatcher worker; do
   fi
 done
 
+# Both checks are read-only. Join both before checking the queue or
+# allowing the parent to start recovery.
+(
 worker_ping_ready=0
 for attempt in $(seq 1 24); do
   if docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} exec -T worker \
@@ -396,6 +416,9 @@ if [ "$worker_ping_ready" -ne 1 ]; then
   exit 1
 fi
 
+) &
+worker_probe=$!
+(
 for service in serve ingest; do
   ready=0
   for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
@@ -425,6 +448,13 @@ if [ "$ready" -ne 1 ]; then
   echo "findb_aws_deploy=failed reason=dashboard_not_ready" >&2
   exit 1
 fi
+
+) &
+app_probe=$!
+probe_status=0
+wait "$worker_probe" || probe_status=1
+wait "$app_probe" || probe_status=1
+[ "$probe_status" -eq 0 ] || exit 1
 
 docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} exec -T -e CELERY_BROKER_URL ingest \
   python /app/scripts/check_queue_health.py \

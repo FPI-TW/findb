@@ -14,6 +14,9 @@ name: Reusable FinDB deployment
       bundle_key:
         required: true
         type: string
+      pr_ci_run_id:
+        type: string
+        default: ''
       prepare_candidate:
         required: false
         type: boolean
@@ -42,6 +45,7 @@ name: Reusable FinDB deployment
       release_root:
         value: ${{ jobs.deploy.outputs.release_root }}
 permissions:
+  actions: read
   contents: read
   id-token: write
 jobs:
@@ -152,12 +156,10 @@ jobs:
             [[ "$BUNDLE_KEY" =~ ^findb/accepted/${EXPECTED_SHA}/[0-9a-f]{64}[.]tar$ ]]
           fi
         fi
-    - name: Verify deployment account
-      shell: bash
-      run: test "$(aws sts get-caller-identity --query Account --output text)" = "$AWS_ACCOUNT_ID"
     - name: Validate account and materialize release selection
       id: release
       env:
+        GH_TOKEN: ${{ github.token }}
         TARGET: ${{ inputs.deployment_target }}
         REVISION: ${{ inputs.revision }}
         MODE: ${{ inputs.mode }}
@@ -175,10 +177,10 @@ jobs:
         [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]]
         [ "$(aws sts get-caller-identity --query Account --output text)" = "$AWS_ACCOUNT_ID" ]
         [ "$ECR_REGISTRY" = "$AWS_ACCOUNT_ID.dkr.ecr.ap-southeast-1.amazonaws.com" ]
-        target_ids="$(aws ec2 describe-instances --filters Name=instance-state-name,Values=running Name=tag:Project,Values=findb Name=tag:Environment,Values="$TARGET" Name=tag:DeploymentUnit,Values=findb --query 'Reservations[].Instances[].InstanceId' --output json)"
+        target_ids="$(aws ec2 describe-instances --filters Name=instance-state-name,Values=running Name=tag:Project,Values=findb Name=tag:Environment,Values="$TARGET" Name=tag:DeploymentUnit,Values=findb --query 'Reservations[].Instances[].[InstanceId,IamInstanceProfile.Arn]' --output json)"
         [ "$(jq -r length <<<"$target_ids")" -eq 1 ]
-        target_id="$(jq -r '.[0]' <<<"$target_ids")"
-        profile_arn="$(aws ec2 describe-instances --instance-ids "$target_id" --query 'Reservations[0].Instances[0].IamInstanceProfile.Arn' --output text)"
+        target_id="$(jq -er '.[0][0]' <<<"$target_ids")"
+        profile_arn="$(jq -er '.[0][1]' <<<"$target_ids")"
         [ "${profile_arn##*/}" = "$INSTANCE_PROFILE" ]
         [ "$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$target_id" --query 'InstanceInformationList[0].PingStatus' --output text)" = Online ]
         bundle_filename="${BUNDLE_KEY##*/}"
@@ -202,7 +204,7 @@ jobs:
         backend="$(jq -r .images.backend "$RUNNER_TEMP/release-manifest.json")"
         dashboard="$(jq -r .images.dashboard "$RUNNER_TEMP/release-manifest.json")"
         migration="$(jq -r .migration_revision "$RUNNER_TEMP/release-manifest.json")"
-        python3 "$validator" validate-bundle --bundle "$RUNNER_TEMP/release-bundle.tar" --expected-bundle-sha256 "$bundle_sha256" --unit findb --commit-sha "$REVISION" --migration-revision "$migration" --image "backend=$backend" --image "dashboard=$dashboard"
+        [ "$(jq -r .commit_sha "$RUNNER_TEMP/release-manifest.json")" = "$REVISION" ]
         [[ "$backend" =~ ^${ECR_REGISTRY}/findb/${TARGET}/backend@sha256:[0-9a-f]{64}$ ]]
         [[ "$dashboard" =~ ^${ECR_REGISTRY}/findb/${TARGET}/dashboard@sha256:[0-9a-f]{64}$ ]]
         if [ "$MODE" = replay ]; then
@@ -219,7 +221,7 @@ jobs:
         [ "$(jq -r .schema_version "$RUNNER_TEMP/release-manifest.json")" = 4 ]
         [ "$(jq -r .deployment_protocol "$RUNNER_TEMP/release-manifest.json")" = single-pass-v1 ]
         if [ "$MODE" = replay ]; then
-          python3 .deployment-driver/infra/deploy/deployment_receipt.py --manifest "$RUNNER_TEMP/release-manifest.json" --record "$RUNNER_TEMP/acceptance.json" --bundle-sha "$bundle_sha256"
+          python3 .deployment-driver/infra/deploy/deployment_receipt.py --manifest "$RUNNER_TEMP/release-manifest.json" --record "$RUNNER_TEMP/acceptance.json" --bundle-sha "$bundle_sha256" --bucket "$BUNDLE_BUCKET"
         fi
         validator_sha256="$(tar -xOf "$RUNNER_TEMP/release-bundle.tar" infra/deploy/release_manifest.py | sha256sum | cut -d ' ' -f1)"
         printf 'bundle_sha256=%s\nbackend=%s\ndashboard=%s\nmigration=%s\nrds_endpoint=%s\ntarget_id=%s\nvalidator_sha256=%s\n' "$bundle_sha256" "$backend" "$dashboard" "$migration" "$rds_endpoint" "$target_id" "$validator_sha256" >> "$GITHUB_OUTPUT"
@@ -281,6 +283,9 @@ jobs:
           printf -v q_runtime_value '%q' "${!name:-}"
           runtime_exports+=" $name=$q_runtime_value"
         done
+        python3 .deployment-driver/infra/deploy/deployment_timing.py --probe-host "$DNS_CHECK_NAME" &
+        probe_pid=$!
+        trap 'kill -TERM "$probe_pid" 2>/dev/null || true; wait "$probe_pid" || true' EXIT
         marker="findb-${MODE}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
         printf -v q_bucket '%q' "$BUNDLE_BUCKET"; printf -v q_key '%q' "$BUNDLE_KEY"; printf -v q_sha '%q' "$BUNDLE_SHA256"
         printf -v q_target '%q' "$TARGET"; printf -v q_account '%q' "$AWS_ACCOUNT_ID"; printf -v q_registry '%q' "$ECR_REGISTRY"
@@ -300,6 +305,7 @@ jobs:
       if: ${{ success() }}
       env:
         COMMAND_ID: ${{ steps.ssm.outputs.command_id }}
+        PR_CI_RUN_ID: ${{ inputs.pr_ci_run_id }}
         VALIDATOR_SHA: ${{ steps.release.outputs.validator_sha256 }}
       run: |
         python3 - <<'PYTHON'
@@ -330,6 +336,7 @@ jobs:
         command_id="$(aws ssm send-command --document-name AWS-RunShellScript --instance-ids "$TARGET_ID" --cloud-watch-output-config "CloudWatchOutputEnabled=true,CloudWatchLogGroupName=$AWS_SSM_LOG_GROUP" --parameters "$(jq -nc --arg command "$host_command" '{commands:[$command],executionTimeout:["360"]}')" --query Command.CommandId --output text)"
         source .deployment-driver/infra/deploy/ssm_command_marker_gate.sh
         ssm_wait_command "$AWS_REGION" "$command_id" "$TARGET_ID" "$marker" "$marker-failed" 420
+        python3 .deployment-driver/infra/deploy/deployment_receipt.py --manifest "$RUNNER_TEMP/release-manifest.json" --bundle-sha "$BUNDLE_SHA256" --finalize-command "$command_id"
     - name: Publish reusable deployment outputs
       id: outputs
       if: ${{ success() }}
@@ -344,4 +351,5 @@ jobs:
         printf 'release_root=/opt/findb/releases/%s-%s-%s\n' "$BUNDLE_SHA256" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
     permissions:
       id-token: write
+      actions: read
       contents: read

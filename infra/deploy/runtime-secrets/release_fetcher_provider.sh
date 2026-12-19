@@ -196,6 +196,12 @@ export SOURCE_CLIENT_KEY="$source_key"
 export FETCHER_STATE_PATH="$state_path"
 export FETCHER_HISTORICAL_STATE_DIR="$state_dir"
 
+# All lanes of this release share this immutable helper inode. Lock only
+# shared directory and marker setup, never the consumer shutdown or startup.
+if [ "${FETCHER_HEALTH_MODE:-standalone}" = coordinator ]; then
+  exec 9< "$0"
+  python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+fi
 runtime_env_args=(
   --env PROVIDER_WORK_REQUIRED
   --env FETCHER_CONSUMER_PROFILE
@@ -296,6 +302,10 @@ else
   write_marker
 fi
 
+fi
+
+if [ "${FETCHER_HEALTH_MODE:-standalone}" = coordinator ]; then
+  exec 9<&-
 fi
 
 # Resolve all entry identities before interrupted-candidate cleanup. Unknown

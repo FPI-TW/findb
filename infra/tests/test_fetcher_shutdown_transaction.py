@@ -49,7 +49,11 @@ def release_provider(state, helper_args, environ):
     rows = state["rows"]
     provider, image, state_dir, state_path, stable, candidate, previous = helper_args[:7]
     state.setdefault("provider_images", []).append([stable, image])
-    state.setdefault("provider_layouts", {})[stable] = [image, state_dir, helper_args[8]]
+    state.setdefault("provider_layouts", {})[stable] = [
+        image,
+        state_dir,
+        helper_args[8],
+    ]
     runtime_command = helper_args[9:]
     if state.get("fault") == "provider_before":
         return 7
@@ -147,6 +151,9 @@ def fake_call(state, command, args, parent, environ):
             state["images_prepared"] = True
             state["prepared_images"] = sorted(a for a in args if "@sha256:" in a)
             return 0, ""
+        if "findb_fetcher.deployment_check" in args:
+            state.setdefault("probes", []).append(args[-1])
+            return (1 if state.get("fault") == "blocked-" + args[-1] else 0), ""
         # The coordinator waits on this wrapper; a signal for it goes here.
         state["coordinator"] = parent
         separator = args.index("--")
@@ -254,7 +261,8 @@ def fake_call(state, command, args, parent, environ):
                 elif ".Args" in template:
                     output.append(
                         json.dumps(
-                            row.get("args", row.get("cmd", "").split()[1:]), separators=(",", ":")
+                            row.get("args", row.get("cmd", "").split()[1:]),
+                            separators=(",", ":"),
                         )
                     )
                 elif "historical-shutdown" in template:
@@ -581,7 +589,8 @@ def test_every_bundle_topology_marker_stays_in_the_deploy_script():
     # release_manifest.py binds the Fetcher bundle version to these markers in the
     # real deploy script; they sit beside the one apply install loop.
     source = DEPLOY.read_text()
-    loop = source.index('for provider in "${providers[@]}"; do\n  image="$(provider_image')
+    loop = source.index("replace_provider() {")
+    assert loop < source.index('provider_batches replace_provider "$parallelism"')
     for marker in (
         "historical-taifex-v1",
         "factset-consumers-v1",
@@ -593,6 +602,7 @@ def test_every_bundle_topology_marker_stays_in_the_deploy_script():
         "finlab-intraday-lane-v1",
         "twse-tpex-consumers-v1",
         "historical-lanes-v1",
+        "fmp-equity-lane-v1",
     ):
         assert source.count(f"\n# {marker}:") == 1, marker
         assert source.index(f"\n# {marker}:") < loop
@@ -619,7 +629,10 @@ def test_apply_leaves_originals_and_pointer_for_the_runner_decision():
 # Independent expectation: existing durable host directories never move with metadata.
 HOST_LAYOUT = {
     "twelve_data": ("/var/lib/findb-fetcher/historical", "-"),
-    "finlab": ("/var/lib/findb-finlab-fetcher/historical", "/var/lib/findb-finlab-fetcher/cache"),
+    "finlab": (
+        "/var/lib/findb-finlab-fetcher/historical",
+        "/var/lib/findb-finlab-fetcher/cache",
+    ),
     "taifex": ("/var/lib/findb-taifex-fetcher/historical", "-"),
     "factset": ("/var/lib/findb-factset-fetcher/historical", "-"),
     "hkex": ("/var/lib/findb-hkex-fetcher/historical", "-"),
@@ -681,7 +694,8 @@ def test_inventory_without_host_adapter_fails_before_docker(change):
 
 
 @pytest.mark.parametrize(
-    "change", [{"stop_exit": 137}, {"stop_exit": 1}, {"oom": True}, {"error": "private-error"}]
+    "change",
+    [{"stop_exit": 137}, {"stop_exit": 1}, {"oom": True}, {"error": "private-error"}],
 )
 def test_unclean_stop_fails_without_deleting_the_original(change):
     before = original_rows()
@@ -716,7 +730,12 @@ def test_shared_observation_runs_once_after_every_provider_and_keeps_originals()
     assert state["images_prepared"] is True
     wrappers = [entry for entry in log if entry[0] == "sudo" and "--consumer" in entry]
     assert sum(entry[entry.index("--consumer") + 1] == "images" for entry in wrappers) == 1
-    providers = [entry for entry in wrappers if entry[entry.index("--consumer") + 1] != "images"]
+    providers = [
+        entry
+        for entry in wrappers
+        if entry[entry.index("--consumer") + 1] != "images"
+        and "findb_fetcher.deployment_check" not in entry
+    ]
     # One secret-loading wrapper per provider installs all of its consumers.
     assert sorted(entry[entry.index("--consumer") + 1] for entry in providers) == sorted(
         provider.replace("_", "-") for provider in INVENTORY["providers"]
@@ -793,7 +812,8 @@ def _helper_calls(state):
         if entry[0] != "sudo" or "--consumer" not in entry or "bash" in entry:
             continue
         index = next(
-            (i for i, a in enumerate(entry) if a.endswith("/release_fetcher_provider.sh")), None
+            (i for i, a in enumerate(entry) if a.endswith("/release_fetcher_provider.sh")),
+            None,
         )
         if index is not None:
             calls[entry[index + 5]] = entry[index + 1 :]
@@ -828,7 +848,11 @@ def test_lane_consumer_is_released_on_its_own_lane_and_checkpoint():
     assert history[1:4] == default_history[1:4] and history[8] == default_history[8]
     assert history[4] == "findb-historical-intraday-finlab"
     assert history[9:] == [*default_history[9:], "--lane", "intraday"]
-    assert default_history[9:] == ["findb-fetch-historical-backfill", "--provider", "finlab"]
+    assert default_history[9:] == [
+        "findb-fetch-historical-backfill",
+        "--provider",
+        "finlab",
+    ]
 
 
 def _malformed_lane(change):
@@ -947,3 +971,48 @@ def test_a_host_without_the_lane_consumer_installs_it_beside_the_others():
     # Every other consumer keeps its original for the runner decision; the new
     # lane consumer has none.
     assert set(state["rows"]) == set(original_rows()) | {name + "-previous" for name in installed}
+
+
+@pytest.mark.parametrize("target", ["staging", "production"])
+def test_last_provider_not_ready_blocks_all_replacements(target):
+    before = original_rows()
+    result, state, pointer = execute(before, target=target, fault="blocked-twse")
+    assert result.returncode != 0 and "deployment_not_ready" in result.stderr
+    assert set(state["probes"]) == set(INVENTORY["providers"])
+    assert not state.get("provider_images")
+    assert_restored(before, state)
+    assert pointer == "b" * 64 + "-122-1"
+
+
+def test_provider_pairs_join_on_failure_before_rollback(tmp_path):
+    source = DEPLOY.read_text()
+    batches = source[
+        source.index("provider_batches() {") : source.index(
+            "# A fresh installation has no heartbeats"
+        )
+    ]
+    script = (
+        """
+set -Eeuo pipefail
+providers=(one two three four)
+worker() {
+  touch "$1"
+  for _ in {1..100}; do
+    if [ -f one ] && [ -f two ]; then break; fi
+    sleep 0.01
+  done
+  [ -f one ] && [ -f two ] || exit 21
+  if [ "$1" = one ]; then exit 1; fi
+  sleep 0.1
+  touch joined
+}
+"""
+        + batches
+        + """
+trap 'test -f joined && touch restored' ERR
+provider_batches worker 2
+"""
+    )
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, env=script_env(), timeout=10)
+    assert result.returncode != 0 and (tmp_path / "restored").exists()
+    assert not (tmp_path / "three").exists()

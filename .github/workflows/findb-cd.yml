@@ -247,12 +247,14 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      actions: read
     uses: ./.github/workflows/findb-deploy.yml
     with:
       deployment_target: staging
       revision: ${{ needs.policy.outputs.revision }}
       mode: ${{ needs.policy.outputs.mode }}
       bundle_key: ${{ needs.policy.outputs.bundle_key }}
+      pr_ci_run_id: ${{ needs.policy.outputs.findb_ci_evidence }}
       prepare_candidate: ${{ needs.policy.outputs.mode == 'candidate' }}
       backend_image: ${{ needs.publish.outputs.backend_image }}
       dashboard_image: ${{ needs.publish.outputs.dashboard_image }}

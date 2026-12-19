@@ -13,6 +13,7 @@
 | 實作或升級Fetcher與Source間的versioned contract | [architecture/ingress_contracts.md](architecture/ingress_contracts.md) |
 | 呼叫Source、Serve或Admin API | [api/api_usage_guide.md](api/api_usage_guide.md) |
 | 部署、migration、credential設定、release或rollback | [operations/deployment.md](operations/deployment.md) |
+| 追蹤部署復原、CI 復用與雙環境部署耗時改善 | [dev/deployment-reliability.md](dev/deployment-reliability.md) |
 | Production AWS 資源、IaC plan／apply、secrets、credential 與 calendar 初始化 | [operations/production.md](operations/production.md) |
 | 啟用 Full market、管理 runtime/account enrollment、操作 Full market controls 與 drain；各 provider feed 的規則（含 HSIL 恒指參考資料與歸檔匯入） | [operations/full_market.md](operations/full_market.md) |
 | 執行檢查與測試、了解 PostgreSQL fixture 隔離及並行驗證 | [operations/testing.md](operations/testing.md) |

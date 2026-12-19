@@ -1717,6 +1717,68 @@ async def closed_works(
     ]
 
 
+async def deployment_work_pending(db: AsyncSession, provider: str) -> bool:
+    """Check all lanes, including historical work, without reading retained bodies."""
+    env = environment()
+    owner = (
+        select(ProviderWorkOwner.provider)
+        .where(
+            ProviderWorkOwner.environment == env,
+            ProviderWorkOwner.provider == provider,
+            ProviderWorkOwner.attempt_id.is_not(None)
+            | ProviderWorkOwner.recovery_reason.is_not(None),
+        )
+        .exists()
+    )
+    prepared = ProviderWorkPrepared
+    accepted = (
+        select(ProviderWorkReceipt.run_id)
+        .where(
+            ProviderWorkReceipt.work_id == prepared.work_id,
+            ProviderWorkReceipt.member_key == prepared.delivery_key,
+        )
+        .correlate(prepared)
+        .exists()
+    )
+    pending_body = (
+        select(prepared.delivery_key)
+        .where(
+            prepared.work_id == ProviderWork.work_id,
+            ~accepted,
+        )
+        .correlate(ProviderWork)
+        .exists()
+    )
+    pending_run = (
+        select(ProviderWorkReceipt.run_id)
+        .join(IngestionRun)
+        .where(
+            ProviderWorkReceipt.work_id == ProviderWork.work_id,
+            run_in_flight(),
+        )
+        .correlate(ProviderWork)
+        .exists()
+    )
+    pending = (
+        select(ProviderWork.work_id)
+        .join(ProviderWorkAttempt)
+        .where(
+            ProviderWork.environment == env,
+            ProviderWork.provider == provider,
+            ProviderWorkAttempt.state != "settled",
+            ProviderWork.state != "calendar_closed",
+            (ProviderWork.kind == "historical")
+            | (ProviderWorkAttempt.state != "queued")
+            | ProviderWorkAttempt.drain_only
+            | pending_body
+            | pending_run
+            | ProviderWorkAttempt.proof["source_error_pending"].as_boolean().is_(True),
+        )
+        .exists()
+    )
+    return bool(await db.scalar(select(owner | pending)))
+
+
 async def projection(db: AsyncSession, *, provider: str | None = None) -> list[dict]:
     # Prepared rows can hold many MB of immutable delivery bodies. Never select
     # them (or repeat them for historical retry rounds) for a monitoring page:
