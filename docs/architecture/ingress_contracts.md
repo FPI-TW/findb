@@ -418,7 +418,9 @@ canonical 日線由同一 provider 寫入、開高低收都等於前一筆日線
 最終 no_data 亦須通過上述交易日／session 收盤限制：伺服器與 evidence `observed_at`
 皆已到收盤，`observed_at` 不得超過伺服器時間五分鐘；收盤前仍可登錄非最終 blocked。
 缺權限、mapping gap、限流、下載錯誤、空 response 都不能視為 no_data；blocked 原因限
-`mapping_gap`／`rate_limited`／`source_error`／`empty_response`／`no_data_exhausted`（no-data 重試用完的最終結果）。
+`mapping_gap`／`rate_limited`／`source_error`／`empty_response`／`no_data_exhausted`（no-data 重試用完的最終結果）／
+`no_source_row`（provider 已發布的共用檔案沒有該成員的列）／`normalization_failed`（Source 拒收已交付的列，例如 DQ error）。
+後兩者原本都記為 `source_error`（#932）；較舊的 Source 回 422 時，Fetcher 改以 `source_error` 回報。
 Plan 統計把 `mapping_gap` 成員，以及 `no_data_exhausted` 中新掛牌尚未交易的成員，算作 `unavailable`，不是 blocked。Data 由 canonical reconciliation 判定，producer
 不能直接宣告 data completion。
 

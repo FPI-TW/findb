@@ -206,7 +206,7 @@ Daily 結算：plan 尚有未結成員時，`mapping_gap` 與 `no_data_exhausted
 plan 約 100 次呼叫（5 × 20 個 member），小型 plan 另含每輪未滿 20 個、未觸發 breaker 的尾端成員。
 沒有未結成員且 plan 未完整時，整份名單已處理完：每個成員在 Source 都有結果（資料、無資料證明、已知取不到，或受阻的
 原因）、Source 也收下每一筆準備好的交付時，工作以 `partial` 結算（#932）。這時被 Source DQ 擋下的成員
-（`normalization_failed`）也只算該成員的缺漏，例如 FMP 初值開高低收矛盾的成員等完整覆蓋寫入定案值；還有其他成員未結時，
+（`normalization_failed`，Source 的受阻原因也是 `normalization_failed`）也只算該成員的缺漏，例如 FMP 初值開高低收矛盾的成員等完整覆蓋寫入定案值；還有其他成員未結時，
 它仍視為可能的整體問題而結束工作。缺的成員是當天的缺漏，由 Source canonical
 evidence 判定，之後同一天的抓取（完整覆蓋、補缺、回補）可以補上，不計為成功或 no_data。還有成員沒有任何結果、或有
 Source 拒收的交付時，仍是 `failed`／`MANUAL_INTERVENTION_REQUIRED`。較舊的 Backend 不接受這個結算

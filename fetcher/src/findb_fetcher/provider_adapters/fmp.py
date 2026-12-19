@@ -420,7 +420,9 @@ class FMPAdapter(ProviderAdapter):
             )
         if isinstance(exc, FMPBulkRowMissingError) and phase == "member":
             # A published whole-market file without the listing will not gain it.
-            return ProviderFailure(FailureKind.MEMBER, code="fmp_no_source_row", absent=True)
+            return ProviderFailure(
+                FailureKind.MEMBER, reason="no_source_row", code="fmp_no_source_row", absent=True
+            )
         if isinstance(exc, FMPRowProvisionalError) and phase == "member":
             # FMP's placeholder before the full bar: wait for it like an absent row.
             return ProviderFailure(
