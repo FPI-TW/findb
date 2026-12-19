@@ -101,13 +101,15 @@ def ratio_frames(pe: dict[date, dict[str, Any]], **others: dict[date, dict[str, 
 
 
 def test_the_installed_dictionary_names_each_table_its_keys_and_its_layout() -> None:
-    assert set(TABLES) == {
+    assert {
         "price",
         "price_earning_ratio",
         "margin_transactions",
         "foreign_investors_shareholding",
         "security_lending",
-    }
+        "rotc_price",
+        "futures_institutional_investors_trading_summary",
+    } <= set(TABLES)
     assert (MARGIN.dataset_key, MARGIN.label_format, MARGIN.column_kind) == (
         "tw_market_panel_late",
         "code_name",
@@ -959,7 +961,9 @@ def test_the_universe_of_a_panel_dataset_is_its_tables_from_the_dictionary(monke
     assert asked == [REVISION_INDEX_URL]
     early, late = groups["tw_market_panel_early"], groups["tw_market_panel_late"]
     assert early.effective_date == date(2026, 12, 8)
-    assert [member["symbol"] for member in early.members] == ["price", "price_earning_ratio"]
+    assert [member["symbol"] for member in early.members] == [
+        name for name, table in TABLES.items() if table.dataset_key == "tw_market_panel_early"
+    ]
     assert early.members[0] == {
         "symbol": "price",
         "provider_symbol": "price",

@@ -731,6 +731,1376 @@
       "provider": "finlab",
       "sparse_days": false,
       "table": "security_lending"
+    },
+    {
+      "column_kind": "security",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Shares traded on the day.",
+          "name": "traded_shares",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Number of trades on the day.",
+          "name": "trade_count",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Traded value on the day, in New Taiwan dollars.",
+          "name": "turnover",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Opening price on the day, unadjusted.",
+          "name": "open_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Highest price on the day, unadjusted.",
+          "name": "high_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Lowest price on the day, unadjusted.",
+          "name": "low_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Closing price on the day, unadjusted.",
+          "name": "close_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Volume-weighted average traded price on the day, as published.",
+          "name": "average_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Last displayed best bid price.",
+          "name": "last_bid_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Last displayed best ask price.",
+          "name": "last_ask_price",
+          "nullable": true,
+          "type": "double"
+        }
+      ],
+      "dataset_key": "tw_market_panel_early",
+      "fields": [
+        {
+          "description_en": "Shares traded on the day.",
+          "description_zh": "當日成交股數。",
+          "differential": "recent",
+          "field": "traded_shares",
+          "source_key": "rotc_price:成交股數",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Number of trades on the day.",
+          "description_zh": "當日成交筆數。",
+          "differential": "recent",
+          "field": "trade_count",
+          "source_key": "rotc_price:成交筆數",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Traded value on the day, in New Taiwan dollars.",
+          "description_zh": "當日成交金額，單位：新台幣元。",
+          "differential": "recent",
+          "field": "turnover",
+          "source_key": "rotc_price:成交金額",
+          "type": "int64",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Opening price on the day, unadjusted.",
+          "description_zh": "當日開盤價，未還原。",
+          "differential": "recent",
+          "field": "open_price",
+          "source_key": "rotc_price:開盤價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Highest price on the day, unadjusted.",
+          "description_zh": "當日最高價，未還原。",
+          "differential": "recent",
+          "field": "high_price",
+          "source_key": "rotc_price:最高價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Lowest price on the day, unadjusted.",
+          "description_zh": "當日最低價，未還原。",
+          "differential": "recent",
+          "field": "low_price",
+          "source_key": "rotc_price:最低價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Closing price on the day, unadjusted.",
+          "description_zh": "當日收盤價，未還原。",
+          "differential": "recent",
+          "field": "close_price",
+          "source_key": "rotc_price:收盤價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Volume-weighted average traded price on the day, as published.",
+          "description_zh": "當日成交均價，依發布值。",
+          "differential": "recent",
+          "field": "average_price",
+          "source_key": "rotc_price:日均價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Last displayed best bid price.",
+          "description_zh": "最後揭示買價。",
+          "differential": "recent",
+          "field": "last_bid_price",
+          "source_key": "rotc_price:最後揭示買價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Last displayed best ask price.",
+          "description_zh": "最後揭示賣價。",
+          "differential": "recent",
+          "field": "last_ask_price",
+          "source_key": "rotc_price:最後揭示賣價",
+          "type": "double",
+          "unit": "twd"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "327790a23aadfcf184e2430fc2c110e8f1c98e7d5e8ea10a7ad6f07dbdf9fb3b",
+      "mapping_sha256": "b4424cd28add1cfbb2f6249f92dc301e6ebf25873bf0b8ae2468968f02711cc4",
+      "name_en": "Emerging Stock Board per-security daily trading",
+      "name_zh": "興櫃證券每日成交資訊",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "rotc_price"
+    },
+    {
+      "column_kind": "security",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Bonds traded on the day, in lots (張; one lot is one bond of NT$100,000 face value).",
+          "name": "traded_lots",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Number of trades on the day.",
+          "name": "trade_count",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Traded value on the day, in New Taiwan dollars.",
+          "name": "turnover",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Opening price on the day, quoted per NT$100 of face value.",
+          "name": "open_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Highest price on the day, quoted per NT$100 of face value.",
+          "name": "high_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Lowest price on the day, quoted per NT$100 of face value.",
+          "name": "low_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Closing price on the day, quoted per NT$100 of face value.",
+          "name": "close_price",
+          "nullable": true,
+          "type": "double"
+        }
+      ],
+      "dataset_key": "tw_market_panel_early",
+      "fields": [
+        {
+          "description_en": "Bonds traded on the day, in lots (張; one lot is one bond of NT$100,000 face value).",
+          "description_zh": "當日成交張數（1 張為面額新台幣 10 萬元的一張債券）。",
+          "differential": "recent",
+          "field": "traded_lots",
+          "source_key": "cb_price:成交張數",
+          "type": "int64",
+          "unit": "lot"
+        },
+        {
+          "description_en": "Number of trades on the day.",
+          "description_zh": "當日成交筆數。",
+          "differential": "recent",
+          "field": "trade_count",
+          "source_key": "cb_price:成交筆數",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Traded value on the day, in New Taiwan dollars.",
+          "description_zh": "當日成交金額，單位：新台幣元。",
+          "differential": "recent",
+          "field": "turnover",
+          "source_key": "cb_price:成交金額",
+          "type": "int64",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Opening price on the day, quoted per NT$100 of face value.",
+          "description_zh": "當日開盤價，以每百元面額報價。",
+          "differential": "recent",
+          "field": "open_price",
+          "source_key": "cb_price:開盤價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Highest price on the day, quoted per NT$100 of face value.",
+          "description_zh": "當日最高價，以每百元面額報價。",
+          "differential": "recent",
+          "field": "high_price",
+          "source_key": "cb_price:最高價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Lowest price on the day, quoted per NT$100 of face value.",
+          "description_zh": "當日最低價，以每百元面額報價。",
+          "differential": "recent",
+          "field": "low_price",
+          "source_key": "cb_price:最低價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Closing price on the day, quoted per NT$100 of face value.",
+          "description_zh": "當日收盤價，以每百元面額報價。",
+          "differential": "recent",
+          "field": "close_price",
+          "source_key": "cb_price:收盤價",
+          "type": "double",
+          "unit": "twd"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "a8174b3fd08fc5615b762d0e89887dcc5fc620e4431e2da065e5e77aaf1a78ba",
+      "mapping_sha256": "27c709ac6791678c5e6716eb07ed2e1b34bfca013d92ed10f09af00f7c63745d",
+      "name_en": "Convertible bond daily trading",
+      "name_zh": "可轉換公司債每日成交資訊",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "cb_price"
+    },
+    {
+      "column_kind": "security",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Shares traded in the intraday odd-lot session.",
+          "name": "traded_shares",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Number of trades in the intraday odd-lot session.",
+          "name": "trade_count",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Traded value in the intraday odd-lot session, in New Taiwan dollars.",
+          "name": "turnover",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Opening price in the intraday odd-lot session.",
+          "name": "open_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Highest price in the intraday odd-lot session.",
+          "name": "high_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Lowest price in the intraday odd-lot session.",
+          "name": "low_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Closing price in the intraday odd-lot session.",
+          "name": "close_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Last displayed best bid price in the intraday odd-lot session.",
+          "name": "last_bid_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Last displayed best ask price in the intraday odd-lot session.",
+          "name": "last_ask_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Size at the last displayed best bid, in shares.",
+          "name": "last_bid_volume",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Size at the last displayed best ask, in shares.",
+          "name": "last_ask_volume",
+          "nullable": true,
+          "type": "int64"
+        }
+      ],
+      "dataset_key": "tw_market_panel_early",
+      "fields": [
+        {
+          "description_en": "Shares traded in the intraday odd-lot session.",
+          "description_zh": "盤中零股成交股數。",
+          "differential": "recent",
+          "field": "traded_shares",
+          "source_key": "intraday_odd_lot_trade:成交股數",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Number of trades in the intraday odd-lot session.",
+          "description_zh": "盤中零股成交筆數。",
+          "differential": "recent",
+          "field": "trade_count",
+          "source_key": "intraday_odd_lot_trade:成交筆數",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Traded value in the intraday odd-lot session, in New Taiwan dollars.",
+          "description_zh": "盤中零股成交金額，單位：新台幣元。",
+          "differential": "recent",
+          "field": "turnover",
+          "source_key": "intraday_odd_lot_trade:成交金額",
+          "type": "int64",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Opening price in the intraday odd-lot session.",
+          "description_zh": "盤中零股開盤價。",
+          "differential": "recent",
+          "field": "open_price",
+          "source_key": "intraday_odd_lot_trade:開盤價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Highest price in the intraday odd-lot session.",
+          "description_zh": "盤中零股最高價。",
+          "differential": "recent",
+          "field": "high_price",
+          "source_key": "intraday_odd_lot_trade:最高價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Lowest price in the intraday odd-lot session.",
+          "description_zh": "盤中零股最低價。",
+          "differential": "recent",
+          "field": "low_price",
+          "source_key": "intraday_odd_lot_trade:最低價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Closing price in the intraday odd-lot session.",
+          "description_zh": "盤中零股收盤價。",
+          "differential": "recent",
+          "field": "close_price",
+          "source_key": "intraday_odd_lot_trade:收盤價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Last displayed best bid price in the intraday odd-lot session.",
+          "description_zh": "盤中零股最後揭示買價。",
+          "differential": "recent",
+          "field": "last_bid_price",
+          "source_key": "intraday_odd_lot_trade:最後揭示買價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Last displayed best ask price in the intraday odd-lot session.",
+          "description_zh": "盤中零股最後揭示賣價。",
+          "differential": "recent",
+          "field": "last_ask_price",
+          "source_key": "intraday_odd_lot_trade:最後揭示賣價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Size at the last displayed best bid, in shares.",
+          "description_zh": "最後揭示買價的委買量，單位：股。",
+          "differential": "recent",
+          "field": "last_bid_volume",
+          "source_key": "intraday_odd_lot_trade:最後揭示買量",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Size at the last displayed best ask, in shares.",
+          "description_zh": "最後揭示賣價的委賣量，單位：股。",
+          "differential": "recent",
+          "field": "last_ask_volume",
+          "source_key": "intraday_odd_lot_trade:最後揭示賣量",
+          "type": "int64",
+          "unit": "share"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "42a283726fbc33845936553f5a2316822a8cc599894e9eb4c894ea94585f24b2",
+      "mapping_sha256": "58f78e1634ca0e5f9d3ee4f350c7b239c9cc33e7e9ff0a1c7e1232081da8d295",
+      "name_en": "Intraday odd-lot trading by security",
+      "name_zh": "上市櫃盤中零股交易",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "intraday_odd_lot_trade"
+    },
+    {
+      "column_kind": "security",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Shares traded in the after-hours odd-lot session.",
+          "name": "traded_shares",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Number of trades in the after-hours odd-lot session.",
+          "name": "trade_count",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Traded value in the after-hours odd-lot session, in New Taiwan dollars.",
+          "name": "turnover",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Price of the single after-hours odd-lot auction.",
+          "name": "trade_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Last displayed best bid price in the after-hours odd-lot session.",
+          "name": "last_bid_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Last displayed best ask price in the after-hours odd-lot session.",
+          "name": "last_ask_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Size at the last displayed best bid, in shares.",
+          "name": "last_bid_volume",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Size at the last displayed best ask, in shares.",
+          "name": "last_ask_volume",
+          "nullable": true,
+          "type": "int64"
+        }
+      ],
+      "dataset_key": "tw_market_panel_early",
+      "fields": [
+        {
+          "description_en": "Shares traded in the after-hours odd-lot session.",
+          "description_zh": "盤後零股成交股數。",
+          "differential": "recent",
+          "field": "traded_shares",
+          "source_key": "after_market_odd_lot_trade:成交股數",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Number of trades in the after-hours odd-lot session.",
+          "description_zh": "盤後零股成交筆數。",
+          "differential": "recent",
+          "field": "trade_count",
+          "source_key": "after_market_odd_lot_trade:成交筆數",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Traded value in the after-hours odd-lot session, in New Taiwan dollars.",
+          "description_zh": "盤後零股成交金額，單位：新台幣元。",
+          "differential": "recent",
+          "field": "turnover",
+          "source_key": "after_market_odd_lot_trade:成交金額",
+          "type": "int64",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Price of the single after-hours odd-lot auction.",
+          "description_zh": "盤後零股的集合競價成交價。",
+          "differential": "recent",
+          "field": "trade_price",
+          "source_key": "after_market_odd_lot_trade:成交價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Last displayed best bid price in the after-hours odd-lot session.",
+          "description_zh": "盤後零股最後揭示買價。",
+          "differential": "recent",
+          "field": "last_bid_price",
+          "source_key": "after_market_odd_lot_trade:最後揭示買價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Last displayed best ask price in the after-hours odd-lot session.",
+          "description_zh": "盤後零股最後揭示賣價。",
+          "differential": "recent",
+          "field": "last_ask_price",
+          "source_key": "after_market_odd_lot_trade:最後揭示賣價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Size at the last displayed best bid, in shares.",
+          "description_zh": "最後揭示買價的委買量，單位：股。",
+          "differential": "recent",
+          "field": "last_bid_volume",
+          "source_key": "after_market_odd_lot_trade:最後揭示買量",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Size at the last displayed best ask, in shares.",
+          "description_zh": "最後揭示賣價的委賣量，單位：股。",
+          "differential": "recent",
+          "field": "last_ask_volume",
+          "source_key": "after_market_odd_lot_trade:最後揭示賣量",
+          "type": "int64",
+          "unit": "share"
+        }
+      ],
+      "label_format": "code_name",
+      "layout_sha256": "a635b335acb590ff1f559a974e7efc5939853ef8edc0620c212fb636449435e1",
+      "mapping_sha256": "16a45eda9990a8347ff2f9452bb1787f358d0780637d367bd24b5b0bd2f30c7a",
+      "name_en": "After-hours odd-lot trading by security",
+      "name_zh": "上市櫃盤後零股交易",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "after_market_odd_lot_trade"
+    },
+    {
+      "column_kind": "security",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Net asset value per unit, as published.",
+          "name": "nav",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Premium (positive) or discount (negative) of the market price to the net asset value, in percent.",
+          "name": "premium_discount_pct",
+          "nullable": true,
+          "type": "double"
+        }
+      ],
+      "dataset_key": "tw_market_panel_early",
+      "fields": [
+        {
+          "description_en": "Net asset value per unit, as published.",
+          "description_zh": "每單位淨值，依發布值。",
+          "differential": "recent",
+          "field": "nav",
+          "source_key": "tw_etf_nav_daily:淨值",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Premium (positive) or discount (negative) of the market price to the net asset value, in percent.",
+          "description_zh": "市價相對淨值的溢價（正）或折價（負），單位：%。",
+          "differential": "recent",
+          "field": "premium_discount_pct",
+          "source_key": "tw_etf_nav_daily:折溢價(%)",
+          "type": "double",
+          "unit": "percent"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "b5a0ccea96ce1f3ca1129658986e2dd775d3186ebef1b721e95a13f73230e334",
+      "mapping_sha256": "de02e5b899fb77ebe58cb4437803e258bfc99f97620588830a8c7e9c11e32f1d",
+      "name_en": "ETF net asset value and premium or discount",
+      "name_zh": "ETF 每日淨值與折溢價",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "tw_etf_nav_daily"
+    },
+    {
+      "column_kind": "series",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Shares traded in the market on the day.",
+          "name": "traded_shares",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Traded value in the market on the day, in New Taiwan dollars.",
+          "name": "turnover",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Number of trades in the market on the day.",
+          "name": "trade_count",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Closing level of the market's index (TAIEX for listed, the TPEx index for OTC).",
+          "name": "close_index",
+          "nullable": true,
+          "type": "double"
+        }
+      ],
+      "dataset_key": "tw_market_panel_early",
+      "fields": [
+        {
+          "description_en": "Shares traded in the market on the day.",
+          "description_zh": "整體市場當日成交股數。",
+          "differential": "recent",
+          "field": "traded_shares",
+          "source_key": "market_transaction_info:成交股數",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Traded value in the market on the day, in New Taiwan dollars.",
+          "description_zh": "整體市場當日成交金額，單位：新台幣元。",
+          "differential": "recent",
+          "field": "turnover",
+          "source_key": "market_transaction_info:成交金額",
+          "type": "int64",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Number of trades in the market on the day.",
+          "description_zh": "整體市場當日成交筆數。",
+          "differential": "recent",
+          "field": "trade_count",
+          "source_key": "market_transaction_info:成交筆數",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Closing level of the market's index (TAIEX for listed, the TPEx index for OTC).",
+          "description_zh": "市場指數收盤點數（上市為加權指數，上櫃為櫃買指數）。",
+          "differential": "recent",
+          "field": "close_index",
+          "source_key": "market_transaction_info:收盤指數",
+          "type": "double",
+          "unit": "point"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "741bda7e0697c5ac907b9afbc9080e65f7010275bd79943428126b6b192ec463",
+      "mapping_sha256": "8c5201b833ee409981ec94260fecf193d48614c1af95c3494a9510a5c3be8c5f",
+      "name_en": "Market-wide trading totals and closing index, listed (TAIEX) and OTC",
+      "name_zh": "上市（TAIEX）與上櫃（OTC）整體市場成交與收盤指數",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "market_transaction_info"
+    },
+    {
+      "column_kind": "series",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Number of securities that closed up, limit-up included.",
+          "name": "advancing",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Number of securities that closed limit-up.",
+          "name": "limit_up",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Number of securities that closed down, limit-down included.",
+          "name": "declining",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Number of securities that closed limit-down.",
+          "name": "limit_down",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Number of securities that closed unchanged.",
+          "name": "unchanged",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Number of securities without a trade on the day.",
+          "name": "not_traded",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Number of securities with no reference price to compare with.",
+          "name": "not_comparable",
+          "nullable": true,
+          "type": "int64"
+        }
+      ],
+      "dataset_key": "tw_market_panel_early",
+      "fields": [
+        {
+          "description_en": "Number of securities that closed up, limit-up included.",
+          "description_zh": "收盤上漲的家數（含漲停）。",
+          "differential": "recent",
+          "field": "advancing",
+          "source_key": "limit_up_down_count:上漲",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Number of securities that closed limit-up.",
+          "description_zh": "收盤漲停的家數。",
+          "differential": "recent",
+          "field": "limit_up",
+          "source_key": "limit_up_down_count:漲停",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Number of securities that closed down, limit-down included.",
+          "description_zh": "收盤下跌的家數（含跌停）。",
+          "differential": "recent",
+          "field": "declining",
+          "source_key": "limit_up_down_count:下跌",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Number of securities that closed limit-down.",
+          "description_zh": "收盤跌停的家數。",
+          "differential": "recent",
+          "field": "limit_down",
+          "source_key": "limit_up_down_count:跌停",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Number of securities that closed unchanged.",
+          "description_zh": "收盤持平的家數。",
+          "differential": "recent",
+          "field": "unchanged",
+          "source_key": "limit_up_down_count:持平",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Number of securities without a trade on the day.",
+          "description_zh": "當日未成交的家數。",
+          "differential": "recent",
+          "field": "not_traded",
+          "source_key": "limit_up_down_count:未成交",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Number of securities with no reference price to compare with.",
+          "description_zh": "無比價的家數。",
+          "differential": "recent",
+          "field": "not_comparable",
+          "source_key": "limit_up_down_count:無比價",
+          "type": "int64",
+          "unit": "count"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "3327e1c4798b43a4b3ca599b9f15dd5732c03a06165982be294e85947eb55a9d",
+      "mapping_sha256": "e34a3e3591b101e3e83bdebd6642b748a7f08e525f60b3c1d21d8dca28ab5102",
+      "name_en": "Advancing, declining and limit-move counts, whole market and stocks",
+      "name_zh": "漲跌家數與漲跌停家數（整體市場與股票）",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "limit_up_down_count"
+    },
+    {
+      "column_kind": "series",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Closing level of the TAIEX total return index (dividends reinvested).",
+          "name": "total_return_index",
+          "nullable": true,
+          "type": "double"
+        }
+      ],
+      "dataset_key": "tw_market_panel_early",
+      "fields": [
+        {
+          "description_en": "Closing level of the TAIEX total return index (dividends reinvested).",
+          "description_zh": "發行量加權股價報酬指數收盤點數（含息）。",
+          "differential": "recent",
+          "field": "total_return_index",
+          "source_key": "benchmark_return:發行量加權股價報酬指數",
+          "type": "double",
+          "unit": "point"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "a78bcd55ed8f52884f0ba9d023194267d86046780a44e587e049f62c9790522a",
+      "mapping_sha256": "95d5d1f5ec51c2620874be87b46fe24a45062fbb3b800b793dd079473cac2a04",
+      "name_en": "TAIEX total return index",
+      "name_zh": "發行量加權股價報酬指數",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "benchmark_return"
+    },
+    {
+      "column_kind": "series",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Contracts bought on the day.",
+          "name": "long_contracts",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Contracts sold on the day.",
+          "name": "short_contracts",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Contracts bought minus contracts sold on the day.",
+          "name": "net_contracts",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Long open interest at the close.",
+          "name": "long_open_interest",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Short open interest at the close.",
+          "name": "short_open_interest",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Long minus short open interest at the close.",
+          "name": "net_open_interest",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Value of contracts bought on the day, in thousands of New Taiwan dollars.",
+          "name": "long_value_thousand",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Value of contracts sold on the day, in thousands of New Taiwan dollars.",
+          "name": "short_value_thousand",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Value bought minus value sold on the day, in thousands of New Taiwan dollars.",
+          "name": "net_value_thousand",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Value of long open interest at the close, in thousands of New Taiwan dollars.",
+          "name": "long_open_interest_value_thousand",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Value of short open interest at the close, in thousands of New Taiwan dollars.",
+          "name": "short_open_interest_value_thousand",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Long minus short open interest value at the close, in thousands of New Taiwan dollars.",
+          "name": "net_open_interest_value_thousand",
+          "nullable": true,
+          "type": "int64"
+        }
+      ],
+      "dataset_key": "tw_market_panel_early",
+      "fields": [
+        {
+          "description_en": "Contracts bought on the day.",
+          "description_zh": "多方交易口數。",
+          "differential": "recent",
+          "field": "long_contracts",
+          "source_key": "futures_institutional_investors_trading_summary:多方交易口數",
+          "type": "int64",
+          "unit": "contract"
+        },
+        {
+          "description_en": "Contracts sold on the day.",
+          "description_zh": "空方交易口數。",
+          "differential": "recent",
+          "field": "short_contracts",
+          "source_key": "futures_institutional_investors_trading_summary:空方交易口數",
+          "type": "int64",
+          "unit": "contract"
+        },
+        {
+          "description_en": "Contracts bought minus contracts sold on the day.",
+          "description_zh": "多空交易口數淨額。",
+          "differential": "recent",
+          "field": "net_contracts",
+          "source_key": "futures_institutional_investors_trading_summary:多空交易口數淨額",
+          "type": "int64",
+          "unit": "contract"
+        },
+        {
+          "description_en": "Long open interest at the close.",
+          "description_zh": "多方未平倉口數。",
+          "differential": "recent",
+          "field": "long_open_interest",
+          "source_key": "futures_institutional_investors_trading_summary:多方未平倉口數",
+          "type": "int64",
+          "unit": "contract"
+        },
+        {
+          "description_en": "Short open interest at the close.",
+          "description_zh": "空方未平倉口數。",
+          "differential": "recent",
+          "field": "short_open_interest",
+          "source_key": "futures_institutional_investors_trading_summary:空方未平倉口數",
+          "type": "int64",
+          "unit": "contract"
+        },
+        {
+          "description_en": "Long minus short open interest at the close.",
+          "description_zh": "多空未平倉口數淨額。",
+          "differential": "recent",
+          "field": "net_open_interest",
+          "source_key": "futures_institutional_investors_trading_summary:多空未平倉口數淨額",
+          "type": "int64",
+          "unit": "contract"
+        },
+        {
+          "description_en": "Value of contracts bought on the day, in thousands of New Taiwan dollars.",
+          "description_zh": "多方交易契約金額，單位：新台幣千元。",
+          "differential": "recent",
+          "field": "long_value_thousand",
+          "source_key": "futures_institutional_investors_trading_summary:多方交易契約金額(千元)",
+          "type": "int64",
+          "unit": "thousand_twd"
+        },
+        {
+          "description_en": "Value of contracts sold on the day, in thousands of New Taiwan dollars.",
+          "description_zh": "空方交易契約金額，單位：新台幣千元。",
+          "differential": "recent",
+          "field": "short_value_thousand",
+          "source_key": "futures_institutional_investors_trading_summary:空方交易契約金額(千元)",
+          "type": "int64",
+          "unit": "thousand_twd"
+        },
+        {
+          "description_en": "Value bought minus value sold on the day, in thousands of New Taiwan dollars.",
+          "description_zh": "多空交易契約金額淨額，單位：新台幣千元。",
+          "differential": "recent",
+          "field": "net_value_thousand",
+          "source_key": "futures_institutional_investors_trading_summary:多空交易契約金額淨額(千元)",
+          "type": "int64",
+          "unit": "thousand_twd"
+        },
+        {
+          "description_en": "Value of long open interest at the close, in thousands of New Taiwan dollars.",
+          "description_zh": "多方未平倉契約金額，單位：新台幣千元。",
+          "differential": "recent",
+          "field": "long_open_interest_value_thousand",
+          "source_key": "futures_institutional_investors_trading_summary:多方未平倉契約金額(千元)",
+          "type": "int64",
+          "unit": "thousand_twd"
+        },
+        {
+          "description_en": "Value of short open interest at the close, in thousands of New Taiwan dollars.",
+          "description_zh": "空方未平倉契約金額，單位：新台幣千元。",
+          "differential": "recent",
+          "field": "short_open_interest_value_thousand",
+          "source_key": "futures_institutional_investors_trading_summary:空方未平倉契約金額(千元)",
+          "type": "int64",
+          "unit": "thousand_twd"
+        },
+        {
+          "description_en": "Long minus short open interest value at the close, in thousands of New Taiwan dollars.",
+          "description_zh": "多空未平倉契約金額淨額，單位：新台幣千元。",
+          "differential": "recent",
+          "field": "net_open_interest_value_thousand",
+          "source_key": "futures_institutional_investors_trading_summary:多空未平倉契約金額淨額(千元)",
+          "type": "int64",
+          "unit": "thousand_twd"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "0642d902748a627e64118af5d0e79ff67a1a89e474f6cf4c9b910d53089239e0",
+      "mapping_sha256": "3bb6f0f8300a576a7fec1be17386f793a631019781dff1608f4fcd6c2d36169b",
+      "name_en": "Futures trading and open interest by institutional investor type, regular session",
+      "name_zh": "期貨三大法人交易與未平倉（一般交易時段）",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "futures_institutional_investors_trading_summary"
+    },
+    {
+      "column_kind": "series",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Contracts bought on the day.",
+          "name": "long_contracts",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Contracts sold on the day.",
+          "name": "short_contracts",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Contracts bought minus contracts sold on the day.",
+          "name": "net_contracts",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Value of contracts bought on the day, in thousands of New Taiwan dollars.",
+          "name": "long_value_thousand",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Value of contracts sold on the day, in thousands of New Taiwan dollars.",
+          "name": "short_value_thousand",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Value bought minus value sold on the day, in thousands of New Taiwan dollars.",
+          "name": "net_value_thousand",
+          "nullable": true,
+          "type": "int64"
+        }
+      ],
+      "dataset_key": "tw_market_panel_early",
+      "fields": [
+        {
+          "description_en": "Contracts bought on the day.",
+          "description_zh": "多方交易口數。",
+          "differential": "recent",
+          "field": "long_contracts",
+          "source_key": "futures_institutional_investors_trading_summary_after_hours:多方交易口數",
+          "type": "int64",
+          "unit": "contract"
+        },
+        {
+          "description_en": "Contracts sold on the day.",
+          "description_zh": "空方交易口數。",
+          "differential": "recent",
+          "field": "short_contracts",
+          "source_key": "futures_institutional_investors_trading_summary_after_hours:空方交易口數",
+          "type": "int64",
+          "unit": "contract"
+        },
+        {
+          "description_en": "Contracts bought minus contracts sold on the day.",
+          "description_zh": "多空交易口數淨額。",
+          "differential": "recent",
+          "field": "net_contracts",
+          "source_key": "futures_institutional_investors_trading_summary_after_hours:多空交易口數淨額",
+          "type": "int64",
+          "unit": "contract"
+        },
+        {
+          "description_en": "Value of contracts bought on the day, in thousands of New Taiwan dollars.",
+          "description_zh": "多方交易契約金額，單位：新台幣千元。",
+          "differential": "recent",
+          "field": "long_value_thousand",
+          "source_key": "futures_institutional_investors_trading_summary_after_hours:多方交易契約金額(千元)",
+          "type": "int64",
+          "unit": "thousand_twd"
+        },
+        {
+          "description_en": "Value of contracts sold on the day, in thousands of New Taiwan dollars.",
+          "description_zh": "空方交易契約金額，單位：新台幣千元。",
+          "differential": "recent",
+          "field": "short_value_thousand",
+          "source_key": "futures_institutional_investors_trading_summary_after_hours:空方交易契約金額(千元)",
+          "type": "int64",
+          "unit": "thousand_twd"
+        },
+        {
+          "description_en": "Value bought minus value sold on the day, in thousands of New Taiwan dollars.",
+          "description_zh": "多空交易契約金額淨額，單位：新台幣千元。",
+          "differential": "recent",
+          "field": "net_value_thousand",
+          "source_key": "futures_institutional_investors_trading_summary_after_hours:多空交易契約金額淨額(千元)",
+          "type": "int64",
+          "unit": "thousand_twd"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "2d49efe67ad299b7ccb39dd2af123dac6e2ffdc4689e6a40e286b9118de03904",
+      "mapping_sha256": "3a21fffcb55e604ed3da37ec2e9961791e5c031b1db28c34afafa1df8ad6a21a",
+      "name_en": "Futures trading by institutional investor type, after-hours session",
+      "name_zh": "期貨三大法人交易（盤後交易時段）",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "futures_institutional_investors_trading_summary_after_hours"
     }
   ],
   "version": 1

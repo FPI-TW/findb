@@ -941,10 +941,10 @@ Migration `54a916bdb18f` 新增四個 dataset，每個交易所的每張表各�
 
 | Dataset | 契約 | 排程（台北，當天） | 期限 |
 | --- | --- | --- | --- |
-| `tw_twse_institutional_summary`（BFI82U） | `institutional_flow_summary.v1` | 22:00 | 隔日 10:00 |
-| `tw_twse_institutional_stock`（T86，含權證） | `institutional_flow_stock.v1` | 22:00 | 隔日 10:00 |
-| `tw_tpex_institutional_summary` | `institutional_flow_summary.v1` | 22:00 | 隔日 10:00 |
-| `tw_tpex_institutional_stock` | `institutional_flow_stock.v1` | 22:00 | 隔日 10:00 |
+| `tw_twse_institutional_summary`（BFI82U） | `institutional_flow_summary.v1` | 22:00 | 隔日 04:00 |
+| `tw_twse_institutional_stock`（T86，含權證） | `institutional_flow_stock.v1` | 22:00 | 隔日 04:00 |
+| `tw_tpex_institutional_summary` | `institutional_flow_summary.v1` | 22:00 | 隔日 04:00 |
+| `tw_tpex_institutional_stock` | `institutional_flow_stock.v1` | 22:00 | 隔日 04:00 |
 
 - 安裝時依 11-25～27 的發布觀測排在 TWSE 彙總 15:30、個股 16:45、TPEx 17:30；交易所在這些時間之後還會修正
   投信數字，`567a2df20b6e` 先把四個都改到 22:00（#948）。
@@ -966,8 +966,8 @@ Migration `e3a5c7d9f1b4` 新增兩個 dataset，由既有的 FinLab runtime 抓�
 
 | Dataset | 契約 | 排程（台北，當天） | 期限 |
 | --- | --- | --- | --- |
-| `tw_market_panel_early` | `panel_table.v1` | 20:00 | 隔日 08:00 |
-| `tw_market_panel_late` | `panel_table.v1` | 22:00 | 隔日 10:00 |
+| `tw_market_panel_early` | `panel_table.v1` | 20:00 | 隔日 02:00 |
+| `tw_market_panel_late` | `panel_table.v1` | 22:00 | 隔日 04:00 |
 
 - 成員是欄位字典（`backend/configs/panel_dictionary.v1.json`）指派給該 dataset 的表，一個 request 交付一張表最近
   幾個資料日。FinLab 還沒發布到當天的表不下載、不計配額，留給 no-data 重試輪（每輪結算後依序等待 30、60、60、
@@ -990,3 +990,9 @@ Migration `e3a5c7d9f1b4` 新增兩個 dataset，由既有的 FinLab runtime 抓�
   產生第一份 baseline（成員是字典的表，證據是 FinLab 的公開發布索引；字典裡有 key 不在索引的表記為 mapping gap），
   把首日設成單一日期，再由 Owner start。沒有 baseline 的 dataset 不會被納入，既有六個 dataset 不受影響。
 - Native feed evidence 不抽樣這個契約（資料在 Canonical R2 的物件，不是 EOD canonical）。
+- **加入新的表**（只改欄位字典的 PR）：不需要 migration、catalog 或憑證變更。先部署 FinDB（Source 與 normalizer
+  才接受新的表），再部署 Fetcher（image 內的 `contracts/source/panel_dictionary.v1.json` 才有新的表）；順序反過來
+  時，新的表在名單更新前不會被抓取，不會出錯。兩邊都部署後，Owner 在 Dashboard 的名單頁手動更新該 dataset 一次：
+  成員增加超過 2% 的變更門檻，排程的名單更新只會留下 candidate，手動更新等同核准。當天的 plan 在排程時間凍結
+  最新的名單，要在 20:00（`early`）或 22:00（`late`）前完成更新，新的表才會從當天開始。首次交付帶入最近約 40 個
+  索引日，其中已結束月份的日期由 Worker 下一輪月底合併併成月檔。
