@@ -124,3 +124,20 @@ resource "aws_security_group" "database" {
     DeploymentUnit = "database"
   })
 }
+
+# Keep the rule separate so EC2 can attach the group before Fetcher has an IP.
+resource "aws_security_group" "source_private" {
+  name        = "findb-production-source-private"
+  description = "Private Source HTTPS from Fetcher"
+  vpc_id      = aws_vpc.production.id
+  tags        = merge(local.common_tags, { DeploymentUnit = "findb" })
+}
+
+resource "aws_vpc_security_group_ingress_rule" "source_private" {
+  security_group_id = aws_security_group.source_private.id
+  cidr_ipv4         = "${aws_instance.unit["fetcher"].private_ip}/32"
+  ip_protocol       = "tcp"
+  from_port         = 8443
+  to_port           = 8443
+  tags              = merge(local.common_tags, { DeploymentUnit = "findb" })
+}

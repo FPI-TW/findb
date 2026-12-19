@@ -20,6 +20,7 @@ from findb_fetcher.config import FetcherConfig
 from findb_fetcher.execution_metadata import DEFAULT_LANE, historical_feed
 from findb_fetcher.full_market_client import FullMarketProtocolError, FullMarketSourceClient
 from findb_fetcher.provider_work import ProviderWorkAcquisitionStopped
+from findb_fetcher.source_http import source_http_client
 
 
 class HistoricalControlError(RuntimeError):
@@ -123,7 +124,7 @@ class HistoricalControlClient:
         self.lane = lane
         self._config, self._client = (
             config,
-            client or httpx.Client(timeout=config.request_timeout_seconds),
+            client or source_http_client(config),
         )
         self._owns_client = client is None
 

@@ -18,6 +18,7 @@ from findb_fetcher.execution_metadata import (
     provider_lanes,
 )
 from findb_fetcher.factset_historical import FactSetHistoricalRunner
+from findb_fetcher.full_market_client import check_private_source
 from findb_fetcher.historical_backfill import (
     HistoricalControlClient,
     HistoricalProviderRunner,
@@ -56,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.lane not in provider_lanes(args.provider):
         parser.error(f"--lane {args.lane!r} is not a lane of provider {args.provider!r}")
     if args.check:
-        FetcherConfig.from_env()
+        check_private_source(FetcherConfig.from_env(), args.provider)
         historical_feeds(args.provider)
         return 0
     with scheduler_stop_event() as stopper:

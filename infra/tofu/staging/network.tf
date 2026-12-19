@@ -1,4 +1,4 @@
-# The FinDB origin accepts HTTPS from Cloudflare only, matching production. The
+# The public FinDB origin accepts HTTPS from Cloudflare only, matching production. The
 # instance's other groups are not managed here: the RDS client group stays as is,
 # and the legacy launch-wizard group is detached once by the operator after the
 # first apply (it remains on the RDS interface, where it opens no listening port).
@@ -41,7 +41,30 @@ check "findb_origin_groups" {
     condition = toset(data.aws_instance.findb.vpc_security_group_ids) == toset([
       var.findb_rds_client_security_group_id,
       aws_security_group.findb_origin.id,
+      aws_security_group.source_private.id,
     ])
-    error_message = "The FinDB staging instance must carry only the RDS client group and the Cloudflare-only origin group."
+    error_message = "The FinDB staging instance must carry only the RDS client, Cloudflare origin and private Source groups."
   }
+}
+
+# Keep the rule separate so EC2 can attach the group before Fetcher has an IP.
+resource "aws_security_group" "source_private" {
+  name        = "findb-staging-source-private"
+  description = "Private Source HTTPS from Fetcher"
+  vpc_id      = var.findb_vpc_id
+  tags        = merge(local.common_tags, { DeploymentUnit = "findb" })
+}
+
+resource "aws_vpc_security_group_ingress_rule" "source_private" {
+  security_group_id = aws_security_group.source_private.id
+  cidr_ipv4         = "${data.aws_instance.fetcher.private_ip}/32"
+  ip_protocol       = "tcp"
+  from_port         = 8443
+  to_port           = 8443
+  tags              = merge(local.common_tags, { DeploymentUnit = "findb" })
+}
+
+resource "aws_network_interface_sg_attachment" "source_private" {
+  security_group_id    = aws_security_group.source_private.id
+  network_interface_id = data.aws_instance.findb.network_interface_id
 }

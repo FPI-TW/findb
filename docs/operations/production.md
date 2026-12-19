@@ -117,6 +117,18 @@ Origin certificate secret固定使用單行 base64 欄位
 憑證與私鑰不得持久化到`/home/ubuntu`或進入GitHub Environment。部署產生的三個非秘密nginx
 設定檔必須在驗證前正規化為root-owned `0644`；tmpfs中的憑證、私鑰與lookup key仍維持`0600`。
 
+### 私網 Source 入口
+
+FinDB 另掛獨立的 `source_private` SG，只允許 production Fetcher 的私有 IPv4 /32 連到 8443。
+兩台 EC2 位於同一 VPC，不需 peering。公開 443 仍限 Cloudflare，保留 Fetcher EIP 白名單。
+合併後依[日常 plan／apply](#日常-planapply)核對 FinDB 的 SG 綁定和單一來源規則，不得替換 EC2。
+
+完成 [staging 量測與交付驗收](deployment.md#fetcher-至-source-的私網-https)並獲准後，
+依相同順序使用 `tofu -chdir=infra/tofu/production output private_source` 及 production 的兩個
+`runtime/configuration`。先部署 FinDB 白名單，再設定 Fetcher 的目的 IP。
+切換 URL 為 `https://findb.tingfong.com:8443`，回退為 `https://findb.tingfong.com`，
+兩者都須重新部署 Fetcher。staging 量測工具禁止在 production 執行。
+
 ## 共用 credentials 與初始化
 
 八個 active provider Source scopes 在 staging／production 相同，只有 credentials values 不同；

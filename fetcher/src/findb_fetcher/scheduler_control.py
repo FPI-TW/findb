@@ -30,6 +30,7 @@ import httpx
 from findb_fetcher import rpc_timing
 from findb_fetcher.account_governor import source_permit
 from findb_fetcher.config import FetcherConfig
+from findb_fetcher.source_http import source_http_client
 from findb_fetcher.source_recovery import (
     source_retry_sleep,
     source_stop_scope,
@@ -139,7 +140,7 @@ class SchedulerControlClient:
         # The consumer's execution lane. Only a non-default lane reports it, so a
         # default consumer's poll stays byte-identical to the pre-lane protocol.
         self.lane = lane
-        self._client = client or httpx.Client(timeout=config.request_timeout_seconds)
+        self._client = client or source_http_client(config)
         self._owns_client = client is None
         self._sleep = sleep
         self._now = now

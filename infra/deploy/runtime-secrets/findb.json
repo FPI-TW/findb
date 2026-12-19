@@ -13,6 +13,7 @@
             "TAIFEX_SKIP_NON_TRADING_DAYS"
           ],
           "optional_keys": [
+            "SOURCE_FETCHER_PRIVATE_IP",
             "APP_NAME",
             "APP_VERSION",
             "DEBUG",
@@ -139,6 +140,7 @@
             "TAIFEX_SKIP_NON_TRADING_DAYS"
           ],
           "optional_keys": [
+            "SOURCE_FETCHER_PRIVATE_IP",
             "PROVIDER_WORK_REQUIRED",
             "FACTSET_SKIP_NON_TRADING_DAYS",
             "HKEX_SKIP_NON_TRADING_DAYS",

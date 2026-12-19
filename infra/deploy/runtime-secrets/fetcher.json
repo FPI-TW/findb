@@ -22,6 +22,7 @@
             "CLOUDFLARE_R2_MAX_OBJECT_BYTES"
           ],
           "optional_keys": [
+            "FETCHER_SOURCE_PRIVATE_IP",
             "TAIFEX_BASE_URL",
             "TAIFEX_TIMEOUT_SECONDS",
             "TAIFEX_MAX_RESPONSE_BYTES",
@@ -66,6 +67,7 @@
             "CLOUDFLARE_R2_MAX_OBJECT_BYTES"
           ],
           "optional_keys": [
+            "FETCHER_SOURCE_PRIVATE_IP",
             "TWELVE_DATA_BASE_URL",
             "TWELVE_DATA_TIMEOUT_SECONDS",
             "TWELVE_DATA_MAX_RESPONSE_BYTES",
@@ -123,6 +125,7 @@
             "CLOUDFLARE_R2_MAX_OBJECT_BYTES"
           ],
           "optional_keys": [
+            "FETCHER_SOURCE_PRIVATE_IP",
             "TWELVE_DATA_BASE_URL",
             "TWELVE_DATA_TIMEOUT_SECONDS",
             "TWELVE_DATA_MAX_RESPONSE_BYTES",
@@ -164,6 +167,7 @@
             "CLOUDFLARE_R2_MAX_OBJECT_BYTES"
           ],
           "optional_keys": [
+            "FETCHER_SOURCE_PRIVATE_IP",
             "TWELVE_DATA_BASE_URL",
             "TWELVE_DATA_TIMEOUT_SECONDS",
             "TWELVE_DATA_MAX_RESPONSE_BYTES",
@@ -217,6 +221,7 @@
             "CLOUDFLARE_R2_MAX_OBJECT_BYTES"
           ],
           "optional_keys": [
+            "FETCHER_SOURCE_PRIVATE_IP",
             "TWELVE_DATA_BASE_URL",
             "TWELVE_DATA_TIMEOUT_SECONDS",
             "TWELVE_DATA_MAX_RESPONSE_BYTES",
@@ -258,6 +263,7 @@
             "CLOUDFLARE_R2_MAX_OBJECT_BYTES"
           ],
           "optional_keys": [
+            "FETCHER_SOURCE_PRIVATE_IP",
             "TWELVE_DATA_BASE_URL",
             "TWELVE_DATA_TIMEOUT_SECONDS",
             "TWELVE_DATA_MAX_RESPONSE_BYTES",
@@ -305,6 +311,7 @@
             "CLOUDFLARE_R2_MAX_OBJECT_BYTES"
           ],
           "optional_keys": [
+            "FETCHER_SOURCE_PRIVATE_IP",
             "TWELVE_DATA_BASE_URL",
             "TWELVE_DATA_TIMEOUT_SECONDS",
             "TWELVE_DATA_MAX_RESPONSE_BYTES",
@@ -346,6 +353,7 @@
             "CLOUDFLARE_R2_MAX_OBJECT_BYTES"
           ],
           "optional_keys": [
+            "FETCHER_SOURCE_PRIVATE_IP",
             "TWELVE_DATA_BASE_URL",
             "TWELVE_DATA_TIMEOUT_SECONDS",
             "TWELVE_DATA_MAX_RESPONSE_BYTES",

@@ -450,15 +450,59 @@ check-only 失敗後自動回滾到上一版。
 Fetcher Source credential bridge 只跨 unit 傳送 hashes，不授予 instance role 跨 unit讀取 secrets。
 每個 active provider 的 Source scopes 必須涵蓋 catalog 中各自的 feeds。統一 runtime 不再需要 Fetcher Serve calendar key。
 
-兩環境的 FinDB origin 都只接受 Cloudflare published CIDRs 的 443，沒有 80、SSH 或其他 port；Fetcher 主機沒有 ingress。staging 的 origin SG 由 `infra/tofu/staging/network.tf` 管理，主機上不得再掛其他對外 SG。
-FinDB RDS 不公開且只接受 FinDB security group；Fetcher 不連 FinDB DB。FactSet consumer 另以 TLS 唯讀連接供應商 MySQL RDS，使用獨立 credentials。Source 經 Cloudflare／nginx 還原可信 IP 後執行 allowlist。
-nginx 還原真實 IP 時信任兩類來源（`cloudflare-real-ip.conf`）：Cloudflare 的 published CIDRs，以及 Docker bridge
+兩環境的 FinDB 公開入口都只接受 Cloudflare published CIDRs 的 443，沒有公開 80、SSH 或其他 port；Fetcher 主機沒有 ingress。staging 的 origin SG 由 `infra/tofu/staging/network.tf` 管理，主機上不得再掛其他對外 SG。
+FinDB RDS 不公開且只接受 FinDB security group；Fetcher 不連 FinDB DB。FactSet consumer 另以 TLS 唯讀連接供應商 MySQL RDS，使用獨立 credentials。公開 Source 經 Cloudflare／nginx 還原可信 IP 後執行 allowlist。
+443 的 nginx 還原真實 IP 時信任兩類來源（`cloudflare-real-ip.conf`）：Cloudflare 的 published CIDRs，以及 Docker bridge
 的私有位址範圍。後者是因為 nginx container 重新啟動後最先進來的連線可能由 Docker 的 port proxy 轉送，nginx
 看到的來源是 bridge gateway 而不是 Cloudflare；Cloudflare 會重複使用這條連線數分鐘，不信任它的話，這段期間經由它的
-Source 請求全部被 allowlist 拒絕，部署中的 Fetcher consumer 可能因此啟動失敗。這項信任以上一段的 origin SG 為前提：能連進來的只有 Cloudflare，
+Source 請求全部被 allowlist 拒絕，部署中的 Fetcher consumer 可能因此啟動失敗。這項信任以上一段的 origin SG 為前提：能連進 443 的只有 Cloudflare，
 所以這類連線上的 `CF-Connecting-IP` 仍是 Cloudflare 寫的。放寬 origin SG 前必須先移除這兩個範圍。
 nginx 非敏感設定在 `/etc/findb/nginx`，TLS、lookup key 在 `/run/findb-runtime-secrets/nginx`，
 systemd 在 Docker 啟動前重建 tmpfs；缺失時 fail closed。Serve API 保持唯讀。
+
+### Fetcher 至 Source 的私網 HTTPS
+
+公開 443 仍是預設與回退路徑。兩環境的 FinDB 與 Fetcher 各自在同一 VPC 的不同可用區。
+獨立的 `source_private` 安全群組只放行同環境 Fetcher 主機私有 IPv4 的 `/32` 至 FinDB TCP 8443。
+nginx 在 8443 僅代理 `/api/v1/source/`，保留原有的 1 MiB 上限及 universes、provider-work manifest
+的 16 MiB 例外。它只用 TCP peer 檢查白名單，不信任 Cloudflare 或 Docker bridge 轉送的來源標頭。
+未設定白名單時全部拒絕。Source 照常驗證 `X-API-Key`、provider、dataset scope 與限流。
+其他主機通常先被安全群組擋下而逾時，能到 nginx 的未授權來源才會收到 403。
+若 nginx 看到 bridge gateway，請檢查 Docker 的來源位址轉送，勿放寬白名單。
+
+1. 先在 staging 依 IaC 流程審核並套用，核對 `tofu -chdir=infra/tofu/staging output private_source`
+   與兩台 EC2 的 primary private IPv4。先用原有公開設定部署支援新欄位的兩個 unit，確認回退版本也支援。
+2. 將 `SOURCE_FETCHER_PRIVATE_IP`（Fetcher IP）加入 `findb/staging/findb/runtime/configuration`，
+   重新部署 FinDB。保留 `SOURCE_ALLOWLIST_CIDRS` 中的 Fetcher EIP。將 `FETCHER_SOURCE_PRIVATE_IP`
+   （FinDB IP）加入 `findb/staging/fetcher/runtime/configuration`，保持 `FETCHER_SOURCE_API_URL`
+   為 `https://findb-staging.tingfong.com` 並重新部署 Fetcher。IP 欄位只填單一位址，不加 CIDR。
+3. 保持 staging controls 停止，在 Fetcher 主機執行下列唯讀比較。使用容器內既有的 FMP key，
+   不呼叫 provider、不寫入交付資料，不要在線上以錯誤金鑰製造 401。
+
+```bash
+docker exec findb-full-market-equity-fmp python -m findb_fetcher.measure_source
+```
+
+工具每秒交替呼叫一次相同的 `GET /api/v1/source/execution-config`，每條路徑重用連線，
+暖身 5 次後各量 100 次。記錄平均、p50、p90、p99 及 `p50_saved_ms`。
+兩邊須為 staging、FMP 與相同的 schedule digest。首個錯誤立即中止。
+零錯誤且 p50 至少省 5 ms 才達到初步門檻，達標仍須另行決定是否切換。
+
+獲准試切後才將 `FETCHER_SOURCE_API_URL` 改為 `https://findb-staging.tingfong.com:8443` 並重新部署
+Fetcher。這個設定適用所有 provider 的 daily、盤中、historical 與控制請求。私網部署的
+`--check` 會先讀取 execution-config 並核對環境和 provider。只啟用 FMP，以相同版本、feed、成員範圍
+及相同類型的交付比較兩輪 `delivery_timing`，按 Source 路由加總 total_ms 除以總呼叫次數，
+排除 step 計時，另記錄整輪經過時間、成員數、重試及錯誤數。完成即停止。若兩輪工作量不同，
+需註明差異，勿把唯讀延遲直接換算成整輪實測。
+
+8443 模式只改 Source 的連線目的 IP，保留原網域的 Host、TLS SNI 與主機名稱驗證，
+只信任隨 Fetcher 發布的 [Cloudflare Origin CA 根憑證](https://developers.cloudflare.com/ssl/origin-configuration/origin-ca/)。
+更換根憑證時同步更新 `cloudflare_origin_ca.pem` 和測試的 SHA-256 指紋。公開 443、provider 與 R2
+維持原本的 DNS 及憑證信任。私網失敗不自動改道。
+
+**回退**時將 URL 還原為同網域的公開 HTTPS（移除 `:8443`）並重新部署 Fetcher，
+驗證公開路徑與控制輪詢正常。若需回到未支援新欄位的 bundle，先移除兩個選填 IP 欄位，
+避免舊版 runtime secret schema 拒絕載入。EC2 更換 IP 時重新核對 IaC、白名單及兩個設定值。
 
 ## 驗證與證據
 
