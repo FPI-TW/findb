@@ -174,3 +174,78 @@ def test_env_configuration_uses_private_ip_only_on_8443(monkeypatch):
     monkeypatch.setenv("SOURCE_API_URL", PUBLIC)
     with source_http_client(FetcherConfig.from_env()) as client:
         assert client.trust_env
+
+
+@pytest.mark.parametrize(
+    ("environment", "provider", "blockers", "valid"),
+    [
+        ("staging", "twelve_data", ["full_market_baseline_missing"], True),
+        ("production", "twelve_data", [], False),
+        ("staging", "fmp", [], False),
+        ("staging", "twelve_data", ["full_market_source_binding_invalid"], False),
+    ],
+)
+def test_historical_only_preflight_checks_identity_without_a_daily_schedule(
+    monkeypatch, environment, provider, blockers, valid
+):
+    def handle(self, request):
+        assert request.method == "GET"
+        assert (
+            request.url.raw_path == b"/api/v1/source/full-market/authorization?consumer=full_market"
+        )
+        assert request.url.host == CONFIG.source_private_ip
+        assert request.headers["X-API-Key"] == CONFIG.source_client_key
+        return httpx.Response(
+            200,
+            json={
+                "environment": environment,
+                "provider": provider,
+                "acquisition_allowed": False,
+                "acquisition_blockers": blockers,
+            },
+        )
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
+    if valid:
+        check_private_source(CONFIG, "twelve_data")
+    else:
+        with pytest.raises(FullMarketProtocolError):
+            check_private_source(CONFIG, "twelve_data")
+
+
+def test_private_authorization_preserves_header_trace_and_provider_boundary(monkeypatch):
+    from datetime import datetime, timezone
+
+    from findb_fetcher.full_market_state import QuotaBlockedError
+    from findb_fetcher.http_boundary import prepare_transport
+
+    def handle(self, request):
+        checked_at = datetime.now(timezone.utc).isoformat()
+        headers = httpx.Headers({"X-FinDB-Acquisition-Checked-At": checked_at})
+        request.extensions["trace"](
+            "http11.receive_response_headers.complete",
+            {"return_value": (b"HTTP/1.1", 200, b"OK", headers.raw)},
+        )
+        return httpx.Response(
+            200,
+            headers=headers,
+            json={
+                "provider": "fmp",
+                "acquisition_allowed": True,
+                "checked_at": checked_at,
+                "max_age_seconds": 5,
+            },
+        )
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
+    with FullMarketSourceClient(CONFIG) as source:
+        with pytest.raises(QuotaBlockedError):
+            prepare_transport(source.client, PRIVATE)
+        result = source.authorization(
+            "GET", "full-market/authorization", expected={"provider": "fmp"}
+        )
+        assert result.provider == "fmp"
+
+        monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda *_: httpx.Response(200))
+        with pytest.raises(FullMarketProtocolError, match="header origin evidence"):
+            source.authorization("GET", "full-market/authorization")

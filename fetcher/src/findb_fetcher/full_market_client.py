@@ -15,7 +15,7 @@ import httpx
 from findb_fetcher import rpc_timing
 from findb_fetcher.account_governor import source_permit
 from findb_fetcher.config import FetcherConfig, app_environment
-from findb_fetcher.execution_metadata import provider_ids
+from findb_fetcher.execution_metadata import acquisition_feeds, provider_ids
 from findb_fetcher.full_market_universe import canonical_bytes
 from findb_fetcher.source_http import source_http_client
 from findb_fetcher.source_recovery import source_retry_sleep, transient_source_status
@@ -166,7 +166,7 @@ class FullMarketSourceClient:
             url = self.config.source_api_url + "/api/v1/source/" + path
             origin_samples: list[tuple[float, float]] = []
             if _authorization:
-                prepare_transport(self.client, url)
+                prepare_transport(self.client, url, source=True)
 
             def received(_status: int, _headers: httpx.Headers) -> None:
                 if not origin_samples:
@@ -416,6 +416,13 @@ def check_private_source(config: FetcherConfig, provider: str) -> None:
     """Verify the private route and credential scope before replacing a worker."""
     if httpx.URL(config.source_api_url).port == 8443:
         with FullMarketSourceClient(config) as source:
-            snapshot = source.execution_config()
+            if acquisition_feeds(provider):
+                snapshot = source.execution_config()
+            else:
+                # Historical-only providers have no execution-config. The read-only
+                # projection still identifies the credential when controls are stopped.
+                snapshot = source.request("GET", "full-market/authorization?consumer=full_market")
+                if "full_market_source_binding_invalid" in snapshot.get("acquisition_blockers", []):
+                    raise FullMarketProtocolError("Private Source credential scope invalid")
         if snapshot.get("environment") != app_environment() or snapshot.get("provider") != provider:
             raise FullMarketProtocolError("Private Source identity mismatch")
