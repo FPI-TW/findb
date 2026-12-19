@@ -22,6 +22,7 @@ from findb_fetcher.contracts import (
     ContractValidationError,
     load_source_run_failure_codes,
 )
+from findb_fetcher.source_http import source_http_client
 
 _MAX_RESPONSE_BYTES = 64 * 1024
 _RETRYABLE_STATUS_CODES = frozenset({408, 429, 502, 503, 504})
@@ -156,7 +157,7 @@ class SourceAPIClient:
         self._config = config
         self._contracts = contracts
         self._allowed_run_failure_codes = load_source_run_failure_codes(contracts.contracts_dir)
-        self._client = client or httpx.Client(timeout=config.request_timeout_seconds)
+        self._client = client or source_http_client(config)
         self._owns_client = client is None
         self._sleep = sleep
         self._now = now

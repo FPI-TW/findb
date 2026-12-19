@@ -26,7 +26,7 @@ from findb_fetcher.execution_metadata import (
     feed_lane,
     provider_ids,
 )
-from findb_fetcher.full_market_client import FullMarketSourceClient
+from findb_fetcher.full_market_client import FullMarketSourceClient, check_private_source
 from findb_fetcher.full_market_runtime import FullMarketRuntime
 from findb_fetcher.full_market_state import FullMarketState, FullMarketStateError
 from findb_fetcher.raw_storage import R2RawPayloadStore, RawStorageConfig
@@ -295,6 +295,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         if args.check:
+            if os.getenv("SOURCE_API_URL"):
+                check_private_source(FetcherConfig.from_env(), args.provider)
             print(
                 json.dumps(
                     {"status": "valid", "desired_state": "stopped", "provider": args.provider}

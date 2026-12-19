@@ -135,7 +135,7 @@ def test_findb_origin_accepts_only_cloudflare_https_like_production() -> None:
     assert re.search(r'findb_rds_client_security_group_id\s+= "sg-[0-9a-f]+"', tfvars)
     # Existing groups are referenced only; none is imported or managed here.
     source = "\n".join(_read(path) for path in STAGING_ROOT.glob("*.tf"))
-    assert source.count('resource "aws_security_group"') == 1
+    assert source.count('resource "aws_security_group"') == 2
     assert "aws_security_group_rule" not in source and "import {" not in source
 
 
@@ -1070,3 +1070,29 @@ def test_staging_cd_reports_deployment_failures_with_unit_scoped_metrics() -> No
         assert "--namespace FinDB/Staging" in report_job
         assert "--metric-name DeploymentFailure" in report_job
         assert f"--dimensions DeploymentUnit={unit},Resource=github-actions" in report_job
+
+
+def test_private_source_ingress_only_from_environment_fetcher() -> None:
+    assert '"8443:8443"' in _read(REPO_ROOT / "docker-compose.prod.yml")
+    for environment, sender in (
+        ("staging", "data.aws_instance.fetcher"),
+        ("production", 'aws_instance.unit["fetcher"]'),
+    ):
+        root = TOFU_ROOT / environment
+        network = _read(root / "network.tf")
+        rule = network.split('resource "aws_vpc_security_group_ingress_rule" "source_private" {')[1]
+        rule = rule.split("\n}")[0]
+        assert f'"${{{sender}.private_ip}}/32"' in rule
+        assert "aws_security_group.source_private.id" in rule
+        assert re.search(r'ip_protocol\s+= "tcp"', rule)
+        for port in ("from_port", "to_port"):
+            assert re.search(rf"{port}\s+= 8443", rule)
+        assert "cidr_ipv6" not in rule and "0.0.0.0/0" not in rule
+        assert f"SOURCE_FETCHER_PRIVATE_IP = {sender}.private_ip" in _read(root / "outputs.tf")
+        if environment == "staging":
+            assert 'resource "aws_network_interface_sg_attachment" "source_private"' in network
+            assert "aws_security_group.source_private.id," in network
+        else:
+            assert "aws_security_group.findb.id, aws_security_group.source_private.id" in _read(
+                root / "compute.tf"
+            )

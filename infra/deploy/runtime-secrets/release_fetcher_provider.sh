@@ -203,6 +203,7 @@ runtime_env_args=(
   --env "FETCHER_ACCOUNT_READINESS_FILE=/var/lib/findb-account/readiness/${provider//-/_}.json"
   --env APP_ENVIRONMENT
   --env SOURCE_API_URL
+  --env FETCHER_SOURCE_PRIVATE_IP
   --env SOURCE_CLIENT_KEY
   --env CLOUDFLARE_R2_ACCOUNT_ID
   --env CLOUDFLARE_R2_RAW_BUCKET

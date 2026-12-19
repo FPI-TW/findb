@@ -51,6 +51,7 @@ class FetcherConfig:
     request_timeout_seconds: float = 30.0
     max_attempts: int = 3
     max_retry_after_seconds: float = 30.0
+    source_private_ip: str = ""
 
     @classmethod
     def from_env(cls) -> "FetcherConfig":
@@ -64,6 +65,7 @@ class FetcherConfig:
         max_retry_after_seconds = _non_negative_float_env("FETCHER_MAX_RETRY_AFTER_SECONDS", 30.0)
         return cls(
             source_api_url=source_api_url,
+            source_private_ip=os.getenv("FETCHER_SOURCE_PRIVATE_IP", ""),
             source_client_key=source_client_key,
             contracts_dir=contracts_dir,
             request_timeout_seconds=request_timeout_seconds,

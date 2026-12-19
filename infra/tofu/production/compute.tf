@@ -144,7 +144,7 @@ resource "aws_instance" "unit" {
   ami                    = var.host_ami_id
   instance_type          = each.value.instance_type
   subnet_id              = aws_subnet.production[each.value.subnet].id
-  vpc_security_group_ids = [each.key == "findb" ? aws_security_group.findb.id : aws_security_group.fetcher.id]
+  vpc_security_group_ids = each.key == "findb" ? [aws_security_group.findb.id, aws_security_group.source_private.id] : [aws_security_group.fetcher.id]
   iam_instance_profile   = aws_iam_instance_profile.instance[each.key].name
   key_name               = null
   monitoring             = true

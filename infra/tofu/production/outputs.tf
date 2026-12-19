@@ -72,3 +72,11 @@ output "aws_configuration_locations" {
 
   }
 }
+
+output "private_source" {
+  description = "Optional private Source runtime configuration for FinDB and Fetcher respectively."
+  value = {
+    SOURCE_FETCHER_PRIVATE_IP = aws_instance.unit["fetcher"].private_ip
+    FETCHER_SOURCE_PRIVATE_IP = aws_instance.unit["findb"].private_ip
+  }
+}

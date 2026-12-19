@@ -14,9 +14,10 @@ import httpx
 
 from findb_fetcher import rpc_timing
 from findb_fetcher.account_governor import source_permit
-from findb_fetcher.config import FetcherConfig
+from findb_fetcher.config import FetcherConfig, app_environment
 from findb_fetcher.execution_metadata import provider_ids
 from findb_fetcher.full_market_universe import canonical_bytes
+from findb_fetcher.source_http import source_http_client
 from findb_fetcher.source_recovery import source_retry_sleep, transient_source_status
 
 # Source refused a no-trade claim it could not corroborate; the member stays retryable.
@@ -74,7 +75,7 @@ class FullMarketSourceClient:
             raise ValueError("Unsupported execution profile")
         self.execution_profile = execution_profile
         self.config = config
-        self.client = client or httpx.Client(timeout=config.request_timeout_seconds)
+        self.client = client or source_http_client(config)
         self.owns_client = client is None
 
     def __enter__(self) -> "FullMarketSourceClient":
@@ -409,3 +410,12 @@ class FullMarketSourceClient:
         # A Source before these reasons (findb-v0.1.82 and earlier) records the member
         # as a source error, as it did before.
         return self.request("POST", path, {**body, "reason": "source_error"})
+
+
+def check_private_source(config: FetcherConfig, provider: str) -> None:
+    """Verify the private route and credential scope before replacing a worker."""
+    if httpx.URL(config.source_api_url).port == 8443:
+        with FullMarketSourceClient(config) as source:
+            snapshot = source.execution_config()
+        if snapshot.get("environment") != app_environment() or snapshot.get("provider") != provider:
+            raise FullMarketProtocolError("Private Source identity mismatch")

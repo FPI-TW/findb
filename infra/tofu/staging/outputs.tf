@@ -124,3 +124,11 @@ output "associate_instance_profile_commands" {
     for unit, config in local.unit_config : unit => "aws ec2 associate-iam-instance-profile --region ${var.aws_region} --instance-id ${config.instance_id} --iam-instance-profile Name=${aws_iam_instance_profile.instance[unit].name}"
   }
 }
+
+output "private_source" {
+  description = "Optional private Source runtime configuration for FinDB and Fetcher respectively."
+  value = {
+    SOURCE_FETCHER_PRIVATE_IP = data.aws_instance.fetcher.private_ip
+    FETCHER_SOURCE_PRIVATE_IP = data.aws_instance.findb.private_ip
+  }
+}
