@@ -23,9 +23,10 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from findb_fetcher.acquisition import QuotaBlockedError
 from findb_fetcher.finlab_credentials import sdk_credential_scope
@@ -91,6 +92,8 @@ class PanelTable:
     fields: tuple[PanelField, ...]
     # ``(name, Arrow type)`` of the rows object, leading columns first.
     columns: tuple[tuple[str, str], ...]
+    # Some trade dates have no row at all, and FinLab then publishes nothing for them.
+    sparse_days: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +150,7 @@ def load_panel_tables(contracts_dir: Path | None = None) -> dict[str, PanelTable
                 mapping_sha256=str(item["mapping_sha256"]),
                 fields=fields,
                 columns=columns,
+                sparse_days=item.get("sparse_days", False) is True,
             )
             if table.table in tables:
                 raise ValueError("duplicate panel table")
@@ -194,10 +198,86 @@ def publication(
     return ready, (datetime.fromtimestamp(newest, timezone.utc) if newest is not None else None)
 
 
+def finished_without_date(index: Mapping[str, Any], table: PanelTable, trade_date: date) -> bool:
+    """Whether FinLab has done its last check of ``trade_date`` for every key that lags.
+
+    On a trade date without any row, FinLab publishes nothing new and a key's
+    date stays on an earlier day.  Its own schedule says when it last checks a
+    day; once that check has completed, the date is known to have no rows.  A
+    schedule this cannot read, or a key the index does not describe, keeps the
+    table waiting as unpublished.
+    """
+    try:
+        publications, profiles = index["publications"], index["publication_profiles"]
+        for field in table.fields:
+            name = blob_name(field.source_key)
+            label = _label_date(publications, profiles, name)
+            if label is None:
+                return False
+            if label >= trade_date:
+                continue
+            source = _profile(publications, profiles, name)["evidence"]["sources"][0]
+            last = _last_check(
+                str(source["schedule"]), str(source["schedule_timezone"]), trade_date
+            )
+            completed = datetime.fromisoformat(str(source["completed_at"]))
+            if last is None or completed.tzinfo is None or completed < last:
+                return False
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+        return False
+    return True
+
+
+def _last_check(schedule: str, timezone_name: str, day: date) -> datetime | None:
+    """The last time of ``day`` a cron schedule (``|`` between entries) runs at.
+
+    Only plain minute and hour lists with any day of month and month are read;
+    anything else gives ``None``.
+    """
+    try:
+        zone = ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+    weekday = (day.weekday() + 1) % 7  # cron counts from Sunday = 0 (or 7)
+    times: list[time] = []
+    for entry in schedule.split("|"):
+        parts = entry.split()
+        if len(parts) != 5 or parts[2] != "*" or parts[3] != "*":
+            return None
+        try:
+            minutes = [int(value) for value in parts[0].split(",")]
+            hours = [int(value) for value in parts[1].split(",")]
+            days = _weekdays(parts[4])
+        except ValueError:
+            return None
+        if not all(0 <= m < 60 for m in minutes) or not all(0 <= h < 24 for h in hours):
+            return None
+        if weekday in days:
+            times.extend(time(h, m) for h in hours for m in minutes)
+    return datetime.combine(day, max(times), zone) if times else None
+
+
+def _weekdays(field: str) -> set[int]:
+    if field == "*":
+        return set(range(7))
+    days: set[int] = set()
+    for part in field.split(","):
+        first, _, last = part.partition("-")
+        low, high = int(first), int(last or first)
+        if not 0 <= low <= high <= 7:
+            raise ValueError("weekday out of range")
+        days.update(value % 7 for value in range(low, high + 1))
+    return days
+
+
+def _profile(publications: Any, profiles: Any, name: str) -> Any:
+    _, position = publications[name]
+    return profiles[position]
+
+
 def _label_date(publications: Any, profiles: Any, name: str) -> date | None:
     try:
-        _, position = publications[name]
-        profile = profiles[position]
+        profile = _profile(publications, profiles, name)
         period = profile.get("data_period") or {}
         value = period.get("label_date")
         if value is None:
@@ -265,8 +345,13 @@ def fetch_table(
     trade_date: date,
     *,
     published_at: datetime | None,
+    empty_allowed: bool = False,
 ) -> PanelWindow:
-    """Download and map one table through the supervised worker, governed like a table get."""
+    """Download and map one table through the supervised worker, governed like a table get.
+
+    ``empty_allowed``: FinLab is known to have nothing for the trade date, so a
+    key may end before it and the date is delivered without rows.
+    """
     from findb_fetcher.acquisition import Acquisition
     from findb_fetcher.provider_process import ProviderProcessError, supervised_call
     from findb_fetcher.provider_worker import failure_code
@@ -299,6 +384,7 @@ def fetch_table(
                         ],
                         "columns": [list(column) for column in table.columns],
                         "trade_date": trade_date.isoformat(),
+                        "empty_allowed": empty_allowed,
                     },
                     checkpoint=operation.dispatch_checkpoint,
                     timeout=FINLAB_PANEL_TIMEOUT_SECONDS,
@@ -405,6 +491,7 @@ def native_panel(
                 fields=payload["fields"],
                 columns=payload["columns"],
                 trade_date=date.fromisoformat(payload["trade_date"]),
+                empty_allowed=payload.get("empty_allowed") is True,
             )
         except FinLabPanelNotPublishedError:
             raise FinLabNativeError("not_published") from None
@@ -497,12 +584,14 @@ def map_window(
     fields: Sequence[Mapping[str, Any]],
     columns: Sequence[Sequence[str]],
     trade_date: date,
+    empty_allowed: bool = False,
 ) -> tuple[list[tuple[str, int]], bytes]:
     """Map each key's frame (a ``date`` column and one column per label) to rows.
 
     The window is every date the keys hold up to ``trade_date``, starting where
-    all differentials overlap.  Every key must reach ``trade_date``; a date
-    without a value in any key is listed with no rows.  A code that appears
+    all differentials overlap.  Every key must reach ``trade_date`` unless
+    ``empty_allowed`` says FinLab has nothing for it; a date without a value in
+    any key is listed with no rows.  A code that appears
     under several labels (a renamed security) takes the one label that has a
     value on that date; two different values for one code reject the table.
     """
@@ -521,7 +610,10 @@ def map_window(
         frame = frame.assign(date=pd.to_datetime(frame["date"]).dt.date)
         frame = frame[frame["date"] <= trade_date]
         if frame.empty or frame["date"].max() != trade_date:
-            raise FinLabPanelNotPublishedError("FinLab panel key does not reach the trade date")
+            if not empty_allowed:
+                raise FinLabPanelNotPublishedError("FinLab panel key does not reach the trade date")
+            if frame.empty:
+                continue
         held = sorted(set(frame["date"]))
         if field["differential"] == "full":
             held = held[-PANEL_FULL_TABLE_DAYS:]
@@ -545,6 +637,8 @@ def map_window(
                     raise FinLabPanelMappingError("label_conflict")
                 row[field["field"]] = value
                 labels.setdefault(key, str(label).strip())
+    if empty_allowed:
+        dates.add(trade_date)
     start = max(starts) if starts else min(dates)
     window = sorted(day for day in dates if start <= day <= trade_date)
     if len(window) > PANEL_MAX_DAYS:

@@ -394,6 +394,20 @@ def test_text_shown_to_readers_does_not_change_the_mapping_identity() -> None:
     assert parse_panel_dictionary(document).table("price").mapping_sha256() == before
 
 
+def test_marking_a_table_sparse_changes_when_dates_arrive_not_what_they_hold() -> None:
+    document = _dictionary_document()
+    before = parse_panel_dictionary(document).table("price")
+    assert before.sparse_days is False
+    document["tables"][0]["sparse_days"] = True
+    after = parse_panel_dictionary(document).table("price")
+
+    assert after.sparse_days is True
+    # A producer on either side of the change delivers the same values.
+    assert after.mapping_sha256() == before.mapping_sha256()
+    assert after.layout_sha256() == before.layout_sha256()
+    assert parse_panel_dictionary(document).artifact()["tables"][0]["sparse_days"] is True
+
+
 def test_field_names_state_whose_holdings_and_which_day_a_quota_is_for() -> None:
     dictionary = load_panel_dictionary()
     foreign = [field.field for field in dictionary.table("foreign_investors_shareholding").fields]
