@@ -481,10 +481,12 @@ Full-market monitoring 使用 durable daily plan，將 universe／release、expe
 missing、blocked、deadline 與 gap reason 分開呈現。Staging Full metrics 與 staging 原生告警不證明
 production 的狀態；全市場健康以各環境實際 daily-plan coverage 判定。
 
-每個交易日核對 Source plan summary 與 canonical lineage；每條 feed 都在排程開始後 12 小時截止
+每個交易日核對 Source plan summary 與 canonical lineage；每條 feed 都在排程開始後 6 小時截止
 （逐 feed 的台北時間見 [Catalog 排程與 frozen deadline](full_market.md#catalog-排程與-frozen-deadline)）。晚到資料可供查詢但須保留遲到紀錄；停牌／無成交的 no_data
 必須有 durable official/provider evidence。Quota、entitlement、mapping、source error 形成
 blocked；空 response 與缺結果不能歸為 no_data。
+
+FMP 美股個股的 daily plan 到期後尚有缺漏時，等台北次日 18:00 的 Twelve Data 補缺結算後再告警。等待期間仍需檢查補缺建立失敗紀錄及佇列健康。
 
 Missing-delivery scan 只對 `full_market` scheduler control 為 `desired_state=running`、
 未 retired 時建立或刷新告警。Control 停止、退役或不存在時，既有同 dataset／provider

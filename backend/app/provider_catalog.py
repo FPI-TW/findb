@@ -27,7 +27,7 @@ HistoricalLookbackDays = Annotated[int, Field(ge=367, le=10950)]
 DayOffset = Annotated[int, Field(ge=0, le=366)]
 ConsumerRole = Literal["full_market", "historical"]
 # Every acquiring feed is due this long after its scheduled start, in the schedule's timezone.
-COMPLETION_DEADLINE_HOURS_AFTER_SCHEDULE = 12
+COMPLETION_DEADLINE_HOURS_AFTER_SCHEDULE = 6
 # The last publication retry comes this long before the deadline, as the last
 # no-data round does (Fetcher ``FULL_WORK_NO_DATA_FINAL_ROUND_LEAD_SECONDS``),
 # leaving the final deliveries time to normalize before the date is judged.

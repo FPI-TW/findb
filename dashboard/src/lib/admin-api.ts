@@ -38,6 +38,7 @@ export const deliveryPlanSummarySchema = z.object({
   mapping_gap: z.number().int().nonnegative().default(0),
   deadline_at: isoDateTime,
   is_late: z.boolean(),
+  complement_at: nullableDateTime.optional(),
   gaps: z.array(
     z.object({
       member_key: z.string(),
@@ -191,6 +192,7 @@ export type SchedulerMutationResponse = z.infer<
 >
 
 export const freshnessStatusSchema = z.enum([
+  "pending_complement",
   "not_due",
   "fresh",
   "partial",
@@ -248,6 +250,7 @@ export const marketFreshnessSchema = z.object({
         .array(
           z.object({
             schedule: feedScheduleSchema.nullable().optional(),
+            complement_at: nullableDateTime.optional(),
             dataset_key: z.string(),
             source: z.string(),
             schema_id: z.string().nullable(),
@@ -790,6 +793,7 @@ export const COMPLETENESS_STATES = [
   "complete",
   "incomplete",
   "late",
+  "pending_complement",
   "not_due",
   "not_planned",
   "closed",
@@ -817,6 +821,7 @@ const completenessCountsSchema = z.object({
 export const completenessCellSchema = z.object({
   trade_date: z.iso.date(),
   state: z.enum(COMPLETENESS_STATES),
+  complement_at: nullableDateTime.optional(),
   plan_id: z.uuid().nullable(),
   deadline_at: nullableDateTime,
   counts: completenessCountsSchema.nullable(),

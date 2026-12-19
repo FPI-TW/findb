@@ -177,14 +177,14 @@ def test_exchange_clock_dst_boundaries_and_year_rollover(clock, expected):
 
 def test_completion_and_bounded_deadlines_are_independent():
     view = feed_schedule_view("fmp", "us_equity_fmp_eod", datetime.now(timezone.utc))
-    # 12 hours after 17:30 New York: 18:30 Taipei in winter, 17:30 in summer.
+    # 6 hours after 17:30 New York: 12:30 Taipei in winter, 11:30 in summer.
     assert (
         deadline_at(view.completion_deadline, date(2026, 12, 31)).isoformat()
-        == "2027-01-01T10:30:00+00:00"
+        == "2027-01-01T04:30:00+00:00"
     )
     assert (
         deadline_at(view.completion_deadline, date(2026, 7, 15)).isoformat()
-        == "2026-07-16T09:30:00+00:00"
+        == "2026-07-16T03:30:00+00:00"
     )
     assert view.bounded_monitor.deadline is None
     # The bounded monitor's clock is its own: 17:00 Taipei, before the 19:30 start.
@@ -194,10 +194,10 @@ def test_completion_and_bounded_deadlines_are_independent():
         == "2026-12-31T09:00:00+00:00"
     )
     for provider, key, expected in [
-        ("finlab", "tw_equity_eod", "2026-11-09T23:30:00+00:00"),
-        ("finlab", "tw_equity_bar_1m", "2026-11-09T23:35:00+00:00"),
-        ("factset", "hk_equity_eod", "2026-11-10T00:00:00+00:00"),
-        ("taifex", "tw_futures_eod", "2026-11-09T21:00:00+00:00"),
+        ("finlab", "tw_equity_eod", "2026-11-09T17:30:00+00:00"),
+        ("finlab", "tw_equity_bar_1m", "2026-11-09T17:35:00+00:00"),
+        ("factset", "hk_equity_eod", "2026-11-09T18:00:00+00:00"),
+        ("taifex", "tw_futures_eod", "2026-11-09T15:00:00+00:00"),
     ]:
         view = feed_schedule_view(provider, key, datetime.now(timezone.utc))
         assert deadline_at(view.completion_deadline, date(2026, 11, 9)).isoformat() == expected

@@ -26,7 +26,7 @@ def _catalog_with(feed_changes: dict) -> ProviderCatalog:
         "schedule": {"timezone": "Asia/Taipei", "local_time": "08:30", "target_date_lag_days": 1},
         "completion_deadline": {
             "timezone": "Asia/Taipei",
-            "local_time": "20:30",
+            "local_time": "14:30",
             "trade_date_day_offset": 1,
         },
         "calendar_required": True,
@@ -43,16 +43,16 @@ def lagged(monkeypatch):
     return next(f for f in catalog.feeds if f.dataset_key == "lagged_us_index_eod")
 
 
-def test_catalog_accepts_an_index_feed_due_twelve_hours_after_its_lagged_start(lagged):
+def test_catalog_accepts_an_index_feed_due_six_hours_after_its_lagged_start(lagged):
     assert lagged.asset_class == "index"
     assert lagged.calendar_market == "US"
-    with pytest.raises(ValidationError, match="12 hours after the scheduled start"):
+    with pytest.raises(ValidationError, match="6 hours after the scheduled start"):
         # The deadline follows the schedule's own timezone and lag, not New York's.
         _catalog_with(
             {
                 "completion_deadline": {
                     "timezone": "America/New_York",
-                    "local_time": "20:30",
+                    "local_time": "14:30",
                     "trade_date_day_offset": 0,
                 }
             }
@@ -69,7 +69,7 @@ def test_new_york_date_is_ready_and_due_on_the_taipei_morning_after(lagged):
     # Saturday 08:30 Taipei, later than Friday's 16:00 New York close (21:00 UTC).
     assert ready.astimezone(timezone.utc) == datetime(2026, 11, 21, 0, 30, tzinfo=timezone.utc)
     deadline = feed_schedule.completion_deadline_at("lagged_us_index_eod", FRIDAY)
-    assert deadline == datetime(2026, 11, 21, 12, 30, tzinfo=timezone.utc)
+    assert deadline == datetime(2026, 11, 21, 6, 30, tzinfo=timezone.utc)
 
 
 @pytest.mark.parametrize(
@@ -117,7 +117,7 @@ def test_control_clock_is_the_earliest_start_across_timezones(lagged):
             },
             "completion_deadline": {
                 "timezone": "Asia/Hong_Kong",
-                "local_time": "08:00",
+                "local_time": "02:00",
                 "trade_date_day_offset": 1,
             },
         }
@@ -167,4 +167,4 @@ def test_fmp_us_index_tracks_new_york_dst(trade_date, taipei_hour):
     assert feed_schedule.data_ready_at("fmp", key, trade_date, calendar) == trigger
     assert feed_schedule.latest_due_date(key, before) == trade_date - timedelta(days=1)
     assert feed_schedule.latest_due_date(key, trigger) == trade_date
-    assert feed_schedule.completion_deadline_at(key, trade_date) == trigger + timedelta(hours=12)
+    assert feed_schedule.completion_deadline_at(key, trade_date) == trigger + timedelta(hours=6)

@@ -39,6 +39,7 @@ const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"]
 export const STATE_LABELS: Record<CompletenessState, string> = {
   complete: "完整",
   incomplete: "未完成",
+  pending_complement: "待補缺",
   late: "逾時",
   not_due: "尚未到期",
   not_planned: "已到期但沒有計畫",
@@ -51,6 +52,7 @@ export const STATE_LABELS: Record<CompletenessState, string> = {
 const STATE_SYMBOLS: Record<CompletenessState, string> = {
   complete: "●",
   incomplete: "◑",
+  pending_complement: "◷",
   late: "◐",
   not_due: "○",
   not_planned: "✕",
@@ -63,6 +65,7 @@ const STATE_SYMBOLS: Record<CompletenessState, string> = {
 // States that need someone's attention; "只顯示有缺口" keeps rows with any.
 const GAP_STATES = new Set<CompletenessState>([
   "incomplete",
+  "pending_complement",
   "late",
   "not_planned",
   "backfill_partial",
@@ -107,7 +110,9 @@ function CellButton({
       className={`flex h-8 w-full min-w-11 items-center justify-center gap-0.5 rounded font-mono text-xs tabular-nums focus-visible:ring-3 focus-visible:ring-accent/30 focus-visible:outline-none ${
         state === "complete" || state === "backfilled"
           ? "bg-accent-soft text-accent"
-          : state === "incomplete" || state === "backfill_partial"
+          : state === "incomplete" ||
+              state === "pending_complement" ||
+              state === "backfill_partial"
             ? "bg-warning-soft text-warning"
             : state === "late" || state === "not_planned"
               ? "bg-danger-soft text-danger"
@@ -151,6 +156,7 @@ function CellDetails({
               cell.state === "complete" || cell.state === "backfilled"
                 ? "secondary"
                 : cell.state === "incomplete" ||
+                    cell.state === "pending_complement" ||
                     cell.state === "backfill_partial"
                   ? "warning"
                   : cell.state === "late" || cell.state === "not_planned"
@@ -188,6 +194,11 @@ function CellDetails({
       {cell.state === "not_started" && (
         <p className="text-sm text-muted">
           早於首次抓取日 {row.first_start_date ?? "（尚未啟用）"}。
+        </p>
+      )}
+      {cell.complement_at && (
+        <p className="text-sm">
+          Twelve Data 預定補缺時間（台北）{formatDate(cell.complement_at)}
         </p>
       )}
       {cell.deadline_at && (

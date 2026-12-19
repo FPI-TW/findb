@@ -1026,6 +1026,8 @@ function CurrentDeliveryProgress({
               : `${feed.expected_data_date}：data ${recordCount.format(feed.success_records ?? 0)} / ${recordCount.format(feed.total_records)}${feed.failed_records ? ` · blocked ${recordCount.format(feed.failed_records)}` : ""}`}
           {" · "}
           {STATUS_LABELS[feed.status]}
+          {feed.complement_at &&
+            ` · Twelve Data 預定補缺時間（台北）${formatDate(feed.complement_at)}`}
         </li>
       ))}
     </ul>

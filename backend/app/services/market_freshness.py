@@ -28,6 +28,7 @@ from app.models.registry import (
     SchedulerControl,
 )
 from app.schemas.execution_config import FeedScheduleView
+from app.services.complement_backfill import complement_at, pending_complement_plans
 from app.services.delivery_policy import (
     DeliveryExpectation,
     delivery_run_coverage_condition,
@@ -48,7 +49,9 @@ from app.services.sequenced_snapshots import list_sequenced_snapshot_groups
 from app.services.slot_identity import normalize_slot_id
 from app.utils import ensure_utc, utc_now
 
-FreshnessStatus = Literal["not_due", "fresh", "partial", "late", "failed", "never_received"]
+FreshnessStatus = Literal[
+    "not_due", "fresh", "partial", "pending_complement", "late", "failed", "never_received"
+]
 
 
 @dataclass(frozen=True)
@@ -73,6 +76,7 @@ class FreshnessFeed:
     # Whether the feed is not fresh past its completion deadline. A daily that is
     # still delivering shows ``partial`` before the deadline without being overdue.
     overdue: bool = False
+    complement_at: datetime | None = None
     schedule: FeedScheduleView | None = None
     runtime_eligible: bool = True
     activation_blockers: tuple[str, ...] = ()
@@ -482,6 +486,7 @@ async def _feed_snapshots(
     db: AsyncSession,
     profile: ExecutionProfile,
     feeds: list[tuple[str, str, date, date | None]],
+    evaluated_at: datetime,
 ) -> dict[tuple[str, str], dict[str, Any]]:
     """Counts, coverage and latest-run metadata of every feed's plans, in three reads.
 
@@ -562,6 +567,7 @@ async def _feed_snapshots(
         plans.c.blocked_count,
         plans.c.unavailable_count,
         plans.c.deadline_at,
+        plans.c.plan_id.in_(pending_complement_plans(evaluated_at)).label("pending_complement"),
     ).select_from(targets.join(plans, and_(same_feed, plans.c.trade_date == expected_date)))
     for row in (await db.execute(current)).mappings():
         snapshots[(row["dataset_key"], row["provider"])].update(
@@ -642,6 +648,7 @@ async def _profile_feeds_freshness(
             (feed.dataset.dataset_key, feed.source, throughs[index], expected[index])
             for index, (feed, _) in enumerate(items)
         ],
+        evaluated_at,
     )
     wanted_alerts = [
         (feed.dataset.dataset_key, feed.source, expected[index])
@@ -718,6 +725,8 @@ def _profile_feed_row(
         )
     if snapshot["deadline_at"] is not None:
         deadline = ensure_utc(snapshot["deadline_at"])
+    if state != "fresh" and snapshot.get("pending_complement"):
+        state = "pending_complement"
     # ``partial`` also covers a daily still delivering; it is overdue only once the
     # deadline passes. ``late`` and ``never_received`` already imply a passed deadline.
     overdue = state in {"late", "never_received", "failed"} or (
@@ -752,6 +761,9 @@ def _profile_feed_row(
         or None,
         status=state,
         overdue=overdue,
+        complement_at=complement_at(expected)
+        if expected and state == "pending_complement"
+        else None,
     )
 
 
@@ -1056,6 +1068,10 @@ async def _build_scheduler_freshness(
         group_status = "not_due"
     elif "failed" in states:
         group_status = "failed"
+    elif "pending_complement" in states and all(
+        value in {"fresh", "not_due", "pending_complement"} for value in states
+    ):
+        group_status = "pending_complement"
     elif "partial" in states:
         group_status = "partial"
     elif fresh_count == len(runtime_feeds):

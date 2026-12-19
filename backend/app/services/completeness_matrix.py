@@ -30,7 +30,9 @@ from app.schemas.admin import (
     CompletenessRow,
     CompletenessState,
 )
+from app.services.complement_backfill import pending_complement_plans
 from app.services.delivery_plan_queries import (
+    apply_complement_wait,
     part_aggregates,
     stored_counts_synced,
     stored_summary,
@@ -186,13 +188,14 @@ async def completeness_matrix(
     backfills: dict[tuple[str, str, date], tuple[CompletenessState, datetime | None]] = {}
     if pairs:
         parts = part_aggregates()
-        for plan, stored, mapping_gap, part_unsynced in (
+        for plan, stored, mapping_gap, part_unsynced, pending in (
             await db.execute(
                 select(
                     DailyDeliveryPlan,
                     DailyDeliveryPlanSummary,
                     parts.c.mapping_gap,
                     parts.c.part_unsynced,
+                    DailyDeliveryPlan.plan_id.in_(pending_complement_plans(evaluated_at)),
                 )
                 .outerjoin(
                     DailyDeliveryPlanSummary,
@@ -209,15 +212,19 @@ async def completeness_matrix(
             )
         ).all():
             summary = stored_summary(plan, stored, mapping_gap, now=evaluated_at)
+            scheduled = apply_complement_wait(plan, summary, pending)
             plans[(plan.dataset_key, plan.provider, plan.trade_date)] = CompletenessCell(
                 trade_date=plan.trade_date,
                 state="complete"
                 if plan_complete(summary)
+                else "pending_complement"
+                if scheduled is not None
                 else "late"
                 if summary.is_late
                 else "incomplete",
                 plan_id=plan.plan_id,
                 deadline_at=plan.deadline_at,
+                complement_at=scheduled,
                 counts=CompletenessCounts(
                     expected=summary.expected,
                     data=summary.data,

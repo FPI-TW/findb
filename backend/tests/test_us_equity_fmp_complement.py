@@ -579,13 +579,13 @@ async def test_twelve_data_fills_the_dates_fmp_planned(test_session, monkeypatch
 
     # FMP owns the plan; its file held member 0 and lacked 1 and 2.
     plan = await _plan(test_session, "fmp", release.release_id, FIRST, body.members[:3])
-    plan.deadline_at = deadline = NOW + timedelta(hours=1)
+    plan.deadline_at = datetime(2026, 10, 16, 3, 30, tzinfo=timezone.utc)
     await _fmp_row(test_session, keys[0], FIRST)
     await test_session.commit()
     identity = {"provider": "fmp", "dataset_key": COMPLEMENT[1], "profile": "full_market"}
 
-    # The date is due the pair's lead before FMP's deadline, once.
-    due = deadline - complement.lead
+    # 18:00 Taipei on the next calendar day, independent of FMP's deadline.
+    due = datetime(2026, 10, 16, 10, tzinfo=timezone.utc)
     early = due - timedelta(seconds=1)
     assert (
         await complement_backfill.schedule_complement_backfills(test_session, **identity, now=early)
@@ -855,3 +855,100 @@ def test_a_provider_without_a_daily_feed_has_no_readiness_scope():
     assert declaration("fmp", uuid7(), [COMPLEMENT[1]]).datasets == [COMPLEMENT[1]]
     with pytest.raises(ValidationError, match="Readiness scope is invalid"):
         declaration("twelve_data", uuid7(), [PRIMARY[1]])
+
+
+@pytest.mark.parametrize("day", [date(2026, 7, 10), date(2026, 12, 31)])
+def test_fill_uses_next_calendar_day_at_1800_taipei(day):
+    due = datetime.combine(day + timedelta(days=1), time(10), timezone.utc)
+    assert complement_backfill.complement_at(day) == due
+    assert complement_backfill._due_through(due - timedelta(seconds=1)) < day
+    assert complement_backfill._due_through(due) == day
+
+
+@pytest.mark.asyncio
+async def test_fmp_waits_for_twelve_data_settlement_before_alerting(
+    test_session, monkeypatch, client, admin_headers
+):
+    from app.models.registry import DatasetRegistry, FullMarketDatasetState
+    from app.services.completeness_matrix import completeness_matrix
+    from app.services.delivery_monitor import _scan_full_market_feed
+    from app.services.market_freshness import _ConfiguredFeed, _profile_feed_freshness
+
+    db = test_session
+    _, body, release = await setup(db, monkeypatch, "twelve_data")
+    provider, key = COMPLEMENT
+    monkeypatch.setitem(test_member_historical.SCOPES, provider, key)
+    listed = await _fmp_release(db, release)
+    plan = await _plan(db, provider, listed.release_id, FIRST, body.members[:2])
+    deadline = datetime(2026, 10, 16, 3, 30, tzinfo=timezone.utc)
+    plan.deadline_at = deadline
+    dataset = await db.get(DatasetRegistry, key)
+    control = await db.get(SchedulerControl, scheduler_key(provider))
+    control.desired_state = "running"
+    db.add(FullMarketDatasetState(dataset_key=key, first_start_date=FIRST))
+    await db.commit()
+
+    async def check(now, waiting):
+        created, _ = await _scan_full_market_feed(
+            db,
+            dataset=dataset,
+            source=provider,
+            schema_id="market_eod",
+            schema_version=2,
+            evaluated_at=now,
+        )
+        assert created == int(not waiting)
+        row = await _profile_feed_freshness(
+            db,
+            _ConfiguredFeed(dataset, provider, "market_eod", 2, None, ()),
+            "full_market",
+            now,
+            FIRST.isoformat(),
+        )
+        matrix = await completeness_matrix(
+            db, date_from=FIRST, date_to=FIRST, dataset_key=key, now=now
+        )
+        cell = matrix.rows[0].cells[0]
+        assert cell.state == row.status == ("pending_complement" if waiting else "late")
+        assert cell.open_alert == row.overdue == (not waiting)
+        assert (
+            cell.complement_at
+            == row.complement_at
+            == (complement_backfill.complement_at(FIRST) if waiting else None)
+        )
+
+    await check(deadline, True)
+    monkeypatch.setattr("app.api.v1.admin.utc_now", lambda: deadline + timedelta(minutes=1))
+    base = "/api/v1/admin/delivery-plans"
+    detail = (await client.get(f"{base}/{plan.plan_id}/summary", headers=admin_headers)).json()
+    assert not detail["is_late"] and detail["complement_at"]
+    for summary_only in ("true", "false"):
+        response = await client.get(
+            base, params={"summary_only": summary_only}, headers=admin_headers
+        )
+        [listed] = response.json()["data"]
+        assert not listed["summary"]["is_late"]
+        assert listed["complement_at"] == detail["complement_at"]
+    due = complement_backfill.complement_at(FIRST)
+    [request] = await complement_backfill.schedule_due_complement_backfills(db, now=due)
+    assert not await complement_backfill.schedule_due_complement_backfills(db, now=due)
+    for status in ("queued", "running", "partial", "failed", "cancelled", "completed"):
+        request.status = status
+        await db.commit()
+        await check(due, status in ("queued", "running"))
+
+    for member in body.members[:2]:
+        await _fmp_row(db, member.symbol, FIRST, feed=PRIMARY)
+    await refresh_plan_summary(db, plan.plan_id)
+    await db.commit()
+    assert await _scan_full_market_feed(
+        db,
+        dataset=dataset,
+        source=provider,
+        schema_id="market_eod",
+        schema_version=2,
+        evaluated_at=due,
+    ) == (0, 1)
+    matrix = await completeness_matrix(db, date_from=FIRST, date_to=FIRST, dataset_key=key, now=due)
+    cell = matrix.rows[0].cells[0]
+    assert cell.state == "complete" and not cell.open_alert and cell.complement_at is None

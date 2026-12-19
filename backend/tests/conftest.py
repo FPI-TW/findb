@@ -288,8 +288,8 @@ def install_twelve_data_daily(monkeypatch, tmp_path) -> None:
     }
     feed["completion_deadline"] = {
         "timezone": "America/New_York",
-        "local_time": "05:00",
-        "trade_date_day_offset": 1,
+        "local_time": "23:00",
+        "trade_date_day_offset": 0,
     }
     feed["bounded_monitor"] = {
         "enabled": True,

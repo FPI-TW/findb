@@ -146,6 +146,37 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe("completeness matrix", () => {
+  it("shows the scheduled Taipei fill time and remaining gaps without an alert", async () => {
+    mocks.loadCompleteness.mockResolvedValue(
+      completenessSchema.parse({
+        ...matrix,
+        rows: [
+          {
+            ...matrix.rows[1],
+            dataset_key: "us_equity_fmp_eod",
+            cells: [
+              cell("2026-11-24", "pending_complement", {
+                counts: counts(2),
+                plan_id: PLAN,
+                complement_at: "2026-11-25T10:00:00Z",
+              }),
+            ],
+          },
+        ],
+      })
+    )
+    renderPage({
+      dataset: "us_equity_fmp_eod",
+      provider: "fmp",
+      date: "2026-11-24",
+    })
+    const details = await screen.findByRole("region", { name: "所選日期明細" })
+    expect(details).toHaveTextContent("待補缺")
+    expect(within(details).getByText("缺漏").nextSibling).toHaveTextContent("2")
+    expect(details).toHaveTextContent(/Twelve Data 預定補缺時間.*(18|6):00/)
+    expect(details).not.toHaveTextContent("有未關閉告警")
+  })
+
   it("shows a skeleton before the first response, never an empty state", () => {
     mocks.loadCompleteness.mockReturnValue(new Promise(() => {}))
     renderPage()

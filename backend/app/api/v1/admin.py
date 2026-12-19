@@ -191,6 +191,7 @@ from app.services.calendar_management import (
     revision_days,
     rollback_revision,
 )
+from app.services.complement_backfill import pending_complement_plans
 from app.services.credentials import (
     credential_overview,
     list_credentials,
@@ -198,7 +199,11 @@ from app.services.credentials import (
     present_source,
 )
 from app.services.delivery_monitor import list_missing_delivery_alerts
-from app.services.delivery_plan_queries import list_delivery_plans, list_plan_datasets
+from app.services.delivery_plan_queries import (
+    apply_complement_wait,
+    list_delivery_plans,
+    list_plan_datasets,
+)
 from app.services.full_market import (
     FullMarketError,
     publish_universe,
@@ -592,10 +597,19 @@ async def get_full_market_delivery_summary(
 
     缺口可依狀態篩選並分頁；`gaps_total` 是篩選後的缺口數。
     """
-    plan = await db.get(DailyDeliveryPlan, plan_id)
-    if plan is None:
+    now = utc_now()
+    row = (
+        await db.execute(
+            select(
+                DailyDeliveryPlan, DailyDeliveryPlan.plan_id.in_(pending_complement_plans(now))
+            ).where(DailyDeliveryPlan.plan_id == plan_id)
+        )
+    ).one_or_none()
+    if row is None:
         raise HTTPException(status_code=404, detail="Delivery plan not found")
-    summary = await reconcile_plan(db, plan, gap_limit=None)
+    plan, pending = row
+    summary = await reconcile_plan(db, plan, now=now, gap_limit=None)
+    scheduled = apply_complement_wait(plan, summary, pending)
     wanted = set(gap_status or ())
     gaps = [gap for gap in summary.gaps if not wanted or gap.get("status") in wanted]
     start = (gap_page - 1) * gap_page_size
@@ -603,6 +617,7 @@ async def get_full_market_delivery_summary(
         **summary.model_dump(exclude={"gaps", "unlisted"}),
         gaps=gaps[start : start + gap_page_size],
         gaps_total=len(gaps),
+        complement_at=scheduled,
         unlisted=summary.unlisted[:GAP_PAGE_LIMIT],
     )
 
@@ -1664,7 +1679,9 @@ async def list_market_freshness_endpoint(
     market: Optional[str] = Query(None, min_length=1, max_length=10),
     slot_id: Optional[str] = Query(None, min_length=1, max_length=50),
     freshness_status: Optional[
-        Literal["not_due", "fresh", "partial", "late", "failed", "never_received"]
+        Literal[
+            "not_due", "fresh", "partial", "pending_complement", "late", "failed", "never_received"
+        ]
     ] = Query(None, alias="status"),
     include_feeds: bool = Query(True),
     api_key: AdminPrincipal = Depends(require_viewer),
@@ -1731,6 +1748,7 @@ async def list_market_freshness_endpoint(
                     "dataset_key": feed.dataset_key,
                     "source": feed.source,
                     "schedule": feed.schedule,
+                    "complement_at": feed.complement_at,
                     "schema_id": feed.schema_id,
                     "schema_version": feed.schema_version,
                     "expected_data_date": feed.expected_data_date,

@@ -782,7 +782,7 @@ FMP 的 Source credential 只在範圍恰為三條指數 dataset 時放寬；部
 
 美股個股日線改由 FMP 每日抓取、Twelve Data 只補缺（#932，規則見
 [Full market 操作指南](full_market.md#美股日線fmp-為主twelve-data-補缺)）。Catalog 把 `us_equity_fmp_eod` 改為每日抓取
-（紐約 17:30、期限次日 05:30、必須有已發布的 US 日曆）並放到 FMP 的 `equity` 執行線；`us_equity_eod`
+（紐約 17:30、期限當日 23:30、必須有已發布的 US 日曆）並放到 FMP 的 `equity` 執行線；`us_equity_eod`
 （Twelve Data）改為 `acquisition=false`、沒有排程，只保留回補。Inventory 多兩個 consumers
 （`findb-full-market-equity-fmp`、`findb-historical-equity-fmp`），共二十個。
 
@@ -814,8 +814,8 @@ FMP 的 Source credential 只在範圍恰為三條指數 dataset 時放寬；部
   6. `full_market_twelve_data_v1` 維持停止：它沒有每日資料集，啟動會被 `full_market_scope_invalid` 擋下。
      Twelve Data 的補缺是回補，不需要這個 control 在執行。
 - **切換後的第一個交易日**要核對：17:30 的 daily 只下載一次檔案、檔案裡沒有的成員回報為受阻且沒有逐成員重試，工作以 `partial` 結算；收盤後 4 小時的
-  `same-day-overwrite` 回補在時間到才開始，並更新已寫入的值；次日 05:15 的 `complement:us_equity_eod:<日期>` 只請求
-  沒有列的成員；期限後沒有未完成告警。
+  `same-day-overwrite` 回補在時間到才開始，並更新已寫入的值；台北次日 18:00 的 `complement:us_equity_eod:<日期>` 只請求
+  沒有列且無有效證據的成員。待補缺期間沒有缺漏告警，結算後仍有缺口才告警。
 - **退回 Twelve Data 每日抓取**：以新的 PR 把 catalog 的兩條 feed 與 `OVERWRITE_FEEDS` 改回去（Twelve Data 的每日
   程式在另一個 PR 移除之前都還在），照同樣的順序部署。`equity` 執行線與 bundle v11 保留。
 
