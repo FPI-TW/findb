@@ -293,7 +293,7 @@ Owner 定為 20:00 與 22:00 兩組：
 
 | 項目 | 說明 |
 | --- | --- |
-| 其餘 16 張表（`late`） | 以字典 PR 加入，欄位的英文名稱由 Owner 在 PR 審閱。`early` 的 20 張在兩個字典 PR 中。`late` 有兩個 key 的值是日期（`margin_lending_auction:標借日期`、`qfii_top_and_industry:來源資料日期`），要先讓 Fetcher 支援日期型欄位；ETF 快照表的爬取欄位（原始 JSON、抓取時間、來源網址等）依 Owner 2026-12-20 決定不收 |
+| 其餘 16 張表（`late`） | 以字典 PR 加入，欄位的英文名稱由 Owner 在 PR 審閱。`early` 的 20 張在兩個字典 PR 中。`late` 有日期型的值（`margin_lending_auction:標借日期`、`qfii_top_and_industry:來源資料日期` 與 ETF 申購買回清單的日期文字），Fetcher 已能轉成 `date32[day]`；ETF 快照表的爬取欄位（原始 JSON、抓取時間、來源網址等）依 Owner 2026-12-20 決定不收 |
 | 原始差異檔的保留 | 預定在 Raw R2 保留 90 天，刪除機制尚未實作 |
 | 歷史回補 | 兩條 feed 目前宣告為不支援。做法是整張面板下載一次、直接轉成月檔；是否要做、涵蓋多久由 Owner 決定 |
 

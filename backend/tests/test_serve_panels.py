@@ -511,6 +511,55 @@ async def test_a_field_added_after_a_date_was_stored_is_null_for_that_date(
 
 
 @pytest.mark.asyncio
+async def test_a_date_value_is_served_as_a_date_and_an_instant_in_utc(
+    client, test_session, stores, key, panels, monkeypatch
+) -> None:
+    document = copy.deepcopy(load_panel_dictionary().model_dump(mode="json"))
+    ratio = next(table for table in document["tables"] if table["table"] == "price_earning_ratio")
+    template = ratio["fields"][0]
+    ratio["fields"] += [
+        {
+            **template,
+            "field": "auction_date",
+            "source_key": "k:date",
+            "type": "date32[day]",
+            "unit": "date",
+        },
+        {
+            **template,
+            "field": "updated_at",
+            "source_key": "k:updated",
+            "type": "timestamp[us, tz=UTC]",
+            "unit": "time",
+        },
+    ]
+    changed = parse_panel_dictionary(document)
+    monkeypatch.setattr(serve_panels, "load_panel_dictionary", lambda: changed)
+    monkeypatch.setattr(serve, "load_panel_dictionary", lambda: changed)
+    table = changed.table("price_earning_ratio")
+    updated = datetime(2026, 12, 8, 9, 30, tzinfo=timezone.utc)
+    values = {**ratios(26.3), "auction_date": date(2026, 12, 3), "updated_at": updated}
+    await stored_date(test_session, stores, table, D3, {"2330": values})
+
+    body = (
+        await get_rows(
+            client,
+            key,
+            "price_earning_ratio",
+            date=D3.isoformat(),
+            fields=["auction_date", "updated_at"],
+        )
+    ).json()
+
+    # A date is not widened to a midnight without a zone.
+    assert body["data"][0]["values"] == {
+        "auction_date": "2026-12-03",
+        "updated_at": "2026-12-08T09:30:00Z",
+    }
+    assert body["units"] == {"auction_date": "date", "updated_at": "time"}
+
+
+@pytest.mark.asyncio
 async def test_rows_always_need_a_key_and_the_table_list_follows_the_deployment(
     client, test_session, stores, panels
 ) -> None:

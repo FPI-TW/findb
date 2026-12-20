@@ -321,6 +321,118 @@ def test_a_value_that_is_not_of_the_dictionary_type_rejects_the_table(field, val
     assert raised.value.code == code
 
 
+DATED_FIELDS = [
+    {
+        "field": "auction_date",
+        "source_key": "k:date",
+        "type": "date32[day]",
+        "differential": "recent",
+    },
+    {
+        "field": "updated_at",
+        "source_key": "k:updated",
+        "type": "timestamp[us, tz=UTC]",
+        "differential": "recent",
+    },
+]
+DATED_COLUMNS = [
+    ("data_date", "date32[day]"),
+    ("symbol", "string"),
+    ("source_label", "string"),
+    ("auction_date", "date32[day]"),
+    ("updated_at", "timestamp[us, tz=UTC]"),
+]
+
+
+def mapped_dates(dates: dict[str, Any], updated: dict[str, Any]):
+    days, rows = map_window(
+        {"k:date": frame({D3: dates}), "k:updated": frame({D3: updated})},
+        column_kind="security",
+        label_format="code",
+        fields=DATED_FIELDS,
+        columns=DATED_COLUMNS,
+        trade_date=D3,
+    )
+    return days, pq.read_table(io.BytesIO(rows))
+
+
+def test_dates_and_instants_take_the_dictionary_types() -> None:
+    # FinLab publishes some dates as midnight datetimes and others as text; a
+    # missing date in a text key reads "None".
+    days, rows = mapped_dates(
+        {
+            "2330": pd.Timestamp("2026-12-03"),
+            "2317": "2026-12-02",
+            "1101": "None",
+            "2603": pd.NaT,
+        },
+        {
+            "2330": "2026-12-08T17:30:00+08:00",
+            "2317": pd.Timestamp("2026-12-08 09:30:00.123456789", tz="UTC"),
+            "1101": None,
+        },
+    )
+
+    # A code with no value in any key has no row.
+    assert days == [(D3.isoformat(), 2)]
+    assert {
+        row["symbol"]: (row["auction_date"], row["updated_at"]) for row in rows.to_pylist()
+    } == {
+        "2317": (date(2026, 12, 2), datetime(2026, 12, 8, 9, 30, 0, 123456, tzinfo=timezone.utc)),
+        "2330": (date(2026, 12, 3), datetime(2026, 12, 8, 9, 30, tzinfo=timezone.utc)),
+    }
+    assert [str(rows.schema.field(name).type) for name in ("auction_date", "updated_at")] == [
+        "date32[day]",
+        "timestamp[us, tz=UTC]",
+    ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pd.Timestamp("2026-12-03 09:00"),  # a time of day is not a date
+        pd.Timestamp("2026-12-03", tz="Asia/Taipei"),  # nor is an instant
+        "2026/12/03",
+        "2026-02-30",
+        20261203,
+        True,
+    ],
+)
+def test_a_value_that_is_not_a_date_rejects_the_table(value) -> None:
+    with pytest.raises(FinLabPanelMappingError) as raised:
+        mapped_dates({"2330": value}, {"2330": None})
+    assert raised.value.code == "value_type"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pd.Timestamp("2026-12-08 17:30"),  # no zone: the instant is unknown
+        "2026-12-08 17:30:00",
+        "2026-12-08",
+        "soon",
+        1765186200,
+    ],
+)
+def test_a_time_without_a_zone_or_not_a_time_rejects_the_table(value) -> None:
+    with pytest.raises(FinLabPanelMappingError) as raised:
+        mapped_dates({"2330": None}, {"2330": value})
+    assert raised.value.code == "value_type"
+
+
+def test_the_offline_check_covers_date_and_instant_fields(tmp_path) -> None:
+    document = json.loads((CONTRACTS / "source" / "panel_dictionary.v1.json").read_text())
+    table = document["tables"][0]
+    for kind, field in zip(("date32[day]", "timestamp[us, tz=UTC]"), table["fields"], strict=False):
+        field["type"] = kind
+        next(column for column in table["columns"] if column["name"] == field["field"])["type"] = (
+            kind
+        )
+    (tmp_path / "source").mkdir()
+    (tmp_path / "source" / "panel_dictionary.v1.json").write_text(json.dumps(document))
+    verify_panel_contract(tmp_path)
+
+
 def test_a_label_that_is_not_a_security_code_rejects_the_table() -> None:
     frames = {field.source_key: frame({D3: {"2330": 1.0}}) for field in PRICE.fields}
     frames[PRICE.fields[0].source_key] = frame({D3: {"上市 合計": 1.0}})
