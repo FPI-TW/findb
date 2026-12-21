@@ -399,7 +399,9 @@ wait "$app"
 finish_phase parallel_health
 """
     )
-    result = subprocess.run(["bash", "-c", script], check=True, capture_output=True, text=True)
+    result = subprocess.run(
+        ["bash", "-c", script], check=True, capture_output=True, text=True, env=script_env()
+    )
     rows = [
         dict(pair.split("=") for pair in line.split()[1:]) for line in result.stdout.splitlines()
     ]
