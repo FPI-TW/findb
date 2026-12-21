@@ -18,6 +18,7 @@ import {
   Users,
 } from "lucide-react"
 import { useCallback, type ReactNode } from "react"
+import { DatasetLabel } from "../../components/DatasetLabel"
 import { ContentSkeleton, QueryStatus } from "../../components/AsyncState"
 import { OperationsRefreshProvider } from "../../components/OperationsRefresh"
 
@@ -46,7 +47,6 @@ import {
   useOperationsIsFetching,
 } from "./operations.queries"
 import { type OperationsDashboardState } from "./operations.queries"
-import { datasetLabel } from "../../lib/vocabulary"
 
 export type { OperationsDashboardQuery } from "./operations.queries"
 
@@ -536,9 +536,7 @@ export function FeedDetails({ feeds }: { feeds: MarketFreshness["feeds"] }) {
               {!feed.runtime_eligible && (
                 <Badge variant="secondary">待啟用範圍</Badge>
               )}
-              <strong className="font-mono wrap-anywhere">
-                {datasetLabel(feed.dataset_key)}
-              </strong>
+              <DatasetLabel datasetKey={feed.dataset_key} copyable />
               <span className="text-muted">
                 {feed.source} · {feed.schema_id ?? "schema 未設定"}
                 {feed.schema_version ? `.v${feed.schema_version}` : ""}

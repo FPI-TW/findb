@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { useServerFn } from "@tanstack/react-start"
 import { Grid3x3 } from "lucide-react"
+import { DatasetLabel } from "../../components/DatasetLabel"
 import { ContentSkeleton, QueryStatus } from "../../components/AsyncState"
 import { useProtectedQueryScope } from "../../components/ProtectedQueryScope"
 import {
@@ -31,7 +32,6 @@ import {
   completenessSearchSchema,
   type CompletenessSearch,
 } from "./operations.search"
-import { datasetLabel } from "../../lib/vocabulary"
 
 const MAX_DAYS = 62
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"]
@@ -144,9 +144,7 @@ function CellDetails({
       className="space-y-4 rounded-xl border border-line bg-surface p-4"
     >
       <div className="space-y-1">
-        <p className="font-mono text-sm font-bold wrap-anywhere">
-          {datasetLabel(row.dataset_key)}
-        </p>
+        <DatasetLabel datasetKey={row.dataset_key} copyable />
         <p className="text-xs text-muted">
           {row.provider} · {row.market} · 交易日 {cell.trade_date}
         </p>
@@ -466,11 +464,9 @@ export function CompletenessPage({
                     <tr key={`${row.dataset_key}:${row.provider}`}>
                       <th
                         scope="row"
-                        className="sticky left-0 z-10 bg-surface px-2 text-left font-normal"
+                        className="sticky left-0 z-10 max-w-52 bg-surface px-2 py-1 text-left font-normal"
                       >
-                        <span className="block font-mono font-bold whitespace-nowrap">
-                          {datasetLabel(row.dataset_key)}
-                        </span>
+                        <DatasetLabel datasetKey={row.dataset_key} />
                         <span className="block text-muted whitespace-nowrap">
                           {row.provider} · {row.market}
                         </span>

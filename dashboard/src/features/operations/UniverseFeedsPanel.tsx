@@ -3,6 +3,7 @@ import { useServerFn } from "@tanstack/react-start"
 import type { ColumnDef } from "@tanstack/react-table"
 import { ListChecks } from "lucide-react"
 import { useMemo, useState } from "react"
+import { DatasetLabel } from "../../components/DatasetLabel"
 import { QueryStatus } from "../../components/AsyncState"
 import {
   liveQueryOptions,
@@ -213,9 +214,7 @@ export function UniverseFeedsPanel({
         header: "資料集",
         meta: { minWidth: 170, pin: "left" },
         cell: context => (
-          <span className="font-mono wrap-anywhere">
-            {datasetLabel(context.getValue<string>())}
-          </span>
+          <DatasetLabel datasetKey={context.getValue<string>()} />
         ),
       },
       { accessorKey: "provider", header: "來源", meta: { minWidth: 110 } },

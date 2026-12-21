@@ -1017,7 +1017,7 @@ function CurrentDeliveryProgress({
           key={`${feed.dataset_key}:${feed.source}`}
           className="list-none text-xs"
         >
-          <span className="font-mono">{datasetLabel(feed.dataset_key)}</span>
+          {datasetLabel(feed.dataset_key)}
           {" · "}
           {!feed.expected_data_date
             ? "尚無應交付交易日"

@@ -249,7 +249,7 @@ function chooseBackfillOption(label: string, option: string) {
 
 function chooseBackfillScope(provider: string, dataset: string) {
   chooseBackfillOption("供應商", provider)
-  chooseBackfillOption("資料集", datasetLabel(dataset))
+  chooseBackfillOption("資料集", `${datasetLabel(dataset)} ${dataset}`)
 }
 
 function makeScheduler(overrides: Partial<Scheduler> = {}): Scheduler {
@@ -669,26 +669,22 @@ describe("Operations presentation", () => {
     expect(screen.getByRole("heading", { name: "US" })).toBeInTheDocument()
     expect(
       screen.getByText(
-        /美股日K（Twelve Data 補缺）\(us_equity_eod\) · US · 每日 17:00（America\/New_York）· 抓當日 US 資料/
+        /美股日K（Twelve Data 補缺） · US · 每日 17:00（America\/New_York）· 抓當日 US 資料/
       )
     ).toBeInTheDocument()
     expect(
-      screen.getByText(
-        /台股 ETF 日K\(tw_etf_eod\) · TW · 每日 18:00（Asia\/Taipei）/
-      )
+      screen.getByText(/台股 ETF 日K · TW · 每日 18:00（Asia\/Taipei）/)
     ).toBeInTheDocument()
     // A control over two markets is shown once, under both together.
     expect(screen.getByRole("heading", { name: "HK / US" })).toBeInTheDocument()
     expect(screen.getAllByText("full_market_fmp_v1")).toHaveLength(1)
     expect(
       screen.getByText(
-        /美股指數日K\(us_index_eod\) · US · 每日 19:15（America\/New_York）· 抓當日 US 資料/
+        /美股指數日K · US · 每日 19:15（America\/New_York）· 抓當日 US 資料/
       )
     ).toBeInTheDocument()
     expect(
-      screen.getByText(
-        /港股指數日K\(hk_index_eod\) · HK · 每日 20:00（Asia\/Hong_Kong）/
-      )
+      screen.getByText(/港股指數日K · HK · 每日 20:00（Asia\/Hong_Kong）/)
     ).toBeInTheDocument()
     expect(
       screen.queryByText(/Slot|taiwan_market_window|western_markets_window/)
@@ -1076,7 +1072,7 @@ describe("Operations presentation", () => {
       expect(screen.getByText("當期交付進度")).toBeInTheDocument()
       const progress = screen.getByText("當期交付進度").nextElementSibling
       expect(progress).toHaveTextContent(
-        "美股日K（Twelve Data 補缺）(us_equity_eod) · 2026-11-06：data 0 / 5,550 · blocked 12 · 延遲"
+        "美股日K（Twelve Data 補缺） · 2026-11-06：data 0 / 5,550 · blocked 12 · 延遲"
       )
       expect(progress).toHaveTextContent(
         "us_etf_eod · 2026-11-06：尚未建立交付計畫 · 尚未到期"
@@ -1194,9 +1190,7 @@ describe("Operations presentation", () => {
       </QueryClientProvider>
     )
     expect(screen.getByText("尚未啟用")).toBeInTheDocument()
-    expect(
-      screen.getByText("台灣期貨日K(tw_futures_eod)：尚未啟用")
-    ).toBeInTheDocument()
+    expect(screen.getByText("台灣期貨日K：尚未啟用")).toBeInTheDocument()
     expect(
       screen.getByText("tw_futures_daily：baseline_not_published")
     ).toBeInTheDocument()
@@ -1248,9 +1242,7 @@ describe("Operations presentation", () => {
         })
       ).toBeInTheDocument()
       expect(
-        screen.getByText(
-          "台股 ETF 日K(tw_etf_eod)：activation_disabled；dataset_inactive"
-        )
+        screen.getByText("台股 ETF 日K：activation_disabled；dataset_inactive")
       ).toBeInTheDocument()
       expect(screen.queryByText("尚未啟用")).not.toBeInTheDocument()
     }
@@ -2148,21 +2140,22 @@ describe("Operations presentation", () => {
 
     chooseBackfillOption("供應商", "finlab")
     fireEvent.keyDown(dataset, { key: "Enter" })
+    expect(screen.getAllByRole("option")).toHaveLength(2)
     expect(
-      screen.getAllByRole("option").map(option => option.textContent)
-    ).toEqual(["台股日K(tw_equity_eod)", "台股 ETF 日K(tw_etf_eod)"])
+      screen.getByRole("option", { name: "台股日K tw_equity_eod" })
+    ).toBeInTheDocument()
     fireEvent.click(
-      screen.getByRole("option", { name: "台股 ETF 日K(tw_etf_eod)" })
+      screen.getByRole("option", { name: "台股 ETF 日K tw_etf_eod" })
     )
-    expect(dataset).toHaveTextContent("tw_etf_eod")
+    expect(dataset).toHaveTextContent(/^台股 ETF 日K$/)
 
     // A provider with a single dataset selects it; the other provider's dataset is gone.
     chooseBackfillOption("供應商", "taifex")
-    expect(dataset).toHaveTextContent("tw_futures_eod")
+    expect(dataset).toHaveTextContent(/^台灣期貨日K$/)
     fireEvent.keyDown(dataset, { key: "Enter" })
-    expect(
-      screen.getAllByRole("option").map(option => option.textContent)
-    ).toEqual(["台灣期貨日K(tw_futures_eod)"])
+    expect(screen.getByRole("option")).toHaveAccessibleName(
+      "台灣期貨日K tw_futures_eod"
+    )
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" })
 
     // Reopening the provider menu still lists every provider, not just the selected one.
@@ -2231,13 +2224,8 @@ describe("Operations presentation", () => {
       </QueryClientProvider>
     )
     const table = await screen.findByRole("table", { name: "回補請求紀錄" })
-    await within(table).findByText("finlab/台股日K(tw_equity_eod)")
-    const row = within(table)
-      .getAllByRole("row")
-      .find(candidate =>
-        candidate.textContent?.includes("finlab/台股日K(tw_equity_eod)")
-      )
-    expect(row).toBeDefined()
+    const row = (await within(table).findByText("tw_equity_eod")).closest("tr")
+    expect(row).toHaveTextContent("finlab / 台股日K")
     expect(row).toHaveTextContent("2026-08-28 – 2026-08-29")
     expect(row).toHaveTextContent("執行中")
     expect(row).toHaveTextContent("0/2 完成")
@@ -2676,7 +2664,7 @@ describe("Operations presentation", () => {
       "taifex"
     )
     expect(screen.getByRole("combobox", { name: "資料集" })).toHaveTextContent(
-      "tw_futures_eod"
+      /^台灣期貨日K$/
     )
     expect(screen.getByLabelText("回補起始日期")).toHaveValue("2026-08-31")
     fireEvent.change(screen.getByLabelText("回補結束日期"), {
@@ -2706,7 +2694,7 @@ describe("Operations presentation", () => {
     )
     await waitForBackfillScopes()
     expect(screen.getByRole("combobox", { name: "資料集" })).toHaveTextContent(
-      "tw_equity_eod"
+      /^台股日K$/
     )
     expect(screen.getByLabelText("回補起始日期")).toHaveValue("2026-08-31")
     expect(screen.getByLabelText("回補結束日期")).toHaveValue("2026-08-31")
@@ -2797,9 +2785,7 @@ describe("Operations presentation", () => {
     )
 
     fireEvent.click(screen.getByRole("tab", { name: "缺漏告警" }))
-    expect(
-      await screen.findByText("台灣期貨日K(tw_futures_eod)")
-    ).toBeInTheDocument()
+    expect(await screen.findByText("台灣期貨日K")).toBeInTheDocument()
     expect(
       screen.queryByRole("button", {
         name: "帶入 tw_futures_eod 2026-08-31 回補參數",

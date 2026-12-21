@@ -1,3 +1,4 @@
+import { DatasetLabel } from "../../components/DatasetLabel"
 import { ContentSkeleton, QueryStatus } from "../../components/AsyncState"
 import type {
   ColumnDef,
@@ -55,11 +56,7 @@ const columns: ColumnDef<RawPayloadListItem, unknown>[] = [
     accessorKey: "dataset_key",
     header: "Dataset",
     meta: { minWidth: 180 },
-    cell: context => (
-      <span className="font-mono wrap-anywhere">
-        {context.getValue<string>()}
-      </span>
-    ),
+    cell: context => <DatasetLabel datasetKey={context.getValue<string>()} />,
   },
   {
     accessorKey: "source",
@@ -133,6 +130,7 @@ function RawPayloadDetailRow({
         onRetry={() => void query.refetch({ cancelRefetch: false })}
         label="完整 JSON"
       />
+      <DatasetLabel datasetKey={payload.dataset_key} copyable />
       <pre className="m-0 w-full rounded-lg border border-line bg-surface p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-ink wrap-anywhere">
         {JSON.stringify(payload.payload, null, 2)}
       </pre>

@@ -9,9 +9,9 @@ import {
 } from "./vocabulary"
 
 describe("display names", () => {
-  it("shows the name with the key", () => {
+  it("keeps asset class keys and uses short dataset names", () => {
     expect(assetClassLabel("index")).toBe("指數(index)")
-    expect(datasetLabel("tw_equity_eod")).toBe("台股日K(tw_equity_eod)")
+    expect(datasetLabel("tw_equity_eod")).toBe("台股日K")
   })
 
   it("distinguishes US providers and marks retired minute bars", () => {
@@ -24,6 +24,7 @@ describe("display names", () => {
   it("shows a key without a name as is", () => {
     expect(assetClassLabel("warrant")).toBe("warrant")
     expect(datasetLabel("new_dataset")).toBe("new_dataset")
+    expect(datasetLabel("toString")).toBe("toString")
     expect(withName({}, "toString")).toBe("toString")
   })
 

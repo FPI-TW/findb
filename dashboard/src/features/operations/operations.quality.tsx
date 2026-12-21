@@ -6,6 +6,7 @@ import type {
 import { ShieldCheck } from "lucide-react"
 import { useEffect, useMemo, useState, type FormEvent } from "react"
 
+import { DatasetLabel } from "../../components/DatasetLabel"
 import { DataTable } from "../../components/data-table"
 import { Badge } from "../../components/ui/badge"
 import { Button } from "../../components/ui/button"
@@ -33,7 +34,6 @@ import {
   useOperationsDashboardQuery,
   useOperationsDashboardState,
 } from "./operations.queries"
-import { datasetLabel } from "../../lib/vocabulary"
 
 const POLICY_VIOLATION_FIELDS = [
   "code",
@@ -136,8 +136,12 @@ function DQProvenanceDetail({ issue }: { issue: DQIssue }) {
           Provider：{issue.provider ?? "—"}
           {issue.source ? ` · Source：${issue.source}` : ""}
         </span>
-        <span className="font-mono wrap-anywhere">
-          Dataset：{issue.dataset_key ? datasetLabel(issue.dataset_key) : "—"}
+        <span>
+          {issue.dataset_key ? (
+            <DatasetLabel datasetKey={issue.dataset_key} copyable />
+          ) : (
+            "資料集未指定"
+          )}
         </span>
         <span className="font-mono wrap-anywhere">
           Run：{issue.run_id ?? "—"}
@@ -199,11 +203,21 @@ const columns: ColumnDef<DQIssue, unknown>[] = [
     header: "來源 / Dataset / 日期",
     meta: { minWidth: 250, wrap: true },
     accessorFn: issue =>
-      `${issue.provider ?? "—"} · ${issue.dataset_key ? datasetLabel(issue.dataset_key) : "—"} · ${issue.trade_date ?? "—"}`,
-    cell: context => (
-      <span className="whitespace-normal wrap-anywhere">
-        {context.getValue<string>()}
-      </span>
+      `${issue.provider ?? "—"} · ${issue.dataset_key ?? "—"} · ${issue.trade_date ?? "—"}`,
+    cell: ({ row: { original: issue } }) => (
+      <div>
+        {issue.dataset_key ? (
+          <DatasetLabel
+            datasetKey={issue.dataset_key}
+            provider={issue.provider ?? "—"}
+          />
+        ) : (
+          (issue.provider ?? "—")
+        )}
+        <span className="block text-xs text-muted">
+          {issue.trade_date ?? "—"}
+        </span>
+      </div>
     ),
   },
   {

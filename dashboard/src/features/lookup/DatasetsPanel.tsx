@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { Database, RefreshCw } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 
+import { DatasetLabel } from "../../components/DatasetLabel"
 import { DataTable } from "../../components/data-table"
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert"
 import { Badge } from "../../components/ui/badge"
@@ -50,7 +51,7 @@ function FilterSelect({
   id: string
   label: string
   value: string
-  options: { value: string; label: string }[]
+  options: { value: string; label: string; content?: ReactNode }[]
   onChange: (value: string) => void
 }) {
   return (
@@ -66,7 +67,7 @@ function FilterSelect({
           <SelectItem value={ALL}>全部</SelectItem>
           {options.map(option => (
             <SelectItem key={option.value} value={option.value}>
-              {option.label}
+              {option.content ?? option.label}
             </SelectItem>
           ))}
         </SelectContent>
@@ -85,7 +86,7 @@ const columns: ColumnDef<ServeDataset, unknown>[] = [
     accessorKey: "dataset_key",
     header: "資料集",
     meta: { minWidth: 220, wrap: true },
-    cell: ({ row }) => datasetLabel(row.original.dataset_key),
+    cell: ({ row }) => <DatasetLabel datasetKey={row.original.dataset_key} />,
   },
   {
     accessorKey: "interval",
@@ -203,6 +204,7 @@ export function DatasetsPanel({ active }: { active: boolean }) {
             options={inMarket.map(item => ({
               value: item.dataset_key,
               label: datasetLabel(item.dataset_key),
+              content: <DatasetLabel datasetKey={item.dataset_key} />,
             }))}
             onChange={setDataset}
           />

@@ -2,13 +2,13 @@ import type { ColumnDef } from "@tanstack/react-table"
 import { useState } from "react"
 import type { z } from "zod"
 
+import { DatasetLabel } from "../../components/DatasetLabel"
 import { DataTable } from "../../components/data-table"
 import { OperationsTabs } from "../../components/OperationsTabs"
 import { SOURCE_PROVIDERS } from "../../lib/admin-governance-api"
 import { QueryStatus } from "../../components/AsyncState"
 import type { providerWorkSchema } from "../../lib/admin-api"
 import { useDeliveryResource } from "./delivery.queries"
-import { datasetLabel } from "../../lib/vocabulary"
 
 const waitLabels: Record<string, string> = {
   recovery_required: "等待確認舊程序已停止並復原原工作",
@@ -45,12 +45,10 @@ const providerWorkColumns: ColumnDef<ProviderWork, unknown>[] = [
     header: "供應商 / 資料集",
     meta: { minWidth: 160 },
     cell: ({ row }) => (
-      <span className="font-medium">
-        {row.original.provider}
-        <span className="block text-muted">
-          {datasetLabel(row.original.dataset_key)}
-        </span>
-      </span>
+      <DatasetLabel
+        provider={row.original.provider}
+        datasetKey={row.original.dataset_key}
+      />
     ),
   },
   {

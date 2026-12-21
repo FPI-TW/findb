@@ -455,6 +455,18 @@ createServer(async (request, response) => {
     return send({
       data: [
         {
+          provider: "fmp",
+          dataset_key: "us_equity_fmp_eod",
+          market: "US",
+          executable: true,
+        },
+        {
+          provider: "fmp",
+          dataset_key: "us_index_eod",
+          market: "US",
+          executable: true,
+        },
+        {
           provider: "finlab",
           dataset_key: "tw_equity_eod",
           market: "TW",
