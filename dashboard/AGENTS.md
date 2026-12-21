@@ -22,4 +22,4 @@
 - 以是否已有成功 response 判斷初次載入，成功的空集合也算。初次載入顯示明確的 loading UI，建議用骨架搭配 `role="status"` 或 `aria-live`。背景刷新保留上次成功結果，失敗時保留最後成功時間。
 - 營運頁透過 `useRegisterOperationsQuery` 將可見 query 註冊於頁首刷新，隱藏分頁時停用 query 與註冊。使用固定高度的 `QueryStatus`。區塊已有狀態列時，DataTable 傳 `refreshingState={null}`。表格使用穩定業務 ID，mutation 草稿獨立於查詢生命週期。[前端維護契約](../docs/operations/dashboard.md#前端維護契約)
 - 輪詢只讀 Admin 已儲存的計數或投影。需要即時分類的計畫明細在使用者展開或點擊時才載入。新增輪詢端點時須有 [Admin 查詢預算測試](../backend/AGENTS.md#admin-讀取的查詢預算)。
-- 資料集與資產類別統一用 `datasetLabel`、`assetClassLabel` 顯示為 `中文名(key)`。新增 feed 時在同一份詞彙表補中文名。篩選值、URL、API 請求與 CSV 匯出沿用原 key。[詞彙表](src/lib/vocabulary.ts)
+- 資料集與資產類別統一用 `datasetLabel`、`assetClassLabel` 顯示為 `中文名(key)`。新增 feed 或更名時更新 [Backend 詞彙表](../backend/app/vocabulary.py) 的 `DATASET_NAMES`，執行 `pnpm contracts:export` 並提交產物。篩選值、URL、API 請求與 CSV 匯出沿用原 key。[詞彙表](src/lib/vocabulary.ts)

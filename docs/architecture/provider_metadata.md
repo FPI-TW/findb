@@ -103,6 +103,10 @@ Catalog 不存 secrets、account digest／identity、usage、cooldown、Owner co
 
 ## 生成與檢查
 
+資料集中文名稱由 `backend/app/vocabulary.py` 的 `DATASET_NAMES` 統一管理，包含退役後仍有歷史紀錄的資料集。
+新增資料集或更名時同步更新詞彙表，執行下方生成與檢查命令，將 Dashboard 產物一併提交。
+Backend 部署時同步 registry 的名稱和描述，兩環境沿用相同的 `dataset_key`。
+
 ```bash
 pnpm contracts:export
 pnpm contracts:check
@@ -122,6 +126,7 @@ uv --directory backend run python scripts/export_provider_catalog.py --check
 | `backend/app/generated/provider_ids.py` | Active Source provider 型別 |
 | `fetcher/configs/bootstrap.{environment}.v1.json` | 程序版本、環境身分、polling；無 feed、觸發時間或 deadline |
 | `fetcher/src/findb_fetcher/data/execution_descriptors.v1.json` | Fetcher 非排程 metadata，隨 Python package／image 打包 |
+| `dashboard/src/lib/generated/dataset-names.json` | Dashboard 使用的中文名稱，包含已退役資料集 |
 | `dashboard/src/lib/generated/provider-catalog.ts` | Typed provider constants 與 scope |
 | `infra/deploy/generated/provider_inventory.v1.json` | 三 images、八 providers、二十 consumers 的明確 inventory（TAIFEX、HKEX、FMP、TWSE、TPEx 共用 Twelve Data image） |
 

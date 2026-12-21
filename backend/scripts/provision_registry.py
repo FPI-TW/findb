@@ -80,7 +80,7 @@ def reconcile_supported_dataset_configs(
 
     seed_configs = {dataset["dataset_key"]: dataset["config"] for dataset in DATASETS}
     reconciled: dict[str, dict[str, Any]] = {}
-    changed: list[str] = []
+    changed: set[str] = set()
     for dataset_key in SUPPORTED_DATASETS:
         existing = existing_configs[dataset_key]
         if existing is not None and not isinstance(existing, Mapping):
@@ -109,13 +109,17 @@ def reconcile_supported_dataset_configs(
             )
         reconciled[dataset_key] = merged
         if merged != existing:
-            changed.append(dataset_key)
-    return reconciled, ProvisioningReport(
+            changed.add(dataset_key)
+    return reconciled, _report(target, changed)
+
+
+def _report(target: str, changed: set[str]) -> ProvisioningReport:
+    return ProvisioningReport(
         deployment_target=target,
         action=f"{target}_registry_reconciled" if changed else "operator_policy_preserved",
         changed=bool(changed),
         reconciled_dataset_keys=tuple(SUPPORTED_DATASETS),
-        changed_dataset_keys=tuple(changed),
+        changed_dataset_keys=tuple(key for key in SUPPORTED_DATASETS if key in changed),
     )
 
 
@@ -131,7 +135,7 @@ async def provision_registry(
     *,
     deployment_target: str,
 ) -> ProvisioningReport:
-    """Apply policy to the live registry in one transaction."""
+    """Reconcile policies and seed metadata under the same registry lock."""
     target = _validate_target(deployment_target)
     engine = create_async_engine(database_url, pool_size=1, max_overflow=0)
     try:
@@ -139,7 +143,7 @@ async def provision_registry(
             await _lock_registry(connection)
             result = await connection.execute(
                 text("""
-                    SELECT dataset_key, config
+                    SELECT dataset_key, config, name, description
                     FROM dataset_registry
                     WHERE dataset_key IN :dataset_keys
                     ORDER BY dataset_key
@@ -167,6 +171,29 @@ async def provision_registry(
                         ),
                     },
                 )
+            # Metadata can drift independently of policy. Avoid rewriting config
+            # for a renamed dataset, and leave matching rows untouched.
+            current = {row["dataset_key"]: (row["name"], row["description"]) for row in rows}
+            metadata_updates = [
+                {
+                    "dataset_key": seed["dataset_key"],
+                    "name": seed["name"],
+                    "description": seed["description"],
+                }
+                for seed in DATASETS
+                if current[seed["dataset_key"]] != (seed["name"], seed["description"])
+            ]
+            if metadata_updates:
+                await connection.execute(
+                    text("""
+                        UPDATE dataset_registry
+                        SET name = :name, description = :description, updated_at = now()
+                        WHERE dataset_key = :dataset_key
+                    """),
+                    metadata_updates,
+                )
+                changed = {item["dataset_key"] for item in metadata_updates}
+                report = _report(target, changed.union(report.changed_dataset_keys))
         return report
     finally:
         await engine.dispose()

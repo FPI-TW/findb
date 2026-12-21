@@ -1,16 +1,29 @@
 """Target-aware dataset registry provisioning checks."""
 
+import json
 from copy import deepcopy
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 
+from app.models.registry import DatasetRegistry, SchedulerControl
 from scripts import provision_registry as provisioning
+from scripts.seed_data import seed_datasets
 
 BACKEND_ROOT = Path(__file__).parents[1]
 DEPLOY_HELPER_PATH = (
     BACKEND_ROOT.parent / "infra" / "deploy" / "runtime-secrets" / "deploy_findb_aws.sh"
 )
+
+
+def test_dashboard_names_match_the_registry_including_retired_datasets():
+    path = BACKEND_ROOT.parent / "dashboard/src/lib/generated/dataset-names.json"
+    names = json.loads(path.read_text(encoding="utf-8"))
+    assert names == {row["dataset_key"]: row["name"] for row in provisioning.DATASETS}
+    assert set(names) == set(provisioning.SUPPORTED_DATASETS)
+    assert all(name.strip() == name and 0 < len(name) <= 100 for name in names.values())
 
 
 def _config() -> dict:
@@ -117,6 +130,97 @@ def test_supported_registry_reconciliation_requires_all_four_rows() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("target", "old_name"), [("staging", "美股日K"), ("production", "US equity EOD")]
+)
+@pytest.mark.asyncio
+async def test_deployment_syncs_registry_metadata_once(test_engine, test_session, target, old_name):
+    await seed_datasets(test_session)
+    url = test_engine.url.render_as_string(hide_password=False)
+    await provisioning.provision_registry(url, deployment_target=target)
+    test_session.expire_all()
+    twelve = await test_session.get(DatasetRegistry, "us_equity_eod")
+    fmp = await test_session.get(DatasetRegistry, "us_equity_fmp_eod")
+    retired = await test_session.get(DatasetRegistry, "tw_equity_minute")
+    twelve.name = old_name
+    twelve.config = {**twelve.config, "operator_note": "preserve"}
+    twelve.is_active = False
+    fmp.name = "美股日K（FMP 互補）"
+    fmp.description = "old description"
+    retired.description = None
+    await test_session.commit()
+
+    async def snapshot():
+        result = await test_session.execute(
+            select(
+                DatasetRegistry.dataset_key,
+                DatasetRegistry.name,
+                DatasetRegistry.description,
+                DatasetRegistry.config,
+                DatasetRegistry.is_active,
+                DatasetRegistry.updated_at,
+            )
+        )
+        return {row.dataset_key: row for row in result}
+
+    controls = select(
+        SchedulerControl.scheduler_key, SchedulerControl.desired_state, SchedulerControl.revision
+    ).order_by(SchedulerControl.scheduler_key)
+    before = await snapshot()
+    original_controls = (await test_session.execute(controls)).all()
+    report = await provisioning.provision_registry(url, deployment_target=target)
+    assert report.changed and report.action == f"{target}_registry_reconciled"
+    assert report.changed_dataset_keys == ("us_equity_eod", "tw_equity_minute", "us_equity_fmp_eod")
+    after = await snapshot()
+    assert after["us_equity_eod"].name == "美股日K（Twelve Data 補缺）"
+    assert after["us_equity_fmp_eod"].name == "美股日K（FMP）"
+    for seed in provisioning.DATASETS:
+        key = seed["dataset_key"]
+        assert after[key].name == seed["name"]
+        assert after[key].description == seed["description"]
+        assert after[key].config == before[key].config
+        assert after[key].is_active == before[key].is_active
+        if key not in report.changed_dataset_keys:
+            assert after[key].updated_at == before[key].updated_at
+
+    again = await provisioning.provision_registry(url, deployment_target=target)
+    assert not again.changed and not again.changed_dataset_keys
+    assert await snapshot() == after
+    assert (await test_session.execute(controls)).all() == original_controls
+
+
+@pytest.mark.asyncio
+async def test_config_and_metadata_roll_back_and_report_together(
+    test_engine, test_session, monkeypatch
+):
+    await seed_datasets(test_session)
+    url = test_engine.url.render_as_string(hide_password=False)
+    await provisioning.provision_registry(url, deployment_target="production")
+    test_session.expire_all()
+    twelve = await test_session.get(DatasetRegistry, "us_equity_eod")
+    fmp = await test_session.get(DatasetRegistry, "us_equity_fmp_eod")
+    twelve.config = {**twelve.config, "allowed_sources": []}
+    twelve.name = "old name"
+    fmp.description = None
+    await test_session.commit()
+
+    # The second metadata update fails after a contract correction and a rename.
+    seed = next(d for d in provisioning.DATASETS if d["dataset_key"] == fmp.dataset_key)
+    with monkeypatch.context() as patch:
+        patch.setitem(seed, "name", "X" * 101)
+        with pytest.raises(DBAPIError, match="value too long"):
+            await provisioning.provision_registry(url, deployment_target="production")
+    await test_session.refresh(twelve)
+    assert twelve.config["allowed_sources"] == []
+    assert twelve.name == "old name"
+
+    report = await provisioning.provision_registry(url, deployment_target="production")
+    assert report.changed_dataset_keys == ("us_equity_eod", "us_equity_fmp_eod")
+    await test_session.refresh(twelve)
+    assert twelve.config["allowed_sources"] == ["twelve_data"]
+    assert twelve.name == "美股日K（Twelve Data 補缺）"
+
+
 class _FakeResult:
     def __init__(self, configs: dict[str, dict]):
         self.configs = configs
@@ -126,8 +230,7 @@ class _FakeResult:
 
     def all(self):
         return [
-            {"dataset_key": dataset_key, "config": config}
-            for dataset_key, config in self.configs.items()
+            {**seed, "config": self.configs[seed["dataset_key"]]} for seed in provisioning.DATASETS
         ]
 
 
