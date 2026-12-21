@@ -151,6 +151,7 @@ _COHORT_FIELDS = (
     "mapping_status",
     "raw_evidence_ref",
 )
+_MEMBER_COLUMNS = tuple(getattr(UniverseMember, field) for field in _COHORT_FIELDS)
 
 
 # Frozen request snapshot labels. ``current_hkex`` is the wire name of a
@@ -403,6 +404,96 @@ async def _known_days(
     return stored, no_data
 
 
+async def _written_symbols(
+    db: AsyncSession,
+    *,
+    provider: str,
+    dataset_key: str,
+    days: list[date],
+    symbols: Collection[str],
+) -> dict[date, set[str]]:
+    """Each date's ``symbols`` whose canonical row this provider wrote, in one query.
+
+    An institutional flow feed's symbols are its boards: an exchange's table for
+    the day is one publication per board.
+    """
+    dataset = await db.get(DatasetRegistry, dataset_key)
+    feed = catalog_feed(provider, dataset_key)
+    if dataset is None or feed is None:
+        raise HistoricalBackfillError("dataset is not active")
+    written: dict[date, set[str]] = {day: set() for day in days}
+    if not days or not symbols:
+        return written
+    schema_id = feed.contract.schema_id
+    if schema_id in {"institutional_flow_summary", "institutional_flow_stock"}:
+        rows = await db.execute(
+            select(
+                InstitutionalFlowPublication.trade_date, InstitutionalFlowPublication.board
+            ).where(
+                InstitutionalFlowPublication.kind == schema_id.rsplit("_", 1)[1],
+                InstitutionalFlowPublication.trade_date.in_(sorted(set(days))),
+                InstitutionalFlowPublication.source == provider,
+                InstitutionalFlowPublication.board.in_(sorted(symbols)),
+            )
+        )
+    else:
+        table: type[MarketDataEOD] | type[ExchangeDailyQuote] = (
+            ExchangeDailyQuote if schema_id == "exchange_daily_quote" else MarketDataEOD
+        )
+        rows = await db.execute(
+            select(table.trade_date, Instrument.symbol)
+            .join(table, table.instrument_id == Instrument.instrument_id)
+            .where(
+                table.trade_date.in_(sorted(set(days))),
+                table.source == provider,
+                Instrument.market == dataset.market,
+                Instrument.asset_class == dataset.asset_class,
+                Instrument.symbol.in_(sorted(symbols)),
+            )
+        )
+    for day, symbol in rows:
+        written[day].add(symbol)
+    return written
+
+
+@dataclass(frozen=True)
+class _RangeStored:
+    """Stored-row evidence a preview reads once for its whole range (#963)."""
+
+    # Each date's candidate symbols whose canonical row this provider wrote.
+    written: dict[date, set[str]]
+    # Symbols a live record renamed by the last date; no other symbol can have moved.
+    renamed: frozenset[str]
+
+
+async def _range_stored(
+    db: AsyncSession, *, provider: str, dataset_key: str, candidates: dict[date, list[dict]]
+) -> _RangeStored | None:
+    """Stored-row evidence for dates that judge gaps by stored rows, read once (#963).
+
+    Only a feed that refetches whole dates reads stored rows member by member;
+    the other feeds keep their own per-date evidence.
+    """
+    if not candidates or not full_refetch_feed(provider, dataset_key):
+        return None
+    from app.services.symbol_changes import renamed_symbols
+
+    dataset = await db.get(DatasetRegistry, dataset_key)
+    if dataset is None:
+        raise HistoricalBackfillError("dataset is not active")
+    written = await _written_symbols(
+        db,
+        provider=provider,
+        dataset_key=dataset_key,
+        days=list(candidates),
+        symbols={member["symbol"] for members in candidates.values() for member in members},
+    )
+    renamed = await renamed_symbols(
+        db, market=dataset.market, asset_class=dataset.asset_class, on=max(candidates)
+    )
+    return _RangeStored(written, frozenset(renamed))
+
+
 async def _resolved_eod_members(
     db: AsyncSession,
     *,
@@ -411,6 +502,7 @@ async def _resolved_eod_members(
     day: date,
     plan: DailyDeliveryPlan | None,
     candidates: list[dict],
+    range_stored: _RangeStored | None = None,
 ) -> set[str]:
     """Member keys a daily date already has a result for (#827).
 
@@ -422,6 +514,7 @@ async def _resolved_eod_members(
     member of a date without one, counts by its stored row, historical proof,
     the exchange feed's own halt record that completion would cite (#849), and
     its row under the symbol an Owner record says it changed to (#919).
+    ``range_stored`` is the evidence a caller read for a whole range at once (#963).
     """
     from app.services.full_market import LISTING_SCHEMAS, classify_plan, historical_no_data
 
@@ -431,36 +524,14 @@ async def _resolved_eod_members(
         raise HistoricalBackfillError("dataset is not active")
     by_symbol = {member["symbol"]: member["member_key"] for member in candidates}
     schema_id = feed.contract.schema_id
-    written: set[str]
-    if schema_id in {"institutional_flow_summary", "institutional_flow_stock"}:
-        # An exchange's table for the day is one publication per board.
-        written = set(
-            await db.scalars(
-                select(InstitutionalFlowPublication.board).where(
-                    InstitutionalFlowPublication.kind == schema_id.rsplit("_", 1)[1],
-                    InstitutionalFlowPublication.trade_date == day,
-                    InstitutionalFlowPublication.source == provider,
-                    InstitutionalFlowPublication.board.in_(sorted(by_symbol)),
-                )
-            )
-        )
+    if range_stored is not None and day in range_stored.written:
+        written = range_stored.written[day] & by_symbol.keys()
     else:
-        table: type[MarketDataEOD] | type[ExchangeDailyQuote] = (
-            ExchangeDailyQuote if schema_id == "exchange_daily_quote" else MarketDataEOD
-        )
-        written = set(
-            await db.scalars(
-                select(Instrument.symbol)
-                .join(table, table.instrument_id == Instrument.instrument_id)
-                .where(
-                    table.trade_date == day,
-                    table.source == provider,
-                    Instrument.market == dataset.market,
-                    Instrument.asset_class == dataset.asset_class,
-                    Instrument.symbol.in_(sorted(by_symbol)),
-                )
+        written = (
+            await _written_symbols(
+                db, provider=provider, dataset_key=dataset_key, days=[day], symbols=by_symbol
             )
-        )
+        )[day]
     resolved = {by_symbol[symbol] for symbol in written}
     resolved |= await historical_no_data(
         db, provider=provider, dataset_key=dataset_key, trade_date=day
@@ -493,13 +564,18 @@ async def _resolved_eod_members(
         )
     # A member that traded under the symbol it changed to has its row there (#919).
     unresolved = {member["member_key"] for member in candidates} - resolved
-    if unresolved and schema_id in LISTING_SCHEMAS:
+    moved = {
+        symbol: key
+        for symbol, key in by_symbol.items()
+        if key in unresolved and (range_stored is None or symbol in range_stored.renamed)
+    }
+    if moved and schema_id in LISTING_SCHEMAS:
         resolved |= await _renamed_keys(
             db,
             market=dataset.market,
             asset_class=dataset.asset_class,
             schema_id=schema_id,
-            by_symbol={s: key for s, key in by_symbol.items() if key in unresolved},
+            by_symbol=moved,
             day=day,
         )
     return resolved
@@ -595,10 +671,12 @@ async def _select_members(
     symbols: list[str] | None,
     plan: DailyDeliveryPlan | None = None,
     primary: tuple[str, str] | None = None,
+    range_stored: _RangeStored | None = None,
 ) -> list[str]:
     """The member keys a date fetches: the chosen symbols, else the date's gaps.
 
     ``primary`` is the feed whose plan and release the date borrowed, if it did.
+    ``range_stored`` is stored-row evidence read with the rest of a range (#963).
     """
     if symbols is not None:
         chosen = set(symbols)
@@ -621,6 +699,7 @@ async def _select_members(
             day=day,
             plan=plan,
             candidates=candidates,
+            range_stored=range_stored,
         )
         return sorted(
             member["member_key"] for member in candidates if member["member_key"] not in resolved
@@ -639,27 +718,33 @@ def _cohort_digest(members: list[dict]) -> str:
     ).hexdigest()
 
 
-async def _release_cohort(db: AsyncSession, release_id: UUID, trade_date: date) -> list[dict]:
-    """Mapped release members already listed on the date, in member order."""
+_MemberRow = tuple[dict, date | None]
+
+
+async def _release_rows(db: AsyncSession, release_id: UUID) -> list[_MemberRow]:
+    """Mapped release members in member order, each with its listing date if stated."""
     rows = await db.execute(
-        select(UniverseMemberListing.member_id, UniverseMemberListing.listed_date)
-        .join(UniverseMember, UniverseMember.member_id == UniverseMemberListing.member_id)
-        .where(UniverseMember.release_id == release_id)
-    )
-    listed: dict[UUID, date] = {member_id: listed_date for member_id, listed_date in rows}
-    members = await db.scalars(
-        select(UniverseMember)
+        select(*_MEMBER_COLUMNS, UniverseMemberListing.listed_date)
+        .outerjoin(
+            UniverseMemberListing, UniverseMemberListing.member_id == UniverseMember.member_id
+        )
         .where(
             UniverseMember.release_id == release_id,
             UniverseMember.mapping_status == "mapped",
         )
         .order_by(UniverseMember.member_key)
     )
-    return [
-        {field: getattr(member, field) for field in _COHORT_FIELDS}
-        for member in members
-        if listed.get(member.member_id, trade_date) <= trade_date
-    ]
+    return [(dict(zip(_COHORT_FIELDS, row[:-1], strict=True)), row[-1]) for row in rows]
+
+
+def _listed_by(rows: list[_MemberRow], trade_date: date) -> list[dict]:
+    """The rows' members already listed on the date; no listing date means listed."""
+    return [dict(member) for member, listed in rows if listed is None or listed <= trade_date]
+
+
+async def _release_cohort(db: AsyncSession, release_id: UUID, trade_date: date) -> list[dict]:
+    """Mapped release members already listed on the date, in member order."""
+    return _listed_by(await _release_rows(db, release_id), trade_date)
 
 
 async def _complement_cohort(
@@ -714,6 +799,79 @@ async def _later_releases(db: AsyncSession, release: UniverseRelease) -> list[Un
     )
 
 
+async def _later_rows(
+    db: AsyncSession,
+    release_ids: list[UUID],
+    *,
+    listed_by: date | None = None,
+    excluded: Collection[str] = (),
+) -> list[_MemberRow]:
+    """Mapped members of the releases with listing dates, newest release first per key.
+
+    ``listed_by`` and ``excluded`` only narrow the read; ``_pick_supplement``
+    applies the date's own filter either way.
+    """
+    if not release_ids:
+        return []
+    rows = await db.execute(
+        select(*_MEMBER_COLUMNS, UniverseMemberListing.listed_date)
+        .join(UniverseRelease, UniverseRelease.release_id == UniverseMember.release_id)
+        .outerjoin(
+            UniverseMemberListing, UniverseMemberListing.member_id == UniverseMember.member_id
+        )
+        .where(
+            UniverseMember.release_id.in_(release_ids),
+            UniverseMember.mapping_status == "mapped",
+            *(
+                [
+                    or_(
+                        UniverseMemberListing.listed_date.is_(None),
+                        UniverseMemberListing.listed_date <= listed_by,
+                    )
+                ]
+                if listed_by is not None
+                else []
+            ),
+            *([UniverseMember.member_key.not_in(sorted(excluded))] if excluded else []),
+        )
+        .order_by(
+            UniverseMember.member_key,
+            UniverseRelease.effective_date.desc(),
+            UniverseRelease.created_at.desc(),
+        )
+    )
+    return [(dict(zip(_COHORT_FIELDS, row[:-1], strict=True)), row[-1]) for row in rows]
+
+
+def _pick_supplement(
+    catalogue: UniverseSupplement | None,
+    later: list[_MemberRow],
+    trade_date: date,
+    listed: set[str],
+) -> list[dict]:
+    """The date's supplement from a catalogue and later-release rows, in member order."""
+    found: dict[str, dict] = {}
+    # Catalogue symbols the list lacked; a later release's member identity wins.
+    for row in catalogue.members if catalogue else ():
+        if row["symbol"] not in listed:
+            found[row["symbol"]] = {
+                **dict.fromkeys(_COHORT_FIELDS),
+                **{key: value for key, value in row.items() if key in _COHORT_FIELDS},
+                "member_key": row["symbol"],
+                "mapping_status": "mapped",
+            }
+    # Each mapped member already listed by the date that the cohort lacks, from the
+    # newest release naming it: the first such row of its key.
+    taken: set[str] = set()
+    for member, listed_date in later:
+        key = member["member_key"]
+        if key in taken or key in listed or listed_date is not None and listed_date > trade_date:
+            continue
+        taken.add(key)
+        found[key] = dict(member)
+    return [found[key] for key in sorted(found)]
+
+
 async def _supplement(
     db: AsyncSession,
     release_ids: list[UUID],
@@ -727,47 +885,57 @@ async def _supplement(
     FinLab's lists know listing dates, so these are requested without counting toward
     expected. The newest release states each member's identity.
     """
-    found: dict[str, dict] = {}
-    if catalogue_id is not None:
-        catalogue = await db.get(UniverseSupplement, catalogue_id)
-        # Catalogue symbols the list lacked; a later release's member identity wins.
-        for row in catalogue.members if catalogue else ():
-            if row["symbol"] not in listed:
-                found[row["symbol"]] = {
-                    **dict.fromkeys(_COHORT_FIELDS),
-                    **{key: value for key, value in row.items() if key in _COHORT_FIELDS},
-                    "member_key": row["symbol"],
-                    "mapping_status": "mapped",
-                }
-    if release_ids:
-        # One query returns only the difference: each mapped member already listed by
-        # the date that the cohort lacks, from the newest release naming it.
-        later = await db.scalars(
-            select(UniverseMember)
-            .join(UniverseRelease, UniverseRelease.release_id == UniverseMember.release_id)
-            .outerjoin(
-                UniverseMemberListing,
-                UniverseMemberListing.member_id == UniverseMember.member_id,
+    catalogue = await db.get(UniverseSupplement, catalogue_id) if catalogue_id is not None else None
+    later = await _later_rows(db, release_ids, listed_by=trade_date, excluded=listed)
+    return _pick_supplement(catalogue, later, trade_date, listed)
+
+
+class _ReleaseReads:
+    """Release rows one preview reads once for all its dates (#963).
+
+    Releases are immutable. Every date is on or after ``first_day``, so a member
+    the date's release lists by then is in each date's cohort and never needs a
+    later release's row.
+    """
+
+    def __init__(self, first_day: date) -> None:
+        self.first_day = first_day
+        self._members: dict[UUID, list[_MemberRow]] = {}
+        self._later: dict[UUID, list[UUID]] = {}
+        self._later_rows: dict[tuple[UUID, ...], list[_MemberRow]] = {}
+        self._listed_first: dict[UUID, frozenset[str]] = {}
+
+    async def members(self, db: AsyncSession, release: UniverseRelease) -> list[_MemberRow]:
+        rows = self._members.get(release.release_id)
+        if rows is None:
+            rows = await _release_rows(db, release.release_id)
+            self._members[release.release_id] = rows
+            self._listed_first[release.release_id] = frozenset(
+                member["member_key"]
+                for member, listed in rows
+                if listed is None or listed <= self.first_day
             )
-            .where(
-                UniverseMember.release_id.in_(release_ids),
-                UniverseMember.mapping_status == "mapped",
-                or_(
-                    UniverseMemberListing.listed_date.is_(None),
-                    UniverseMemberListing.listed_date <= trade_date,
-                ),
-                *([UniverseMember.member_key.not_in(sorted(listed))] if listed else []),
+        return rows
+
+    async def later(self, db: AsyncSession, release: UniverseRelease) -> list[UUID]:
+        later = self._later.get(release.release_id)
+        if later is None:
+            later = [found.release_id for found in await _later_releases(db, release)]
+            self._later[release.release_id] = later
+        return later
+
+    async def later_rows(
+        self, db: AsyncSession, release: UniverseRelease, release_ids: list[UUID]
+    ) -> list[_MemberRow]:
+        # A release's later releases are fixed, so its own rows key the read.
+        rows = self._later_rows.get((release.release_id, *release_ids))
+        if rows is None:
+            await self.members(db, release)
+            rows = await _later_rows(
+                db, release_ids, excluded=self._listed_first[release.release_id]
             )
-            .order_by(
-                UniverseMember.member_key,
-                UniverseRelease.effective_date.desc(),
-                UniverseRelease.created_at.desc(),
-            )
-            .distinct(UniverseMember.member_key)
-        )
-        for member in later:
-            found[member.member_key] = {field: getattr(member, field) for field in _COHORT_FIELDS}
-    return [found[key] for key in sorted(found)]
+            self._later_rows[(release.release_id, *release_ids)] = rows
+        return rows
 
 
 # Releases and catalogue supplements are immutable, so a date's verified cohort is
@@ -857,14 +1025,20 @@ class _DateCohort:
 
 
 async def _date_cohort(
-    db: AsyncSession, *, provider: str, dataset_key: str, day: date
+    db: AsyncSession,
+    *,
+    provider: str,
+    dataset_key: str,
+    day: date,
+    reads: _ReleaseReads | None = None,
 ) -> _DateCohort | None:
     """The date's release cohort and its later-release supplement, if a release applies.
 
     A date the feed did not plan itself but its paired feed did (#852, #932) is that
     feed's: the plan and the release are borrowed, and no supplement is requested,
     since the cohort already holds every member of the primary. So is a date neither
-    planned when the feed has no release of its own to fall back on.
+    planned when the feed has no release of its own to fall back on. ``reads``
+    shares release rows across a preview's dates (#963).
     """
     from app.services.complement_feeds import complemented_feed
 
@@ -881,8 +1055,12 @@ async def _date_cohort(
             return _DateCohort(theirs, borrowed, borrowed_basis, members, [], None, [], primary)
     if release is None:
         return None
-    members = await _release_cohort(db, release.release_id, day)
-    later = [later.release_id for later in await _later_releases(db, release)]
+    if reads is None:
+        members = await _release_cohort(db, release.release_id, day)
+        later = [later.release_id for later in await _later_releases(db, release)]
+    else:
+        members = _listed_by(await reads.members(db, release), day)
+        later = await reads.later(db, release)
     # The catalogue supplement the date's plan froze, else the latest observed by then.
     catalogue = (
         await db.get(UniverseSupplement, plan.supplement_id)
@@ -890,9 +1068,14 @@ async def _date_cohort(
         else await latest_supplement(db, dataset_key=dataset_key, provider=provider, day=day)
     )
     catalogue_id = catalogue.supplement_id if catalogue else None
-    supplement = await _supplement(
-        db, later, day, {member["member_key"] for member in members}, catalogue_id
-    )
+    listed = {member["member_key"] for member in members}
+    if reads is None:
+        supplement = await _supplement(db, later, day, listed, catalogue_id)
+    else:
+        catalogue = await db.get(UniverseSupplement, catalogue_id) if catalogue_id else None
+        supplement = _pick_supplement(
+            catalogue, await reads.later_rows(db, release, later), day, listed
+        )
     return _DateCohort(plan, release, basis, members, later, catalogue_id, supplement)
 
 
@@ -948,6 +1131,16 @@ async def preview_member_counts(
                 days=days,
                 members=members,
                 symbols=symbols if scope == "symbols" else None,
+                range_stored=(
+                    await _range_stored(
+                        db,
+                        provider=provider,
+                        dataset_key=dataset_key,
+                        candidates=dict.fromkeys(days, members),
+                    )
+                    if scope == "gaps"
+                    else None
+                ),
             )
             return {day: len(dates[day.isoformat()]["selected"]) for day in days}
         count = await db.scalar(
@@ -958,20 +1151,42 @@ async def preview_member_counts(
         return dict.fromkeys(days, int(count or 0))
     counts: dict[date, int] = {}
     if scope in {"gaps", "symbols"}:
+        # Releases are immutable, so the dates share one read of each (#963).
+        reads = _ReleaseReads(min(days))
+        cohorts: dict[date, _DateCohort] = {}
         for day in days:
-            found = await _date_cohort(db, provider=provider, dataset_key=dataset_key, day=day)
+            found = await _date_cohort(
+                db, provider=provider, dataset_key=dataset_key, day=day, reads=reads
+            )
             if found is not None:
-                selected = await _select_members(
-                    db,
-                    provider=provider,
-                    dataset_key=dataset_key,
-                    day=day,
-                    candidates=[*found.members, *found.supplement],
-                    symbols=symbols if scope == "symbols" else None,
-                    plan=found.plan,
-                    primary=found.primary,
-                )
-                counts[day] = len(selected)
+                cohorts[day] = found
+        range_stored = (
+            await _range_stored(
+                db,
+                provider=provider,
+                dataset_key=dataset_key,
+                candidates={
+                    day: [*found.members, *found.supplement]
+                    for day, found in cohorts.items()
+                    if found.primary is None
+                },
+            )
+            if scope == "gaps"
+            else None
+        )
+        for day, found in cohorts.items():
+            selected = await _select_members(
+                db,
+                provider=provider,
+                dataset_key=dataset_key,
+                day=day,
+                candidates=[*found.members, *found.supplement],
+                symbols=symbols if scope == "symbols" else None,
+                plan=found.plan,
+                primary=found.primary,
+                range_stored=range_stored,
+            )
+            counts[day] = len(selected)
         return counts
     # Releases are immutable: each one's mapped members and listing dates are read once.
     listings: dict[UUID, list[date | None]] = {}
@@ -1074,11 +1289,13 @@ async def _select_current_dates(
     days: list[date],
     members: list[dict],
     symbols: list[str] | None,
+    range_stored: _RangeStored | None = None,
 ) -> dict[str, dict]:
     """Each date's selected members of a current-release cohort.
 
     A member without a provider mapping can never be fetched, so only mapped
     members are gaps; a chosen symbol is fetched whatever its mapping says.
+    ``range_stored`` is stored-row evidence read for the whole range (#963).
     """
     candidates = (
         members
@@ -1097,6 +1314,7 @@ async def _select_current_dates(
                 candidates=candidates,
                 symbols=symbols,
                 plan=plan,
+                range_stored=range_stored,
             )
         }
     return dates

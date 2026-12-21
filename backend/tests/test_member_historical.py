@@ -924,6 +924,62 @@ async def test_a_daily_date_fetches_only_its_gaps_by_default(test_session, monke
 
 
 @pytest.mark.asyncio
+async def test_a_gaps_preview_reads_each_release_once_and_matches_creation(
+    test_session, monkeypatch
+):
+    """The preview shares release rows and stored rows across its dates (#963)."""
+    _, body, _ = await setup(test_session, monkeypatch, "finlab")
+    keys = [member.symbol for member in body.members]
+    # A later list adds 0005, listed on SECOND, and 0006 with no listing date; it
+    # takes effect after both dates, so both freeze the first release.
+    later = deepcopy(body)
+    template = later.members[0]
+    later.members = [
+        *later.members,
+        template.model_copy(
+            update={"symbol": "0005", "provider_symbol": "0005", "listed_date": SECOND}
+        ),
+        template.model_copy(update={"symbol": "0006", "provider_symbol": "0006"}),
+    ]
+    later.effective_date = date(2026, 10, 19)
+    await _publish(test_session, later, first=False)
+    await _eod_row(test_session, "finlab", "0006", FIRST, "finlab")
+    await _eod_row(test_session, "finlab", keys[0], SECOND, "finlab")
+    await test_session.commit()
+
+    calls = {"_release_rows": 0, "_later_rows": 0, "_written_symbols": 0}
+    for name in calls:
+        original = getattr(historical_backfill, name)
+
+        async def counted(*args, _name=name, _original=original, **kwargs):
+            calls[_name] += 1
+            return await _original(*args, **kwargs)
+
+        monkeypatch.setattr(historical_backfill, name, counted)
+    counts = await historical_backfill.preview_member_counts(
+        test_session, provider="finlab", dataset_key="tw_equity_eod", days=[FIRST, SECOND]
+    )
+    # FIRST: members 0 and 1 plus 0006, which is stored; member 3 and 0005 list later.
+    # SECOND: members 0, 1 and 3 plus 0005 and 0006; member 0 is stored.
+    assert counts == {FIRST: 2, SECOND: 4}
+    assert calls == {"_release_rows": 1, "_later_rows": 1, "_written_symbols": 1}
+
+    # Creation reads each date on its own and freezes the same gaps.
+    request, _ = await historical_backfill.create_request(
+        test_session,
+        provider="finlab",
+        dataset_key="tw_equity_eod",
+        start_date=FIRST,
+        end_date=SECOND,
+        request_key="finlab-gaps-shared-reads",
+        created_by="owner",
+    )
+    dates = request.universe_snapshot["dates"]
+    assert dates[FIRST.isoformat()]["selected"] == sorted(keys[:2])
+    assert dates[SECOND.isoformat()]["selected"] == sorted([keys[1], keys[3], "0005", "0006"])
+
+
+@pytest.mark.asyncio
 async def test_a_daily_symbol_list_fetches_those_symbols_whatever_is_stored(
     test_session, monkeypatch
 ):
