@@ -237,6 +237,28 @@ async def symbols_on(
     return {origin: at for origin, at in current.items() if at != origin}
 
 
+async def renamed_symbols(db: AsyncSession, *, market: str, asset_class: str, on: date) -> set[str]:
+    """Symbols a live record renamed on or before ``on``.
+
+    Only these can start a chain, so ``symbols_on`` leaves every other symbol where
+    it is on any date up to ``on``.
+    """
+    old = aliased(Instrument)
+    return set(
+        await db.scalars(
+            select(old.symbol)
+            .select_from(SymbolChange)
+            .join(old, old.instrument_id == SymbolChange.predecessor_id)
+            .where(
+                _live(),
+                SymbolChange.effective_date <= on,
+                old.market == market,
+                old.asset_class == asset_class,
+            )
+        )
+    )
+
+
 async def renamed_with_rows(
     db: AsyncSession,
     *,

@@ -170,7 +170,26 @@ async def test_recording_a_change_refreshes_the_plans_and_backfill_gaps(test_ses
             candidates=candidates,
         )
 
+    async def previewed() -> set[str]:
+        # A preview reads stored rows and renamed symbols once for its range (#963).
+        stored = await historical_backfill._range_stored(
+            test_session,
+            provider="twelve_data",
+            dataset_key="us_equity_eod",
+            candidates={FIRST: candidates, SECOND: candidates},
+        )
+        return await historical_backfill._resolved_eod_members(
+            test_session,
+            provider="twelve_data",
+            dataset_key="us_equity_eod",
+            day=FIRST,
+            plan=None,
+            candidates=candidates,
+            range_stored=stored,
+        )
+
     assert old not in await resolved(True) and old not in await resolved(False)
+    assert old not in await previewed()
 
     change = await _change(test_session, old, NEW, FIRST)
     assert await refresh_affected_plans(test_session, change) == 1
@@ -178,6 +197,7 @@ async def test_recording_a_change_refreshes_the_plans_and_backfill_gaps(test_ses
     assert await stored_plan_complete(test_session, plan.plan_id)
     # Gap backfills no longer ask for the old symbol, with or without the plan.
     assert old in await resolved(True) and old in await resolved(False)
+    assert old in await previewed()
     # Neither does the complement feed.
     assert old in await historical_backfill._complement_resolved(
         test_session,
