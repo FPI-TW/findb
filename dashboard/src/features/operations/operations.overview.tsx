@@ -11,6 +11,7 @@ import {
 } from "lucide-react"
 import { useState } from "react"
 
+import { DatasetLabel } from "../../components/DatasetLabel"
 import { useProtectedQueryScope } from "../../components/ProtectedQueryScope"
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert"
 import { Badge } from "../../components/ui/badge"
@@ -1034,6 +1035,39 @@ function CurrentDeliveryProgress({
   )
 }
 
+function SchedulerDatasets({
+  title,
+  items,
+}: {
+  title: string
+  items: { key: string; detail?: string }[]
+}) {
+  if (!items.length) return <p className="m-0">{title}：無</p>
+  return (
+    <div>
+      <strong>{title}</strong>
+      <ul
+        aria-label={title}
+        className="mt-1 mb-0 grid list-none gap-1.5 p-0 sm:grid-cols-2"
+      >
+        {items.map(({ key, detail }) => (
+          <li
+            key={key}
+            className="min-w-0 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink"
+          >
+            <DatasetLabel datasetKey={key} copyable />
+            {detail && (
+              <span className="block text-xs text-muted wrap-anywhere">
+                {detail}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function IngestionCardView({
   state,
   role,
@@ -1228,29 +1262,40 @@ function IngestionCardView({
           {control.scheduler_key.startsWith("full_market_") && (
             <div className="grid gap-2 text-xs text-muted">
               <p className="m-0">環境：{control.environment ?? "—"}</p>
-              <p className="m-0">
-                本次凍結範圍：
-                {control.admitted_dataset_keys?.map(datasetLabel).join(", ") ||
-                  "無"}
-              </p>
-              {control.feed_readiness?.map(feed => (
-                <p className="m-0" key={feed.dataset_key}>
-                  {datasetLabel(feed.dataset_key)}：
-                  {feed.ready ? "Ready" : feed.blockers.join("；")} · 首次日期{" "}
-                  {control.first_start_dates?.[feed.dataset_key] ??
-                    feed.first_start_date ??
-                    "尚未啟動"}
-                </p>
-              ))}
+              <SchedulerDatasets
+                title="本次凍結範圍"
+                items={(control.admitted_dataset_keys ?? []).map(key => ({
+                  key,
+                }))}
+              />
+              {!!control.feed_readiness?.length && (
+                <SchedulerDatasets
+                  title="Feed 就緒狀態"
+                  items={control.feed_readiness.map(feed => {
+                    const status = feed.ready
+                      ? "Ready"
+                      : feed.blockers.join("；") || "未就緒"
+                    const firstDate =
+                      control.first_start_dates?.[feed.dataset_key] ??
+                      feed.first_start_date ??
+                      "尚未啟動"
+                    return {
+                      key: feed.dataset_key,
+                      detail: `${status} · 首次日期 ${firstDate}`,
+                    }
+                  })}
+                />
+              )}
             </div>
           )}
           {freshness?.monitor_kind === "full_market" && (
             <div className="grid gap-2 text-xs text-muted">
+              <SchedulerDatasets
+                title="已啟用範圍"
+                items={freshness.active_dataset_keys.map(key => ({ key }))}
+              />
               <p className="m-0">
-                已啟用範圍：
-                {freshness.active_dataset_keys.map(datasetLabel).join(", ") ||
-                  "無"}
-                。資料更新不代表此模式已啟用或排程已回報心跳。
+                資料更新不代表此模式已啟用或排程已回報心跳。
               </p>
               {!control.last_heartbeat_at && (
                 <p className="m-0">
@@ -1258,17 +1303,13 @@ function IngestionCardView({
                 </p>
               )}
               {freshness.pending_feeds.length > 0 && (
-                <div>
-                  <strong>尚未納入抓取範圍：</strong>
-                  <ul className="mt-1 mb-0 list-disc pl-5">
-                    {freshness.pending_feeds.map(feed => (
-                      <li key={feed.dataset_key}>
-                        {datasetLabel(feed.dataset_key)}：
-                        {feed.blockers.join("；") || "尚未啟用"}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                <SchedulerDatasets
+                  title="尚未納入抓取範圍"
+                  items={freshness.pending_feeds.map(feed => ({
+                    key: feed.dataset_key,
+                    detail: feed.blockers.join("；") || "尚未啟用",
+                  }))}
+                />
               )}
             </div>
           )}

@@ -44,6 +44,7 @@ import {
   useOperationsDashboardState,
   useRawPayloadDetailQuery,
 } from "./operations.queries"
+import { RawDatasetFilter } from "./RawDatasetFilter"
 
 const columns: ColumnDef<RawPayloadListItem, unknown>[] = [
   {
@@ -203,16 +204,12 @@ export function RawPayloadsPage({
             className="mb-4 grid grid-cols-2 items-end gap-2.5 xl:grid-cols-7"
             onSubmit={submitAudit}
           >
-            <div className="grid gap-1.5 xl:col-span-2">
-              <Label htmlFor="dataset-key">Dataset key</Label>
-              <Input
-                id="dataset-key"
-                value={draft.dataset}
-                onChange={event =>
-                  setDraft({ ...draft, dataset: event.target.value })
-                }
-              />
-            </div>
+            <RawDatasetFilter
+              value={draft.dataset}
+              onChange={dataset =>
+                setDraft(current => ({ ...current, dataset }))
+              }
+            />
             <div className="grid gap-1.5">
               <Label htmlFor="run-id">Run ID</Label>
               <Input

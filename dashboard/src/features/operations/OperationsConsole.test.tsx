@@ -1161,6 +1161,39 @@ describe("Operations presentation", () => {
     ).toBe("configuration_error")
   })
 
+  it("keeps the active dataset keys available even without a scheduler response", () => {
+    const freshness = makeFullMarketFreshness("fmp", {
+      activation_state: "activated",
+      active_dataset_keys: ["us_equity_fmp_eod"],
+      pending_feeds: [],
+    })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <IngestionOverviewPanel
+          freshnessResult={{
+            ok: true,
+            data: { success: true, data: [freshness] },
+          }}
+          schedulersResult={null}
+          loading={false}
+          pending={false}
+          freshnessError=""
+          schedulersError=""
+          role="viewer"
+        />
+      </QueryClientProvider>
+    )
+    fireEvent.click(screen.getByText("詳細"))
+    const active = screen.getByRole("list", { name: "已啟用範圍" })
+    expect(within(active).getByText("美股日K（FMP）")).toBeInTheDocument()
+    expect(
+      within(active).getByRole("button", {
+        name: "複製資料集代碼 us_equity_fmp_eod",
+      })
+    ).toBeInTheDocument()
+    expect(screen.queryByText("尚未納入抓取範圍")).not.toBeInTheDocument()
+  })
+
   it("distinguishes pending activation from blockers", () => {
     const freshness = makeFullMarketFreshness("taifex", {
       scheduler_key: "full_market_taifex_v1",
@@ -1189,12 +1222,18 @@ describe("Operations presentation", () => {
         />
       </QueryClientProvider>
     )
-    expect(screen.getByText("尚未啟用")).toBeInTheDocument()
-    expect(screen.getByText("台灣期貨日K：尚未啟用")).toBeInTheDocument()
+    fireEvent.click(screen.getByText("詳細"))
+    const pending = screen.getByRole("list", { name: "尚未納入抓取範圍" })
+    const [waiting, blocked] = within(pending).getAllByRole("listitem")
+    expect(waiting).toHaveTextContent("台灣期貨日K")
+    expect(waiting).toHaveTextContent("尚未啟用")
     expect(
-      screen.getByText("tw_futures_daily：baseline_not_published")
+      within(pending).getByRole("button", {
+        name: "複製資料集代碼 tw_futures_eod",
+      })
     ).toBeInTheDocument()
-    expect(screen.getByText("尚未納入抓取範圍：")).toBeInTheDocument()
+    expect(blocked).toHaveTextContent("tw_futures_daily")
+    expect(blocked).toHaveTextContent("baseline_not_published")
     expect(screen.getByText(/^已啟用範圍：無/)).toBeInTheDocument()
     expect(
       screen.getByText(/資料更新不代表此模式已啟用或排程已回報心跳/)
@@ -1241,9 +1280,10 @@ describe("Operations presentation", () => {
           exact: false,
         })
       ).toBeInTheDocument()
-      expect(
-        screen.getByText("台股 ETF 日K：activation_disabled；dataset_inactive")
-      ).toBeInTheDocument()
+      fireEvent.click(screen.getByText("詳細"))
+      const pending = screen.getByRole("list", { name: "尚未納入抓取範圍" })
+      expect(pending).toHaveTextContent("台股 ETF 日K")
+      expect(pending).toHaveTextContent("activation_disabled；dataset_inactive")
       expect(screen.queryByText("尚未啟用")).not.toBeInTheDocument()
     }
   )

@@ -70,6 +70,7 @@ let rows: Scheduler[] = []
 let mutations: unknown[] = []
 let role = "owner"
 let reads: Record<string, number> = {}
+let rawAudit: Record<string, string> = {}
 let plansError = false
 let plansHeld = false
 let plansWaiting: (() => void)[] = []
@@ -213,6 +214,7 @@ createServer(async (request, response) => {
     role = data.role ?? "owner"
     mutations = []
     reads = {}
+    rawAudit = {}
     plansError = false
     plansHeld = false
     releasePlans()
@@ -242,7 +244,7 @@ createServer(async (request, response) => {
     return send({ ok: true })
   }
   if (path === "/fixture/state")
-    return send({ rows, mutations, reads, previews, backfills })
+    return send({ rows, mutations, reads, previews, backfills, rawAudit })
   if (path === "/fixture/session") {
     if (data.role) role = data.role
     authenticationFailurePaths = data.failurePaths ?? []
@@ -284,6 +286,10 @@ createServer(async (request, response) => {
   if (authenticationFailurePaths.includes(path))
     return send({ detail: "Session expired upstream" }, 401)
   if (overviewFailurePath === path) return send({ detail: "Unavailable" }, 503)
+  if (path === "/api/v1/admin/raw-payloads") {
+    rawAudit = Object.fromEntries(url.searchParams)
+    return send(paginated([], url.searchParams))
+  }
   if (path === "/api/v1/admin/delivery-plans/datasets")
     return send({
       data: ["old_dataset", "tw_futures_eod"],
