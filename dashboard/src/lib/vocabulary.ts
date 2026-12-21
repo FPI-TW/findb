@@ -1,9 +1,7 @@
 import datasetNames from "./generated/dataset-names.json"
 
 /**
- * Display names for the stable keys the API returns. Every page shows a key as
- * `中文名(key)` through these helpers, so a name is defined once; filters,
- * URLs, requests and exports keep the bare key.
+ * Display names only. Filters, URLs, requests and exports keep the bare key.
  */
 
 /** Canonical asset classes (`backend/app/vocabulary.py` KNOWN_ASSET_CLASSES). */
@@ -33,4 +31,5 @@ export function withName(
 
 export const assetClassLabel = (key: string) => withName(ASSET_CLASS_NAMES, key)
 
-export const datasetLabel = (key: string) => withName(DATASET_NAMES, key)
+export const datasetLabel = (key: string) =>
+  Object.hasOwn(DATASET_NAMES, key) ? (DATASET_NAMES[key] ?? key) : key

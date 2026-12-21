@@ -214,6 +214,33 @@ test("viewer deep links cannot expose historical backfill and tab keyboard navig
   ).toBeUndefined()
 })
 
+test("FMP dataset options show the key below the name and keep only the name after selection", async ({
+  page,
+}) => {
+  await login(page)
+  await page.getByRole("tab", { name: "歷史回補" }).click()
+  await page.locator("#backfill-provider").click()
+  await page.getByRole("option", { name: "fmp", exact: true }).click()
+  const trigger = page.locator("#backfill-dataset")
+  await trigger.click()
+  const option = page.getByRole("option", {
+    name: "美股日K（FMP） us_equity_fmp_eod",
+  })
+  const name = option.getByText("美股日K（FMP）", { exact: true })
+  const key = option.getByText("us_equity_fmp_eod", { exact: true })
+  await expect(key).toBeVisible()
+  const titleBounds = await name.boundingBox()
+  const keyBounds = await key.boundingBox()
+  expect(keyBounds!.y).toBeGreaterThanOrEqual(
+    titleBounds!.y + titleBounds!.height
+  )
+  await option.click()
+  await expect(trigger).toHaveText("美股日K（FMP）")
+  await expect(page.locator('select[name="dataset"]')).toHaveValue(
+    "us_equity_fmp_eod"
+  )
+})
+
 for (const role of ["operator", "owner"]) {
   test(`${role} completes alert → preview → confirmed backfill exactly once while refreshes preserve its draft`, async ({
     page,
@@ -228,9 +255,7 @@ for (const role of ["operator", "owner"]) {
       })
       .click()
     await expect(page.locator("#backfill-provider")).toHaveText("finlab")
-    await expect(page.locator("#backfill-dataset")).toHaveText(
-      "台股日K(tw_equity_eod)"
-    )
+    await expect(page.locator("#backfill-dataset")).toHaveText("台股日K")
     await expect(page.getByLabel("回補起始日期")).toHaveValue("2026-10-07")
     await expect(page.getByLabel("回補結束日期")).toHaveValue("2026-10-07")
     const create = page.getByRole("button", { name: "建立回補", exact: true })
@@ -272,9 +297,7 @@ for (const role of ["operator", "owner"]) {
       .poll(() => reads(request, backfillsPath))
       .toBeGreaterThan(count)
     await expect(page.locator("#backfill-provider")).toHaveText("finlab")
-    await expect(page.locator("#backfill-dataset")).toHaveText(
-      "台股日K(tw_equity_eod)"
-    )
+    await expect(page.locator("#backfill-dataset")).toHaveText("台股日K")
     await expect(page.getByLabel("回補起始日期")).toHaveValue("2026-10-07")
     await expect(page.getByLabel("回補結束日期")).toHaveValue("2026-10-07")
     await expect(preview).toBeVisible()
@@ -285,14 +308,16 @@ for (const role of ["operator", "owner"]) {
       page
         .getByRole("table", { name: "回補請求紀錄" })
         .getByRole("row")
-        .filter({ hasText: "finlab/台股日K(tw_equity_eod)" })
+        .filter({ hasText: "finlab / 台股日K" })
+        .filter({ hasText: "tw_equity_eod" })
     ).toContainText("2026-10-07 – 2026-10-07")
     await page.getByRole("button", { name: "重新整理", exact: true }).click()
     await expect(
       page
         .getByRole("table", { name: "回補請求紀錄" })
         .getByRole("row")
-        .filter({ hasText: "finlab/台股日K(tw_equity_eod)" })
+        .filter({ hasText: "finlab / 台股日K" })
+        .filter({ hasText: "tw_equity_eod" })
     ).toHaveCount(1)
     const state = await (await request.get(`${backend}/fixture/state`)).json()
     expect(state.previews).toEqual([
@@ -419,7 +444,7 @@ for (const expiry of ["local", "upstream"] as const) {
     ).toBeEnabled()
     await expect(
       page.locator('select[name="provider"] option[value]:not([value=""])')
-    ).toHaveCount(1)
+    ).toHaveCount(2)
     await page.waitForLoadState("networkidle")
     await request.post(`${backend}/fixture/session`, {
       data:

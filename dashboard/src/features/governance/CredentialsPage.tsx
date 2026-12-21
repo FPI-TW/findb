@@ -1,3 +1,4 @@
+import { DatasetLabel } from "../../components/DatasetLabel"
 import { QueryStatus } from "../../components/AsyncState"
 import {
   manualQueryOptions,
@@ -553,13 +554,13 @@ export function CredentialsPage({
                     <div className="grid max-h-48 gap-2 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3">
                       {SOURCE_PROVIDER_DATASETS[sourceName].map(dataset => (
                         <label
-                          className="rounded-md border border-line px-3 py-2 text-sm"
+                          className="flex items-start gap-2 rounded-md border border-line px-3 py-2 text-sm"
                           key={dataset}
                         >
                           <input
                             aria-label={datasetLabel(dataset)}
                             checked={allowedDatasets.includes(dataset)}
-                            className="mr-2"
+                            className="mt-1"
                             onChange={event =>
                               setAllowedDatasets(current =>
                                 event.target.checked
@@ -569,9 +570,7 @@ export function CredentialsPage({
                             }
                             type="checkbox"
                           />
-                          <span className="text-xs">
-                            {datasetLabel(dataset)}
-                          </span>
+                          <DatasetLabel datasetKey={dataset} />
                         </label>
                       ))}
                     </div>

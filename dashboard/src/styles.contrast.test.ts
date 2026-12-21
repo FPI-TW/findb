@@ -45,6 +45,7 @@ const TEXT_PAIRS: [string, string][] = [
   ["muted", "bg"],
   ["muted", "surface"],
   ["muted", "surface-soft"],
+  ["muted", "accent-soft"],
   ["accent", "surface"],
   ["accent", "surface-soft"],
   ["accent", "accent-soft"],

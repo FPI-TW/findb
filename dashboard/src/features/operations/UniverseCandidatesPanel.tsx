@@ -3,6 +3,7 @@ import { useServerFn } from "@tanstack/react-start"
 import type { ColumnDef } from "@tanstack/react-table"
 import { GitCompareArrows } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
+import { DatasetLabel } from "../../components/DatasetLabel"
 import { QueryStatus } from "../../components/AsyncState"
 import {
   liveQueryOptions,
@@ -19,7 +20,6 @@ import {
 import type { DeliveriesSearchUpdate } from "./operations.deliveries"
 import type { DeliveriesPageSearch } from "./operations.search"
 import { formatDate, Panel } from "./operations.shared"
-import { datasetLabel } from "../../lib/vocabulary"
 
 function formatMemberValue(value: unknown) {
   return value === null || value === undefined || value === ""
@@ -62,6 +62,7 @@ function UniverseDiffDetails({ diff }: { diff: UniverseDiff }) {
           <p className="text-xs font-medium tracking-[0.14em] text-muted uppercase">
             Member diff
           </p>
+          <DatasetLabel datasetKey={diff.release.dataset_key} copyable />
           <h3 className="mt-1 font-mono text-sm font-semibold wrap-anywhere">
             {diff.release.release_id}
           </h3>
@@ -190,9 +191,7 @@ export function UniverseCandidatesPanel({
         header: "資料集",
         meta: { minWidth: 180, pin: "left" },
         cell: context => (
-          <span className="font-mono wrap-anywhere">
-            {datasetLabel(context.getValue<string>())}
-          </span>
+          <DatasetLabel datasetKey={context.getValue<string>()} />
         ),
       },
       { accessorKey: "provider", header: "來源", meta: { minWidth: 110 } },

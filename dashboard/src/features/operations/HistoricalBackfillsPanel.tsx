@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useServerFn } from "@tanstack/react-start"
 
+import { DatasetLabel } from "../../components/DatasetLabel"
 import { DataTable } from "../../components/data-table"
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert"
 import { Badge } from "../../components/ui/badge"
@@ -296,9 +297,10 @@ const baseBackfillColumns: ColumnDef<HistoricalBackfill, unknown>[] = [
     header: "供應商／資料集",
     meta: { minWidth: 200, pin: "left" },
     cell: ({ row }) => (
-      <span className="font-mono">
-        {row.original.provider}/{datasetLabel(row.original.dataset_key)}
-      </span>
+      <DatasetLabel
+        provider={row.original.provider}
+        datasetKey={row.original.dataset_key}
+      />
     ),
   },
   {
@@ -729,12 +731,14 @@ export function HistoricalBackfillsPanel({
                             ? "選擇資料集"
                             : "請先選擇供應商"
                         }
-                      />
+                      >
+                        {datasetLabel(backfillDraft.dataset)}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {datasetOptions.map(dataset => (
                         <SelectItem key={dataset} value={dataset}>
-                          {datasetLabel(dataset)}
+                          <DatasetLabel datasetKey={dataset} />
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -1096,10 +1100,13 @@ export function HistoricalBackfillsPanel({
             errorState={null}
             emptyState="尚無歷史回補請求。"
             renderExpandedRow={({ original }) => (
-              <BackfillItemsTable
-                requestId={original.request_id}
-                month={original.granularity === "month"}
-              />
+              <div className="space-y-2">
+                <DatasetLabel datasetKey={original.dataset_key} copyable />
+                <BackfillItemsTable
+                  requestId={original.request_id}
+                  month={original.granularity === "month"}
+                />
+              </div>
             )}
             fillAvailableWidth
             manualPagination

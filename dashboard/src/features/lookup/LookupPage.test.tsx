@@ -366,8 +366,13 @@ describe("LookupPage", () => {
     chooseSelectOption(screen.getByRole("combobox", { name: "市場" }), "TW")
     const datasetSelect = screen.getByRole("combobox", { name: "資料集" })
     fireEvent.keyDown(datasetSelect, { key: "Enter" })
-    // Options: 全部, then the TW datasets by key (bar_1m before eod).
-    fireEvent.click(screen.getAllByRole("option")[1]!)
+    const option = screen.getByRole("option", {
+      name: "台股 1 分 K tw_equity_bar_1m",
+    })
+    fireEvent.click(option)
+    expect(datasetSelect).toHaveTextContent(/^台股 1 分 K$/)
+    expect(within(table).getByText("台股 1 分 K")).toBeInTheDocument()
+    expect(within(table).getByText("tw_equity_bar_1m")).toBeInTheDocument()
     expect(within(table).getAllByRole("row")).toHaveLength(2)
     expect(within(table).getByText("2023-01-03")).toBeInTheDocument()
   })

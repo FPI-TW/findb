@@ -1,11 +1,11 @@
 import type { ColumnDef } from "@tanstack/react-table"
 import { useEffect, useMemo } from "react"
 import { Clock3 } from "lucide-react"
+import { DatasetLabel } from "../../components/DatasetLabel"
 import { DataTable } from "../../components/data-table"
 import { QueryStatus } from "../../components/AsyncState"
 import { Button } from "../../components/ui/button"
 import type { MissingDelivery } from "../../lib/admin-api"
-import { datasetLabel } from "../../lib/vocabulary"
 import type { AdminRole } from "../../lib/admin-governance-api"
 import { formatDate, Panel } from "./operations.shared"
 import { useDeliveryResource } from "./delivery.queries"
@@ -17,11 +17,7 @@ const columns: ColumnDef<MissingDelivery, unknown>[] = [
     accessorKey: "dataset_key",
     header: "資料集",
     meta: { minWidth: 180, pin: "left" },
-    cell: context => (
-      <span className="font-mono wrap-anywhere">
-        {datasetLabel(context.getValue<string>())}
-      </span>
-    ),
+    cell: context => <DatasetLabel datasetKey={context.getValue<string>()} />,
   },
   {
     accessorKey: "source",
