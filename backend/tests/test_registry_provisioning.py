@@ -1,5 +1,6 @@
 """Target-aware dataset registry provisioning checks."""
 
+import json
 from copy import deepcopy
 from pathlib import Path
 
@@ -15,6 +16,14 @@ BACKEND_ROOT = Path(__file__).parents[1]
 DEPLOY_HELPER_PATH = (
     BACKEND_ROOT.parent / "infra" / "deploy" / "runtime-secrets" / "deploy_findb_aws.sh"
 )
+
+
+def test_dashboard_names_match_the_registry_including_retired_datasets():
+    path = BACKEND_ROOT.parent / "dashboard/src/lib/generated/dataset-names.json"
+    names = json.loads(path.read_text(encoding="utf-8"))
+    assert names == {row["dataset_key"]: row["name"] for row in provisioning.DATASETS}
+    assert set(names) == set(provisioning.SUPPORTED_DATASETS)
+    assert all(name.strip() == name and 0 < len(name) <= 100 for name in names.values())
 
 
 def _config() -> dict:

@@ -14,6 +14,7 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from app.provider_catalog import DEFAULT_LANE, ProviderCatalog, load_catalog  # noqa: E402
+from app.vocabulary import DATASET_NAMES  # noqa: E402
 
 CATALOG_PATH = Path("backend/configs/provider_catalog.v1.json")
 
@@ -223,6 +224,7 @@ def build_artifacts(catalog: ProviderCatalog) -> dict[Path, str]:
             {**data, **envelope, "source_scopes": source_scopes}
         ),
         Path("fetcher/src/findb_fetcher/data/execution_descriptors.v1.json"): json_text(fetcher),
+        Path("dashboard/src/lib/generated/dataset-names.json"): json_text(DATASET_NAMES),
         Path("dashboard/src/lib/generated/provider-catalog.ts"): "\n".join(lines),
         Path("infra/deploy/generated/provider_inventory.v1.json"): json_text(inventory),
     }

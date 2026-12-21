@@ -22,6 +22,7 @@ from app.services.effective_calendar import MARKETS
 from app.services.ingress_contracts import INTRADAY_DATASET_FREQUENCY
 from app.services.provider_metadata import acquisition_feeds, provider_catalog
 from app.utils import utc_now
+from app.vocabulary import DATASET_NAMES
 from scripts.preflight_catalog_schedule import migration_module
 
 logging.basicConfig(level=logging.INFO)
@@ -239,11 +240,11 @@ def _catalog_contract_config(
     )
 
 
-def _catalog_dataset(dataset_key: str, *, name: str, description: str, config: dict) -> dict:
+def _catalog_dataset(dataset_key: str, *, description: str, config: dict) -> dict:
     feed = _catalog_feed(dataset_key)
     return {
         "dataset_key": dataset_key,
-        "name": name,
+        "name": DATASET_NAMES[dataset_key],
         "description": description,
         "asset_class": feed.asset_class,
         "market": feed.market,
@@ -264,7 +265,6 @@ US_EQUITY_SOURCE_PRECEDENCE = {"fmp": 1, "twelve_data": 1000}
 DATASETS: list[dict[str, Any]] = [
     _catalog_dataset(
         "us_equity_eod",
-        name="美股日K（Twelve Data 補缺）",
         description="Twelve Data provider-neutral market_eod.v1 美國股票每日 OHLCV 資料，補 FMP 的缺口",
         config={
             **_catalog_contract_config(
@@ -286,7 +286,6 @@ DATASETS: list[dict[str, Any]] = [
     ),
     _catalog_dataset(
         "tw_equity_eod",
-        name="台股日K",
         description="FinLab provider-neutral market_eod.v1 台灣股票每日 OHLCV 資料",
         config=_catalog_contract_config(
             "tw_equity_eod",
@@ -306,7 +305,7 @@ DATASETS: list[dict[str, Any]] = [
     # Retained historical minute datasets have no catalog feed (Shioaji retired).
     {
         "dataset_key": "tw_equity_minute",
-        "name": "台股股票分鐘 K",
+        "name": DATASET_NAMES["tw_equity_minute"],
         "description": "Retained historical provider-neutral market_minute.v1 台灣股票一分鐘 OHLCV 資料",
         "asset_class": "equity",
         "market": "TW",
@@ -342,7 +341,7 @@ DATASETS: list[dict[str, Any]] = [
     },
     {
         "dataset_key": "tw_etf_minute",
-        "name": "台股 ETF 分鐘 K",
+        "name": DATASET_NAMES["tw_etf_minute"],
         "description": "Retained historical provider-neutral market_minute.v1 台灣 ETF 一分鐘 OHLCV 資料",
         "asset_class": "etf",
         "market": "TW",
@@ -393,7 +392,7 @@ for _dataset in DATASETS:
         }
 
 
-def _staged_eod_dataset(dataset_key: str, name: str, *, currency: str | None) -> dict[str, Any]:
+def _staged_eod_dataset(dataset_key: str, *, currency: str | None) -> dict[str, Any]:
     feed = _catalog_feed(dataset_key)
     provider, calendar_market = feed.provider, feed.calendar_market
     expectation = _eod_delivery_expectation(
@@ -419,14 +418,13 @@ def _staged_eod_dataset(dataset_key: str, name: str, *, currency: str | None) ->
     config["source_precedence"] = [provider]
     return _catalog_dataset(
         dataset_key,
-        name=name,
         description=f"Staged {provider} {_contract_label(feed)} full-market daily feed",
         config=config,
     )
 
 
 def _shared_rows_eod_dataset(
-    dataset_key: str, name: str, *, currency: str, source_precedence: dict[str, int]
+    dataset_key: str, *, currency: str, source_precedence: dict[str, int]
 ) -> dict[str, Any]:
     """A daily feed whose rows another provider's dataset also writes (#852, #932).
 
@@ -458,13 +456,12 @@ def _shared_rows_eod_dataset(
     config["source_precedence"] = dict(source_precedence)
     return _catalog_dataset(
         dataset_key,
-        name=name,
         description=f"Staged {provider} {_contract_label(feed)} full-market daily feed",
         config=config,
     )
 
 
-def _staged_quote_dataset(dataset_key: str, name: str) -> dict[str, Any]:
+def _staged_quote_dataset(dataset_key: str) -> dict[str, Any]:
     """An exchange's own daily quotation: delivered member by member, only inside a plan.
 
     The rows correct the provider's EOD rows field by field, so the market and
@@ -492,7 +489,6 @@ def _staged_quote_dataset(dataset_key: str, name: str) -> dict[str, Any]:
     config["source_precedence"] = [feed.provider]
     return _catalog_dataset(
         dataset_key,
-        name=name,
         description=(
             f"Staged {feed.provider} {_contract_label(feed)} exchange daily quotation; "
             "corrects provider EOD close, high, low, volume and turnover"
@@ -501,7 +497,7 @@ def _staged_quote_dataset(dataset_key: str, name: str) -> dict[str, Any]:
     )
 
 
-def _staged_flow_dataset(dataset_key: str, name: str) -> dict[str, Any]:
+def _staged_flow_dataset(dataset_key: str) -> dict[str, Any]:
     """An exchange's three institutional investors table: one fixed member, the board.
 
     One request carries the whole day's table, so completeness is the frozen
@@ -531,7 +527,6 @@ def _staged_flow_dataset(dataset_key: str, name: str) -> dict[str, Any]:
     config["source_precedence"] = [feed.provider]
     return _catalog_dataset(
         dataset_key,
-        name=name,
         description=(
             f"Staged {feed.provider} {_contract_label(feed)} three institutional investors "
             "table; one fixed member per board"
@@ -540,7 +535,7 @@ def _staged_flow_dataset(dataset_key: str, name: str) -> dict[str, Any]:
     )
 
 
-def _staged_panel_dataset(dataset_key: str, name: str) -> dict[str, Any]:
+def _staged_panel_dataset(dataset_key: str) -> dict[str, Any]:
     """Daily panel tables of one publication-time group: one fixed member per table.
 
     The panel dictionary names the dataset's tables. One request carries a
@@ -571,7 +566,6 @@ def _staged_panel_dataset(dataset_key: str, name: str) -> dict[str, Any]:
     config["source_precedence"] = [feed.provider]
     return _catalog_dataset(
         dataset_key,
-        name=name,
         description=(
             f"Staged {feed.provider} {_contract_label(feed)} daily panel tables; "
             "one fixed member per table of the panel dictionary"
@@ -580,7 +574,7 @@ def _staged_panel_dataset(dataset_key: str, name: str) -> dict[str, Any]:
     )
 
 
-def _staged_reference_dataset(dataset_key: str, name: str, description: str) -> dict[str, Any]:
+def _staged_reference_dataset(dataset_key: str, description: str) -> dict[str, Any]:
     """A publisher's index reference documents: one whole document part per plan member.
 
     The delivery policy does not judge documents by market baselines, so only the
@@ -608,10 +602,10 @@ def _staged_reference_dataset(dataset_key: str, name: str, description: str) -> 
         "calendar_market": feed.calendar_market,
     }
     config["source_precedence"] = [feed.provider]
-    return _catalog_dataset(dataset_key, name=name, description=description, config=config)
+    return _catalog_dataset(dataset_key, description=description, config=config)
 
 
-def _staged_intraday_dataset(dataset_key: str, name: str) -> dict[str, Any]:
+def _staged_intraday_dataset(dataset_key: str) -> dict[str, Any]:
     """One FinLab intraday dataset: delivered per symbol-day, only inside a daily plan.
 
     Like every governed dataset it is active from the start; nothing is acquired
@@ -642,7 +636,6 @@ def _staged_intraday_dataset(dataset_key: str, name: str) -> dict[str, Any]:
     config["source_precedence"] = [feed.provider]
     return _catalog_dataset(
         dataset_key,
-        name=name,
         description=(
             f"Staged {feed.provider} {_contract_label(feed)} intraday feed; "
             "rows are canonical objects, volume in lots"
@@ -653,10 +646,10 @@ def _staged_intraday_dataset(dataset_key: str, name: str) -> dict[str, Any]:
 
 DATASETS.extend(
     [
-        _staged_intraday_dataset("tw_equity_bar_1m", "台股股票 1 分 K"),
-        _staged_intraday_dataset("tw_etf_bar_1m", "台灣 ETF 1 分 K"),
-        _staged_intraday_dataset("tw_equity_tick", "台股股票逐筆成交"),
-        _staged_intraday_dataset("tw_etf_tick", "台灣 ETF 逐筆成交"),
+        _staged_intraday_dataset("tw_equity_bar_1m"),
+        _staged_intraday_dataset("tw_etf_bar_1m"),
+        _staged_intraday_dataset("tw_equity_tick"),
+        _staged_intraday_dataset("tw_etf_tick"),
     ]
 )
 
@@ -665,43 +658,40 @@ DATASETS.extend(
         # HK contract versions (current v2, accepted v1/v2 so retained v1 raw stays
         # schema-valid) come from the catalog; new FactSet acquisition is separately
         # gated by the explicit HK cutover transaction.
-        _staged_eod_dataset("hk_equity_eod", "港股日K", currency=None),
-        _staged_eod_dataset("tw_etf_eod", "台灣 ETF 日K", currency="TWD"),
-        _staged_eod_dataset("tw_futures_eod", "台灣期貨契約日K", currency="TWD"),
-        _staged_quote_dataset("hk_equity_official_eod", "港股交易所每日行情"),
+        _staged_eod_dataset("hk_equity_eod", currency=None),
+        _staged_eod_dataset("tw_etf_eod", currency="TWD"),
+        _staged_eod_dataset("tw_futures_eod", currency="TWD"),
+        _staged_quote_dataset("hk_equity_official_eod"),
         # HSIL index reference documents, read by the HKEX runtime.
         _staged_reference_dataset(
             "hk_index_constituents",
-            "恒指成分股名單",
             "Staged hkex index_constituents.v1 HSIL constituent reports (HSI, HSCI): lists, weights, HSICS",
         ),
         _staged_reference_dataset(
             "hk_index_changes",
-            "恒指成分股變動",
             "Staged hkex index_constituent_changes.v1 HSIL change workbooks: effective changes per index",
         ),
         # Market indices: one dataset per publication-time group (FMP).
-        _staged_eod_dataset("hk_index_eod", "港股指數日K", currency="HKD"),
-        _staged_eod_dataset("us_index_eod", "美股指數日K", currency="USD"),
-        _staged_eod_dataset("us_dollar_index_eod", "美元指數日K", currency="USD"),
+        _staged_eod_dataset("hk_index_eod", currency="HKD"),
+        _staged_eod_dataset("us_index_eod", currency="USD"),
+        _staged_eod_dataset("us_dollar_index_eod", currency="USD"),
         # US equities, acquired daily from FMP; Twelve Data fills the gaps (#932).
         _shared_rows_eod_dataset(
             "us_equity_fmp_eod",
-            "美股日K（FMP）",
             currency="USD",
             source_precedence=US_EQUITY_SOURCE_PRECEDENCE,
         ),
         # Taiwan market indices: one dataset per exchange (TWSE, TPEx official).
-        _staged_eod_dataset("tw_twse_index_eod", "加權指數日K", currency="TWD"),
-        _staged_eod_dataset("tw_tpex_index_eod", "櫃買指數日K", currency="TWD"),
+        _staged_eod_dataset("tw_twse_index_eod", currency="TWD"),
+        _staged_eod_dataset("tw_tpex_index_eod", currency="TWD"),
         # Three institutional investors tables (TWSE, TPEx official): amounts and shares.
-        _staged_flow_dataset("tw_twse_institutional_summary", "上市三大法人買賣金額"),
-        _staged_flow_dataset("tw_twse_institutional_stock", "上市三大法人個股買賣超"),
-        _staged_flow_dataset("tw_tpex_institutional_summary", "上櫃三大法人買賣金額"),
-        _staged_flow_dataset("tw_tpex_institutional_stock", "上櫃三大法人個股買賣超"),
+        _staged_flow_dataset("tw_twse_institutional_summary"),
+        _staged_flow_dataset("tw_twse_institutional_stock"),
+        _staged_flow_dataset("tw_tpex_institutional_summary"),
+        _staged_flow_dataset("tw_tpex_institutional_stock"),
         # FinLab daily panel tables, one dataset per publication-time group (#904).
-        _staged_panel_dataset("tw_market_panel_early", "台股每日面板表（20:00 前發布）"),
-        _staged_panel_dataset("tw_market_panel_late", "台股每日面板表（20:00 後發布）"),
+        _staged_panel_dataset("tw_market_panel_early"),
+        _staged_panel_dataset("tw_market_panel_late"),
     ]
 )
 

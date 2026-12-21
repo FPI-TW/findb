@@ -690,7 +690,7 @@ def test_seed_identity_follows_one_catalog_edit(monkeypatch, declaration):
     feed["contract"].update(current_version=1, accepted_versions=[1])
     feed["asset_class"] = "etf"
     seed = _seed_with_catalog(monkeypatch, declaration)
-    dataset = seed._staged_eod_dataset("hk_equity_eod", "港股日K", currency=None)
+    dataset = seed._staged_eod_dataset("hk_equity_eod", currency=None)
     assert dataset["asset_class"] == "etf"
     assert dataset["config"]["defaults"]["asset_class"] == "etf"
     assert dataset["config"]["accepted_schema_versions"] == [1]
@@ -735,7 +735,7 @@ def test_seed_requires_exactly_one_catalog_source_feed(monkeypatch, declaration,
         feeds[index]["bounded_monitor"].update(enabled=False, deadline=None)
     seed = _seed_with_catalog(monkeypatch, declaration)
     with pytest.raises(ValueError, match="exactly one catalog Source feed"):
-        seed._staged_eod_dataset("tw_futures_eod", "台灣期貨契約日K", currency="TWD")
+        seed._staged_eod_dataset("tw_futures_eod", currency="TWD")
 
 
 def test_universe_modes_are_catalog_fields(monkeypatch, declaration):
