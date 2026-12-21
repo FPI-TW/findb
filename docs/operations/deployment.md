@@ -335,7 +335,11 @@ Staging replay 不執行 image publish；FinDB／Fetcher CD 的 deploy job 使�
 2. 以實際 image 執行 configuration、DB migration compatibility、credential reconciliation 的唯讀 preflight。
    SQLite checkpoint 必須存在且完整；已安裝 runtime 的 checkpoint 遺失不得被當成新主機初始化。
 3. Backend apply 停止公開 nginx、舊讀寫服務，優雅停止 writers；若前版與目標環境及 revision 一致且 DB 已通過 exact 檢查，可略過 Alembic upgrade。其餘 candidate 以 migration role 升級。仍須再核對 exact revision、
-   校準 DB grants、deployment credentials 與 registry。兩環境執行相同步驟；不執行 calendar seed 或 completeness gate。
+   校準 DB grants、deployment credentials 與 registry。兩環境執行相同步驟，不執行 calendar seed 或 completeness gate。
+   每次 FinDB 部署都會執行 `provision_registry.py`，即使略過 Alembic upgrade 也會依
+   `backend/scripts/seed_data.py` 的 `DATASETS` 同步受支援資料集的 `name` 與 `description`。
+   僅名稱或描述不同時保留原有 `config`，不改啟用狀態、排程或歷史交付。部署報告的
+   `changed_dataset_keys` 合併列出契約設定與名稱、描述有變更的資料集，重跑無差異時保留 `updated_at`。
    既有 plans、first dates、prepared deliveries 與凍結的日曆與政策快照完整保留。
 4. Schema-v4 Backend apply 只更新一次服務，驗證 API、Dashboard、RabbitMQ durable topology、worker
    ping／heartbeat、queue health、公開入口與 Serve key 注入。Fetcher 在 offline config、controls
