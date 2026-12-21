@@ -60,13 +60,35 @@ test("normal login and retired profile deep links show one schedule section with
   await expect(page.getByText("環境：production").first()).toBeHidden()
   await page.getByText("詳細", { exact: true }).first().click()
   await expect(page.getByText("環境：production").first()).toBeVisible()
-  await expect(page.getByText("本次凍結範圍：台股日K").first()).toBeVisible()
+  const admitted = page.getByRole("list", { name: "本次凍結範圍" })
+  await expect(admitted.getByText("台股日K")).toBeVisible()
   await expect(
-    page.getByText("台股日K：Ready · 首次日期 2026-10-06").first()
+    admitted.getByRole("button", { name: "複製資料集代碼 tw_equity_eod" })
   ).toBeVisible()
-  await expect(
-    page.getByText("台股 ETF 日K：baseline_missing · 首次日期 尚未啟動").first()
-  ).toBeVisible()
+  const feeds = page
+    .getByRole("list", { name: "Feed 就緒狀態" })
+    .getByRole("listitem")
+  await expect(feeds.filter({ hasText: "tw_equity_eod" })).toContainText(
+    "Ready · 首次日期 2026-10-06"
+  )
+  const etf = feeds.filter({ hasText: "tw_etf_eod" })
+  await expect(etf).toContainText("baseline_missing · 首次日期 尚未啟動")
+  await page.evaluate(() => {
+    let copied = ""
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text: string) => {
+          copied = text
+        },
+        readText: async () => copied,
+      },
+    })
+  })
+  await etf.getByRole("button", { name: "複製資料集代碼 tw_etf_eod" }).click()
+  await expect(page.getByText("已複製資料集代碼")).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "tw_etf_eod"
+  )
   await expect(
     page.getByText(
       "部署前人工確認：請停止所有排程，確認每張卡片的「Owner 設定」與「Runtime 實況」均為已停止。"

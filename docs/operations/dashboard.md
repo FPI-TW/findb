@@ -83,6 +83,13 @@ URL 的 `tab=alerts|candidates|backfills`、告警 `p/ps`、Universe 名單分�
 舊連結帶的 `profile` 參數會被忽略，不報錯也不切換內容。
 完整性矩陣與告警都是唯讀核對，不會啟動抓取，也不會自動建立回補；排程操作仍在導入概況。
 
+## 原始資料查詢
+
+在 `/dashboard/operations/raw-payloads` 展開「資料集」，可用中文名稱或代碼搜尋，英文不分大小寫。
+搜尋包含已退役的資料集。若歷史代碼未收錄，可輸入完整代碼並選擇「使用代碼」。
+方向鍵切換選項，Enter 選取，Esc 取消。選擇「全部資料集」可清除篩選。
+搜尋與選取只更新本機草稿。按「查詢」後才將代碼寫入網址及 Admin 查詢條件，並回到第一頁。
+
 ## 載入、更新與失敗
 
 初次載入顯示骨架，不提前顯示「無資料」。更新時保留最後成功結果，包括成功查得的空集合，
@@ -157,7 +164,8 @@ Overview、freshness、schedulers、plans、alerts 的 Admin API 請求固定帶
 導入概況只有一個排程區塊與一組 Owner「全部啟動／全部停止」；
 排程卡片分為「Owner 設定」與「Runtime 實況」兩欄，主區另顯示最近一輪 cycle 與當期交付進度；
 Revision、Heartbeat、cycle 原始時間、poll 間隔、凍結範圍、feed readiness 與 control 所屬環境
-收在「詳細」。批次控制區以「N 已啟用 · M 抓取中」計數並顯示可部署總結。
+收在「詳細」。本次凍結範圍、Feed 就緒狀態、已啟用範圍與尚未納入抓取範圍都可直接複製資料集代碼。
+批次控制區以「N 已啟用 · M 抓取中」計數並顯示可部署總結。
 尚未納入抓取範圍的 feed
 若有 blocker，顯示實際原因；沒有 blocker 則顯示「尚未啟用」，不視為日曆缺漏或資料缺漏。
 啟停成功後，卡片先套用 scheduler 回應，再重新取得 freshness；freshness 的 activation 只對其計算時的
