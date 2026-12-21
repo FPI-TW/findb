@@ -964,7 +964,8 @@ async def test_a_gaps_preview_reads_each_release_once_and_matches_creation(
     assert counts == {FIRST: 2, SECOND: 4}
     assert calls == {"_release_rows": 1, "_later_rows": 1, "_written_symbols": 1}
 
-    # Creation reads each date on its own and freezes the same gaps.
+    # Creation shares the same reads and freezes the same gaps (#966).
+    calls.update(dict.fromkeys(calls, 0))
     request, _ = await historical_backfill.create_request(
         test_session,
         provider="finlab",
@@ -974,9 +975,56 @@ async def test_a_gaps_preview_reads_each_release_once_and_matches_creation(
         request_key="finlab-gaps-shared-reads",
         created_by="owner",
     )
+    assert calls == {"_release_rows": 1, "_later_rows": 1, "_written_symbols": 1}
     dates = request.universe_snapshot["dates"]
     assert dates[FIRST.isoformat()]["selected"] == sorted(keys[:2])
     assert dates[SECOND.isoformat()]["selected"] == sorted([keys[1], keys[3], "0005", "0006"])
+
+
+@pytest.mark.asyncio
+async def test_a_planned_gaps_date_classifies_only_the_members_still_unresolved(
+    test_session, monkeypatch
+):
+    """A member a stored row resolves never reaches the plan's classification (#966)."""
+    from app.services import full_market
+
+    _, body, release = await setup(test_session, monkeypatch, "twelve_data")
+    keys = [member.symbol for member in body.members]
+    # Members 0 and 1 are mapped and planned; 2 is a mapping gap, 3 lists on SECOND.
+    plan = await _plan(test_session, "twelve_data", release.release_id, FIRST, body.members[:3])
+    await _eod_row(test_session, "twelve_data", keys[0], FIRST, "twelve_data")
+    await test_session.commit()
+    classified: list[list[str]] = []
+    original = full_market.classify_plan
+
+    async def recorded(db, plan, members=None):
+        classified.append(sorted(member.member_key for member in members or []))
+        return await original(db, plan, members)
+
+    monkeypatch.setattr(full_market, "classify_plan", recorded)
+
+    async def count() -> dict:
+        return await historical_backfill.preview_member_counts(
+            test_session, provider="twelve_data", dataset_key="us_equity_eod", days=[FIRST]
+        )
+
+    assert await count() == {FIRST: 1}
+    assert classified == [[keys[1]]]
+    # The plan's no-data proof of the member resolves it, as the whole plan would.
+    member = await test_session.scalar(
+        select(DailyDeliveryMember).where(
+            DailyDeliveryMember.plan_id == plan.plan_id, DailyDeliveryMember.member_key == keys[1]
+        )
+    )
+    member.outcome, member.outcome_reason = "no_data", "halted"
+    await test_session.commit()
+    assert await count() == {FIRST: 0}
+    # With every member stored, nothing is classified.
+    await _eod_row(test_session, "twelve_data", keys[1], FIRST, "twelve_data")
+    await test_session.commit()
+    classified.clear()
+    assert await count() == {FIRST: 0}
+    assert classified == []
 
 
 @pytest.mark.asyncio

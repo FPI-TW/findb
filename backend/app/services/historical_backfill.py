@@ -13,7 +13,7 @@ from collections import OrderedDict
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -67,6 +67,9 @@ from app.services.provider_metadata import (
 )
 from app.services.universe_supplement import latest_supplement
 from app.utils import utc_now, uuid7
+
+if TYPE_CHECKING:
+    from app.services.full_market import MemberState
 
 # New-request admission only. Retired providers' requests, receipts and query
 # paths remain available independently of this installed-executor inventory.
@@ -516,7 +519,7 @@ async def _resolved_eod_members(
     its row under the symbol an Owner record says it changed to (#919).
     ``range_stored`` is the evidence a caller read for a whole range at once (#963).
     """
-    from app.services.full_market import LISTING_SCHEMAS, classify_plan, historical_no_data
+    from app.services.full_market import LISTING_SCHEMAS, historical_no_data
 
     dataset = await db.get(DatasetRegistry, dataset_key)
     feed = catalog_feed(provider, dataset_key)
@@ -539,7 +542,9 @@ async def _resolved_eod_members(
     if plan is not None:
         resolved |= {
             state.member.member_key
-            for state in await classify_plan(db, plan)
+            for state in await _plan_states(
+                db, plan, {member["member_key"] for member in candidates} - resolved
+            )
             if state.state in {"data", "no_data", "unavailable"}
         }
     # A member the exchange's own feed recorded halted or not trading is cited at
@@ -581,6 +586,34 @@ async def _resolved_eod_members(
     return resolved
 
 
+async def _plan_states(
+    db: AsyncSession, plan: DailyDeliveryPlan, keys: Collection[str]
+) -> list[MemberState]:
+    """The plan's states of only these members (#966).
+
+    A member's state depends only on its own rows and records, so the subset
+    classifies exactly as it would inside the whole plan; a member a stored row
+    already resolved costs nothing.
+    """
+    from app.services.full_market import classify_plan
+
+    if not keys:
+        return []
+    members = list(
+        (
+            await db.scalars(
+                select(DailyDeliveryMember)
+                .where(
+                    DailyDeliveryMember.plan_id == plan.plan_id,
+                    DailyDeliveryMember.member_key.in_(sorted(keys)),
+                )
+                .order_by(DailyDeliveryMember.member_key)
+            )
+        ).all()
+    )
+    return await classify_plan(db, plan, members) if members else []
+
+
 async def _renamed_keys(
     db: AsyncSession,
     *,
@@ -618,7 +651,7 @@ async def _complement_resolved(
     supply (a mapping gap, a listing never served) is exactly what the complement is
     for, so the primary's ``unavailable`` stays a gap here.
     """
-    from app.services.full_market import LISTING_SCHEMAS, classify_plan, historical_no_data
+    from app.services.full_market import LISTING_SCHEMAS, historical_no_data
 
     provider, dataset_key = primary
     feed = catalog_feed(provider, dataset_key)
@@ -644,7 +677,9 @@ async def _complement_resolved(
     if plan is not None:
         resolved |= {
             state.member.member_key
-            for state in await classify_plan(db, plan)
+            for state in await _plan_states(
+                db, plan, {member["member_key"] for member in candidates} - resolved
+            )
             if state.state == "no_data"
         }
     # The primary's member that changed its symbol has the row under the new one (#919).
@@ -1079,6 +1114,39 @@ async def _date_cohort(
     return _DateCohort(plan, release, basis, members, later, catalogue_id, supplement)
 
 
+async def _dated_cohorts(
+    db: AsyncSession, *, provider: str, dataset_key: str, days: list[date]
+) -> dict[date, _DateCohort | None]:
+    """Each date's cohort, the dates sharing one read of each release (#963)."""
+    reads = _ReleaseReads(min(days)) if days else None
+    return {
+        day: await _date_cohort(
+            db, provider=provider, dataset_key=dataset_key, day=day, reads=reads
+        )
+        for day in days
+    }
+
+
+async def _dated_range_stored(
+    db: AsyncSession,
+    *,
+    provider: str,
+    dataset_key: str,
+    cohorts: dict[date, _DateCohort | None],
+) -> _RangeStored | None:
+    """Stored-row evidence for every gaps date that uses its own plan and release (#963)."""
+    return await _range_stored(
+        db,
+        provider=provider,
+        dataset_key=dataset_key,
+        candidates={
+            day: [*found.members, *found.supplement]
+            for day, found in cohorts.items()
+            if found is not None and found.primary is None
+        },
+    )
+
+
 async def preview_member_counts(
     db: AsyncSession,
     *,
@@ -1151,30 +1219,17 @@ async def preview_member_counts(
         return dict.fromkeys(days, int(count or 0))
     counts: dict[date, int] = {}
     if scope in {"gaps", "symbols"}:
-        # Releases are immutable, so the dates share one read of each (#963).
-        reads = _ReleaseReads(min(days))
-        cohorts: dict[date, _DateCohort] = {}
-        for day in days:
-            found = await _date_cohort(
-                db, provider=provider, dataset_key=dataset_key, day=day, reads=reads
-            )
-            if found is not None:
-                cohorts[day] = found
+        cohorts = await _dated_cohorts(db, provider=provider, dataset_key=dataset_key, days=days)
         range_stored = (
-            await _range_stored(
-                db,
-                provider=provider,
-                dataset_key=dataset_key,
-                candidates={
-                    day: [*found.members, *found.supplement]
-                    for day, found in cohorts.items()
-                    if found.primary is None
-                },
+            await _dated_range_stored(
+                db, provider=provider, dataset_key=dataset_key, cohorts=cohorts
             )
             if scope == "gaps"
             else None
         )
         for day, found in cohorts.items():
+            if found is None:
+                continue
             selected = await _select_members(
                 db,
                 provider=provider,
@@ -1230,18 +1285,29 @@ async def _bind_full_releases(
     Releases are immutable, so the request keeps only each date's release
     identity and member digest; the members are re-read and verified at claim.
     With a ``selection`` (#731) each date also freezes the member keys it fetches:
-    its gaps, or the chosen symbols it lists.
+    its gaps, or the chosen symbols it lists. The dates share one read of each
+    release and of the range's stored rows (#966).
     """
-    bindings: dict[str, dict] = {}
-    for day in days:
-        found = await _date_cohort(db, provider=provider, dataset_key=dataset_key, day=day)
+    cohorts = await _dated_cohorts(db, provider=provider, dataset_key=dataset_key, days=days)
+    for day, found in cohorts.items():
         if found is None:
             raise HistoricalBackfillError(f"no published universe applies to {day.isoformat()}")
-        members, supplement = found.members, found.supplement
-        if not 1 <= len(members) or len(members) + len(supplement) > MAX_COHORT_MEMBERS:
+        if (
+            not 1 <= len(found.members)
+            or len(found.members) + len(found.supplement) > MAX_COHORT_MEMBERS
+        ):
             raise HistoricalBackfillError(
                 f"universe for {day.isoformat()} has no mapped members or exceeds its bound"
             )
+    range_stored = (
+        await _dated_range_stored(db, provider=provider, dataset_key=dataset_key, cohorts=cohorts)
+        if selection is not None and selection.get("mode") == "gaps"
+        else None
+    )
+    bindings: dict[str, dict] = {}
+    for day, found in cohorts.items():
+        assert found is not None
+        members, supplement = found.members, found.supplement
         selected = (
             await _select_members(
                 db,
@@ -1252,6 +1318,7 @@ async def _bind_full_releases(
                 symbols=selection.get("symbols"),
                 plan=found.plan,
                 primary=found.primary,
+                range_stored=range_stored,
             )
             if selection is not None
             else None
@@ -1970,7 +2037,12 @@ async def create_request(
     elif cohort == "current_release" and selection is not None:
         assert universe_snapshot is not None
         # The current cohort serves every date; each date freezes its own gaps or the
-        # chosen symbols from it (#827).
+        # chosen symbols from it (#827), reading the range's stored rows once (#966).
+        current_days = [
+            date.fromisoformat(day["trade_date"])
+            for day in calendar
+            if not (policy["skip_non_trading_days"] and not day["is_open"])
+        ]
         universe_snapshot = {
             **universe_snapshot,
             "selection": selection,
@@ -1978,13 +2050,19 @@ async def create_request(
                 db,
                 provider=provider,
                 dataset_key=dataset_key,
-                days=[
-                    date.fromisoformat(day["trade_date"])
-                    for day in calendar
-                    if not (policy["skip_non_trading_days"] and not day["is_open"])
-                ],
+                days=current_days,
                 members=universe_snapshot["members"],
                 symbols=selection.get("symbols"),
+                range_stored=(
+                    await _range_stored(
+                        db,
+                        provider=provider,
+                        dataset_key=dataset_key,
+                        candidates=dict.fromkeys(current_days, universe_snapshot["members"]),
+                    )
+                    if selection.get("mode") == "gaps"
+                    else None
+                ),
             ),
         }
     if symbols is not None and universe_snapshot is not None:
