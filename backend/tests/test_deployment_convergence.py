@@ -240,7 +240,8 @@ def test_production_workflows_are_manual_and_do_not_contain_legacy_transport() -
     assert '[ "$CONFIRMATION" = "PROMOTE_${UNIT^^}_PRODUCTION" ]' in release
     assert "STAGING_PROMOTION_READ_ROLE_ARN" in release
     assert "AWS_PROMOTION_ROLE_ARN" in release
-    assert "promote_image.sh" in promote and "docker build" not in promote
+    assert "promote_image.sh" in promote
+    assert not re.search(r"\bdocker\s+(?:buildx\s+)?build\b", promote)
     assert "STAGING_PROMOTION_READ_ROLE_ARN" in promote
     assert "AWS_PROMOTION_ROLE_ARN" in promote
     assert '.registry "$RUNNER_TEMP/staging-manifest.json"' in promote

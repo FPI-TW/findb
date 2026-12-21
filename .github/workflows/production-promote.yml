@@ -114,7 +114,17 @@ jobs:
       uses: docker/login-action@06fb636fac595d6fb4b28a5dfcb21a6f5091859c
       with:
         registry: ${{ env.STAGING_ECR_REGISTRY }}
+    - name: Check runner Buildx for registry-only promotion
+      id: buildx
+      run: |
+        set -euo pipefail
+        if docker buildx version && \
+          docker buildx imagetools inspect --help | grep -F -- '--format' >/dev/null && \
+          docker buildx imagetools create --help | grep -F -- '--tag' >/dev/null; then
+          echo "available=true" >> "$GITHUB_OUTPUT"
+        fi
     - name: Set up Docker Buildx
+      if: steps.buildx.outputs.available != 'true'
       uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c
     - name: Configure production promotion credentials
       uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c

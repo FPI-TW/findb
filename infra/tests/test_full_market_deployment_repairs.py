@@ -45,7 +45,7 @@ def test_production_container_arguments_bind_full_and_historical_inspection(
     ]
     normal = helper[
         helper.index("runtime_labels=(") : helper.index(
-            "\ncandidate_image=", helper.index('docker run -d --name "$candidate"')
+            "\nhealthy=0", helper.index('docker run -d --name "$candidate"')
         )
     ]
     governor = "/var/lib/findb-account/production/governor.sqlite3"

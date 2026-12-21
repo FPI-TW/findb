@@ -158,6 +158,75 @@ def test_runtime_loader_rejects_an_unapproved_region_before_secret_access() -> N
         loader._aws_fetcher("us-east-1")
 
 
+@pytest.mark.parametrize("target", ["staging", "production"])
+def test_source_probe_reads_only_config_and_provider_key(target: str) -> None:
+    loader = _loader()
+    catalog = _catalog("fetcher")
+    prefix = f"findb/{target}/fetcher/"
+    providers = {"twelve-data", "finlab", "taifex", "factset", "hkex", "fmp", "twse", "tpex"}
+    for provider in providers:
+        secrets = catalog["consumers"][provider]["secrets"]
+        payloads = {
+            prefix + item["name"]: dict.fromkeys(item["required_keys"], "value") for item in secrets
+        }
+        config = prefix + "runtime/configuration"
+        payloads[config]["FETCHER_SOURCE_PRIVATE_IP"] = "10.0.0.1"
+        calls = []
+
+        def fetch(name: str) -> str:
+            calls.append(name)
+            return json.dumps(payloads[name])
+
+        loaded = loader.load_consumer(
+            catalog, provider, fetch, deployment_target=target, source_probe=True
+        )
+        assert sorted(calls) == [prefix + "api/source/" + provider, config]
+        assert loaded == {
+            "FETCHER_SOURCE_API_URL": "value",
+            "FETCHER_SOURCE_PRIVATE_IP": "10.0.0.1",
+            f"FETCHER_{provider.upper().replace('-', '_')}_SOURCE_CLIENT_KEY": "value",
+        }
+        calls.clear()
+        loader.load_consumer(catalog, provider, fetch, deployment_target=target)
+        assert sorted(calls) == sorted(payloads)
+
+
+@pytest.mark.parametrize(
+    "fault", ["wrong-provider", "duplicate", "other-key", "images", "finlab-smoke"]
+)
+def test_source_probe_rejects_bad_scope_before_fetch(fault: str) -> None:
+    loader = _loader()
+    catalog = _catalog("fetcher")
+    consumer = "finlab"
+    secrets = catalog["consumers"][consumer]["secrets"]
+    if fault == "wrong-provider":
+        secrets[1]["name"] = "api/source/hkex"
+    elif fault == "duplicate":
+        secrets.append(secrets[1])
+    elif fault == "other-key":
+        secrets[1]["required_keys"] = ["FETCHER_TWSE_SOURCE_CLIENT_KEY"]
+    else:
+        consumer = fault
+    with pytest.raises(loader.LoaderError, match="catalog_invalid"):
+        loader.load_consumer(
+            catalog, consumer, lambda _: pytest.fail("unexpected fetch"), source_probe=True
+        )
+
+
+def test_source_probe_requires_a_valid_source_key() -> None:
+    loader = _loader()
+    catalog = _catalog("fetcher")
+    config = catalog["consumers"]["finlab"]["secrets"][0]
+
+    def fetch(name: str) -> str:
+        if name.endswith("/runtime/configuration"):
+            return json.dumps(dict.fromkeys(config["required_keys"], "value"))
+        return json.dumps({"FETCHER_FINLAB_SOURCE_CLIENT_KEY": ""})
+
+    with pytest.raises(loader.LoaderError, match="secret_required_value_empty"):
+        loader.load_consumer(catalog, "finlab", fetch, source_probe=True)
+
+
 def test_fetcher_consumer_loads_only_its_exact_allowlist() -> None:
     loader = _loader()
     catalog = _catalog("fetcher")

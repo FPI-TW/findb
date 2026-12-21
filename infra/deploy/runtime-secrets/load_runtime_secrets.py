@@ -104,6 +104,7 @@ def load_consumer(
     fetch_secret: SecretFetcher,
     *,
     deployment_target: str = "staging",
+    source_probe: bool = False,
 ) -> dict[str, str]:
     if re.fullmatch(r"[a-z0-9-]+", consumer_name) is None:
         raise LoaderError("consumer_not_allowed")
@@ -149,6 +150,36 @@ def load_consumer(
         requests.append(
             (f"findb/{deployment_target}/{unit}/{relative_name}", required_keys, optional_keys)
         )
+
+    if source_probe:
+        # A readiness check needs only this provider's Source identity and endpoint.
+        # Validate both complete payloads before projecting the three permitted fields.
+        prefix = f"findb/{deployment_target}/fetcher"
+        config = f"{prefix}/runtime/configuration"
+        source = f"{prefix}/api/source/{consumer_name}"
+        client_key = f"FETCHER_{consumer_name.replace('-', '_').upper()}_SOURCE_CLIENT_KEY"
+        source_keys = {"FETCHER_SOURCE_API_URL", "FETCHER_SOURCE_PRIVATE_IP", client_key}
+        selected = []
+        for request in requests:
+            name, required, optional = request
+            if name == config:
+                if (
+                    "FETCHER_SOURCE_API_URL" not in required
+                    or "FETCHER_SOURCE_PRIVATE_IP" not in optional
+                    or client_key in required + optional
+                ):
+                    raise LoaderError("catalog_invalid")
+            elif name == source:
+                if required != [client_key] or optional:
+                    raise LoaderError("catalog_invalid")
+            else:
+                if source_keys.intersection(required + optional):
+                    raise LoaderError("catalog_invalid")
+                continue
+            selected.append(request)
+        if len(selected) != 2 or {item[0] for item in selected} != {config, source}:
+            raise LoaderError("catalog_invalid")
+        requests = selected
 
     # Concurrency stays within this consumer. No disk cache, shared provider
     # environment, or credentials surviving the bounded wrapper invocation.
@@ -208,6 +239,8 @@ def load_consumer(
             raise LoaderError("catalog_invalid") from exc
         if len(values) != len(set(values)):
             raise LoaderError("distinct_constraint_failed")
+    if source_probe:
+        return {key: value for key, value in loaded.items() if key in source_keys}
     return loaded
 
 
@@ -421,6 +454,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--ensure-runtime-root", action="store_true")
     parser.add_argument("--catalog", type=Path)
     parser.add_argument("--consumer")
+    parser.add_argument("--source-probe", action="store_true")
     parser.add_argument("--region")
     parser.add_argument("--deployment-target", choices=tuple(sorted(DEPLOYMENT_TARGETS)))
     parser.add_argument("--output", type=Path)
@@ -433,7 +467,7 @@ def main() -> int:
     arguments = _parser().parse_args()
     if arguments.ensure_runtime_root:
         try:
-            if any(
+            if arguments.source_probe or any(
                 value is not None
                 for value in (
                     arguments.catalog,
@@ -476,6 +510,7 @@ def main() -> int:
             arguments.consumer,
             _aws_fetcher(arguments.region),
             deployment_target=arguments.deployment_target,
+            source_probe=arguments.source_probe,
         )
         write_env_file(
             output,

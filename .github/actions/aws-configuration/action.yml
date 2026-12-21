@@ -20,6 +20,7 @@ runs:
         test "$GITHUB_REF" = refs/heads/main
         python3 "${{ github.action_path }}/../../../infra/env/aws_configuration.py" bootstrap --target "$CONFIGURATION_TARGET" --unit "$CONFIGURATION_UNIT" --github-env "$GITHUB_ENV"
     - name: Authenticate the deployment unit
+      id: authenticated
       uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c # v6.2.3
       with:
         role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
@@ -29,8 +30,9 @@ runs:
     - name: Load and validate deployment configuration
       shell: bash
       env:
+        AUTHENTICATED_ACCOUNT: ${{ steps.authenticated.outputs.aws-account-id }}
         CONFIGURATION_TARGET: ${{ inputs.target }}
         CONFIGURATION_UNIT: ${{ inputs.unit }}
       run: |
         set -euo pipefail
-        python3 "${{ github.action_path }}/../../../infra/env/aws_configuration.py" load --target "$CONFIGURATION_TARGET" --unit "$CONFIGURATION_UNIT" --github-env "$GITHUB_ENV"
+        python3 "${{ github.action_path }}/../../../infra/env/aws_configuration.py" load --authenticated-account "$AUTHENTICATED_ACCOUNT" --target "$CONFIGURATION_TARGET" --unit "$CONFIGURATION_UNIT" --github-env "$GITHUB_ENV"

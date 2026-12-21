@@ -415,6 +415,7 @@ if [ "${FETCHER_CONSUMER_PROFILE:-}" != historical ] && ! sudo test -e "$state_p
   fi
 fi
 
+check_started=$SECONDS
 docker run --rm \
   --name "$preflight_name" \
   --user 10001:10001 \
@@ -427,6 +428,7 @@ docker run --rm \
   ${readiness_mount[@]+"${readiness_mount[@]}"} \
   "${runtime_env_args[@]}" \
   "$image" "$@" --check
+check_finished=$SECONDS
 
 recovery_original_id=-
 recovery_original_running=false
@@ -493,19 +495,16 @@ if runtime_exists "$stable"; then
   stable_running="$(docker inspect --format '{{.State.Running}}' "$stable")" || false
   case "$stable_running" in true|false) ;; *) false ;; esac
   if [ "$stable_running" = true ]; then docker stop --time "$provider_stop_timeout_seconds" "$stable" >/dev/null; fi
-  stable_running="$(docker inspect --format '{{.State.Running}}' "$stable")" || false
-  stable_exit_code="$(docker inspect --format '{{.State.ExitCode}}' "$stable")" || false
-  stable_oom="$(docker inspect --format '{{.State.OOMKilled}}' "$stable")" || false
-  stable_error="$(docker inspect --format '{{.State.Error}}' "$stable")" || false
-  if [ "$stable_running" != false ] || [ "$stable_exit_code" != 0 ] \
-    || [ "$stable_oom" != false ] || [ -n "$stable_error" ]; then
+  # Take one post-stop snapshot. Never return Docker's raw error text.
+  stopped="$(docker inspect --format '{{.Id}}|{{.State.Running}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{eq .State.Error ""}}' "$stable")"
+  if [ "$stopped" != "$recovery_original_id|false|0|false|true" ]; then
     echo "release_fetcher_provider=failed reason=graceful_stop" >&2
     false
   fi
-  [ "$(docker inspect --format '{{.Id}}' "$stable")" = "$recovery_original_id" ] || false
   docker rename "$stable" "$previous"
 fi
 
+retire_finished=$SECONDS
 # The deployment identity only reports the already-stopped observation and
 # reads DB desired state. It never changes desired state; Dashboard Owner must
 # stop all providers before dispatch and re-enable approved providers later.
@@ -523,6 +522,7 @@ docker run --rm \
   "${runtime_env_args[@]}" \
   "$image" "$@" --require-stopped
 fi
+control_finished=$SECONDS
 
 # Container output goes to CloudWatch Logs under the stable container name, so
 # it survives the replacement every deployment makes. Non-blocking: neither a
@@ -580,14 +580,11 @@ runtime_labels=(--label "com.findb.deployment.transaction=$DEPLOYMENT_TRANSACTIO
 docker run -d --name "$candidate" "${runtime_labels[@]}" \
   --restart no "${common_args[@]}" "${runtime_env_args[@]}" \
   "$image" "$@" --run-forever >/dev/null
-candidate_image="$(docker inspect --format '{{.Config.Image}}' "$candidate")"
-candidate_user="$(docker inspect --format '{{.Config.User}}' "$candidate")"
-candidate_memory="$(docker inspect --format '{{.HostConfig.Memory}}' "$candidate")"
 healthy=0
 for attempt in 1 2 3 4 5 6; do
-  status="$(docker inspect --format '{{.State.Status}}' "$candidate")"
-  restarts="$(docker inspect --format '{{.RestartCount}}' "$candidate")"
-  if [ "$status" != "running" ] || [ "$restarts" -ne 0 ]; then
+  # Validate the image and constraints on the same snapshot as the health sample.
+  sample="$(docker inspect --format '{{.Config.Image}}|{{.Config.User}}|{{.HostConfig.Memory}}|{{.State.Status}}|{{.RestartCount}}' "$candidate")"
+  if [ "$sample" != "$image|10001:10001|$expected_memory|running|0" ]; then
     break
   fi
   if [ "${FETCHER_HEALTH_MODE:-standalone}" = coordinator ] || [ "$attempt" -eq 6 ]; then
@@ -596,8 +593,7 @@ for attempt in 1 2 3 4 5 6; do
   fi
   sleep 5
 done
-if [ "$candidate_image" != "$image" ] || [ "$candidate_user" != "10001:10001" ] \
-  || [ "$candidate_memory" != "$expected_memory" ] || [ "$healthy" -ne 1 ]; then
+if [ "$healthy" -ne 1 ]; then
   echo "release_fetcher_provider=failed reason=candidate_unhealthy" >&2
   false
 fi
@@ -608,4 +604,7 @@ if [ "$(docker inspect --format '{{.State.Running}}' "$stable")" != "true" ]; th
 fi
 
 trap - ERR INT TERM HUP
+printf 'deployment_phase unit=fetcher runtime=%s check=%s retire=%s control=%s start=%s\n' \
+  "$stable" "$((check_finished - check_started))" "$((retire_finished - check_finished))" \
+  "$((control_finished - retire_finished))" "$((SECONDS - control_finished))"
 echo "release_fetcher_provider=ready provider=$provider mode=$provider_release_mode previous=$had_previous"

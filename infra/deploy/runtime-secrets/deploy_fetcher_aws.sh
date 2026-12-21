@@ -656,7 +656,7 @@ probe_provider() {
   local provider="$1" image key
   image="$(provider_image "$provider")"
   key="FETCHER_$(printf '%s' "$provider" | tr 'a-z-' 'A-Z_')_SOURCE_CLIENT_KEY"
-  run_runtime --consumer "$provider" --map "$key=SOURCE_CLIENT_KEY" --map FETCHER_SOURCE_API_URL=SOURCE_API_URL -- \
+  run_runtime --consumer "$provider" --source-probe --map "$key=SOURCE_CLIENT_KEY" --map FETCHER_SOURCE_API_URL=SOURCE_API_URL -- \
     docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
     --env APP_ENVIRONMENT --env SOURCE_API_URL --env FETCHER_SOURCE_PRIVATE_IP --env SOURCE_CLIENT_KEY \
     "$image" python -m findb_fetcher.deployment_check "${provider//-/_}" || {
