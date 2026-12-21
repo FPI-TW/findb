@@ -1,3 +1,4 @@
+import { useHydrated } from "@tanstack/react-router"
 import { Check, ChevronDown } from "lucide-react"
 import { Popover } from "radix-ui"
 import { useId, useRef, useState } from "react"
@@ -44,6 +45,7 @@ export function RawDatasetFilter({
   value: string
   onChange: (key: string) => void
 }) {
+  const hydrated = useHydrated()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const [active, setActive] = useState(0)
@@ -70,6 +72,7 @@ export function RawDatasetFilter({
         <Popover.Trigger asChild>
           <Button
             id="dataset-key"
+            disabled={!hydrated}
             type="button"
             variant="outline"
             className="min-w-0 justify-between px-3 font-normal"

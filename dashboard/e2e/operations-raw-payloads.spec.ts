@@ -44,9 +44,33 @@ test("raw audit searches local names and keys, submits only the selected code an
       include_payload: "false",
     })
   await expect(page).toHaveURL(/dataset=us_equity_fmp_eod/)
-  await page.reload()
-  await expect(trigger).toHaveText("美股日K（FMP）")
+  // Hold the client module so even fast runners exercise the server-rendered trigger.
+  const modulePath = "**/src/features/operations/RawDatasetFilter.tsx*"
+  let resume!: () => void
+  const gate = new Promise<void>(resolve => {
+    resume = resolve
+  })
+  await page.route(
+    modulePath,
+    async route => {
+      await gate
+      await route.continue()
+    },
+    { times: 1 }
+  )
+  try {
+    await Promise.all([
+      page.waitForRequest(modulePath),
+      page.reload({ waitUntil: "commit" }),
+    ])
+    await expect(trigger).toHaveText("美股日K（FMP）")
+    await expect(trigger).toBeDisabled()
+  } finally {
+    resume()
+  }
+  await expect(trigger).toBeEnabled()
   await trigger.click()
+  await expect(search).toBeFocused()
   await search.fill("TW_EQUITY_MINUTE")
   await expect(page.getByRole("option", { name: /已退役/ })).toBeVisible()
   await search.press("Escape")
