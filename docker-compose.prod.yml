@@ -85,7 +85,10 @@ services:
       ADMIN_BREAK_GLASS_API_KEY: "${ADMIN_BREAK_GLASS_API_KEY:?ADMIN_BREAK_GLASS_API_KEY must be set in deployment runtime secrets}"
       FINDB_QUEUE_HEALTH_ADMIN_API_KEY: "${FINDB_QUEUE_HEALTH_ADMIN_API_KEY:?FINDB_QUEUE_HEALTH_ADMIN_API_KEY must be set in deployment runtime secrets}"
     restart: unless-stopped
-    healthcheck: *app-healthcheck
+    # Dashboard and nginx wait for ingest. Keep the steady-state interval unchanged.
+    healthcheck:
+      <<: *app-healthcheck
+      start_interval: 2s
     command: sh -c "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:?PORT must be set in deployment variables} --workers 1"
     volumes:
       - findb-static-data:/app/app/static/data

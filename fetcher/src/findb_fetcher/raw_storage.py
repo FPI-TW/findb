@@ -11,7 +11,6 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
-from botocore.config import Config as BotoConfig
 from botocore.exceptions import (
     BotoCoreError,
     ClientError,
@@ -144,6 +143,7 @@ class R2RawPayloadStore:
         self._config = config
         if client is None:
             import boto3
+            from botocore.config import Config as BotoConfig
 
             try:
                 client = boto3.client(

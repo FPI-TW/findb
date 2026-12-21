@@ -122,21 +122,38 @@ def main() -> int:
     parser.add_argument("--unit", choices=("findb", "fetcher"), required=True)
     parser.add_argument("--input", type=Path)
     parser.add_argument("--github-env", type=Path)
+    parser.add_argument(
+        "--authenticated-account",
+        help="Account verified by the preceding OIDC action for read-only load",
+    )
     args = parser.parse_args()
+    if args.authenticated_account is not None and args.command != "load":
+        parser.error("--authenticated-account is only valid for load")
     try:
         route = bootstrap(args.target, args.unit)
         if args.command == "bootstrap":
             values = route
         else:
             if args.command != "validate":
-                identity = aws(["sts", "get-caller-identity"], route["AWS_REGION"])
-                if identity["Account"] != route["AWS_ACCOUNT_ID"]:
+                # Never reuse an identity across jobs. Local loads, missing action
+                # outputs and all writes still check the caller directly via STS.
+                account = (
+                    args.authenticated_account
+                    or aws(["sts", "get-caller-identity"], route["AWS_REGION"])["Account"]
+                )
+                if account != route["AWS_ACCOUNT_ID"]:
                     raise ConfigurationError("aws_account_mismatch")
             if args.command == "load":
                 parameter = aws(
                     ["ssm", "get-parameter", "--name", route["CONFIGURATION_PATH"]],
                     route["AWS_REGION"],
                 )["Parameter"]
+                expected_arn = (
+                    f"arn:aws:ssm:{route['AWS_REGION']}:{route['AWS_ACCOUNT_ID']}:"
+                    f"parameter{route['CONFIGURATION_PATH']}"
+                )
+                if parameter.get("ARN") != expected_arn:
+                    raise ConfigurationError("configuration_parameter_identity_invalid")
                 if parameter["Type"] != "String":
                     raise ConfigurationError("deployment_parameter_must_be_nonsecret_string")
                 document = json.loads(parameter["Value"])

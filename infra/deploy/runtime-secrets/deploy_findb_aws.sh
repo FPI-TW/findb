@@ -350,11 +350,17 @@ if [ -n "${FINDB_RELEASE_ROOT:-}" ]; then
 fi
 run_runtime --consumer compose -- bash -s -- "$compose_file" <<'UP_SCRIPT'
 set -euo pipefail
+phase_started=$SECONDS
+finish_phase() {
+  printf 'deployment_phase unit=findb phase=%s seconds=%s\n' "$1" "$((SECONDS - phase_started))"
+  phase_started=$SECONDS
+}
 compose_file="$1"
 if [ "$FINDB_DEPLOY_MODE" = apply ]; then
   docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} rm -f nginx </dev/null
 fi
 docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} up -d --remove-orphans </dev/null
+finish_phase compose_up
 
 if ! docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} exec -T rabbitmq rabbitmq-diagnostics -q ping </dev/null >/dev/null; then
   echo "findb_aws_deploy=failed reason=rabbitmq_unhealthy" >&2
@@ -399,6 +405,7 @@ for service in dispatcher worker; do
   fi
 done
 
+finish_phase topology
 # Both checks are read-only. Join both before checking the queue or
 # allowing the parent to start recovery.
 (
@@ -416,6 +423,7 @@ if [ "$worker_ping_ready" -ne 1 ]; then
   exit 1
 fi
 
+finish_phase worker_ping
 ) &
 worker_probe=$!
 (
@@ -449,17 +457,20 @@ if [ "$ready" -ne 1 ]; then
   exit 1
 fi
 
+finish_phase app_health
 ) &
 app_probe=$!
 probe_status=0
 wait "$worker_probe" || probe_status=1
 wait "$app_probe" || probe_status=1
 [ "$probe_status" -eq 0 ] || exit 1
+finish_phase parallel_health
 
 docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} exec -T -e CELERY_BROKER_URL ingest \
   python /app/scripts/check_queue_health.py \
   --attempts 12 --interval 5 --maximum-heartbeat-age 90 </dev/null >/dev/null
 
+finish_phase queue_health
 if [ "$FINDB_DEPLOY_MODE" = apply ]; then
   nginx_new_id="$(docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} ps -q nginx </dev/null)"
   [ -n "$nginx_new_id" ]
@@ -532,6 +543,7 @@ for dashboard_path in /dashboard/ /dashboard/lookup; do
     wget -q --no-check-certificate --spider "https://127.0.0.1$dashboard_path" </dev/null
 done
 
+finish_phase nginx_health
 # Prove the recreated nginx container reads the current tmpfs lookup key.
 # This is a small, read-only request that only receives the key through the
 # exact same-origin Referer map used by Dashboard lookup requests.
@@ -540,9 +552,11 @@ docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_T
   wget -q --no-check-certificate -O /dev/null --timeout=10 --tries=1 \
     --header="Referer: $lookup_referer" \
     "https://127.0.0.1/api/v1/serve/instruments?page_size=1" </dev/null
+finish_phase lookup_auth
 
 docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} exec -T serve \
   sh -lc 'python /app/scripts/generate_instrument_cache.py' </dev/null >/dev/null
+finish_phase instrument_cache
 docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} exec -T serve \
   sh -lc 'python -c "import os, urllib.request; port=os.getenv(\"PORT\", \"8080\"); urllib.request.urlopen(f\"http://127.0.0.1:{port}/health\", timeout=5)"' \
   </dev/null >/dev/null
@@ -552,6 +566,7 @@ if [ -n "${FINDB_RELEASE_ROOT:-}" ]; then
       "https://${FINDB_PUBLIC_HOST}${dashboard_path}" >/dev/null
   done
 fi
+finish_phase public_health
 echo "findb_aws_deploy=candidate_checks_passed image_refs=exact-digests"
 UP_SCRIPT
 

@@ -312,8 +312,92 @@ def test_journal_is_atomic_private_and_does_not_reuse_stale_temp(tmp_path):
     assert path.stat().st_mode & 0o777 == 0o600
 
 
+LOOKUP_HTML = '<h1 class="title">金融商品查詢</h1>'.encode()
+LOOKUP_URL = "https://example.test/dashboard/lookup"
+
+
+@pytest.mark.parametrize(
+    "status, body, healthy",
+    [
+        (200, LOOKUP_HTML, True),
+        (200, b"<h1>Login</h1>", False),
+        (521, b"", False),
+        (307, b"", False),
+    ],
+)
+def test_lookup_redirect_verifies_final_page(monkeypatch, status, body, healthy):
+    calls = []
+
+    def curl(args, **kwargs):
+        calls.append(args[-1])
+        assert "--globoff" in args and "-L" not in args
+        if len(calls) == 1:
+            data = f"\n307\ntext/html\n{LOOKUP_URL}?p=1".encode()
+        else:
+            data = body + f"\n{status}\ntext/html; charset=utf-8\n".encode()
+        return subprocess.CompletedProcess(args, 0, data)
+
+    monkeypatch.setattr(timing.subprocess, "run", curl)
+    assert timing.lookup_sample("example.test") == ([307, status], healthy)
+    assert calls == [LOOKUP_URL, LOOKUP_URL + "?p=1"]
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "http://example.test/dashboard/lookup?p=1",
+        "https://example.test/login?p=1",
+        "https://example.test@other.test/dashboard/lookup?p=1",
+        "https://example.test:444/dashboard/lookup?p=1",
+        LOOKUP_URL,
+        "",
+    ],
+)
+def test_lookup_rejects_unexpected_redirect(monkeypatch, target):
+    def curl(args, **kwargs):
+        assert args[-1] == LOOKUP_URL
+        return subprocess.CompletedProcess(args, 0, f"\n307\ntext/html\n{target}".encode())
+
+    monkeypatch.setattr(timing.subprocess, "run", curl)
+    assert timing.lookup_sample("example.test") == ([307], False)
+
+
+@pytest.mark.parametrize(
+    "code, content_type, healthy",
+    [
+        (200, "text/html", True),
+        (200, "application/json", False),
+        (521, "text/html", False),
+    ],
+)
+def test_lookup_direct_response(monkeypatch, code, content_type, healthy):
+    def curl(args, **kwargs):
+        data = LOOKUP_HTML + f"\n{code}\n{content_type}\n".encode()
+        return subprocess.CompletedProcess(args, 0, data)
+
+    monkeypatch.setattr(timing.subprocess, "run", curl)
+    assert timing.lookup_sample("example.test") == ([code], healthy)
+
+
+def test_lookup_deadline_and_invalid_page(monkeypatch):
+    times = iter([0, 0, 3.1])
+    monkeypatch.setattr(timing.time, "monotonic", lambda: next(times))
+
+    def curl(args, **kwargs):
+        return subprocess.CompletedProcess(args, 0, f"\n307\ntext/html\n{LOOKUP_URL}?p=1".encode())
+
+    monkeypatch.setattr(timing.subprocess, "run", curl)
+    assert timing.lookup_sample("example.test") == ([307, 0], False)
+    samples = [("a", 200, True), ("b", 521, False), ("c", 200, False), ("d", 200, True)]
+    assert timing.availability(samples)["windows"] == [
+        {"last_success": "a", "first_failure": "b", "status": 521, "recovered": "d"}
+    ]
+
+
 def test_public_probe_preserves_open_windows_and_request_errors():
-    result = timing.availability([("a", 503), ("b", 200), ("c", 0), ("d", 502)])
+    result = timing.availability(
+        [("a", 503, False), ("b", 200, True), ("c", 0, False), ("d", 502, False)]
+    )
     assert result["windows"] == [
         {"last_success": None, "first_failure": "a", "status": 503, "recovered": "b"},
         {"last_success": "b", "first_failure": "c", "status": 0, "recovered": None},

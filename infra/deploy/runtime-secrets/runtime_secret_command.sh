@@ -7,7 +7,7 @@ set +x
 umask 077
 
 usage() {
-  echo "usage: runtime_secret_command.sh --catalog PATH --region REGION --deployment-target staging|production --aws-account-id ID --consumer NAME [--consumer NAME ...] [--map SOURCE=DEST] [--ecr-registry REGISTRY] --docker-login -- COMMAND [ARG ...]" >&2
+  echo "usage: runtime_secret_command.sh --catalog PATH --region REGION --deployment-target staging|production --aws-account-id ID --consumer NAME [--consumer NAME ...] [--source-probe] [--map SOURCE=DEST] [--ecr-registry REGISTRY] --docker-login -- COMMAND [ARG ...]" >&2
   exit 2
 }
 
@@ -17,6 +17,7 @@ deployment_target=""
 aws_account_id=""
 declare -a consumers=()
 declare -a mappings=()
+declare -a loader_options=()
 docker_login_requested=0
 ecr_registry=""
 
@@ -46,6 +47,10 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || usage
       consumers+=("$2")
       shift 2
+      ;;
+    --source-probe)
+      loader_options=(--source-probe)
+      shift
       ;;
     --map)
       [ "$#" -ge 2 ] || usage
@@ -77,6 +82,9 @@ done
 [ -n "$aws_account_id" ] || usage
 [ "${#consumers[@]}" -gt 0 ] || usage
 [ "$#" -gt 0 ] || usage
+if [ "${#loader_options[@]}" -gt 0 ]; then
+  [ "${#consumers[@]}" -eq 1 ] && [ "$docker_login_requested" -eq 0 ] || usage
+fi
 
 if [ "$region" != "ap-southeast-1" ]; then
   echo "runtime_secret_command=failed reason=region_invalid" >&2
@@ -169,6 +177,7 @@ load_consumer() {
   python3 "$loader" \
     --catalog "$catalog" \
     --consumer "$consumer" \
+    ${loader_options[@]+"${loader_options[@]}"} \
     --region "$region" \
     --deployment-target "$deployment_target" \
     --output "$output" \

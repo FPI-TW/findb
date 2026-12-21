@@ -13,6 +13,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event
+from urllib.parse import urlsplit
 
 
 def timestamp(value: str) -> float:
@@ -124,12 +125,12 @@ def report(jobs: list[dict], created_at: str | None = None) -> dict:
     }
 
 
-def availability(samples: list[tuple[str, int]]) -> dict:
+def availability(samples: list[tuple[str, int, bool]]) -> dict:
     # A missing baseline or recovery is an open interval, never zero downtime.
     windows = []
     last_success = None
-    for at, status in samples:
-        if status == 200:
+    for at, status, healthy in samples:
+        if healthy:
             last_success = at
             if windows and windows[-1]["recovered"] is None:
                 windows[-1]["recovered"] = at
@@ -145,46 +146,86 @@ def availability(samples: list[tuple[str, int]]) -> dict:
     return {"sample_count": len(samples), "last_success": last_success, "windows": windows}
 
 
-def probe(host: str) -> None:
-    """Observe public availability independently of the SSM health gate."""
+def lookup_sample(host: str) -> tuple[list[int], bool]:
+    """Allow a single same-origin query redirect within the original time budget."""
     if not re.fullmatch(r"[a-zA-Z0-9.-]+", host):
         raise ValueError("invalid deployment host")
-    stop = Event()
-    signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    samples = []
-    for _ in range(260):
-        started = time.monotonic()
-        at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    path = "/dashboard/lookup"
+    url = f"https://{host}{path}"
+    deadline = time.monotonic() + 3
+    chain = []
+    for hop in range(2):
+        remaining = deadline - time.monotonic()
+        if remaining < 0.001:
+            return [*chain, 0], False
         try:
             response = subprocess.run(
                 [
                     "curl",
                     "-q",
                     "-s",
+                    "--globoff",
                     "--max-time",
-                    "3",
-                    "-o",
-                    "/dev/null",
+                    f"{remaining:.3f}",
+                    "--max-filesize",
+                    "1048576",
                     "-w",
-                    "%{http_code}",
+                    r"\n%{http_code}\n%{content_type}\n%{redirect_url}",
                     "-H",
                     "Cache-Control: no-cache",
-                    f"https://{host}/dashboard/lookup",
+                    url,
                 ],
-                text=True,
                 capture_output=True,
-                timeout=4,
+                timeout=remaining + 0.25,
                 check=True,
             )
-            status = int(response.stdout)
+            body, code, content_type, redirect = response.stdout.rsplit(b"\n", 3)
+            status = int(code)
+            chain.append(status)
+            if status == 200:
+                html = content_type.partition(b";")[0].strip().lower() == b"text/html"
+                return chain, html and re.search(
+                    rb"<h1\b[^>]*>\s*" + "金融商品查詢".encode() + rb"\s*</h1>", body
+                ) is not None
+            if hop or status != 307:
+                break
+            # curl resolves relative Location values but never follows them itself.
+            target = urlsplit(redirect.decode("ascii"))
+            if (
+                target.scheme != "https"
+                or target.netloc.lower() != host.lower()
+                or target.path != path
+                or not target.query
+                or target.fragment
+            ):
+                break
+            url += "?" + target.query
         except (ValueError, OSError, subprocess.SubprocessError):
-            status = 0
-        samples.append((at, status))
-        print(f"deployment_probe at={at} status={status}", flush=True)
+            return [*chain, 0], False
+    return chain, False
+
+
+def probe(host: str) -> None:
+    """Observe public availability independently of the SSM health gate."""
+    stop = Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    samples = []
+    for _ in range(260):
+        started = time.monotonic()
+        at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        chain, healthy = lookup_sample(host)
+        samples.append((at, chain[-1], healthy))
+        print(
+            f"deployment_probe at={at} status={chain[-1]} "
+            f"http_chain={','.join(map(str, chain))} healthy={int(healthy)}",
+            flush=True,
+        )
         if stop.wait(max(0, 5 - (time.monotonic() - started))):
             break
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
-        output.write("### Dashboard 公開入口取樣（目標間隔 5 秒，狀態 0 表示請求失敗）\n\n")
+        output.write(
+            "### Dashboard 公開入口取樣（目標間隔 5 秒，狀態 0 表示請求失敗，200 仍須通過頁面驗證）\n\n"
+        )
         output.write("```json\n" + json.dumps(availability(samples), indent=2) + "\n```\n")
 
 

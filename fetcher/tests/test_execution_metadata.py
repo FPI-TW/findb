@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -314,3 +316,17 @@ def test_universe_mode_is_read_from_installed_descriptor(monkeypatch, tmp_path):
         metadata.dated_universe("finlab", "tw_etf_eod")
     with pytest.raises(metadata.ExecutionMetadataError, match="universe mode"):
         metadata.dated_universe("finlab", "us_equity_eod")
+
+
+@pytest.mark.parametrize(
+    "entry", ["deployment_check", "full_market_cli", "historical_backfill_cli"]
+)
+def test_check_entrypoints_defer_payload_validation_and_r2_setup(entry):
+    # A clean interpreter is needed because other tests use both libraries.
+    code = """
+import importlib, sys
+importlib.import_module('findb_fetcher.' + sys.argv[1])
+assert 'jsonschema' not in sys.modules
+assert 'botocore.config' not in sys.modules
+"""
+    subprocess.run([sys.executable, "-c", code, entry], check=True, timeout=15)

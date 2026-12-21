@@ -337,3 +337,78 @@ esac
     assert len(calls) == (1 if failure == "predeploy" else 2)
     if len(calls) == 2:
         assert "--deployment-target staging --check-only" in calls[1]
+
+
+def test_ingest_startup_probe_preserves_steady_state_and_dependencies():
+    services = yaml.safe_load((ROOT / "docker-compose.prod.yml").read_text())["services"]
+    health = services["ingest"]["healthcheck"]
+    assert health == {**services["serve"]["healthcheck"], "start_interval": "2s"}
+    assert health["interval"] == "15s" and health["start_period"] == "30s"
+    assert health["retries"] == 8 and health["timeout"] == "5s"
+    assert services["dashboard"]["depends_on"]["ingest"]["condition"] == "service_healthy"
+    assert "dashboard" in services["nginx"]["depends_on"]
+
+
+@pytest.mark.parametrize("missing", ["", "version", "inspect", "create"])
+def test_registry_only_buildx_selection(tmp_path, missing):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/production-promote.yml").read_text())
+    steps = workflow["jobs"]["promote"]["steps"]
+    check = next(s for s in steps if s.get("id") == "buildx")
+    fallback = next(s for s in steps if "docker/setup-buildx-action@" in s.get("uses", ""))
+    assert fallback["if"] == "steps.buildx.outputs.available != 'true'"
+    docker = tmp_path / "docker"
+    docker.write_text("""#!/usr/bin/env bash
+set -eu
+case "$*" in
+  'buildx version') [ "$MISSING" != version ] ;;
+  'buildx imagetools inspect --help') [ "$MISSING" != inspect ] && echo --format ;;
+  'buildx imagetools create --help') [ "$MISSING" != create ] && echo --tag ;;
+  *) exit 99 ;;
+esac
+""")
+    docker.chmod(0o755)
+    output = tmp_path / "outputs"
+    output.touch()
+    subprocess.run(
+        ["bash", "-c", check["run"]],
+        check=True,
+        env={
+            **script_env(),
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "MISSING": missing,
+            "GITHUB_OUTPUT": str(output),
+        },
+    )
+    assert output.read_text() == ("" if missing else "available=true\n")
+
+
+def test_findb_phase_timer_reports_the_critical_path_without_command_output():
+    source = (RUNTIME / "deploy_findb_aws.sh").read_text()
+    up = source.split("<<'UP_SCRIPT'\n", 1)[1].split("\nUP_SCRIPT", 1)[0]
+    timer = up.split('compose_file="$1"', 1)[0]
+    script = (
+        timer
+        + """
+finish_phase compose_up
+(finish_phase worker_ping) &
+worker=$!
+(finish_phase app_health) &
+app=$!
+wait "$worker"
+wait "$app"
+finish_phase parallel_health
+"""
+    )
+    result = subprocess.run(["bash", "-c", script], check=True, capture_output=True, text=True)
+    rows = [
+        dict(pair.split("=") for pair in line.split()[1:]) for line in result.stdout.splitlines()
+    ]
+    assert {row["phase"] for row in rows} == {
+        "compose_up",
+        "worker_ping",
+        "app_health",
+        "parallel_health",
+    }
+    assert all(row["unit"] == "findb" and int(row["seconds"]) >= 0 for row in rows)
+    assert up.index('wait "$app_probe"') < up.index("finish_phase parallel_health")
+    assert up.index("finish_phase parallel_health") < up.index("check_queue_health.py")

@@ -151,9 +151,14 @@ def fake_call(state, command, args, parent, environ):
             state["images_prepared"] = True
             state["prepared_images"] = sorted(a for a in args if "@sha256:" in a)
             return 0, ""
+        if ("--source-probe" in args) != ("findb_fetcher.deployment_check" in args):
+            return 99, ""
         if "findb_fetcher.deployment_check" in args:
             state.setdefault("probes", []).append(args[-1])
             return (1 if state.get("fault") == "blocked-" + args[-1] else 0), ""
+        if state.get("fault") == "credential-" + args[args.index("--consumer") + 1]:
+            state["credential_failure"] = True
+            return 1, ""
         # The coordinator waits on this wrapper; a signal for it goes here.
         state["coordinator"] = parent
         separator = args.index("--")
@@ -982,6 +987,18 @@ def test_last_provider_not_ready_blocks_all_replacements(target):
     assert not state.get("provider_images")
     assert_restored(before, state)
     assert pointer == "b" * 64 + "-122-1"
+
+
+@pytest.mark.parametrize("target", ["staging", "production"])
+def test_late_full_credential_failure_restores_previous_batches(target):
+    before = original_rows()
+    result, state, pointer = execute(before, target=target, fault="credential-twse")
+    assert result.returncode != 0 and "transaction_aborted" in result.stderr
+    assert set(state["probes"]) == set(INVENTORY["providers"])
+    assert state["credential_failure"] and state["provider_images"]
+    assert_restored(before, state)
+    assert pointer == "b" * 64 + "-122-1"
+    assert "health_calls" not in state
 
 
 def test_provider_pairs_join_on_failure_before_rollback(tmp_path):

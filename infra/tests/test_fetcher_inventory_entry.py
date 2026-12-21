@@ -91,6 +91,9 @@ def fake_call(s, cmd, a, parent, environ):
                         else fields.get(fmt)
                     )
                 )
+                if "|" in fmt:
+                    fields['{{eq .State.Error ""}}'] = str(not row.get("error", "")).lower()
+                    output = "|".join(fields[part] for part in fmt.split("|"))
                 if output is None:
                     status = 90
                 if (
@@ -118,7 +121,10 @@ def fake_call(s, cmd, a, parent, environ):
                 if (
                     s.get("normal_retirement_active")
                     and row["id"] == "original-current"
-                    and fmt == s.get("normal_field")
+                    and (
+                        s.get("normal_field") == fmt
+                        or (s.get("normal_field", "").strip("{}") in fmt and "|" in fmt)
+                    )
                 ):
                     failure = s["normal_failure"]
                     if failure in ["rc1", "rc81"]:
@@ -132,7 +138,7 @@ def fake_call(s, cmd, a, parent, environ):
                 if name == victim and (
                     row["id"].startswith("new-") or row["id"] == "interrupted-candidate"
                 ):
-                    if fmt == "{{.Config.Image}}" and s["trigger"] == "health-failure":
+                    if "{{.Config.Image}}" in fmt and s["trigger"] == "health-failure":
                         output = "wrong-image"
                     if fmt == "{{.State.ExitCode}}" and s["retirement"] == "exit-137":
                         output = "137"
@@ -238,6 +244,7 @@ def run_entry(
     original_fields=None,
     normal_field=None,
     normal_failure=None,
+    coordinator=False,
 ):
     binaries = tmp_path / "bin"
     fake_daemon.install(binaries, ("docker", "sudo", "sleep"))
@@ -329,6 +336,8 @@ def run_entry(
         "CLOUDFLARE_R2_RAW_ACCESS_KEY_ID": "access-fixture",
         "CLOUDFLARE_R2_RAW_SECRET_ACCESS_KEY": "secret-fixture",
     }
+    if coordinator:
+        env["FETCHER_HEALTH_MODE"] = "coordinator"
     args = [
         str(HELPER),
         "twelve-data",
@@ -839,3 +848,34 @@ docker() {
     )
     assert result.returncode == 0, result.stderr
     assert "runtime_retirement_failed" in result.stderr
+
+
+@pytest.mark.parametrize("kind", ["full", "historical"])
+def test_coordinated_snapshots_cover_all_fields_in_two_queries(tmp_path, kind):
+    result, _, state = run_entry(
+        tmp_path, kind=kind, running=True, trigger="success", coordinator=True
+    )
+    assert result.returncode == 0, result.stderr
+    snapshots = [
+        args[3]
+        for args in state["log"]
+        if args[:3] == ["docker", "inspect", "--format"] and "|" in args[3]
+    ]
+    assert len(snapshots) == 2
+    assert snapshots[0].split("|") == [
+        "{{.Id}}",
+        "{{.State.Running}}",
+        "{{.State.ExitCode}}",
+        "{{.State.OOMKilled}}",
+        '{{eq .State.Error ""}}',
+    ]
+    assert snapshots[1].split("|") == [
+        "{{.Config.Image}}",
+        "{{.Config.User}}",
+        "{{.HostConfig.Memory}}",
+        "{{.State.Status}}",
+        "{{.RestartCount}}",
+    ]
+    assert "deployment_phase unit=fetcher runtime=" in result.stdout
+    assert "control=" in result.stdout
+    assert "source-fixture" not in result.stdout

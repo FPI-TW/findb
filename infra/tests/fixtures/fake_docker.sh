@@ -73,6 +73,13 @@ case "$operation" in
     name="$3"
     status="$(cat "$state_dir/$name")"
     case "$format" in
+      *Config.Image*RestartCount*)
+        printf '%s|10001:10001|%s|%s|0\n' "${FAKE_IMAGE:?}" "${FAKE_MEMORY:-0}" "$status" ;;
+      *State.ExitCode*State.OOMKilled*State.Error*)
+        id="$(ls -i "$state_dir/$name" | awk '{print "fake-" $1}')"
+        running=false
+        if [ "$status" = running ]; then running=true; fi
+        printf '%s|%s|%s|false|true\n' "$id" "$running" "${FAKE_STABLE_EXIT_CODE:-0}" ;;
       *Config.Labels*)
         # Labels belong to an identity and survive rename. Older fixtures may
         # still identify an initial unaccepted container by its fixed name.

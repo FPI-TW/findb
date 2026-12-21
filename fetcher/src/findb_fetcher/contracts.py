@@ -9,10 +9,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from jsonschema import FormatChecker
-from jsonschema.exceptions import SchemaError, ValidationError
-from jsonschema.validators import validator_for
-
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _ROOT_KEYS = {"manifest_version", "contracts"}
 _ENTRY_KEYS = {"path", "schema_id", "schema_version", "sha256"}
@@ -74,6 +70,10 @@ class ContractRegistry:
             ) from exc
 
     def validate(self, schema_id: str, schema_version: int, instance: dict[str, Any]) -> None:
+        from jsonschema import FormatChecker
+        from jsonschema.exceptions import ValidationError
+        from jsonschema.validators import validator_for
+
         contract = self.get(schema_id, schema_version)
         validator_class = validator_for(contract.schema)
         validator = validator_class(contract.schema, format_checker=FormatChecker())
@@ -147,6 +147,10 @@ class ContractRegistry:
                 f"expected {expected_sha256}, got {actual_sha256}"
             )
         schema = self._parse_json(raw_schema, f"contract {relative_path}")
+        # Deployment checks do not construct a registry or validate payloads.
+        from jsonschema.exceptions import SchemaError
+        from jsonschema.validators import validator_for
+
         validator_class = validator_for(schema)
         try:
             validator_class.check_schema(schema)

@@ -226,8 +226,21 @@ summary：總牆鐘、僅 verify/test 阻塞、僅跨 unit 等待、部署淨耗
 FinDB 的 step 另列排除；恢復狀態、preflight、健康、cache 生成、acceptance 與 finalize 仍計入。
 JSON 依 attempt 分開，保留部署 job／step 的 UTC 起訖。首次執行另列觸發到部署完成和初始排隊時間，
 重試不把兩次之間的等待算入 queue。FinDB apply 期間由 runner 每約 5 秒請求一次公開的
-`/dashboard/lookup`，記錄 HTTP 狀態（0 表示請求失敗）、最後成功、首次失敗及恢復時間。沒有基線或
+`/dashboard/lookup`，在 3 秒內最多接受一次同主機 HTTPS、同路徑且帶查詢參數的 307 導向。
+最終須為 HTTP 200、HTML 且主標題為「金融商品查詢」。只記錄狀態碼鏈（0 表示請求失敗）、
+驗證結果、最後成功、首次失敗及恢復時間，不記錄導向網址、參數或回應內容。沒有基線或
 尚未恢復的區間保留空值。取樣僅反映該路徑在觀測期間的可用性，可能受快取或網路影響。
+
+FinDB 的 ingest 在 30 秒啟動期每 2 秒檢查一次，穩定後維持 15 秒。Dashboard 仍等 ingest 健康，
+nginx 仍等 Dashboard 啟動。首次使用時確認兩環境 Docker Compose 都能解析 `start_interval`，
+並核對容器實際啟動設定。較短的探測間隔只能縮短服務就緒到偵測之間的等待，部署仍會停用入口。
+
+在 CloudWatch 依 SSM command ID 篩選 `deployment_phase` 可拆解主機耗時，時間單位為秒。
+FinDB 的 `compose_up` 包含 nginx 替換與等待依賴啟動。`worker_ping` 和 `app_health` 並行，
+計算總時間只取 `parallel_health`。另列 topology、queue、nginx、lookup 認證、快取與公開健康檢查。
+Fetcher 逐一記錄各 runtime 的 `check`、`retire`、`control`、`start`，未包含目錄準備等前置作業。
+以 `deployment_runtime` 的 `probe_provider` 和 `replace_provider` 比較各批耗時，
+每批取最慢一組，勿把同時執行的秒數相加。實際部署總時間仍以 Actions 計時為準。
 
 初始預算為編排 45、建置／promotion 75、preflight 30、apply／health 130、commit 15 秒，共 295 秒。
 重構前（2026-11-09）成功基準：FinDB staging 約 9:01、Fetcher staging 約 10:46（已扣純 FinDB wait）、
@@ -256,6 +269,14 @@ Push 入口在 change policy 選到某 unit 的 CI 時，先以 `infra/deploy/ci
 `Required CI` 必須成功，且該 unit CI workflow 的每個 job 於最新 attempt 皆為 success（PR 略過該 unit 時不算）。
 符合時跳過 `verify` 並在 log 輸出 `ci_evidence=reused` 與 PR／run ID；任何不符或 API 錯誤都輸出
 `ci_evidence=unavailable reason=...` 並照常執行 CI。Staging 手動 candidate 仍跑完整 CI。
+
+共用 AWS 設定步驟只在同一 job 使用剛完成 OIDC 認證的帳號輸出，並與 bootstrap 核對。
+若輸出缺失或在本機直接載入，會以 STS 再確認身分。讀取的 SSM 參數必須為目標帳號、
+區域與路徑的非機密 String。寫入設定時一律重查 STS。不同角色之間不傳遞臨時憑證。
+
+Production promotion 只需複製映像。先檢查 runner 的 Buildx 是否提供所需的 imagetools
+inspect 與 create 選項，缺少時使用固定版本的 setup action。複製前後仍核對 immutable tag 與
+digest。驗證或複製失敗直接中止，不能重建映像代替。
 
 Production promotion 由 protected main 的 driver 核對 staging acceptance、提交證據與 manifest。
 僅限同 repo、main push、同 unit、同 SHA 且建立 bundle 的 run 及其最新 attempt 成功，並核實
@@ -407,13 +428,20 @@ quota debt、unknown liability、cooldown 與 prepared delivery。不同環境�
 首次採用此版部署腳本時，既有主機所連的 Source 必須先提供
 `GET /api/v1/source/scheduler-controls/{scheduler_key}/deployment-readiness`。
 此相容性要求只涉及端點可用性，未建立跨 production workflow 的順序限制。
-使用各 provider 的 Source key，唯讀檢查 desired、所有 catalog lane 的 observed 與最近三個預期週期內的心跳、
+全域預檢只讀取各 provider 的 `runtime/configuration` 與 `api/source/<provider>`，
+驗證後只輸出 Source URL、選用的 private IP 與該 provider 的 Source key。
+每組替換前重新載入並驗證完整憑證，包含 R2 與供應商金鑰。這些額外金鑰若有問題，
+可能在前面批次已替換後才發現，由部署交易統一復原。
+預檢使用各 provider 的 Source key，唯讀檢查 desired、所有 catalog lane 的 observed 與最近三個預期週期內的心跳、
 未結算 owner、historical、prepared work 及處理中的 run。探測不回報 heartbeat。缺少執行線、
 回應過期、身分不符或任何一組未排空，均在登記或替換前拒絕。無既有 Full runtime 的全新安裝無心跳可查，
 仍須通過逐一的停止及 checkpoint 檢查。
 
 兩環境共用同一 bundle 腳本。先登記全部原容器，完整安裝每批最多兩個 provider。
 同一 provider 的 Full、historical 與各 lane 依序更新，共用目錄與 raw marker 的設定持鎖。
+每個 consumer 仍使用原映像執行獨立 `--check`。Full 停止後保留 `--require-stopped` 與 checkpoint
+完整性檢查。舊容器停止後一次查驗 ID、退出碼、運行狀態、OOM 及 Docker 錯誤，
+候選容器另一次查驗映像、使用者、記憶體限制、狀態及重啟次數，任何缺失或不符都中止。
 安裝不完整時逐組執行。任一失敗即停止派新批次，父程序等待同批退出後統一復原。全部 20 個 consumers
 仍須共同健康觀察至少 25 秒。部署並行不開啟抓取，staging 測試一次仍只開一個 provider。
 

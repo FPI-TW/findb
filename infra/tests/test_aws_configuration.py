@@ -13,6 +13,16 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 
 
+def parameter(route, value):
+    return {
+        "Parameter": {
+            "ARN": f"arn:aws:ssm:{route['AWS_REGION']}:{route['AWS_ACCOUNT_ID']}:parameter{route['CONFIGURATION_PATH']}",
+            "Type": "String",
+            "Value": json.dumps(value),
+        }
+    }
+
+
 def document(target, unit):
     route = module.bootstrap(target, unit)
     account = route["AWS_ACCOUNT_ID"]
@@ -81,7 +91,7 @@ def test_cli_rejects_retired_ssm_flag_without_writing(tmp_path, monkeypatch, cap
         if arguments[:2] == ["sts", "get-caller-identity"]:
             return {"Account": route["AWS_ACCOUNT_ID"]}
         if arguments[:2] == ["ssm", "get-parameter"]:
-            return {"Parameter": {"Type": "String", "Value": json.dumps(value)}}
+            return parameter(route, value)
         return {}
 
     source = tmp_path / "deployment.json"
@@ -118,3 +128,65 @@ def test_provider_work_protocol_cannot_be_disabled(target, unit, flag):
     else:
         with pytest.raises(module.ConfigurationError):
             module.validate(value, target=target, unit=unit)
+
+
+@pytest.mark.parametrize("target", ["staging", "production"])
+@pytest.mark.parametrize("unit", ["findb", "fetcher"])
+@pytest.mark.parametrize("mode", ["oidc", "empty", "local", "wrong", "other_parameter"])
+def test_config_load_uses_verified_account_and_exact_parameter(
+    target, unit, mode, tmp_path, monkeypatch
+):
+    route = module.bootstrap(target, unit)
+    export = tmp_path / "github.env"
+    args = [
+        "aws_configuration.py",
+        "load",
+        "--target",
+        target,
+        "--unit",
+        unit,
+        "--github-env",
+        str(export),
+    ]
+    if mode != "local":
+        account = {"empty": "", "wrong": "000000000000"}.get(mode, route["AWS_ACCOUNT_ID"])
+        args += ["--authenticated-account", account]
+    calls = []
+
+    def aws(arguments, region):
+        calls.append(arguments[0])
+        assert region == route["AWS_REGION"]
+        if arguments[0] == "sts":
+            return {"Account": route["AWS_ACCOUNT_ID"]}
+        assert arguments == ["ssm", "get-parameter", "--name", route["CONFIGURATION_PATH"]]
+        response = parameter(route, document(target, unit))
+        if mode == "other_parameter":
+            response["Parameter"]["ARN"] += "-other"
+        return response
+
+    monkeypatch.setattr(module, "aws", aws)
+    monkeypatch.setattr(module.sys, "argv", args)
+    valid = mode not in ("wrong", "other_parameter")
+    assert module.main() == (0 if valid else 1)
+    assert export.exists() == valid
+    assert calls == (
+        ["sts", "ssm"] if mode in ("empty", "local") else [] if mode == "wrong" else ["ssm"]
+    )
+
+
+def test_sync_cannot_accept_a_supplied_account(monkeypatch):
+    args = [
+        "aws_configuration.py",
+        "sync",
+        "--target",
+        "production",
+        "--unit",
+        "findb",
+        "--authenticated-account",
+        module.bootstrap("production", "findb")["AWS_ACCOUNT_ID"],
+    ]
+    monkeypatch.setattr(module.sys, "argv", args)
+    monkeypatch.setattr(module, "aws", lambda *_: pytest.fail("unexpected AWS call"))
+    with pytest.raises(SystemExit) as error:
+        module.main()
+    assert error.value.code == 2
