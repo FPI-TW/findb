@@ -1010,6 +1010,51 @@
       "calendar_required": true
     },
     {
+      "provider": "fmp",
+      "dataset_key": "us_corporate_action",
+      "lane": "default",
+      "market": "US",
+      "calendar_market": "US",
+      "asset_class": "equity",
+      "frequency": "daily",
+      "contract": {
+        "schema_id": "corporate_action_calendar",
+        "current_version": 1,
+        "accepted_versions": [
+          1
+        ]
+      },
+      "lifecycle": "active",
+      "capabilities": {
+        "source": true,
+        "acquisition": true,
+        "historical": "executable"
+      },
+      "schedule": {
+        "timezone": "America/New_York",
+        "local_time": "08:00",
+        "target_date_lag_days": 0
+      },
+      "completion_deadline": {
+        "timezone": "America/New_York",
+        "local_time": "14:00",
+        "trade_date_day_offset": 0
+      },
+      "bounded_monitor": {
+        "enabled": false,
+        "deadline": null
+      },
+      "delivery": {
+        "slot_id": "western_markets_window"
+      },
+      "historical_cohort": "current_release",
+      "historical_requests_per_date": 2,
+      "historical_lookback_days": 10200,
+      "universe_mode": "refreshed",
+      "unlisted_symbols": "none",
+      "calendar_required": true
+    },
+    {
       "provider": "twse",
       "dataset_key": "tw_twse_index_eod",
       "lane": "default",

@@ -22,7 +22,13 @@ from sqlalchemy import String, cast, func, literal, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.canonical import ExchangeDailyQuote, Instrument, IntradayPartition, MarketDataEOD
+from app.models.canonical import (
+    CorporateActionPublication,
+    ExchangeDailyQuote,
+    Instrument,
+    IntradayPartition,
+    MarketDataEOD,
+)
 from app.models.institutional_flow import InstitutionalFlowPublication
 from app.models.provider_work import DEFAULT_LANE
 from app.models.registry import (
@@ -418,7 +424,8 @@ async def _written_symbols(
     """Each date's ``symbols`` whose canonical row this provider wrote, in one query.
 
     An institutional flow feed's symbols are its boards: an exchange's table for
-    the day is one publication per board.
+    the day is one publication per board. A corporate action feed's symbols are its
+    calendar tables, one stored fetch per table and day.
     """
     dataset = await db.get(DatasetRegistry, dataset_key)
     feed = catalog_feed(provider, dataset_key)
@@ -437,6 +444,16 @@ async def _written_symbols(
                 InstitutionalFlowPublication.trade_date.in_(sorted(set(days))),
                 InstitutionalFlowPublication.source == provider,
                 InstitutionalFlowPublication.board.in_(sorted(symbols)),
+            )
+        )
+    elif schema_id == "corporate_action_calendar":
+        rows = await db.execute(
+            select(
+                CorporateActionPublication.trade_date, CorporateActionPublication.table_name
+            ).where(
+                CorporateActionPublication.trade_date.in_(sorted(set(days))),
+                CorporateActionPublication.source == provider,
+                CorporateActionPublication.table_name.in_(sorted(symbols)),
             )
         )
     else:

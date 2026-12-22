@@ -43,6 +43,7 @@ SUPPORTED_DATASETS = (
     "us_index_eod",
     "us_dollar_index_eod",
     "us_equity_fmp_eod",
+    "us_corporate_action",
     "tw_twse_index_eod",
     "tw_tpex_index_eod",
     "tw_twse_institutional_summary",
@@ -535,6 +536,44 @@ def _staged_flow_dataset(dataset_key: str) -> dict[str, Any]:
     )
 
 
+def _staged_corporate_action_dataset(dataset_key: str) -> dict[str, Any]:
+    """FMP's split and dividend calendars: one fixed member per table.
+
+    One request carries a table's whole window, so completeness is the frozen
+    plan's; a row count or a bounded monitor would measure nothing.
+    """
+    feed = _catalog_feed(dataset_key)
+    assert feed.schedule is not None
+    expectation = _eod_delivery_expectation(
+        mode="incremental",
+        market=feed.calendar_market,
+        source=feed.provider,
+        minimum_count=0,
+        slot_id=feed.delivery.slot_id,
+        local_time=time.fromisoformat(feed.schedule.local_time).isoformat(),
+    )
+    expectation["baseline"]["enabled"] = False
+    expectation["record_count"]["action"] = "disabled"
+    expectation["schedule"]["enabled"] = False
+    expectation["missing_delivery"] = {"action": "disabled", "expected_sources": []}
+    config = _catalog_contract_config(dataset_key, currency="USD", delivery_expectation=expectation)
+    config["full_market"] = {
+        "enabled": False,
+        "required": True,
+        "activation_date": None,
+        "calendar_market": feed.calendar_market,
+    }
+    config["source_precedence"] = [feed.provider]
+    return _catalog_dataset(
+        dataset_key,
+        description=(
+            f"Staged {feed.provider} {_contract_label(feed)} split and dividend calendars; "
+            "one fixed member per table"
+        ),
+        config=config,
+    )
+
+
 def _staged_panel_dataset(dataset_key: str) -> dict[str, Any]:
     """Daily panel tables of one publication-time group: one fixed member per table.
 
@@ -681,6 +720,8 @@ DATASETS.extend(
             currency="USD",
             source_precedence=US_EQUITY_SOURCE_PRECEDENCE,
         ),
+        # US equity splits and dividends, FMP's two calendars (#606).
+        _staged_corporate_action_dataset("us_corporate_action"),
         # Taiwan market indices: one dataset per exchange (TWSE, TPEx official).
         _staged_eod_dataset("tw_twse_index_eod", currency="TWD"),
         _staged_eod_dataset("tw_tpex_index_eod", currency="TWD"),
@@ -911,6 +952,7 @@ async def seed_datasets(session: AsyncSession) -> None:
             "us_index_eod",
             "us_dollar_index_eod",
             "us_equity_fmp_eod",
+            "us_corporate_action",
             "tw_twse_index_eod",
             "tw_tpex_index_eod",
             "tw_twse_institutional_summary",
