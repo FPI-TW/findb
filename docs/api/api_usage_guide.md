@@ -324,6 +324,16 @@ Serve只讀canonical tables，且只公開active registry可解析的EOD／minut
     與排名依據的 `net`，`pagination` 附總數與總頁數。
 - `GET /serve/institutional-flows/summary`：三大法人市場彙總金額（TWD），每個板別、每天一列。
   - TWSE 沒印的外資合計與自營商合計，由 FinDB 從組成相加，並標 `reported: false`。
+- `GET /serve/corporate-actions`：FMP 行事曆列出的美股個股分割、合併與現金股息，需要 `us_corporate_action` 為 active。
+  - 查詢方式：`instruments`（最多 50 檔美股個股），或 `start_date` 與 `end_date`（除權息日，紐約日期）取得
+    期間內所有事件；兩者同時給時限定這些標的在該期間的事件。`end_date` 可以是未來的日期。
+  - `action_type` 篩選 `split`、`cash_dividend` 或 `special_cash_dividend`；同一檔同一天每種類型最多一筆。
+  - 分割以 `split_numerator`／`split_denominator` 表示（一拆十為 10／1，二十併一為 1／20），`ratio` 是兩者相除；
+    細分（`forward_split`、`reverse_split`、`stock_dividend` 等）在 `action_subtype`，來源可能修改。
+  - `cash_amount` 是公告當時的每股金額，沒有依之後的分割調整；`/serve/eod` 的價格也沒有依這些事件調整。
+  - 未來的事件仍可能修改（`asof_ts` 是目前數值的抓取時間，`first_seen_at` 是第一次收到的時間）。從行事曆消失的
+    事件不刪除，只有 `include_withdrawn=true` 才回傳，並附 `withdrawn_at`。
+  - 依除權息日（`order`，預設新到舊）、代號、類型排序，cursor 分頁（預設 100、最多 1,000 列）。
 - 恒生指數公司（HSIL）的指數參考資料，只供內部使用；需要 `hk_index_constituents`（變動歷史需要
   `hk_index_changes`）為 active，否則回 `DATASET_NOT_AVAILABLE`：
   - `GET /serve/indexes`：HSI 與 4 個分類指數、HSCI 與 12 個 HSICS 行業指數的代碼、中英文名、父指數、行業、

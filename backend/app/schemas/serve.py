@@ -411,17 +411,20 @@ class DatasetResponse(BaseModel):
         "exchange_quotes",
         "institutional_flows",
         "institutional_flow_summary",
+        "corporate_actions",
     ] = Field(
         description=(
             "Kind of data; `operation_id` names the endpoint that serves it. "
             "`exchange_quotes` is the exchange's official daily report (HKEX), whose values "
             "also correct the `eod` rows. `institutional_flows` and "
             "`institutional_flow_summary` are a TW exchange's three institutional investors "
-            "tables (per security in shares, and market totals in TWD)."
+            "tables (per security in shares, and market totals in TWD). `corporate_actions` "
+            "are US equity splits and dividends by ex-date."
             "\n\n資料種類；`operation_id` 是提供此資料的端點。"
             "`exchange_quotes` 是交易所的官方每日報表（HKEX），其數值也會修正 `eod` 的資料列。"
             "`institutional_flows` 與 `institutional_flow_summary` 是台灣的交易所發布的"
-            "三大法人買賣超表（個股以股數計，市場合計以新台幣計）。"
+            "三大法人買賣超表（個股以股數計，市場合計以新台幣計）。`corporate_actions` 是"
+            "依除權息日排列的美股分割與股息。"
         )
     )
     interval: Literal["1d", "1m", "tick"] = Field(
@@ -2152,3 +2155,127 @@ class PanelRowListResponse(BaseModel):
     range: ResolvedDateRangeResponse = Field(
         description="Dates the query actually covers.\n\n查詢實際涵蓋的日期。"
     )
+
+
+CorporateActionTypeValue = Literal["split", "cash_dividend", "special_cash_dividend"]
+CorporateActionSubtypeValue = Literal[
+    "forward_split",
+    "reverse_split",
+    "stock_dividend",
+    "bonus_issue",
+    "spin_off",
+    "rights_issue",
+    "adr_ratio_change",
+    "unknown",
+]
+
+
+class CorporateActionResponse(BaseModel):
+    action_id: UUID = Field(description="FinDB event identifier.\n\nFinDB 的事件識別碼。")
+    instrument: InstrumentSummaryResponse = Field(
+        description="The US equity the event belongs to.\n\n事件所屬的美股個股。"
+    )
+    action_type: CorporateActionTypeValue = Field(
+        description=(
+            "`split` (every share-count change: splits, reverse splits, stock dividends and "
+            "the like), `cash_dividend` or `special_cash_dividend`. One instrument has at most "
+            "one event of each type on an ex-date."
+            "\n\n`split`（所有改變股數的事件：分割、合併、股票股利等）、`cash_dividend` 或 "
+            "`special_cash_dividend`。同一標的在同一除權息日每種類型最多一筆。"
+        )
+    )
+    action_subtype: CorporateActionSubtypeValue | None = Field(
+        default=None,
+        description=(
+            "Kind of share-count change for a `split`: `forward_split`, `reverse_split`, "
+            "`stock_dividend`, `bonus_issue`, `spin_off`, `rights_issue`, `adr_ratio_change` "
+            "or `unknown`; null for dividends. The provider may revise it."
+            "\n\n`split` 的細分：`forward_split`、`reverse_split`、`stock_dividend`、"
+            "`bonus_issue`、`spin_off`、`rights_issue`、`adr_ratio_change` 或 `unknown`；"
+            "股息為 null。來源可能修改。"
+        ),
+    )
+    ex_date: date = Field(
+        description=(
+            "Ex-date in New York (YYYY-MM-DD): the first trading day the price reflects the "
+            "event.\n\n除權息日（紐約日期，YYYY-MM-DD）：價格開始反映事件的第一個交易日。"
+        )
+    )
+    record_date: date | None = Field(default=None, description="Record date.\n\n登記日。")
+    pay_date: date | None = Field(default=None, description="Payment date.\n\n發放日。")
+    declaration_date: date | None = Field(default=None, description="Declaration date.\n\n宣告日。")
+    split_numerator: int | None = Field(
+        default=None,
+        description=(
+            "Shares after the change, per `split_denominator` shares before: 10 and 1 for a "
+            "10-for-1 split, 1 and 20 for a 1-for-20 reverse split; null for dividends."
+            "\n\n每 `split_denominator` 股變動後的股數：一拆十為 10 與 1，二十併一為 1 與 20；"
+            "股息為 null。"
+        ),
+    )
+    split_denominator: int | None = Field(
+        default=None,
+        description="Shares before the change; null for dividends.\n\n變動前的股數；股息為 null。",
+    )
+    ratio: Decimal | None = Field(
+        default=None,
+        description=(
+            "`split_numerator` / `split_denominator` to 8 decimals: 10 for a 10-for-1 split, "
+            "0.05 for a 1-for-20 reverse split; null for dividends."
+            "\n\n`split_numerator` / `split_denominator`，取到小數 8 位：一拆十為 10，"
+            "二十併一為 0.05；股息為 null。"
+        ),
+    )
+    cash_amount: Decimal | None = Field(
+        default=None,
+        description=(
+            "Cash paid per share as announced, not adjusted for later splits; null for splits. "
+            "An ADR's amount is the provider's US dollar conversion and is revised more often."
+            "\n\n公告當時的每股現金金額，沒有依之後的分割調整；分割為 null。ADR 的金額是來源"
+            "換算的美元金額，修改較多。"
+        ),
+    )
+    currency: str | None = Field(
+        default=None, description="Currency of `cash_amount`.\n\n`cash_amount` 的幣別。"
+    )
+    frequency: str | None = Field(
+        default=None,
+        description=(
+            "Dividend frequency as the provider labels it, e.g. `Quarterly`, `Special`; null "
+            "for splits.\n\n來源標示的股息頻率，例如 `Quarterly`、`Special`；分割為 null。"
+        ),
+    )
+    source: str = Field(description="Provider name, e.g. `fmp`.\n\n供應商名稱，例如 `fmp`。")
+    first_seen_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When FinDB first received the event (UTC); later revisions keep it."
+            "\n\nFinDB 第一次收到這筆事件的時間（UTC）；之後的修改不會改變它。"
+        ),
+    )
+    asof_ts: datetime = Field(
+        description=(
+            "When the provider's fetch that wrote these values was taken (UTC)."
+            "\n\n寫入目前數值的那次抓取時間（UTC）。"
+        )
+    )
+    withdrawn_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When the event disappeared from the provider's calendar (UTC); null while it is "
+            "listed. Withdrawn events are returned only with `include_withdrawn=true`."
+            "\n\n事件從來源行事曆消失的時間（UTC）；仍在行事曆中為 null。只有 "
+            "`include_withdrawn=true` 時才回傳已消失的事件。"
+        ),
+    )
+
+
+class CorporateActionListResponse(BaseModel):
+    success: Literal[True] = Field(default=True, description=SUCCESS)
+    data: list[CorporateActionResponse] = Field(
+        description=(
+            "Events ordered by ex-date (see `order`), symbol and type."
+            "\n\n事件依除權息日（見 `order`）、代號與類型排序。"
+        )
+    )
+    pagination: CursorPaginationInfo = Field(description=CURSOR_PAGINATION)

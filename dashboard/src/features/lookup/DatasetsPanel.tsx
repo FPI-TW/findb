@@ -37,6 +37,7 @@ export const OPERATION_PATHS: Readonly<Record<string, string>> = {
   list_exchange_quotes: "/exchange-quotes",
   list_institutional_flows: "/institutional-flows",
   list_institutional_flow_summary: "/institutional-flows/summary",
+  list_corporate_actions: "/corporate-actions",
 }
 
 const ALL = "ALL"
