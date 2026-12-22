@@ -324,6 +324,20 @@ async def _active_registry_scopes(
                     raise ValueError("duplicate active institutional flow scope")
                 flows.append(FlowScope(row.dataset_key, kind, board, source))
                 continue
+            if schema_id == "corporate_action_calendar":
+                # FMP's split and dividend calendars live in the corporate action
+                # tables, not in the scopes these describe. A correctly declared
+                # dataset is not one of them; a wrong one fails closed.
+                sources = {source.strip().lower() for source in declaration.allowed_sources}
+                if (
+                    set(declaration.accepted_schema_versions) != {1}
+                    or declaration.defaults.market != market
+                    or declaration.defaults.asset_class != asset_class
+                    or (market, asset_class, frequency) != ("US", "equity", "daily")
+                    or sources != {"fmp"}
+                ):
+                    raise ValueError("active corporate action dataset declaration is invalid")
+                continue
             if schema_id == "exchange_daily_quote":
                 # The official table is not a read model of its own; its values are
                 # served through the market_data_eod rows they correct.

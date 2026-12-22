@@ -373,6 +373,35 @@ TWSE 與 TPEx 每個交易日各發布兩張三大法人表：市場彙總（TWD
   - Canonical tables 是 `institutional_flow_publication`、`institutional_flow_summary`、`institutional_flow_stock`。
     寫入時記下 `run_id`，delivery evidence 以板別記為 data。
 
+## `corporate_action_calendar.v1`
+
+FMP 的分割與股息行事曆（#606）。一個請求只送一張表，`data` 只有一列，這一列的 `symbol` 是表名（`splits` 或
+`dividends`），也就是 daily plan 的成員。
+
+- **共同規則**
+  - 只有 `fmp` 可以送；`delivery_mode` 只能是 `incremental` 或 `backfill`。
+  - batch 必須帶 `source_raw_ref` 與 `source_raw_sha256`，指向列出各頁原始回應的清單。
+  - `trade_date` 必須等於 `batch.data_date`。`window_start`、`window_end` 是這次交付涵蓋的除權息日範圍（含兩端），
+    最長 400 天。
+- **資料列**
+  - by-reference：Raw R2 裡的 JSON 物件 `{"columns": [...], "rows": [[...], ...]}`，欄位順序公布在 schema 的
+    `x-findb-row-layouts`（依表名）。請求帶 `rows_ref`、`rows_sha256`、`rows_bytes`、`row_count`，`rows_format` 為 `json`；
+    `row_count` 最多 100,000，`rows_bytes` 最多 32 MiB。
+  - `splits`：`symbol`、`ex_date`、`numerator`、`denominator`（正整數）、`provider_type`。
+  - `dividends`：`symbol`、`ex_date`、`cash_amount`（十進位字串）、`record_date`、`pay_date`、`declaration_date`、`frequency`。
+  - 代號是 FMP 的寫法，`-` 在寫入時換成 `.`（`BF-B` → `BF.B`）。
+- **DQ**
+  - 資料列物件的 sha、大小、列數或欄位不符；比例不是正整數、金額為負、`ex_date` 不在範圍內；同一檔、同一天、同一類別
+    有兩列；或這次交付會讓範圍內超過 20% 的既有事件（至少 20 筆時）被標記為消失：整張表都不寫入，記一筆
+    `CORPORATE_ACTION_TABLE_REJECTED` error，已存的事件不變，該成員當天沒有交付證據。
+  - 新增或內容改變的事件：比例 1 比 1 的分割、超過前一日收盤 50% 的現金股息、`ex_date` 不是交易日，各記 warning。
+- **寫入**
+  - 只連到既有的美股個股，且除權息日不早於該商品最早一筆行情；查不到的列不寫入，只計數。
+  - 以（表、範圍）為單位整段取代這個來源的事件：範圍內原本有、這次沒有的事件保留並記下 `withdrawn_at`，之後又出現就
+    清除標記。`source_fetched_at` 較早的送達記為 precedence rejected。
+  - Canonical tables 是 `corporate_action` 與 `corporate_action_publication`。寫入時記下 `run_id`，delivery evidence
+    以表名記為 data。
+
 ## Frozen universe 與 daily plan protocol
 
 Control protocol v1 定義在 `backend/app/schemas/full_market.py`，與 ingest JSON Schema

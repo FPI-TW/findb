@@ -1,11 +1,12 @@
 # Provider metadata
 
-`backend/configs/provider_catalog.v1.json` 定義八個 providers／二十四條 feeds：
+`backend/configs/provider_catalog.v1.json` 定義八個 providers／二十五條 feeds：
 Twelve Data US EOD（`us_equity_eod`，只走回補：`acquisition=false`、沒有排程，補 FMP 美股日線沒有的標的）、FactSet HK EOD、HKEX 官方每日行情（`hk_equity_official_eod`，契約 `exchange_daily_quote.v1`）、同一個 HKEX runtime 讀取的 HSIL 恒指參考資料（`hk_index_constituents`、`hk_index_changes`，契約 `index_constituents.v1`、`index_constituent_changes.v1`，固定成員、只走 daily）、
 FMP 市場指數日線（`hk_index_eod`、`us_index_eod` 與 `us_dollar_index_eod`，契約 `market_eod.v2`，`asset_class` 為 `index`；
 同一市場可有多個指數 dataset，Serve 依市場與資產類別讀取，`/datasets` 以各 dataset 自己寫入的資料計算涵蓋範圍）、
 FMP 美股個股日線 `us_equity_fmp_eod`（契約 `market_eod.v2`，每日抓取、在 `equity` 執行線，見
 [full_market](../operations/full_market.md) 的「美股日線：FMP 為主、Twelve Data 補缺」）、
+FMP 美股分割與股息行事曆 `us_corporate_action`（契約 `corporate_action_calendar.v1`，每天兩個固定成員：`splits`、`dividends`）、
 TWSE 加權指數與 TPEx 櫃買指數的官方日線（`tw_twse_index_eod`、`tw_tpex_index_eod`，契約 `market_eod.v2`，各自一個 provider）、
 兩個交易所的三大法人市場彙總與個股表（`tw_<board>_institutional_summary`、`tw_<board>_institutional_stock`，契約
 `institutional_flow_summary.v1`／`institutional_flow_stock.v1`，每天一個固定成員：板別）、

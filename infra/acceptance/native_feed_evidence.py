@@ -28,6 +28,7 @@ UNSAMPLED_SCHEMAS = frozenset(
         "index_constituents",
         "index_constituent_changes",
         "panel_table",
+        "corporate_action_calendar",
     }
 )
 

@@ -17,7 +17,22 @@ from tests.migration_database import get_active_migration_database_factory, run_
 
 def test_the_preflight_inspects_the_latest_schedule_revision():
     module = migration_module()
-    assert module.revision == "567a2df20b6e"
+    assert module.revision == "7062738ebc37"
+    # FMP's corporate action calendars joined (#606): 08:00 New York, no monitor clock;
+    # FMP's control keeps its earliest feed's clock, and no other target moved.
+    assert module.FEEDS["us_corporate_action"] == (
+        "fmp",
+        "America/New_York",
+        "08:00:00",
+        (),
+        None,
+        0,
+    )
+    institutional = import_module("migrations.versions.567a2df20b6e_tw_institutional_schedule")
+    assert module.CONTROLS == institutional.CONTROLS
+    assert {k: v for k, v in module.FEEDS.items() if k != "us_corporate_action"} == (
+        institutional.FEEDS
+    )
     # FMP's US equity feed joined the daily feeds (#932): 17:30 New York, no monitor clock.
     assert module.FEEDS["us_equity_fmp_eod"] == (
         "fmp",
@@ -134,7 +149,7 @@ async def test_a_database_at_head_is_compliant_with_the_preflight():
 
 @pytest.mark.asyncio
 async def test_tw_institutional_schedule_upgrade_and_downgrade_preserve_operator_settings():
-    module = migration_module()
+    module = import_module("migrations.versions.567a2df20b6e_tw_institutional_schedule")
     keys = (
         "tw_tpex_institutional_stock",
         "tw_tpex_institutional_summary",

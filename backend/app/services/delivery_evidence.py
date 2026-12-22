@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.canonical import (
+    CorporateActionPublication,
     ExchangeDailyQuote,
     FuturesContract,
     FuturesContractEOD,
@@ -111,6 +112,21 @@ async def record_delivery_evidence(db: AsyncSession, run: IngestionRun) -> None:
                     InstitutionalFlowPublication.run_id == run.run_id
                 )
             )
+        )
+    elif run.schema_id == "corporate_action_calendar":
+        # The table is the plan member. Its stored fetch of the day names the run that
+        # wrote it, rows or none; a stale fetch keeps the newer run and stands for none.
+        written = (
+            set(
+                await db.scalars(
+                    select(CorporateActionPublication.table_name).where(
+                        CorporateActionPublication.run_id == run.run_id,
+                        CorporateActionPublication.trade_date == run.batch_data_date,
+                    )
+                )
+            )
+            if run.batch_data_date is not None
+            else set()
         )
     elif run.schema_id in INDEX_REFERENCE_SCHEMAS:
         # A document part stands for its member once it is kept: stored by this run,

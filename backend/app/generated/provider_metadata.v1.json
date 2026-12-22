@@ -460,6 +460,51 @@
       "unlisted_symbols": "none"
     },
     {
+      "asset_class": "equity",
+      "bounded_monitor": {
+        "deadline": null,
+        "enabled": false
+      },
+      "calendar_market": "US",
+      "calendar_required": true,
+      "capabilities": {
+        "acquisition": true,
+        "historical": "executable",
+        "source": true
+      },
+      "completion_deadline": {
+        "local_time": "14:00",
+        "timezone": "America/New_York",
+        "trade_date_day_offset": 0
+      },
+      "contract": {
+        "accepted_versions": [
+          1
+        ],
+        "current_version": 1,
+        "schema_id": "corporate_action_calendar"
+      },
+      "dataset_key": "us_corporate_action",
+      "delivery": {
+        "slot_id": "western_markets_window"
+      },
+      "frequency": "daily",
+      "historical_cohort": "current_release",
+      "historical_lookback_days": 10200,
+      "historical_requests_per_date": 2,
+      "lane": "default",
+      "lifecycle": "active",
+      "market": "US",
+      "provider": "fmp",
+      "schedule": {
+        "local_time": "08:00",
+        "target_date_lag_days": 0,
+        "timezone": "America/New_York"
+      },
+      "universe_mode": "refreshed",
+      "unlisted_symbols": "none"
+    },
+    {
       "asset_class": "index",
       "bounded_monitor": {
         "deadline": null,
@@ -1296,6 +1341,7 @@
     ],
     "fmp": [
       "hk_index_eod",
+      "us_corporate_action",
       "us_dollar_index_eod",
       "us_equity_fmp_eod",
       "us_index_eod"
@@ -1322,5 +1368,5 @@
       "tw_twse_institutional_summary"
     ]
   },
-  "source_sha256": "d9e47508061a968d23a78a01b0fada59bdf446ec3d8aeccda51d3472e6743696"
+  "source_sha256": "b6695e5dac4a53f55addfcd7a166a2b04c60b7866a962652e575fe72bc6a1322"
 }
