@@ -142,3 +142,47 @@ async def test_other_apis_keep_fastapi_error_formats(client: AsyncClient):
     missing = await client.get("/api/v1/admin/no-such-route")
     assert missing.status_code == 404
     assert missing.json() == {"detail": "Not Found"}
+
+
+@pytest.mark.asyncio
+async def test_lookup_database_timeout_returns_a_bounded_error(client, test_session, monkeypatch):
+    from sqlalchemy import text
+
+    from app.services import serve
+
+    async def blocked(db):
+        await db.execute(text("SELECT pg_sleep(1)"))
+
+    monkeypatch.setattr(serve, "list_datasets", blocked)
+    await test_session.execute(text("SET LOCAL statement_timeout='50ms'"))
+    response = await client.get("/api/v1/serve/datasets")
+    assert response.status_code == 503
+    assert _detail(response)["code"] == "LOOKUP_TIMEOUT"
+    assert "pg_sleep" not in response.text
+    await test_session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_lookup_larger_pages_only_for_instruments(client, test_session):
+    from scripts.reconcile_deployment_credentials import LOOKUP_SERVE_SPEC
+
+    key = await _serve_key(
+        test_session,
+        owner="deployment",
+        name=LOOKUP_SERVE_SPEC.name,
+        page_size_limit=LOOKUP_SERVE_SPEC.page_size_limit,
+    )
+    headers = {get_settings().API_KEY_HEADER: key}
+    page = await client.get("/api/v1/serve/instruments?page_size=1000", headers=headers)
+    assert page.status_code == 200
+    assert page.json()["pagination"]["page_size"] == 1000
+    for path in ["eod", "futures/contracts", "intraday/bars"]:
+        response = await client.get("/api/v1/serve/" + path + "?page_size=101", headers=headers)
+        assert response.status_code == 400
+        assert _detail(response)["details"]["limit"] == 100
+    small = await _serve_key(test_session, page_size_limit=50)
+    limited = await client.get(
+        "/api/v1/serve/instruments?page_size=1000", headers={get_settings().API_KEY_HEADER: small}
+    )
+    assert limited.status_code == 400
+    assert _detail(limited)["details"]["limit"] == 50

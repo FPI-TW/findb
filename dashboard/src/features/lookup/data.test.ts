@@ -87,7 +87,53 @@ describe("lookup API client", () => {
       .mockResolvedValueOnce(response(lookupPayload(2, 2)))
     expect(await loadAllLookupItems(DEFAULT_SEARCH)).toHaveLength(2)
     const urls = fetchMock.mock.calls.map(([url]) => String(url))
-    expect(urls.every(url => url.includes("page_size=100"))).toBe(true)
+    expect(urls.map(url => new URL(url).searchParams.get("page_size"))).toEqual(
+      ["1000", "1000"]
+    )
+  })
+
+  it("respects the key limit and keeps all CSV pages in order", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        response(
+          {
+            detail: {
+              code: "PAGE_SIZE_EXCEEDS_KEY_LIMIT",
+              message: "too large",
+              details: { limit: 100 },
+            },
+          },
+          false
+        )
+      )
+      .mockResolvedValueOnce(response(lookupPayload(1, 4)))
+      .mockResolvedValueOnce(response(lookupPayload(2, 4)))
+      .mockResolvedValueOnce(response(lookupPayload(3, 4)))
+      .mockResolvedValueOnce(response(lookupPayload(4, 4)))
+    const items = await loadAllLookupItems({
+      ...DEFAULT_SEARCH,
+      q: "AAPL",
+      p: 3,
+    })
+    expect(items.map(item => item.instrument_id)).toEqual([
+      "instrument-1",
+      "instrument-2",
+      "instrument-3",
+      "instrument-4",
+    ])
+    expect(
+      fetchMock.mock.calls.map(([url]) => {
+        const params = new URL(String(url)).searchParams
+        return [params.get("page"), params.get("page_size"), params.get("q")]
+      })
+    ).toEqual([
+      ["1", "1000", "AAPL"],
+      ["1", "100", "AAPL"],
+      ["2", "100", "AAPL"],
+      ["3", "100", "AAPL"],
+      ["4", "100", "AAPL"],
+    ])
   })
 
   it("reads parameter lists without client-side credentials", async () => {

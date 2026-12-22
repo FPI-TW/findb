@@ -2313,7 +2313,10 @@ esac
         assert not after_marker.exists()
 
 
-def test_findb_up_script_isolates_docker_stdin_before_nginx_replacement(tmp_path: Path) -> None:
+@pytest.mark.parametrize("valid_catalog", [True, False])
+def test_findb_up_script_isolates_docker_stdin_before_nginx_replacement(
+    tmp_path: Path, valid_catalog: bool
+) -> None:
     deploy = (REPO_ROOT / "infra/deploy/runtime-secrets/deploy_findb_aws.sh").read_text(
         encoding="utf-8"
     )
@@ -2344,6 +2347,7 @@ case "$1" in
         printf '%s' '[{"name":"findb.normalize.v1","durable":true},{"name":"findb.normalize.dlq.v1","durable":true}]'
         ;;
       *"celery -A app.task_queue inspect ping --timeout=10"*) : ;;
+      *"/api/v1/serve/datasets") printf '%s' "$FAKE_CATALOG" ;;
       *" exec "*) : ;;
       *) exit 90 ;;
     esac
@@ -2389,12 +2393,25 @@ esac
             "FAKE_DOCKER_LOG": str(docker_log),
             "FAKE_NGINX_STATE": str(state_file),
             "FAKE_AFTER_UP_SCRIPT": str(marker),
+            "FAKE_CATALOG": json.dumps(
+                {
+                    "success": True,
+                    "data": [{"dataset_key": "tw_equity_eod", "coverage": {}}]
+                    if valid_catalog
+                    else [],
+                }
+            ),
             "FINDB_DEPLOY_MODE": "activate",
             "FINDB_PUBLIC_HOST": "findb.example.test",
             "IMAGE_TAG": "a" * 40,
         },
     )
 
+    if not valid_catalog:
+        assert completed.returncode != 0
+        assert "lookup_datasets_unavailable" in completed.stderr
+        assert not marker.exists()
+        return
     assert completed.returncode == 0, completed.stderr
     assert marker.exists()
     commands = docker_log.read_text(encoding="utf-8").splitlines()

@@ -7,11 +7,14 @@ becomes the tool name and the descriptions become what the agent reads. The
 English wording is what agents depend on; change it only on purpose.
 """
 
+from collections.abc import AsyncIterator
 from datetime import date, time
 from typing import Annotated, Any, Literal, NamedTuple, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -140,8 +143,10 @@ def _errors(
                 "（`details.limit`）；請改用較小的 `page_size` 重試。",
             )
         ]
-    for status, text in (extra or {}).items():
-        descriptions.setdefault(status, []).extend([text] if isinstance(text, Text) else text)
+    for status, description in (extra or {}).items():
+        descriptions.setdefault(status, []).extend(
+            [description] if isinstance(description, Text) else description
+        )
     return {
         status: {"model": ServeErrorResponse, "description": _bilingual(*texts)}
         for status, texts in sorted(descriptions.items())
@@ -188,6 +193,33 @@ CONFIGURATION_INVALID = Text(
     "`SERVE_CONFIGURATION_INVALID`: the dataset catalog is misconfigured; retry later.",
     "`SERVE_CONFIGURATION_INVALID`：資料集目錄設定有誤；請稍後重試。",
 )
+LOOKUP_ERRORS = [
+    CONFIGURATION_INVALID,
+    Text(
+        "`LOOKUP_TIMEOUT`: the database cancelled a long lookup. Retry later.",
+        "`LOOKUP_TIMEOUT`：資料庫已取消耗時過長的查詢，請稍後重試。",
+    ),
+]
+
+
+async def _lookup_db(db: AsyncSession = Depends(get_db)) -> AsyncIterator[AsyncSession]:
+    """Bound each read in PostgreSQL even if the HTTP client goes away."""
+    try:
+        # Transaction-local only. Keep any shorter timeout imposed by the database.
+        await db.execute(
+            text("""
+            SELECT set_config('statement_timeout', '2000', true)
+            WHERE current_setting('statement_timeout')::interval = interval '0'
+               OR current_setting('statement_timeout')::interval > interval '2 seconds'
+        """)
+        )
+        yield db
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != "57014":
+            raise
+        raise serve_error(503, "LOOKUP_TIMEOUT", "Lookup cancelled. Retry later.") from exc
+
+
 CALENDAR_MARKETS = Text("`TW`, `US`, `HK`, `CN` or `TAIFEX`", "`TW`、`US`、`HK`、`CN` 或 `TAIFEX`")
 CALENDAR_MARKET_DESCRIPTION = (
     f"Calendar market: {CALENDAR_MARKETS.en}.\n\n日曆市場：{CALENDAR_MARKETS.zh}。"
@@ -267,11 +299,11 @@ def _page_size(default: int, maximum: int) -> Any:
         "與已儲存的日期範圍。請先呼叫此端點，了解有哪些市場與資料類型。舊版分 K"
         "（`list_minute_bars`）僅為歷史資料，不列在此處。"
     ),
-    responses=_errors({503: CONFIGURATION_INVALID}),
+    responses=_errors({503: LOOKUP_ERRORS}),
 )
 async def get_datasets(
     _: str | None = Depends(verify_serve_api_key),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(_lookup_db),
 ) -> DatasetListResponse:
     return await serve_queries.list_datasets(db)
 
@@ -291,7 +323,7 @@ async def get_datasets(
         "代號排在最前。已知市場與代號時，改用 `resolve_instruments`。每筆結果的 `coverage` "
         "顯示各端點已儲存的日期範圍。使用頁碼分頁，並回傳總數。"
     ),
-    responses=_errors({503: CONFIGURATION_INVALID}, paginated=True),
+    responses=_errors({503: LOOKUP_ERRORS}, paginated=True),
 )
 async def get_instruments(
     q: Annotated[
@@ -365,9 +397,9 @@ async def get_instruments(
     ] = None,
     sort_dir: Annotated[SortDirection, Query(description="Sort direction.\n\n排序方向。")] = "asc",
     page: Annotated[int, Query(ge=1, description=PAGE_DESCRIPTION)] = 1,
-    page_size: Annotated[int, _page_size(50, 100)] = 50,
+    page_size: Annotated[int, _page_size(50, 1000)] = 50,
     _: str | None = Depends(verify_paginated_serve_api_key(50)),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(_lookup_db),
 ) -> InstrumentListResponse:
     return await serve_queries.list_instruments(
         db,
@@ -1054,7 +1086,7 @@ async def get_futures_eod(
                 DATASET_NOT_AVAILABLE,
                 INVALID_CURSOR,
             ],
-            503: CONFIGURATION_INVALID,
+            503: LOOKUP_ERRORS,
         },
         paginated=True,
     ),
@@ -1082,7 +1114,7 @@ async def get_futures_contracts(
     cursor: CursorQuery = None,
     page_size: Annotated[int, _page_size(100, 1000)] = 100,
     _: str | None = Depends(verify_paginated_serve_api_key(100)),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(_lookup_db),
 ) -> FuturesContractListResponse:
     return await serve_queries.list_futures_contracts(
         db, product_code=product_code, active_on=active_on, cursor=cursor, page_size=page_size
@@ -1465,11 +1497,11 @@ AsOfQuery = Annotated[
         "上層指數、行業、最早公布的變動、第一份與最新一份已儲存的成分股報表，以及目前成分股數量。"
         + HSIL_USE.zh
     ),
-    responses=_errors({422: INDEXES_NOT_ACTIVE, 503: CONFIGURATION_INVALID}),
+    responses=_errors({422: INDEXES_NOT_ACTIVE, 503: LOOKUP_ERRORS}),
 )
 async def list_indexes(
     _: str | None = Depends(verify_serve_api_key),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(_lookup_db),
 ) -> IndexListResponse:
     return await serve_indexes.list_indexes(db)
 

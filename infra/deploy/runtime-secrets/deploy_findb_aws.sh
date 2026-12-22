@@ -552,6 +552,26 @@ docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_T
   wget -q --no-check-certificate -O /dev/null --timeout=10 --tries=1 \
     --header="Referer: $lookup_referer" \
     "https://127.0.0.1/api/v1/serve/instruments?page_size=1" </dev/null
+# A healthy page shell and a one-row instrument request can both pass while
+# the default Lookup tab times out. Validate its actual response without logging it.
+if ! docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} exec -T nginx \
+  wget -q --no-check-certificate -O - --timeout=10 --tries=1 \
+    --header="Referer: $lookup_referer" \
+    "https://127.0.0.1/api/v1/serve/datasets" </dev/null | python3 -c '
+import json, sys
+try:
+    payload = json.load(sys.stdin)
+    rows = payload["data"]
+    if payload["success"] is not True or not isinstance(rows, list) or not rows:
+        sys.exit(1)
+    if not all(row["dataset_key"] and isinstance(row["coverage"], dict) for row in rows):
+        sys.exit(1)
+except (ValueError, KeyError, TypeError):
+    sys.exit(1)
+'; then
+  echo "findb_aws_deploy=failed reason=lookup_datasets_unavailable" >&2
+  exit 1
+fi
 finish_phase lookup_auth
 
 docker compose -f "$compose_file" ${FINDB_TRANSACTION_COMPOSE_FILE:+-f "$FINDB_TRANSACTION_COMPOSE_FILE"} exec -T serve \

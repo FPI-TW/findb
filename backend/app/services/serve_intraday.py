@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.canonical import Instrument, IntradayPartition
+from app.models.lookup import LookupCoverage
 from app.schemas.serve import (
     CursorPaginationInfo,
     InstrumentSummaryResponse,
@@ -599,10 +600,10 @@ async def intraday_dataset_coverage(
     first, latest, symbols = (
         await db.execute(
             select(
-                func.min(IntradayPartition.trade_date),
-                func.max(IntradayPartition.trade_date),
-                func.count(func.distinct(IntradayPartition.symbol)),
-            ).where(IntradayPartition.dataset_key == dataset_key)
+                func.min(LookupCoverage.first_date),
+                func.max(LookupCoverage.latest_date),
+                func.count(),
+            ).where(LookupCoverage.dataset_key == dataset_key)
         )
     ).one()
     return first, latest, int(symbols or 0)
@@ -624,16 +625,14 @@ async def intraday_instrument_coverage(
         return {}
     rows = await db.execute(
         select(
-            IntradayPartition.dataset_key,
-            IntradayPartition.symbol,
-            func.min(IntradayPartition.trade_date),
-            func.max(IntradayPartition.trade_date),
+            LookupCoverage.dataset_key,
+            LookupCoverage.member,
+            LookupCoverage.first_date,
+            LookupCoverage.latest_date,
+        ).where(
+            LookupCoverage.dataset_key.in_(sorted({key for key, _ in wanted})),
+            LookupCoverage.member.in_(sorted({symbol for _, symbol in wanted})),
         )
-        .where(
-            IntradayPartition.dataset_key.in_(sorted({key for key, _ in wanted})),
-            IntradayPartition.symbol.in_(sorted({symbol for _, symbol in wanted})),
-        )
-        .group_by(IntradayPartition.dataset_key, IntradayPartition.symbol)
     )
     result: dict[tuple[UUID, RecordKind], IntradayCoverageResponse] = {}
     for dataset_key, symbol, first, latest in rows:

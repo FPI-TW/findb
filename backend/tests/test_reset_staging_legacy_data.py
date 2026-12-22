@@ -358,6 +358,7 @@ async def test_apply_truncates_mutable_tables_and_preserves_protected_tables(tes
 
             assert report.mode == "apply"
             assert report.before["public.market_data_eod"] == 1
+            assert report.before["public.lookup_coverage"] == 1
             assert report.before["raw.market_payload"] == 1
             assert all(report.after[table_name] == 0 for table_name in TARGET_TABLES)
             assert report.after["public.dataset_registry"] == 1

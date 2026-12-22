@@ -217,6 +217,19 @@ Image prune 移至獨立 `Deployment image maintenance` workflow，每週一臺�
 只清除未使用且超過 168 小時的 images，有未解決 journal 時拒絕清理。Cache 生成及必要健康檢查
 仍保留於部署計時內。
 
+### Lookup 日期範圍升級
+
+Alembic `c9a3e7b21f06` 在同一個 transaction 建立 `lookup_coverage`、兩個列級 trigger，並掃描
+既有日 K 和盤中索引，依寫入資料集及標的初始化日期集合。首次升級會增加 migration 時間和暫存
+磁碟用量，建立 trigger 到交易結束前會阻擋兩張來源表的寫入。沿用停止 writers 後再升級的順序。
+降版會卸除兩個 trigger、函式及摘要表，保留原始行情。重新升級會重建摘要。
+
+憑證同步把 `dashboard-lookup` 的每頁上限調至 1,000，僅用於 `list_instruments`，其他分頁路由
+維持 100。部署在原有 Lookup 授權探測後，另以同一個 nginx 入口查詢一次 `/api/v1/serve/datasets`。
+wget 逾時設為 10 秒。回應須成功、有資料集且每列包含代碼與 coverage 物件。失敗時記錄
+`lookup_datasets_unavailable`，不記錄回應內容。兩環境驗收時需逐項比對最早日、最新日和標的數，
+包括尚未寫入的資料集。詳見[效能量測](performance.md#lookup-資料集時間範圍)。
+
 ### 量測與驗收
 
 四個 CD workflows 的 `deployment-summary` 上傳 `deployment-timing-<unit>` JSON 並寫入 Actions

@@ -4,6 +4,7 @@ import os
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from importlib import import_module
 from secrets import token_hex
 
 from sqlalchemy import text
@@ -24,6 +25,8 @@ async def _initialize_schema(engine: AsyncEngine) -> None:
     async with engine.begin() as connection:
         await connection.execute(text("CREATE SCHEMA raw"))
         await connection.run_sync(Base.metadata.create_all)
+        coverage = import_module("migrations.versions.c9a3e7b21f06_lookup_coverage")
+        await connection.run_sync(coverage.install_triggers)
 
 
 @asynccontextmanager
