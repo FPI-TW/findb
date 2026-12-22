@@ -88,6 +88,8 @@ TARGET_TABLES = (
     "public.calendar_year_revision",
     "public.canonical_correction",
     "public.corporate_action",
+    # Calendar fetches of corporate actions; their pages expire with raw.market_payload.
+    "public.corporate_action_publication",
     "public.dq_issue",
     "public.delivery_member_evidence",
     "public.daily_delivery_member",

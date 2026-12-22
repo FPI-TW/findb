@@ -7,6 +7,7 @@ from app.services.normalize.contracts import (
     MarketEODV2ContractNormalizer,
     MarketMinuteContractNormalizer,
 )
+from app.services.normalize.corporate_action import CorporateActionCalendarNormalizer
 from app.services.normalize.exchange_quote import ExchangeDailyQuoteNormalizer
 from app.services.normalize.index_reference import (
     IndexChangesNormalizer,
@@ -40,4 +41,5 @@ __all__ = [
     "InstitutionalFlowStockNormalizer",
     "IndexConstituentsNormalizer",
     "IndexChangesNormalizer",
+    "CorporateActionCalendarNormalizer",
 ]

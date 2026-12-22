@@ -46,6 +46,7 @@ from app.services.ingress_contracts import (
 )
 from app.services.normalize import (
     BaseNormalizer,
+    CorporateActionCalendarNormalizer,
     ExchangeDailyQuoteNormalizer,
     FuturesEODContractNormalizer,
     IndexChangesNormalizer,
@@ -87,6 +88,7 @@ CONTRACT_NORMALIZER_MAP: dict[tuple[str, int], NormalizerFactory] = {
     ("index_constituents", 1): IndexConstituentsNormalizer,
     ("index_constituent_changes", 1): IndexChangesNormalizer,
     ("panel_table", 1): PanelTableContractNormalizer,
+    ("corporate_action_calendar", 1): CorporateActionCalendarNormalizer,
 }
 
 

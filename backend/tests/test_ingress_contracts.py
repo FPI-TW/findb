@@ -366,6 +366,7 @@ def test_registry_dispatches_explicit_contract_version():
 
     assert isinstance(request, MarketEODIngressRequest)
     assert supported_contracts() == (
+        ("corporate_action_calendar", 1),
         ("exchange_daily_quote", 1),
         ("futures_eod", 1),
         ("index_constituent_changes", 1),

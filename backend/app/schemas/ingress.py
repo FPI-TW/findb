@@ -1353,6 +1353,121 @@ def _require_single_table_day(batch: InstitutionalFlowBatch, row: _Institutional
         raise ValueError("table coverage must be the single batch data_date")
 
 
+# --- Corporate action calendars (公司行動行事曆) -------------------------------------
+#
+# FMP publishes split and dividend calendars by ex-date range. One request carries
+# one calendar table (``splits`` or ``dividends``, the daily plan's members) as
+# fetched on its data date for the ex-date window it covers; the events are a
+# stored JSON object, like the per-security institutional flows.
+CORPORATE_ACTION_TABLES = ("splits", "dividends")
+CorporateActionTable = Literal["splits", "dividends"]
+# A US listing as FMP spells it: no exchange suffix; share classes use ``-``.
+CORPORATE_ACTION_SYMBOL_PATTERN = r"^[A-Z0-9][A-Z0-9-]{0,19}$"
+# The daily window spans 181 days; history is fetched one trading day at a time.
+CORPORATE_ACTION_MAX_WINDOW_DAYS = 400
+CORPORATE_ACTION_MAX_ROWS = 100_000
+CORPORATE_ACTION_MAX_ROWS_BYTES = 32 * 1024 * 1024
+
+
+class CorporateActionBatch(IngressBatch):
+    """One calendar table fetched on a data date; FMP's pages are mandatory evidence."""
+
+    delivery_mode: Literal["incremental", "backfill"]  # type: ignore[assignment]
+    declared_record_count: Literal[1]  # type: ignore[assignment]
+    source_raw_ref: str = Field(max_length=2048, pattern=RAW_OBJECT_REF_PATTERN)
+    source_raw_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sequence: None = None
+    sequence_count: None = None
+
+
+class CorporateActionCalendarRow(_IngressRow):
+    """A calendar table's events of one ex-date window, described but not carried.
+
+    The events are a stored JSON object in the table's layout
+    (``CORPORATE_ACTION_COLUMNS``); an empty window has an object with no rows.
+    """
+
+    symbol: CorporateActionTable
+    trade_date: date
+    window_start: date
+    window_end: date
+    row_count: int = Field(ge=0, le=CORPORATE_ACTION_MAX_ROWS)
+    rows_ref: str = Field(max_length=2048, pattern=RAW_OBJECT_REF_PATTERN)
+    rows_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    rows_bytes: int = Field(ge=1, le=CORPORATE_ACTION_MAX_ROWS_BYTES)
+    rows_format: Literal["json"]
+
+    @model_validator(mode="after")
+    def validate_window(self) -> "CorporateActionCalendarRow":
+        if self.window_start > self.window_end:
+            raise ValueError("window_start must not follow window_end")
+        if (self.window_end - self.window_start).days >= CORPORATE_ACTION_MAX_WINDOW_DAYS:
+            raise ValueError("the ex-date window is too long")
+        return self
+
+
+class CorporateActionColumn(NamedTuple):
+    name: str
+    type: Literal["string", "int64", "decimal", "date"]
+    nullable: bool
+    description: str
+
+
+# The rows object: ``{"columns": [names...], "rows": [[values...], ...]}``. Dates are
+# ISO strings; ``decimal`` values are decimal strings, never JSON numbers.
+CORPORATE_ACTION_COLUMNS: Mapping[str, tuple[CorporateActionColumn, ...]] = MappingProxyType(
+    {
+        "splits": (
+            CorporateActionColumn("symbol", "string", False, "the listing as FMP spells it"),
+            CorporateActionColumn("ex_date", "date", False, "the date the split takes effect"),
+            CorporateActionColumn(
+                "numerator", "int64", False, "shares after the split (a positive integer)"
+            ),
+            CorporateActionColumn(
+                "denominator", "int64", False, "shares before the split (a positive integer)"
+            ),
+            CorporateActionColumn(
+                "provider_type", "string", True, "FMP splitType, such as stock-split"
+            ),
+        ),
+        "dividends": (
+            CorporateActionColumn("symbol", "string", False, "the listing as FMP spells it"),
+            CorporateActionColumn("ex_date", "date", False, "the ex-dividend date"),
+            CorporateActionColumn(
+                "cash_amount",
+                "decimal",
+                False,
+                "cash per share as paid, not adjusted for later splits (FMP dividend)",
+            ),
+            CorporateActionColumn("record_date", "date", True, "record date"),
+            CorporateActionColumn("pay_date", "date", True, "payment date"),
+            CorporateActionColumn("declaration_date", "date", True, "declaration date"),
+            CorporateActionColumn(
+                "frequency", "string", True, "FMP frequency; Special marks a special dividend"
+            ),
+        ),
+    }
+)
+
+
+class CorporateActionCalendarPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    batch: CorporateActionBatch
+    data: list[CorporateActionCalendarRow] = Field(min_length=1, max_length=1)
+
+    @model_validator(mode="after")
+    def validate_single_table(self) -> "CorporateActionCalendarPayload":
+        table = self.data[0]
+        if table.trade_date != self.batch.data_date:
+            raise ValueError("table trade_date must equal batch data_date")
+        if self.batch.coverage_start_date not in (None, self.batch.data_date) or (
+            self.batch.coverage_end_date not in (None, self.batch.data_date)
+        ):
+            raise ValueError("table coverage must be the single batch data_date")
+        return self
+
+
 class _IngressRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -1519,6 +1634,15 @@ INSTITUTIONAL_FLOW_REQUESTS = (
 INSTITUTIONAL_FLOW_SCHEMAS = frozenset({"institutional_flow_summary", "institutional_flow_stock"})
 
 
+class CorporateActionCalendarIngressRequest(_IngressRequest):
+    """Complete ``corporate_action_calendar.v1`` request."""
+
+    schema_id: Literal["corporate_action_calendar"]
+    schema_version: Literal[1]
+    source: Literal["fmp"]
+    payload: CorporateActionCalendarPayload
+
+
 # Requests that carry a publisher document rather than market observations.
 INDEX_REFERENCE_REQUESTS = (
     IndexConstituentsIngressRequest,
@@ -1584,5 +1708,6 @@ IngressRequestV1 = (
     | InstitutionalFlowSummaryIngressRequest
     | InstitutionalFlowStockIngressRequest
     | PanelTableIngressRequest
+    | CorporateActionCalendarIngressRequest
 )
 IngressRequest = IngressRequestV1 | MarketEODIngressRequestV2 | IntradayMonthIngressRequest
