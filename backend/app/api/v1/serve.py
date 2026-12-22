@@ -25,6 +25,8 @@ from app.schemas.serve import (
     BiasRatioListResponse,
     CalendarListResponse,
     CalendarResponse,
+    CorporateActionListResponse,
+    CorporateActionTypeValue,
     DatasetListResponse,
     EODLatestResponse,
     EODListResponse,
@@ -60,6 +62,7 @@ from app.schemas.serve import (
 )
 from app.services import serve as serve_queries
 from app.services import (
+    serve_corporate_actions,
     serve_downloads,
     serve_flows,
     serve_indexes,
@@ -1414,6 +1417,119 @@ async def rank_institutional_flows(
         board=board,
         include_warrants=include_warrants,
         page=page,
+        page_size=page_size,
+    )
+
+
+@router.get(
+    "/corporate-actions",
+    response_model=CorporateActionListResponse,
+    operation_id="list_corporate_actions",
+    summary="Splits and dividends (US equities) / 分割與股息（美股個股）",
+    description=(
+        "US equity splits, reverse splits and cash dividends by ex-date, as FMP's calendars "
+        "list them. Give `instruments` (up to 50 US equities), or `start_date` and `end_date` "
+        "for every event whose ex-date falls between them; both together narrow the "
+        "instruments to those dates. Cash amounts are per share as announced, not adjusted "
+        "for later splits, and prices from `list_eod` are not adjusted by these events. "
+        "Future events may still be revised; an event that left the calendar is returned "
+        "only with `include_withdrawn=true`, with `withdrawn_at`."
+        "\n\n依 FMP 行事曆列出的美股分割、合併與現金股息，依除權息日排列。可給 `instruments`"
+        "（最多 50 檔美股個股），或給 `start_date` 與 `end_date` 取得除權息日落在其間的所有事件；"
+        "兩者同時給時，限定這些標的在該期間的事件。現金金額是公告當時的每股金額，沒有依之後的"
+        "分割調整；`list_eod` 的價格也沒有依這些事件調整。未來的事件仍可能修改；從行事曆消失的"
+        "事件只有在 `include_withdrawn=true` 時才回傳，並附上 `withdrawn_at`。"
+    ),
+    responses=_errors(
+        {
+            404: [INSTRUMENT_NOT_FOUND, UNKNOWN_INPUTS],
+            422: [
+                Text(
+                    "`QUERY_SCOPE_REQUIRED`: give instruments, or start_date and end_date.",
+                    "`QUERY_SCOPE_REQUIRED`：請給 instruments，或給 start_date 與 end_date。",
+                ),
+                SELECTOR_ERRORS,
+                DATASET_NOT_AVAILABLE,
+                INVALID_DATE_RANGE,
+                INVALID_CURSOR,
+            ],
+            503: CONFIGURATION_INVALID,
+        },
+        paginated=True,
+    ),
+)
+async def list_corporate_actions(
+    instruments: Annotated[
+        str | None,
+        Query(
+            description=(
+                "Comma-separated US equities, at most 50, each a FinDB UUID or `MARKET:SYMBOL`."
+                "\n\n以逗號分隔的美股個股，最多 50 個，每個是 FinDB UUID 或 `MARKET:SYMBOL`。"
+            ),
+            examples=["US:NVDA,US:AAPL"],
+        ),
+    ] = None,
+    action_type: Annotated[
+        CorporateActionTypeValue | None,
+        Query(
+            description=(
+                "Only events of this type: `split`, `cash_dividend` or "
+                "`special_cash_dividend`."
+                "\n\n只回傳此類型的事件：`split`、`cash_dividend` 或 `special_cash_dividend`。"
+            )
+        ),
+    ] = None,
+    start_date: Annotated[
+        date | None,
+        Query(
+            description=(
+                "First ex-date to include, New York date (YYYY-MM-DD)."
+                "\n\n要包含的第一個除權息日（紐約日期，YYYY-MM-DD）。"
+            ),
+            examples=["2026-12-01"],
+        ),
+    ] = None,
+    end_date: Annotated[
+        date | None,
+        Query(
+            description=(
+                "Last ex-date to include, New York date (YYYY-MM-DD); may be in the future."
+                "\n\n要包含的最後一個除權息日（紐約日期，YYYY-MM-DD）；可以是未來的日期。"
+            ),
+            examples=["2026-12-31"],
+        ),
+    ] = None,
+    include_withdrawn: Annotated[
+        bool,
+        Query(
+            description=(
+                "Also return events that left the provider's calendar (default false)."
+                "\n\n一併回傳已從來源行事曆消失的事件（預設 false）。"
+            )
+        ),
+    ] = False,
+    order: Annotated[
+        SortDirection,
+        Query(
+            description=(
+                "`desc` (default) or `asc`, by ex-date.\n\n`desc`（預設）或 `asc`，依除權息日。"
+            )
+        ),
+    ] = "desc",
+    cursor: CursorQuery = None,
+    page_size: Annotated[int, _page_size(100, 1000)] = 100,
+    _: str | None = Depends(verify_paginated_serve_api_key(100)),
+    db: AsyncSession = Depends(get_db),
+) -> CorporateActionListResponse:
+    return await serve_corporate_actions.list_corporate_actions(
+        db,
+        instruments_raw=instruments,
+        action_type=action_type,
+        start_date=start_date,
+        end_date=end_date,
+        include_withdrawn=include_withdrawn,
+        order=order,
+        cursor=cursor,
         page_size=page_size,
     )
 

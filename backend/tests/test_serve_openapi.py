@@ -83,6 +83,7 @@ def test_serve_operations_have_stable_ids_summaries_and_descriptions(spec):
         "list_exchange_quotes",
         "list_institutional_flows",
         "list_institutional_flow_summary",
+        "list_corporate_actions",
         "get_calendar_year",
         "list_calendar_days",
         "list_market_freshness",

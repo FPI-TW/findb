@@ -24,6 +24,8 @@ from sqlalchemy.orm import InstrumentedAttribute, aliased
 from sqlalchemy.sql import ColumnElement
 
 from app.models.canonical import (
+    CorporateAction,
+    CorporateActionPublication,
     ExchangeDailyQuote,
     FuturesContract,
     FuturesContractEOD,
@@ -174,6 +176,14 @@ class PanelDatasetScope:
 
 
 @dataclass(frozen=True)
+class CorporateActionScope:
+    """An active corporate action calendar dataset and the provider that writes it."""
+
+    dataset_key: str
+    source: str
+
+
+@dataclass(frozen=True)
 class IntradayDatasetScope:
     """An active dataset whose rows are canonical intraday objects."""
 
@@ -209,6 +219,10 @@ async def active_panel_datasets(db: AsyncSession) -> tuple[PanelDatasetScope, ..
     return (await _active_registry_scopes(db))[5]
 
 
+async def active_corporate_action_datasets(db: AsyncSession) -> tuple[CorporateActionScope, ...]:
+    return (await _active_registry_scopes(db))[6]
+
+
 async def _active_registry_scopes(
     db: AsyncSession,
 ) -> tuple[
@@ -218,6 +232,7 @@ async def _active_registry_scopes(
     tuple[FlowScope, ...],
     frozenset[str],
     tuple[PanelDatasetScope, ...],
+    tuple[CorporateActionScope, ...],
 ]:
     """Every active dataset's read model; any inconsistent declaration fails closed."""
     rows = (
@@ -233,6 +248,7 @@ async def _active_registry_scopes(
     flows: list[FlowScope] = []
     references: set[str] = set()
     panels: list[PanelDatasetScope] = []
+    actions: list[CorporateActionScope] = []
     for row in rows:
         try:
             declaration = DatasetContractDeclaration.model_validate(row.config)
@@ -336,6 +352,7 @@ async def _active_registry_scopes(
                     or sources != {"fmp"}
                 ):
                     raise ValueError("active corporate action dataset declaration is invalid")
+                actions.append(CorporateActionScope(row.dataset_key, "fmp"))
                 continue
             if schema_id == "exchange_daily_quote":
                 # The official table is not a read model of its own; its values are
@@ -395,6 +412,7 @@ async def _active_registry_scopes(
         tuple(flows),
         frozenset(references),
         tuple(panels),
+        tuple(actions),
     )
 
 
@@ -516,7 +534,15 @@ def _instrument_response(
 async def list_datasets(db: AsyncSession) -> DatasetListResponse:
     from app.services.serve_intraday import intraday_dataset_coverage
 
-    scopes, intraday_scopes, quote_scopes, flow_scopes, _, _ = await _active_registry_scopes(db)
+    (
+        scopes,
+        intraday_scopes,
+        quote_scopes,
+        flow_scopes,
+        _,
+        _,
+        action_scopes,
+    ) = await _active_registry_scopes(db)
     items: list[DatasetResponse] = []
     for intraday_scope in intraday_scopes:
         first, latest, symbols = await intraday_dataset_coverage(db, intraday_scope.dataset_key)
@@ -676,6 +702,45 @@ async def list_datasets(db: AsyncSession) -> DatasetListResponse:
                     coverage_start_date=first_date,
                     coverage_end_date=latest_date,
                     instrument_count=int(securities or 0),
+                ),
+            )
+        )
+    for action_scope in action_scopes:
+        # Trade dates whose calendars are stored, and the instruments with a listed event.
+        first_date, latest_date = (
+            await db.execute(
+                select(
+                    func.min(CorporateActionPublication.trade_date),
+                    func.max(CorporateActionPublication.trade_date),
+                ).where(CorporateActionPublication.dataset_key == action_scope.dataset_key)
+            )
+        ).one()
+        action_instruments = await db.scalar(
+            select(func.count(func.distinct(CorporateAction.instrument_id)))
+            .join(Instrument, Instrument.instrument_id == CorporateAction.instrument_id)
+            .where(
+                CorporateAction.source == action_scope.source,
+                CorporateAction.withdrawn_at.is_(None),
+                Instrument.market == "US",
+                Instrument.asset_class == "equity",
+            )
+        )
+        items.append(
+            DatasetResponse(
+                dataset_key=action_scope.dataset_key,
+                display_name="US EQUITY corporate actions",
+                market="US",
+                asset_class="equity",
+                frequency="daily",
+                data_kind="corporate_actions",
+                interval="1d",
+                operation_id=DATASET_OPERATIONS["corporate_actions"],
+                volume_unit="provider_defined",
+                availability="available" if latest_date is not None else "configured_empty",
+                coverage=DatasetCoverageResponse(
+                    coverage_start_date=first_date,
+                    coverage_end_date=latest_date,
+                    instrument_count=int(action_instruments or 0),
                 ),
             )
         )
@@ -1111,7 +1176,7 @@ async def _daily_table_coverage(
     """
     if not instruments:
         return {}
-    _, _, quote_scopes, flow_scopes, _, _ = await _active_registry_scopes(db)
+    _, _, quote_scopes, flow_scopes, _, _, _ = await _active_registry_scopes(db)
     result: dict[tuple[UUID, str], TradeDateCoverageResponse] = {}
     quote_pairs = {(scope.market, scope.asset_class) for scope in quote_scopes}
     quoted = sorted(
@@ -1222,6 +1287,7 @@ DATASET_OPERATIONS = {
     "exchange_quotes": "list_exchange_quotes",
     "institutional_flows": "list_institutional_flows",
     "institutional_flow_summary": "list_institutional_flow_summary",
+    "corporate_actions": "list_corporate_actions",
 }
 
 
