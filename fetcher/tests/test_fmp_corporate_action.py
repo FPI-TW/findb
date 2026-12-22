@@ -321,3 +321,41 @@ def test_a_long_segment_must_reach_back_to_its_start():
     assert adapter.classify(caught.value, "member").kind is FailureKind.ROUND_RETRY
     # A short segment (a historical date) may be empty or start late.
     fmp_calendar.check_segment_start([], start=DAY, end=DAY)
+
+
+@pytest.mark.parametrize("reaches_start", [True, False])
+def test_newest_first_dividend_pages_are_judged_by_their_whole_segment(
+    contracts_dir, monkeypatch, reaches_start
+):
+    # FMP pages dividends newest first (measured 2026-12-22: page 0 of 09-23..12-21 held
+    # 12-15..12-21, page 8 reached 09-23). Only the segment's last page shows its start.
+    monkeypatch.setattr("findb_fetcher.provider_adapters.fmp.FMP_CALENDAR_PAGE_ROWS", 2)
+    oldest = "2026-09-23" if reaches_start else "2026-10-15"
+
+    def answer(table, params):
+        assert table == "dividends"
+        if params["from"] == "2026-12-21":
+            return [_dividend("MO", "2026-12-21")]
+        if params["from"] != "2026-09-22":
+            return []
+        return {
+            "0": [_dividend("KO", "2026-12-15"), _dividend("PEP", "2026-12-14")],
+            "1": [_dividend("T", oldest)],
+        }[params["page"]]
+
+    server = _FMP(answer)
+    context, raw = _context(server)
+    adapter = FMPAdapter()
+    if not reaches_start:
+        with pytest.raises(FMPPayloadError, match="segment start"):
+            adapter.acquire(_member("dividends"), context)
+        return
+    result = adapter.acquire(_member("dividends"), context)
+    request = _validated(result.request, result.raw_object, contracts_dir)
+    assert [row[0] for row in _rows(raw, request)["rows"]] == ["T", "PEP", "KO", "MO"]
+    assert [
+        dict(r.url.params) for r in server.requests if r.url.params["from"] == "2026-09-22"
+    ] == [
+        {"from": "2026-09-22", "to": "2026-12-20", "page": "0"},
+        {"from": "2026-09-22", "to": "2026-12-20", "page": "1"},
+    ]

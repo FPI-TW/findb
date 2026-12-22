@@ -491,7 +491,7 @@
       "frequency": "daily",
       "historical_cohort": "current_release",
       "historical_lookback_days": 10200,
-      "historical_requests_per_date": 2,
+      "historical_requests_per_date": 3,
       "lane": "default",
       "lifecycle": "active",
       "market": "US",
@@ -1368,5 +1368,5 @@
       "tw_twse_institutional_summary"
     ]
   },
-  "source_sha256": "b6695e5dac4a53f55addfcd7a166a2b04c60b7866a962652e575fe72bc6a1322"
+  "source_sha256": "695afbd9a0f85a21c5db8b8549185b407566b1b9ae3a0478e79906fe58d85c8f"
 }

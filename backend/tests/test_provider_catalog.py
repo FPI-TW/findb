@@ -782,7 +782,7 @@ def test_historical_requests_per_date_rules(declaration):
         ("fmp", "us_index_eod"): 72,
         ("fmp", "us_dollar_index_eod"): 1,
         # One request per calendar table of a date.
-        ("fmp", "us_corporate_action"): 2,
+        ("fmp", "us_corporate_action"): 3,
         # One index each: its month and its market volume month (#928).
         ("twse", "tw_twse_index_eod"): 2,
         ("tpex", "tw_tpex_index_eod"): 2,

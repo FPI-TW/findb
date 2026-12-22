@@ -316,7 +316,7 @@
       },
       "frequency": "daily",
       "historical_cohort": "current_release",
-      "historical_requests_per_date": 2,
+      "historical_requests_per_date": 3,
       "lane": "default",
       "lifecycle": "active",
       "market": "US",
@@ -731,7 +731,7 @@
       "unlisted_symbols": "none"
     }
   ],
-  "projection_sha256": "5bdecb83cb5a5997391a8a8f8baf2925a2fafd502b9100038a1ca49480afb85e",
+  "projection_sha256": "8a43cd568989493a157f56e985da4f0515ca9dbe18bf65bd3f44068917f7ab58",
   "providers": [
     {
       "credential_env_names": [

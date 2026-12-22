@@ -434,6 +434,7 @@ class FMPAdapter(ProviderAdapter):
         client = self.client(context.http)
         pages: list[tuple[dict[str, Any], bytes]] = []
         for first, last in fmp_calendar.segments(start, end):
+            segment_rows: list[dict[str, Any]] = []
             for page in range(FMP_CALENDAR_MAX_PAGES):
                 raw = self._native(
                     context.observe_response,
@@ -452,8 +453,7 @@ class FMPAdapter(ProviderAdapter):
                 if table == "dividends":
                     parameters["page"] = page
                 pages.append((parameters, raw))
-                if page == 0:
-                    fmp_calendar.check_segment_start(rows, start=first, end=last)
+                segment_rows.extend(rows)
                 if table == "splits":
                     fmp_calendar.check_split_segment(rows)
                     break
@@ -461,6 +461,8 @@ class FMPAdapter(ProviderAdapter):
                     break
             else:
                 raise FMPPayloadError("FMP dividends calendar has too many pages")
+            # Dividends page newest first: only the whole segment shows its earliest date.
+            fmp_calendar.check_segment_start(segment_rows, start=first, end=last)
         return pages
 
     def _acquire_calendar(

@@ -1119,7 +1119,7 @@ Migration `c3e5a7b9d1f2` 為 `corporate_action` 加上分割比例、宣告日�
 | --- | --- | --- | --- |
 | `us_corporate_action` | `corporate_action_calendar.v1` | 08:00 | 14:00 |
 
-- 成員固定是 `splits` 與 `dividends` 兩張表。每日抓取資料日前後各 90 天；回補一個日期抓前 6 天到當天，每個日期 2 次請求。
+- 成員固定是 `splits` 與 `dividends` 兩張表。每日抓取資料日前後各 90 天；回補一個日期抓前 6 天到當天，每個日期約 3 次請求（股息一週約 4,000–6,000 筆、每頁 4,000 筆）。
   Feed 在 FMP 的 `default` 執行線。
 - 行事曆描述開盤前的狀態，紐約 08:00 就開始，不等收盤；建立 plan 與寫入同樣不要求已收盤（見[Provider work](../architecture/provider_work.md)）。
 - Dataset 綁定既有的 `full_market_fmp_v1`（control 時鐘仍是最早的 feed，香港 20:00）。這個 revision 也負責
