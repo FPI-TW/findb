@@ -81,7 +81,7 @@ Scheduler 的 `dataset_keys` 是控制／Source 認證的相容範圍，不代�
 | 範圍 | 權威來源 | 用途 |
 | --- | --- | --- |
 | 相容 scope | `scheduler_dataset`／scheduler `dataset_keys` | 驗證 control identity 與 Source credential；Twelve Data 僅 US，HK 已永久退役 |
-| 安裝 feeds | `backend/configs/provider_catalog.v1.json` 及其生成的 Fetcher config | 八個 providers、二十四條 feeds；其中 `us_equity_eod`（Twelve Data）為 `acquisition=false`，只走回補，不在每日排程範圍（#932）。FinLab 四條盤中 feed 在 `intraday` 執行線、FMP 美股日線在 `equity` 執行線，其餘在 `default`；HK EOD 配置給 FactSet |
+| 安裝 feeds | `backend/configs/provider_catalog.v1.json` 及其生成的 Fetcher config | 八個 providers、二十五條 feeds；其中 `us_equity_eod`（Twelve Data）為 `acquisition=false`，只走回補，不在每日排程範圍（#932）。FinLab 四條盤中 feed 在 `intraday` 執行線、FMP 美股日線在 `equity` 執行線，其餘在 `default`；HK EOD 配置給 FactSet |
 | 凍結 admission | `admitted_dataset_keys`／`admission_id` | Owner 最近一次啟動時凍結的可用 datasets；停止後投影仍可能保留 |
 | 即時抓取授權 | Source `full-market/authorization?consumer=full_market\|maintenance` 的 `acquisition_allowed`／`acquisition_blockers` | 驗證 control、Source credential 綁定、published baseline 與每日窗口 |
 
@@ -727,7 +727,7 @@ docker exec findb-ingest python scripts/reconcile_taifex_rollover.py \
 | TAIFEX | `tw_futures_eod` | TAIFEX |
 | HKEX | `hk_equity_official_eod`、`hk_index_constituents`、`hk_index_changes` | HK |
 | FMP | `hk_index_eod` | HK |
-| FMP | `us_index_eod`、`us_dollar_index_eod`、`us_equity_fmp_eod` | US |
+| FMP | `us_index_eod`、`us_dollar_index_eod`、`us_equity_fmp_eod`、`us_corporate_action` | US |
 | TWSE | `tw_twse_index_eod`、`tw_twse_institutional_summary`、`tw_twse_institutional_stock` | TW |
 | TPEx | `tw_tpex_index_eod`、`tw_tpex_institutional_summary`、`tw_tpex_institutional_stock` | TW |
 
@@ -1403,6 +1403,7 @@ HK 新抓取使用 FactSet 與 `market_eod.v2`；Twelve Data 只負責 US，HK �
 | FMP `us_equity_fmp_eod` | 紐約 17:30（台北次日冬令 06:30、夏令 05:30） | 12:30（美國夏令時間 11:30） |
 | FMP `us_index_eod` | 紐約 19:15（台北次日冬令 08:15、夏令 07:15） | 冬令 14:15、夏令 13:15 |
 | FMP `us_dollar_index_eod` | 紐約 17:15 | 12:15（美國夏令時間 11:15） |
+| FMP `us_corporate_action` | 紐約 08:00（台北當天冬令 21:00、夏令 20:00） | 03:00（美國夏令時間 02:00） |
 | TWSE `tw_twse_index_eod`、TPEx `tw_tpex_index_eod` | 台北 18:15 | 00:15 |
 | TWSE、TPEx 四個三大法人 feed | 台北 22:00 | 04:00 |
 
