@@ -1,7 +1,7 @@
 """Install FMP's US corporate action feed under the FMP control, and schedule inspection.
 
 Revision ID: 7062738ebc37
-Revises: c3e5a7b9d1f2
+Revises: c9a3e7b21f06
 
 The provider catalog now lists ``us_corporate_action`` (FMP, 08:00 New York time on
 the trade date, contract ``corporate_action_calendar`` v1): the split and dividend
@@ -31,7 +31,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "7062738ebc37"
-down_revision = "c3e5a7b9d1f2"
+down_revision = "c9a3e7b21f06"
 branch_labels = None
 depends_on = None
 

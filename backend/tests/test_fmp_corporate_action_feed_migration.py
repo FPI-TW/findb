@@ -11,7 +11,7 @@ from scripts.preflight_catalog_schedule import migration_module
 from scripts.seed_data import DATASETS
 from tests.migration_database import get_active_migration_database_factory, run_alembic
 
-BEFORE = "c3e5a7b9d1f2"
+BEFORE = "c9a3e7b21f06"
 REVISION = "7062738ebc37"
 DATASET = "us_corporate_action"
 FMP = ["hk_index_eod", "us_dollar_index_eod", "us_equity_fmp_eod", "us_index_eod"]
