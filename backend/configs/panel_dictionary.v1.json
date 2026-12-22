@@ -941,7 +941,7 @@
       ]
     },
     {
-      "table": "futures_institutional_investors_trading_summary",
+      "table": "futures_institutional_summary",
       "dataset_key": "tw_market_panel_early",
       "provider": "finlab",
       "column_kind": "series",
@@ -1061,7 +1061,7 @@
       ]
     },
     {
-      "table": "futures_institutional_investors_trading_summary_after_hours",
+      "table": "futures_institutional_summary_after_hours",
       "dataset_key": "tw_market_panel_early",
       "provider": "finlab",
       "column_kind": "series",
