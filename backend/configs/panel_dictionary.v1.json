@@ -782,8 +782,8 @@
           "type": "double",
           "unit": "twd",
           "differential": "recent",
-          "description_en": "Net asset value per unit, as published.",
-          "description_zh": "每單位淨值，依發布值。"
+          "description_en": "Net asset value per unit, as published. Classes whose code ends in K are quoted in renminbi, as published.",
+          "description_zh": "每單位淨值，依發布值。代號以 K 結尾的級別以人民幣報價，依發布值。"
         },
         {
           "field": "premium_discount_pct",

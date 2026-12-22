@@ -1434,7 +1434,7 @@
           "type": "string"
         },
         {
-          "description": "Net asset value per unit, as published.",
+          "description": "Net asset value per unit, as published. Classes whose code ends in K are quoted in renminbi, as published.",
           "name": "nav",
           "nullable": true,
           "type": "double"
@@ -1449,8 +1449,8 @@
       "dataset_key": "tw_market_panel_early",
       "fields": [
         {
-          "description_en": "Net asset value per unit, as published.",
-          "description_zh": "每單位淨值，依發布值。",
+          "description_en": "Net asset value per unit, as published. Classes whose code ends in K are quoted in renminbi, as published.",
+          "description_zh": "每單位淨值，依發布值。代號以 K 結尾的級別以人民幣報價，依發布值。",
           "differential": "recent",
           "field": "nav",
           "source_key": "tw_etf_nav_daily:淨值",
