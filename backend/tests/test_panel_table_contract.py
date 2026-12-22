@@ -384,6 +384,45 @@ def test_only_a_table_finlab_skips_dates_of_is_sparse_and_full_keys_are_marked()
     assert dictionary.table("tw_etf_pcf_coverage") is None
 
 
+def test_prices_that_cover_renminbi_classes_are_in_the_trading_currency() -> None:
+    # TWSE classes whose code ends in K (such as 00636K) trade in renminbi, and
+    # these tables publish them beside New Taiwan dollar securities.
+    dictionary = load_panel_dictionary()
+    quoted = {
+        table.table: [field.field for field in table.fields if field.unit == "quote_currency"]
+        for table in dictionary.tables
+        if any(field.unit == "quote_currency" for field in table.fields)
+    }
+    assert quoted == {
+        "price": ["turnover", "last_bid_price", "last_ask_price"],
+        "intraday_odd_lot_trade": [
+            "turnover",
+            "open_price",
+            "high_price",
+            "low_price",
+            "close_price",
+            "last_bid_price",
+            "last_ask_price",
+        ],
+        "after_market_odd_lot_trade": [
+            "turnover",
+            "trade_price",
+            "last_bid_price",
+            "last_ask_price",
+        ],
+        "tw_etf_nav_daily": ["nav"],
+        "tw_etf_primary_market_snapshot": ["trade_price", "estimated_nav", "previous_nav"],
+        "tw_etf_pcf_daily": ["nav"],
+    }
+    assert not {
+        (table.table, field.field)
+        for table in dictionary.tables
+        if table.table in quoted
+        for field in table.fields
+        if field.unit == "twd"
+    }
+
+
 def test_a_series_whose_rows_differ_in_unit_says_the_label_names_it() -> None:
     dictionary = load_panel_dictionary()
     by_label = {

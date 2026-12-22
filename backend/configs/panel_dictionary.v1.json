@@ -24,28 +24,28 @@
           "field": "turnover",
           "source_key": "price:成交金額",
           "type": "int64",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Traded value on the day, in New Taiwan dollars.",
-          "description_zh": "當日成交金額，單位：新台幣元。"
+          "description_en": "Traded value on the day. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "當日成交金額。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "last_bid_price",
           "source_key": "price:最後揭示買價",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Last displayed best bid price, unadjusted.",
-          "description_zh": "最後揭示買價，未還原。"
+          "description_en": "Last displayed best bid price, unadjusted. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "最後揭示買價，未還原。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "last_ask_price",
           "source_key": "price:最後揭示賣價",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Last displayed best ask price, unadjusted.",
-          "description_zh": "最後揭示賣價，未還原。"
+          "description_en": "Last displayed best ask price, unadjusted. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "最後揭示賣價，未還原。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "last_bid_volume",
@@ -603,64 +603,64 @@
           "field": "turnover",
           "source_key": "intraday_odd_lot_trade:成交金額",
           "type": "int64",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Traded value in the intraday odd-lot session, in New Taiwan dollars.",
-          "description_zh": "盤中零股成交金額，單位：新台幣元。"
+          "description_en": "Traded value in the intraday odd-lot session. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "盤中零股成交金額。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "open_price",
           "source_key": "intraday_odd_lot_trade:開盤價",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Opening price in the intraday odd-lot session.",
-          "description_zh": "盤中零股開盤價。"
+          "description_en": "Opening price in the intraday odd-lot session. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "盤中零股開盤價。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "high_price",
           "source_key": "intraday_odd_lot_trade:最高價",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Highest price in the intraday odd-lot session.",
-          "description_zh": "盤中零股最高價。"
+          "description_en": "Highest price in the intraday odd-lot session. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "盤中零股最高價。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "low_price",
           "source_key": "intraday_odd_lot_trade:最低價",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Lowest price in the intraday odd-lot session.",
-          "description_zh": "盤中零股最低價。"
+          "description_en": "Lowest price in the intraday odd-lot session. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "盤中零股最低價。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "close_price",
           "source_key": "intraday_odd_lot_trade:收盤價",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Closing price in the intraday odd-lot session.",
-          "description_zh": "盤中零股收盤價。"
+          "description_en": "Closing price in the intraday odd-lot session. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "盤中零股收盤價。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "last_bid_price",
           "source_key": "intraday_odd_lot_trade:最後揭示買價",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Last displayed best bid price in the intraday odd-lot session.",
-          "description_zh": "盤中零股最後揭示買價。"
+          "description_en": "Last displayed best bid price in the intraday odd-lot session. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "盤中零股最後揭示買價。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "last_ask_price",
           "source_key": "intraday_odd_lot_trade:最後揭示賣價",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Last displayed best ask price in the intraday odd-lot session.",
-          "description_zh": "盤中零股最後揭示賣價。"
+          "description_en": "Last displayed best ask price in the intraday odd-lot session. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "盤中零股最後揭示賣價。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "last_bid_volume",
@@ -714,37 +714,37 @@
           "field": "turnover",
           "source_key": "after_market_odd_lot_trade:成交金額",
           "type": "int64",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Traded value in the after-hours odd-lot session, in New Taiwan dollars.",
-          "description_zh": "盤後零股成交金額，單位：新台幣元。"
+          "description_en": "Traded value in the after-hours odd-lot session. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "盤後零股成交金額。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "trade_price",
           "source_key": "after_market_odd_lot_trade:成交價",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Price of the single after-hours odd-lot auction.",
-          "description_zh": "盤後零股的集合競價成交價。"
+          "description_en": "Price of the single after-hours odd-lot auction. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "盤後零股的集合競價成交價。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "last_bid_price",
           "source_key": "after_market_odd_lot_trade:最後揭示買價",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Last displayed best bid price in the after-hours odd-lot session.",
-          "description_zh": "盤後零股最後揭示買價。"
+          "description_en": "Last displayed best bid price in the after-hours odd-lot session. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "盤後零股最後揭示買價。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "last_ask_price",
           "source_key": "after_market_odd_lot_trade:最後揭示賣價",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Last displayed best ask price in the after-hours odd-lot session.",
-          "description_zh": "盤後零股最後揭示賣價。"
+          "description_en": "Last displayed best ask price in the after-hours odd-lot session. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "盤後零股最後揭示賣價。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "last_bid_volume",
@@ -780,10 +780,10 @@
           "field": "nav",
           "source_key": "tw_etf_nav_daily:淨值",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Net asset value per unit, as published. Classes whose code ends in K are quoted in renminbi, as published.",
-          "description_zh": "每單位淨值，依發布值。代號以 K 結尾的級別以人民幣報價，依發布值。"
+          "description_en": "Net asset value per unit, as published. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "每單位淨值，依發布值。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "premium_discount_pct",
@@ -2206,19 +2206,19 @@
           "field": "trade_price",
           "source_key": "tw_etf_primary_market_snapshot:trade_price",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Last trade price. Classes whose code ends in K are quoted in renminbi, as published.",
-          "description_zh": "成交價。代號以 K 結尾的級別以人民幣報價，依發布值。"
+          "description_en": "Last trade price. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "成交價。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "estimated_nav",
           "source_key": "tw_etf_primary_market_snapshot:estimated_nav",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "Estimated NAV per unit. Classes whose code ends in K are quoted in renminbi, as published.",
-          "description_zh": "每單位估計淨值。代號以 K 結尾的級別以人民幣報價，依發布值。"
+          "description_en": "Estimated NAV per unit. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "每單位估計淨值。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "estimated_premium_pct",
@@ -2233,10 +2233,10 @@
           "field": "previous_nav",
           "source_key": "tw_etf_primary_market_snapshot:previous_nav",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "NAV per unit of the previous trading day. Classes whose code ends in K are quoted in renminbi, as published.",
-          "description_zh": "前一交易日每單位淨值。代號以 K 結尾的級別以人民幣報價，依發布值。"
+          "description_en": "NAV per unit of the previous trading day. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "前一交易日每單位淨值。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "etf_type_code",
@@ -2320,10 +2320,10 @@
           "field": "nav",
           "source_key": "tw_etf_pcf_daily:nav",
           "type": "double",
-          "unit": "twd",
+          "unit": "quote_currency",
           "differential": "recent",
-          "description_en": "NAV per unit, as published by the issuer. Classes whose code ends in K are quoted in renminbi, as published.",
-          "description_zh": "每單位淨值，依投信公布值。代號以 K 結尾的級別以人民幣報價，依發布值。"
+          "description_en": "NAV per unit, as published by the issuer. In the security's trading currency: renminbi for classes whose code ends in K, otherwise New Taiwan dollars.",
+          "description_zh": "每單位淨值，依投信公布值。以該證券的交易幣別計價：代號以 K 結尾的級別為人民幣，其餘為新台幣。"
         },
         {
           "field": "issuer",

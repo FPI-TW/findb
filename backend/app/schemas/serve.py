@@ -2025,13 +2025,14 @@ class PanelFieldResponse(BaseModel):
     )
     unit: str = Field(
         description=(
-            "Unit of the value: `lot` (1,000 shares), `share`, `twd`, `thousand_twd` "
-            "(NT$1,000), `percent`, `ratio`, `count`, `contract` (futures contracts), `point` "
+            "Unit of the value: `lot` (1,000 shares), `share`, `twd`, `quote_currency` (the "
+            "security's trading currency: renminbi for codes ending in K, otherwise New Taiwan "
+            "dollars), `thousand_twd` (NT$1,000), `percent`, `ratio`, `count`, `contract` (futures contracts), `point` "
             "(index points), `minute`, `year`, `text`, `flag`, `date` (a calendar date, "
             "`YYYY-MM-DD`), `time` (an instant in UTC) or `by_label` (named by each row's "
             "series label)."
-            "\n\n值的單位：`lot`（張，1,000 股）、`share`（股）、`twd`（新台幣元）、`thousand_twd`"
-            "（新台幣千元）、`percent`（%）、`ratio`（倍數）、`count`（筆數）、`contract`（期貨口數）、"
+            "\n\n值的單位：`lot`（張，1,000 股）、`share`（股）、`twd`（新台幣元）、`quote_currency`"
+            "（該證券的交易幣別：代號以 K 結尾為人民幣，其餘為新台幣）、`thousand_twd`（新台幣千元）、`percent`（%）、`ratio`（倍數）、`count`（筆數）、`contract`（期貨口數）、"
             "`point`（指數點數）、`minute`（分鐘）、`year`（年）、`text`（文字）、`flag`（旗標）、"
             "`date`（日期，`YYYY-MM-DD`）、`time`（UTC 時間點）或 `by_label`（由各列的序列名稱標明）。"
         )
