@@ -256,7 +256,7 @@ SHA-256、列數、run）。它是成員的交付證據，也用來判斷較舊�
 
 事件層級的三個 warning 只對這次新增或內容改變的事件發出，每天重抓同一批事件時不重複。
 
-整張表不寫入時記一筆 `CORPORATE_ACTION_TABLE_REJECTED`，該成員以 invalid 結算，已存的事件不變。
+整張表不寫入時記一筆 `CORPORATE_ACTION_TABLE_REJECTED`，已存的事件不變；該成員當天沒有交付證據（比照每日面板表），期限後以未完成告警。
 
 `CORP_ACTION_CONTINUITY` 維持現行規則（警告、容差 10%），事件寫入後自動開始作用；被標記為消失的事件不參與。
 
