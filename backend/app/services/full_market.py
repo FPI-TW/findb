@@ -629,10 +629,13 @@ async def _require_closed_acceptance_day(
     dataset: DatasetRegistry,
     trade_date: date,
     *,
+    provider: str,
     now: datetime,
     session: Literal["regular", "after_hours"] = "regular",
     snapshot: dict | None = None,
 ) -> None:
+    from app.services.feed_schedule import data_ready_at, waits_for_session_close
+
     zone = ZoneInfo(snapshot["timezone"]) if snapshot else _exchange_timezone(dataset)
     local_now = now.astimezone(zone)
     if trade_date > local_now.date():
@@ -640,6 +643,12 @@ async def _require_closed_acceptance_day(
     calendar = (
         snapshot or (await effective_days(db, _calendar_market(dataset), trade_date, trade_date))[0]
     )
+    if not waits_for_session_close(provider, dataset.dataset_key):
+        # A pre-session feed (the corporate action calendar) describes the date
+        # before it trades: it is due at its scheduled start, not at the close.
+        if now < data_ready_at(provider, dataset.dataset_key, trade_date, calendar):
+            raise FullMarketError("Acceptance precedes the feed's scheduled start", 409)
+        return
     close_time = time.fromisoformat(
         calendar["after_hours_close"]
         if session == "after_hours" and calendar["after_hours_close"]
@@ -675,7 +684,13 @@ async def _require_elapsed_delivery(
     for session in sessions:
         for clock in (now, observed_at):
             await _require_closed_acceptance_day(
-                db, dataset, trade_date, now=clock, session=session, snapshot=decision.snapshot
+                db,
+                dataset,
+                trade_date,
+                provider=decision.provider,
+                now=clock,
+                session=session,
+                snapshot=decision.snapshot,
             )
 
 
@@ -780,7 +795,7 @@ async def create_plan(
             code=CALENDAR_UNPUBLISHED,
         )
     await _require_closed_acceptance_day(
-        db, dataset, body.trade_date, now=utc_now(), snapshot=snapshot
+        db, dataset, body.trade_date, provider=body.provider, now=utc_now(), snapshot=snapshot
     )
     release = await db.get(UniverseRelease, body.release_id)
     if (

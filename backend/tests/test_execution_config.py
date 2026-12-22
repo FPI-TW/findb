@@ -323,6 +323,13 @@ def test_catalog_trigger_boundary_and_dst(clock, expected):
         ),
         # A retained dataset without a catalog schedule is ready at the close.
         ("finlab", "tw_equity_minute", ("13:30:00", "Asia/Taipei"), "2026-11-20T05:30:00+00:00"),
+        # The corporate action calendar is read before the open (#606): its start alone.
+        (
+            "fmp",
+            "us_corporate_action",
+            ("16:00:00", "America/New_York"),
+            "2026-11-20T13:00:00+00:00",
+        ),
     ],
 )
 def test_every_provider_waits_for_the_later_of_close_and_schedule(

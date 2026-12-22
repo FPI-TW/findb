@@ -57,23 +57,34 @@ def regular_close_at(trade_date: date, calendar: dict) -> datetime:
     )
 
 
+def waits_for_session_close(provider: str, dataset_key: str) -> bool:
+    """Session results wait for the close; a pre-session feed's date does not.
+
+    A dataset without an acquisition feed (retired, kept for history) waits.
+    """
+    feed = acquisition_feed(provider, dataset_key)
+    return feed is None or feed.waits_for_session_close
+
+
 def data_ready_at(provider: str, dataset_key: str, trade_date: date, calendar: dict) -> datetime:
     """When a trade date may first be acquired: the later of its close and its scheduled start.
 
     ``calendar`` is the frozen effective-calendar day (``regular_close``, ``timezone``).
     Every provider follows the same rule; a dataset without a catalog schedule
-    (retired feeds kept for history) is ready at the close.
+    (retired feeds kept for history) is ready at the close. A pre-session feed
+    (the corporate action calendar) is ready at its scheduled start alone.
     """
-    ready = regular_close_at(trade_date, calendar)
     feed = acquisition_feed(provider, dataset_key)
-    if feed is not None and feed.schedule is not None:
-        scheduled = datetime.combine(
-            trade_date + timedelta(days=feed.schedule.target_date_lag_days),
-            time.fromisoformat(feed.schedule.local_time),
-            ZoneInfo(feed.schedule.timezone),
-        )
-        ready = max(ready, scheduled)
-    return ready
+    if feed is None or feed.schedule is None:
+        return regular_close_at(trade_date, calendar)
+    scheduled = datetime.combine(
+        trade_date + timedelta(days=feed.schedule.target_date_lag_days),
+        time.fromisoformat(feed.schedule.local_time),
+        ZoneInfo(feed.schedule.timezone),
+    )
+    if not feed.waits_for_session_close:
+        return scheduled
+    return max(regular_close_at(trade_date, calendar), scheduled)
 
 
 def deadline_at(policy: CompletionDeadline, trade_date: date) -> datetime:

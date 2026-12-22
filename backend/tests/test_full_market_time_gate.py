@@ -43,6 +43,13 @@ from tests.test_full_market import (
 )
 from tests.test_minute_normalize import _minute_request
 
+PROVIDERS = {
+    "us_equity_eod": "twelve_data",
+    "hk_equity_eod": "factset",
+    "tw_etf_eod": "finlab",
+    "tw_futures_eod": "taifex",
+}
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
@@ -62,9 +69,15 @@ async def test_same_day_gate_uses_exchange_close_and_safe_missing_hour_policy(
     closed_at = datetime.combine(DAY, close, ZoneInfo(zone))
     with pytest.raises(FullMarketError, match="has not closed"):
         await _require_closed_acceptance_day(
-            test_session, dataset, DAY, now=closed_at - timedelta(seconds=1)
+            test_session,
+            dataset,
+            DAY,
+            provider=PROVIDERS[key],
+            now=closed_at - timedelta(seconds=1),
         )
-    await _require_closed_acceptance_day(test_session, dataset, DAY, now=closed_at)
+    await _require_closed_acceptance_day(
+        test_session, dataset, DAY, provider=PROVIDERS[key], now=closed_at
+    )
     assert (
         dataset.config["delivery_expectation"]["latest_date"]["market_close_time"]
         == close.isoformat()
@@ -86,6 +99,7 @@ async def test_published_early_close_overrides_regular_market_policy(test_sessio
         test_session,
         dataset,
         DAY,
+        provider="twelve_data",
         now=datetime.combine(DAY, time(13), ZoneInfo("America/New_York")),
     )
 
@@ -106,7 +120,40 @@ async def test_five_planned_days_cannot_promote_before_actual_exchange_close(
     with pytest.raises(
         FullMarketError, match="actual elapsed" if blocked_by == "future" else "has not closed"
     ):
-        await _require_closed_acceptance_day(test_session, dataset, DAY, now=clock)
+        await _require_closed_acceptance_day(
+            test_session, dataset, DAY, provider="taifex", now=clock
+        )
+
+
+@pytest.mark.asyncio
+async def test_the_corporate_action_calendar_is_due_at_its_start_before_the_open(test_session):
+    """The calendar describes the date before it trades: no wait for the close (#606)."""
+    from app.models.registry import DatasetRegistry
+
+    dataset = DatasetRegistry(dataset_key="us_corporate_action", market="US")
+    snapshot = {"timezone": "America/New_York", "regular_close": "16:00:00"}
+    start = datetime.combine(DAY, time(8), ZoneInfo("America/New_York"))
+    with pytest.raises(FullMarketError, match="precedes the feed's scheduled start"):
+        await _require_closed_acceptance_day(
+            test_session,
+            dataset,
+            DAY,
+            provider="fmp",
+            now=start - timedelta(seconds=1),
+            snapshot=snapshot,
+        )
+    await _require_closed_acceptance_day(
+        test_session, dataset, DAY, provider="fmp", now=start, snapshot=snapshot
+    )
+    with pytest.raises(FullMarketError, match="actual elapsed"):
+        await _require_closed_acceptance_day(
+            test_session,
+            dataset,
+            DAY + timedelta(days=1),
+            provider="fmp",
+            now=start,
+            snapshot=snapshot,
+        )
 
 
 @pytest.mark.parametrize("month", ["202608W0", "202608F6", "202613", "202608/202609", "CONT"])
