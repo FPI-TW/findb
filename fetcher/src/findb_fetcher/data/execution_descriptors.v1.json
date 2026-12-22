@@ -296,6 +296,35 @@
       "unlisted_symbols": "none"
     },
     {
+      "asset_class": "equity",
+      "calendar_market": "US",
+      "capabilities": {
+        "acquisition": true,
+        "historical": "executable",
+        "source": true
+      },
+      "contract": {
+        "accepted_versions": [
+          1
+        ],
+        "current_version": 1,
+        "schema_id": "corporate_action_calendar"
+      },
+      "dataset_key": "us_corporate_action",
+      "delivery": {
+        "slot_id": "western_markets_window"
+      },
+      "frequency": "daily",
+      "historical_cohort": "current_release",
+      "historical_requests_per_date": 2,
+      "lane": "default",
+      "lifecycle": "active",
+      "market": "US",
+      "provider": "fmp",
+      "universe_mode": "refreshed",
+      "unlisted_symbols": "none"
+    },
+    {
       "asset_class": "index",
       "calendar_market": "US",
       "capabilities": {
@@ -702,7 +731,7 @@
       "unlisted_symbols": "none"
     }
   ],
-  "projection_sha256": "eaa4cba07bae3297bf7a5e430b36e80ef8d4bd055c0c225fd0b99f3c499bd0f7",
+  "projection_sha256": "5bdecb83cb5a5997391a8a8f8baf2925a2fafd502b9100038a1ca49480afb85e",
   "providers": [
     {
       "credential_env_names": [

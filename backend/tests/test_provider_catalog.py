@@ -71,6 +71,8 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         ("fmp", "us_dollar_index_eod"),
         # FMP fills Twelve Data's US equity gaps, by backfill only (#852).
         ("fmp", "us_equity_fmp_eod"),
+        # FMP's split and dividend calendars, one fixed member per table (#606).
+        ("fmp", "us_corporate_action"),
         ("twse", "tw_twse_index_eod"),
         ("tpex", "tw_tpex_index_eod"),
         ("twse", "tw_twse_institutional_summary"),
@@ -117,6 +119,8 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         if f.capabilities.acquisition
     } == {
         "us_equity_fmp_eod": ("America/New_York", "17:30", "America/New_York", "23:30", 0),
+        # Calendars before the open, so a split's day knows the split before its prices.
+        "us_corporate_action": ("America/New_York", "08:00", "America/New_York", "14:00", 0),
         "hk_equity_eod": ("Asia/Hong_Kong", "20:00", "Asia/Hong_Kong", "02:00", 1),
         # HKEX's report is downloadable around 21:00.
         "hk_equity_official_eod": ("Asia/Hong_Kong", "21:05", "Asia/Hong_Kong", "03:05", 1),
@@ -161,6 +165,7 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         "us_index_eod",
         "us_dollar_index_eod",
         "us_equity_fmp_eod",
+        "us_corporate_action",
         "tw_twse_index_eod",
         "tw_tpex_index_eod",
         "tw_twse_institutional_summary",
@@ -632,6 +637,7 @@ def test_historical_cohorts_are_catalog_fields():
         ("fmp", "hk_index_eod"): "current_release",
         ("fmp", "us_index_eod"): "current_release",
         ("fmp", "us_dollar_index_eod"): "current_release",
+        ("fmp", "us_corporate_action"): "current_release",
         ("twse", "tw_twse_index_eod"): "current_release",
         ("tpex", "tw_tpex_index_eod"): "current_release",
         # One fixed member per table: the board.
@@ -775,6 +781,8 @@ def test_historical_requests_per_date_rules(declaration):
         ("fmp", "hk_index_eod"): 3,
         ("fmp", "us_index_eod"): 72,
         ("fmp", "us_dollar_index_eod"): 1,
+        # One request per calendar table of a date.
+        ("fmp", "us_corporate_action"): 2,
         # One index each: its month and its market volume month (#928).
         ("twse", "tw_twse_index_eod"): 2,
         ("tpex", "tw_tpex_index_eod"): 2,

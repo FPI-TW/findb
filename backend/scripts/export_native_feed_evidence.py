@@ -82,7 +82,8 @@ async def export(spec):
     # only as corrections of the provider's EOD rows; the exchanges' institutional
     # tables are their own publication tables; index reference documents are
     # archived whole, with no member rows; daily panel tables are objects of their
-    # own layout. This sampler covers none of them yet.
+    # own layout; corporate action calendars are tables of events, not member rows.
+    # This sampler covers none of them yet.
     unsampled = {
         "intraday_partition",
         "exchange_daily_quote",
@@ -91,6 +92,7 @@ async def export(spec):
         "index_constituents",
         "index_constituent_changes",
         "panel_table",
+        "corporate_action_calendar",
     }
     catalog = [
         feed.model_dump()

@@ -762,9 +762,9 @@ first dates、既有 plan／work／receipts，retired rows 不動。既有 froze
 新 plan 使用 catalog。FMP control 的顯示時鐘與 slot 隨同一交易日期最早的 feed，這次改為香港 20:00、
 `asia_pacific_markets_window`。各 feed 沿用自己的 slot。
 
-最新一個改排程的 migration 同時是部署前的 schedule inspection，目前是 `567a2df20b6e`（四個台股三大法人 feed 改到
-台北 22:00，TWSE、TPEx control 改為指數的 18:15，#948；其餘沿用 `a4c6e8f0b2d5` 的規則：FMP 美股日線紐約 17:30，#932；
-兩檔台股指數台北 18:15，#928）。
+最新一個改排程的 migration 同時是部署前的 schedule inspection，目前是 `7062738ebc37`（FMP 美股分割與股息紐約 08:00，
+#606；其餘沿用 `567a2df20b6e` 的規則：四個台股三大法人 feed 台北 22:00，TWSE、TPEx control 為指數的 18:15，#948；
+FMP 美股日線紐約 17:30，#932；兩檔台股指數台北 18:15，#928）。
 `us_equity_eod` 與 Twelve Data control 不再由 catalog 排程，檢查仍接受它們切換前的時間。部署時 Schema-v4
 coordinator 在 candidate one-shot migration block 以既有 migration credential wrapper 執行
 `python /app/scripts/preflight_catalog_schedule.py`（唯讀 transaction，逐列分類為 `known_old_default`、
@@ -1095,3 +1095,27 @@ Migration `e3a5c7d9f1b4` 新增兩個 dataset，由既有的 FinLab runtime 抓�
   成員增加超過 2% 的變更門檻，排程的名單更新只會留下 candidate，手動更新等同核准。當天的 plan 在排程時間凍結
   最新的名單，要在 20:00（`early`）或 22:00（`late`）前完成更新，新的表才會從當天開始。首次交付帶入最近約 40 個
   索引日，其中已結束月份的日期由 Worker 下一輪月底合併併成月檔。
+
+## FMP 美股分割與股息 feed
+
+Migration `c3e5a7b9d1f2` 為 `corporate_action` 加上分割比例、宣告日、首次收到與消失時間等欄位，並新增
+`corporate_action_publication`；migration `7062738ebc37` 新增 dataset `us_corporate_action`（#606，契約見
+[corporate_action_calendar.v1](../architecture/ingress_contracts.md#corporate_action_calendarv1)）：
+
+| Dataset | 契約 | 排程（紐約，當天） | 期限 |
+| --- | --- | --- | --- |
+| `us_corporate_action` | `corporate_action_calendar.v1` | 08:00 | 14:00 |
+
+- 成員固定是 `splits` 與 `dividends` 兩張表。每日抓取資料日前後各 90 天；回補一個日期抓前 6 天到當天，每個日期 2 次請求。
+  Feed 在 FMP 的 `default` 執行線。
+- Dataset 綁定既有的 `full_market_fmp_v1`（control 時鐘仍是最早的 feed，香港 20:00）。這個 revision 也負責
+  [部署前排程檢查](#部署前排程檢查)。
+- 升版只擴充授權範圍恰為原本四個 FMP dataset 的 Source 金鑰；部署的 credential 對帳也會依 catalog 補上。
+- **Downgrade**：`7062738ebc37` 在 dataset 已有使用紀錄（含 `corporate_action_publication`）時拒絕，否則從所有未撤銷
+  的 Source 金鑰移除這項授權（範圍因此清空的金鑰一併撤銷）。`c3e5a7b9d1f2` 在已有 publication 或已有帶首次收到時間的
+  事件時拒絕。回退到舊 Backend image 前必須先 downgrade 到 `567a2df20b6e`；開始抓取後只能往前修。
+- **Fetcher**：沒有新的 consumer、secret 或 bundle 版號；需要含行事曆抓取的 image。呼叫與 `eod-bulk` 共用 FMP 的配額。
+- **部署順序**：替既有 provider 加 feed，見[Backend 與 Fetcher 的 feed 目錄版本落差](#backend-與-fetcher-的-feed-目錄版本落差)：
+  停止 FMP control、部署 FinDB、部署 Fetcher。之後 Owner 在 Dashboard 的名單頁手動更新 `us_corporate_action` 一次，
+  產生第一份 baseline（兩張表，證據是當天的分割行事曆），把首日設成單一日期，再由 Owner start。
+- Native feed evidence 不抽樣這個契約（它寫入事件表，不是 EOD canonical）。

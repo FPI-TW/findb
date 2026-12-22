@@ -19,9 +19,11 @@ from app.models.canonical import (
     Instrument,
     MarketDataEOD,
 )
-from app.models.registry import DatasetRegistry, DQIssue, IngestionRun
+from app.models.registry import DatasetRegistry, DeliveryMemberEvidence, DQIssue, IngestionRun
 from app.schemas.ingress import CORPORATE_ACTION_COLUMNS
+from app.services.delivery_evidence import record_delivery_evidence
 from app.services.dq.validators import DQValidator
+from app.services.historical_backfill import _written_symbols
 from app.services.ingestion import CONTRACT_NORMALIZER_MAP, IngestionService
 from app.services.ingress_contracts import get_contract_json_schema, validate_ingress_request
 from app.services.normalize import intraday
@@ -459,6 +461,50 @@ async def test_an_empty_window_is_a_stored_table(test_session, stores, dataset):
     assert (result.success_records, result.failed_records) == (1, 0)
     publication = await test_session.scalar(select(CorporateActionPublication))
     assert publication is not None and publication.row_count == 0
+
+
+async def _evidence(db, run_id: UUID) -> set[str]:
+    run = await db.get(IngestionRun, run_id)
+    await record_delivery_evidence(db, run)
+    return set(
+        await db.scalars(
+            select(DeliveryMemberEvidence.member_key).where(DeliveryMemberEvidence.run_id == run_id)
+        )
+    )
+
+
+async def test_a_stored_table_is_its_members_delivery_and_a_stale_one_is_not(
+    test_session, stores, dataset
+):
+    await listed(test_session, "NVDA")
+    stored, _ = await deliver(test_session, stores, "splits", [split("NVDA", "2026-12-22", 10, 1)])
+    # A refetch with the same rows is still that day's delivery: it names the new run.
+    again, _ = await deliver(test_session, stores, "splits", [split("NVDA", "2026-12-22", 10, 1)])
+    stale, result = await deliver(
+        test_session, stores, "splits", [], fetched_at=FETCHED - timedelta(hours=1)
+    )
+    assert result.precedence_rejected_records == 1
+    assert await _evidence(test_session, again) == {"splits"}
+    assert await _evidence(test_session, stale) == set()
+    # Historical gaps read the stored fetch of each table and day, whatever run wrote it.
+    written = await _written_symbols(
+        test_session,
+        provider="fmp",
+        dataset_key=DATASET,
+        days=[DAY, DAY - timedelta(days=1)],
+        symbols={"splits", "dividends"},
+    )
+    assert written == {DAY: {"splits"}, DAY - timedelta(days=1): set()}
+    assert stored != again
+
+
+async def test_a_rejected_table_is_no_delivery(test_session, stores, dataset):
+    await listed(test_session, "NVDA")
+    run_id, result = await deliver(
+        test_session, stores, "splits", [split("NVDA", "2026-12-22", 0, 1)]
+    )
+    assert result.failed_records == 1
+    assert await _evidence(test_session, run_id) == set()
 
 
 # --- Revisions, withdrawal and precedence ---------------------------------------------
