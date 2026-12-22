@@ -17,7 +17,7 @@ from app.config import get_settings
 from app.dependencies import get_db
 from app.models.registry import APIKey
 from app.services.admin_identity import find_active_session
-from app.services.api_keys import find_active_api_key, has_active_admin_keys
+from app.services.api_keys import LOOKUP_KEY_NAME, find_active_api_key, has_active_admin_keys
 from app.services.security_events import record_invalid_credential
 from app.services.serve_errors import serve_error
 from app.services.source_clients import find_active_source_client
@@ -402,12 +402,20 @@ def _enforce_serve_api_key_policy(
         else:
             requested_page_size = default_page_size
 
-        if requested_page_size > key.page_size_limit:
+        limit = key.page_size_limit
+        # Only the instrument list needs larger batches for Dashboard CSV.
+        if (
+            key.owner == "deployment"
+            and key.name == LOOKUP_KEY_NAME
+            and getattr(request.scope.get("route"), "operation_id", None) != "list_instruments"
+        ):
+            limit = min(limit, 100)
+        if requested_page_size > limit:
             raise serve_error(
                 status.HTTP_400_BAD_REQUEST,
                 "PAGE_SIZE_EXCEEDS_KEY_LIMIT",
-                f"page_size exceeds API key limit of {key.page_size_limit}",
-                details={"limit": key.page_size_limit, "requested": requested_page_size},
+                f"page_size exceeds API key limit of {limit}",
+                details={"limit": limit, "requested": requested_page_size},
             )
     else:
         requested_page_size = 0

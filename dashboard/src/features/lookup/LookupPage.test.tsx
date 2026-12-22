@@ -220,6 +220,27 @@ describe("LookupPage", () => {
     )
   })
 
+  it("keeps the same instrument query when opening and closing details", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    })
+    const renderPage = (id: string) => (
+      <QueryClientProvider client={client}>
+        <LookupPage
+          search={{ ...INSTRUMENT_SEARCH, id }}
+          updateSearch={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(renderPage(""))
+    await screen.findByText("台積電")
+    rerender(renderPage("instrument-1"))
+    await screen.findByRole("dialog")
+    rerender(renderPage(""))
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    expect(mocks.loadLookupPage).toHaveBeenCalledTimes(1)
+  })
+
   it("maps DataTable sorting and pagination back to the existing API search", async () => {
     const updateSearch = vi.fn()
     renderWithQuery(

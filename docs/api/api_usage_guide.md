@@ -258,6 +258,9 @@ Serve只讀canonical tables，且只公開active registry可解析的EOD／minut
   `renamed_to` 是 2026-10-20 起的 `US:DCM`。同樣的欄位也出現在 `resolve` 的 `matches`。有 `q` 且沒指定 `sort_by` 時依相關度排序：
   代號完全相符、代號開頭相符、名稱開頭相符、代號包含、其他（名稱包含），同級內代號短的在前（`2330` 排在
   `23301` 前）。`q` 只在等於完整 `instrument_id` 時比對 id，不比對 UUID 的部分字串。
+  清單的 `page_size` 預設 50，最多 1,000 筆，仍受個別 key 限制。Lookup 匯出 CSV 先讀第 1 頁，
+  其後最多同時讀 2 頁並依頁碼合併。若 key 上限較小，依 `PAGE_SIZE_EXCEEDS_KEY_LIMIT` 回傳的
+  `details.limit` 從第 1 頁重查。一般畫面維持 25、50 或 100 筆。
 - `GET /serve/instruments/resolve?symbols=TW:2330,US:AAPL,HK:700`：以「市場:代號」精確查商品，最多 50 個；
   沒寫市場的值用 `market` 參數。代號不分大小寫，港股純數字代號補成 5 位（`700` → `00700`）。
   每個輸入各回一筆 `status`：`resolved`、`ambiguous`（同代號有多種資產類別，從 `matches` 選）、
@@ -386,6 +389,7 @@ Serve只讀canonical tables，且只公開active registry可解析的EOD／minut
 | 422 | `QUERY_SCOPE_REQUIRED`、`INVALID_SYMBOLS`、`INVALID_DATE_RANGE`、`INVALID_CURSOR` | 查詢組合、代號、日期範圍或 cursor 不合法 |
 | 422 | `AMBIGUOUS_INSTRUMENT` | `MARKET:SYMBOL` 對到多種資產類別；改用 `details.matches` 裡的 `instrument_id` |
 | 422 | `DATASET_NOT_AVAILABLE` | 商品或市場存在，但不屬於 active 資料域 |
+| 503 | `LOOKUP_TIMEOUT` | 資料庫取消耗時過長的查詢，請稍後重試。適用於資料集、標的清單、恆生指數清單與期貨合約清單。 |
 | 429 | `RATE_LIMITED` | 超過 key 的限流；依 `Retry-After`（同 `details.retry_after_seconds`）重試；`details.bucket` 為 `serve` 或 `intraday` |
 | 429 | `DOWNLOAD_QUOTA_EXCEEDED` | 下載清單的每日額度用完，`Retry-After` 為到下一個 UTC 日的秒數 |
 | 503 | `SERVE_CONFIGURATION_INVALID`、`INTRADAY_READS_BUSY`、`INTRADAY_DATA_CHANGING`、`INTRADAY_STORAGE_UNAVAILABLE`、`PANEL_READS_BUSY`、`PANEL_DATA_CHANGING`、`PANEL_STORAGE_UNAVAILABLE` | 暫時無法服務，可稍後重試 |

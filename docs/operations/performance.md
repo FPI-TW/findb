@@ -3,6 +3,23 @@
 本文件保存可重複的staging與production量測邊界，以及何時需要優化的判斷規則。數字是
 容量決策的輸入，不是production SLO，也不能用小型staging樣本universe推估production吞吐。
 
+## Lookup 資料集時間範圍
+
+2026-12-22 修正前，公開 Lookup 的 `/datasets` 在 staging 花 51.66 秒，production 在
+60.84 秒收到 HTTP 504。另一次 staging 服務計時中，FMP 和 Twelve Data 占 52.79 / 54.44 秒。
+
+`lookup_coverage` 以資料集及標的為主鍵。日 K 用標的 UUID 字串，依目前行情列的
+`run_id` 對應 `ingestion_run.dataset_key`。盤中用代號，日期取自 `intraday_partition`。
+PostgreSQL 的 `datemultirange` 保留實際交易日，起訖日期由資料庫產生。寫入、回補、更正和刪除
+與摘要同步提交。更換供應商時先移除舊歸屬的那一天，集合為空就刪除該標的的摘要，再加入新歸屬。
+共用日 K 範圍仍依發布名單篩選，互補供應商可使用對方名單。單一來源日 K 與期貨維持讀取
+`instrument_stats`。資料庫直接清表或停用 trigger 匯入時，須一併依 migration 內的查詢重建摘要。
+
+四個 Lookup 端點的每條 SQL 最長 2 秒，資料庫若已設更短期限就沿用，逾時回傳
+`503 LOOKUP_TIMEOUT`。驗收時分開記錄 nginx 上游耗時和瀏覽器從請求到表格出現的時間。
+區分首次查詢及至少 30 次暖查，核對 p50、p95、最大值和錯誤率。驗證開關詳情不重抓清單，
+期貨另查一次合約。CSV 同時核對列數、排序及分頁數。
+
 ## Twelve Data 第一輪耗時診斷
 
 2026-11-11 09:03–09:10（Asia/Taipei）透過 production SSM、既有 Docker logs、SQLite

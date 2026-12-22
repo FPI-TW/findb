@@ -12,6 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.registry import APIKey
 from app.utils import utc_now, uuid7
 
+LOOKUP_KEY_NAME = "dashboard-lookup"
+LOOKUP_EXPORT_PAGE_SIZE = 1000
+
 
 def hash_api_key(api_key: str) -> str:
     return sha256(api_key.encode("utf-8")).hexdigest()

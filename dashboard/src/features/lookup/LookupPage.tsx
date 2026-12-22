@@ -154,7 +154,8 @@ export function LookupPage({
   const restoredPreferences = useRef(false)
 
   const lookupQuery = useQuery({
-    queryKey: ["lookup", search],
+    // The detail drawer uses the page already fetched. Its id is not an API filter.
+    queryKey: ["lookup", { ...search, id: "" }],
     queryFn: ({ signal }) => loadLookupPage(search, signal),
     enabled: search.ds === "instruments",
   })

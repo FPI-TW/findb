@@ -27,7 +27,7 @@ export const lookupSearchSchema = z.object({
     .enum(["instruments", "indexes", "datasets"])
     .catch(DEFAULT_SEARCH.ds)
     .default(DEFAULT_SEARCH.ds),
-  q: z.string().catch("").default(""),
+  q: z.union([z.string(), z.number()]).transform(String).catch("").default(""),
   m: z.string().catch("ALL").default("ALL"),
   ac: z.string().catch("ALL").default("ALL"),
   st: z.string().catch(DEFAULT_SEARCH.st).default(DEFAULT_SEARCH.st),

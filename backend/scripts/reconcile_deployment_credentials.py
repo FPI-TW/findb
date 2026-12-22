@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import load_only
 
 from app.models.registry import APIKey
-from app.services.api_keys import hash_api_key
+from app.services.api_keys import LOOKUP_EXPORT_PAGE_SIZE, LOOKUP_KEY_NAME, hash_api_key
 from app.utils import utc_now, uuid7
 
 
@@ -53,12 +53,12 @@ QUEUE_HEALTH_SPEC = CredentialSpec(
 )
 LOOKUP_SERVE_SPEC = CredentialSpec(
     env_name="FINDB_LOOKUP_SERVE_API_KEY",
-    name="dashboard-lookup",
+    name=LOOKUP_KEY_NAME,
     kind="serve",
     role=None,
     description="Dashboard lookup Serve API credential",
     scopes=("serve",),
-    page_size_limit=100,
+    page_size_limit=LOOKUP_EXPORT_PAGE_SIZE,
 )
 STATIC_CACHE_SPEC = CredentialSpec(
     env_name="FINDB_STATIC_CACHE_SERVE_API_KEY",

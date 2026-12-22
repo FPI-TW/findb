@@ -43,6 +43,7 @@ from app.models.institutional_flow import (
     InstitutionalFlowStock,
     InstitutionalFlowSummary,
 )
+from app.models.lookup import LookupCoverage
 from app.models.provider_work import (
     ProviderWork,
     ProviderWorkAttempt,
@@ -130,6 +131,7 @@ __all__ = [
     "CalendarRevisionDay",
     "CalendarYearRevision",
     "CalendarImportBatch",
+    "LookupCoverage",
     "MarketDataEOD",
     "MarketDataMinute",
     "PanelPartition",

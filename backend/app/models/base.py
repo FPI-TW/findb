@@ -105,6 +105,7 @@ async def _verify_required_objects(conn) -> None:
     required_objects = (
         "public.dataset_registry",
         "public.instruments",
+        "public.lookup_coverage",
         "raw.market_payload",
         "public.futures_contract_eod",
         "public.universe_release",

@@ -53,6 +53,12 @@ describe("lookup utilities", () => {
     })
   })
 
+  it("accepts numeric URL searches and preserves leading zeros", () => {
+    expect(parseLookupSearch({ q: 2330 }).q).toBe("2330")
+    expect(parseLookupSearch({ q: "0050" }).q).toBe("0050")
+    expect(parseLookupSearch({ q: {} }).q).toBe("")
+  })
+
   it("validates pagination and current sort values", () => {
     expect(
       parseLookupSearch({

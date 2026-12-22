@@ -952,3 +952,34 @@ async def test_fmp_waits_for_twelve_data_settlement_before_alerting(
     matrix = await completeness_matrix(db, date_from=FIRST, date_to=FIRST, dataset_key=key, now=due)
     cell = matrix.rows[0].cells[0]
     assert cell.state == "complete" and not cell.open_alert and cell.complement_at is None
+
+
+@pytest.mark.asyncio
+async def test_lookup_reads_the_two_feeds_without_probing_daily_rows(test_session, monkeypatch):
+    from app.services.serve import list_datasets
+    from tests.query_budget import assert_within_budget, count_statements
+
+    _, body, _ = await setup(test_session, monkeypatch, "twelve_data")
+    one, two = [member.symbol for member in body.members[:2]]
+    await _fmp_row(test_session, one, SECOND, feed=PRIMARY)
+    with count_statements(test_session) as small:
+        initial = {item.dataset_key: item for item in (await list_datasets(test_session)).data}
+    assert initial[COMPLEMENT[1]].availability == "configured_empty"
+    # No FMP release of its own. Only rows inside the shared list are eligible.
+    await _fmp_row(test_session, one, FIRST)
+    await _fmp_row(test_session, two, SECOND)
+    await _fmp_row(test_session, "UNLISTED", SECOND)
+    with count_statements(test_session) as large:
+        current = {
+            item.dataset_key: item.coverage for item in (await list_datasets(test_session)).data
+        }
+    assert current[PRIMARY[1]].instrument_count == 1
+    assert current[PRIMARY[1]].coverage_start_date == SECOND
+    assert current[COMPLEMENT[1]].instrument_count == 2
+    assert current[COMPLEMENT[1]].coverage_start_date == FIRST
+    assert current[COMPLEMENT[1]].coverage_end_date == SECOND
+    assert_within_budget(small, large, ceiling=24)
+    sql = " ".join(large).lower()
+    assert "lookup_coverage" in sql
+    for table in ("market_data_eod", "ingestion_run", "intraday_partition"):
+        assert table not in sql

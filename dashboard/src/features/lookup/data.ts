@@ -3,12 +3,20 @@ import type {
   FuturesContract,
   IndexDefinition,
   ServeDataset,
-  Instrument,
   InstrumentLookupResponse,
   LookupSearch,
 } from "./types"
 
 const INSTRUMENTS_ENDPOINT = "/api/v1/serve/instruments"
+
+class PageSizeError extends Error {
+  constructor(
+    readonly limit: number,
+    message: string
+  ) {
+    super(message)
+  }
+}
 
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(resolvePublicApiUrl(url), {
@@ -16,26 +24,41 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
     ...(signal ? { signal } : {}),
   })
   if (!response.ok) {
-    throw new Error(
-      `伺服器回傳 HTTP ${response.status}${await errorMessage(response)}`
-    )
+    const detail = await errorDetail(response)
+    const message = `伺服器回傳 HTTP ${response.status}${detail?.message ?? ""}`
+    if (detail?.limit) throw new PageSizeError(detail.limit, message)
+    throw new Error(message)
   }
   return (await response.json()) as T
 }
 
-/** The Serve error `code` and `message`, when the body carries them. */
-async function errorMessage(response: Response) {
+async function errorDetail(response: Response) {
   try {
     const body = (await response.json()) as {
-      detail?: { code?: unknown; message?: unknown }
+      detail?: {
+        code?: unknown
+        message?: unknown
+        details?: { limit?: unknown }
+      }
     }
-    const { code, message } = body.detail ?? {}
-    if (typeof code === "string" && typeof message === "string")
-      return `：${code} ${message}`
+    const { code, message, details } = body.detail ?? {}
+    if (typeof code === "string" && typeof message === "string") {
+      const limit = details?.limit
+      return {
+        message: `：${code} ${message}`,
+        limit:
+          code === "PAGE_SIZE_EXCEEDS_KEY_LIMIT" &&
+          typeof limit === "number" &&
+          Number.isSafeInteger(limit) &&
+          limit > 0
+            ? limit
+            : undefined,
+      }
+    }
   } catch {
     // A body that is not JSON keeps the status-only message.
   }
-  return ""
+  return undefined
 }
 
 function lookupParams(
@@ -85,20 +108,32 @@ export async function loadAllLookupItems(
   search: LookupSearch,
   signal?: AbortSignal
 ) {
-  const items: Instrument[] = []
-  let page = 1
-  let totalPages = 1
-  do {
-    const payload = assertLookupResponse(
+  let size = 1000
+  const readPage = async (page: number) =>
+    assertLookupResponse(
       await fetchJson<InstrumentLookupResponse>(
-        `${INSTRUMENTS_ENDPOINT}?${lookupParams(search, page, 100)}`,
+        `${INSTRUMENTS_ENDPOINT}?${lookupParams(search, page, size)}`,
         signal
       )
     )
-    items.push(...payload.data)
-    totalPages = Math.max(1, payload.pagination.total_pages)
-    page += 1
-  } while (page <= totalPages)
+
+  let first: InstrumentLookupResponse
+  try {
+    first = await readPage(1)
+  } catch (error) {
+    // Older deployments and smaller keys advertise their own cap.
+    if (!(error instanceof PageSizeError) || error.limit >= size) throw error
+    size = error.limit
+    first = await readPage(1)
+  }
+  const items = [...first.data]
+  const pages = first.pagination.total_pages
+  // Keep request concurrency bounded and append in the server's sort order.
+  for (let page = 2; page <= pages; page += 2) {
+    const pending = [readPage(page)]
+    if (page < pages) pending.push(readPage(page + 1))
+    for (const batch of await Promise.all(pending)) items.push(...batch.data)
+  }
   return items
 }
 

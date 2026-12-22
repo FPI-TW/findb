@@ -34,6 +34,7 @@ from app.models.canonical import (
     SymbolChange,
 )
 from app.models.institutional_flow import InstitutionalFlowPublication, InstitutionalFlowStock
+from app.models.lookup import LookupCoverage
 from app.models.registry import (
     DatasetRegistry,
     IngestionRun,
@@ -674,18 +675,9 @@ async def _dataset_written_coverage(
     dataset_key: str,
     in_scope: tuple[ColumnElement[bool], ...],
 ) -> tuple[date | None, date | None, int]:
-    """First and latest date, and instruments, of the rows one dataset wrote.
-
-    Two ``LIMIT 1`` probes per instrument walk its ``(instrument_id, trade_date)``
-    key, keeping only this dataset's runs. Only instruments some release of the
-    dataset listed are probed: a shared scope holds index feeds, which write only
-    their members, and probing an instrument the dataset never wrote reads its
-    whole history (1.1 seconds for the dollar index among 72 US indexes in
-    production; filtering every row of the scope by run took 7-15 seconds).
-    """
+    """Count only a dataset's current writes for its eligible universe."""
     from app.services.complement_feeds import release_datasets
 
-    written = select(IngestionRun.run_id).where(IngestionRun.dataset_key == dataset_key)
     # A complement dataset (#852) has no release of its own: it fills members of its
     # primary dataset's releases.
     listed = (
@@ -693,6 +685,30 @@ async def _dataset_written_coverage(
         .join(UniverseRelease, UniverseRelease.release_id == UniverseMember.release_id)
         .where(UniverseRelease.dataset_key.in_(release_datasets(dataset_key)))
     )
+
+    if table is MarketDataEOD:
+        first, latest, count = (
+            await db.execute(
+                select(
+                    func.min(LookupCoverage.first_date),
+                    func.max(LookupCoverage.latest_date),
+                    func.count(),
+                )
+                .select_from(LookupCoverage)
+                .join(
+                    Instrument, sql_cast(Instrument.instrument_id, String) == LookupCoverage.member
+                )
+                .where(
+                    LookupCoverage.dataset_key == dataset_key,
+                    *in_scope,
+                    Instrument.symbol.in_(listed),
+                )
+            )
+        ).one()
+        return first, latest, int(count)
+
+    # Futures contracts use a different identity and are not in the EOD projection.
+    written = select(IngestionRun.run_id).where(IngestionRun.dataset_key == dataset_key)
 
     def probe(order: Any) -> Any:
         return (
@@ -1118,7 +1134,9 @@ async def _daily_table_coverage(
                 db,
                 InstitutionalFlowStock,
                 flowed,
-                InstitutionalFlowStock.board.in_(boards),
+                # Both allowed boards active: the instrument/date index alone
+                # can answer the probes without fetching each row for its board.
+                *([] if boards == ["TPEX", "TWSE"] else [InstitutionalFlowStock.board.in_(boards)]),
             ):
                 result[(instrument_id, "institutional_flows")] = TradeDateCoverageResponse(
                     first_date=first, latest_date=latest
