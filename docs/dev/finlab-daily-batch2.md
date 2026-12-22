@@ -1,7 +1,7 @@
 # FinLab 每日更新資料導入（第二波）設計
 
 > 狀態：設計方向已由 Owner 於 2026-12-09 核准（見「已定事項」）。2A 的機制與第一批 5 張表已上線
-> （production 2026-12-11），現行做法見[每日面板表](../architecture/panel_tables.md)；本文件只留尚未完成的部分：
+> （production 2026-12-11），其餘的表已加入字典、待部署；現行做法見[每日面板表](../architecture/panel_tables.md)；本文件只留尚未完成的部分：
 > 2A 其餘的表、2B、2C 與待決定的項目。各子批的細部設計在取樣之後補上，各自再經 Owner 核准。
 > 追蹤 issue：[#904](https://github.com/FPI-TW/findb/issues/904)（承接
 > [#564](https://github.com/FPI-TW/findb/issues/564)）。第一波的盤中資料見
@@ -266,7 +266,7 @@ Owner 定為 20:00 與 22:00 兩組：
 | dataset | 排程（台北） | 完成期限 | 成員 |
 | --- | --- | --- | --- |
 | `tw_market_panel_early` | 交易日 20:00 | 隔日 02:00 | 20:00 前發布的表，22 張 |
-| `tw_market_panel_late` | 交易日 22:00 | 隔日 04:00 | 20:00 之後發布的表，19 張；其中 7 張在 22:00 之後才發布，由重試補齊 |
+| `tw_market_panel_late` | 交易日 22:00 | 隔日 04:00 | 20:00 之後發布的表，17 張；其中 5 張在 22:00 之後才發布，由重試補齊 |
 
 分組依 2026-12-11 到 12-18 六個交易日的實測（本機每 10 分鐘讀一次公開發布索引；每個 key 取資料日第一次涵蓋
 當天的發布時間，一張表取最晚的 key，下表是六天中最晚的一天，台北時間）。結果貼在
@@ -274,13 +274,14 @@ Owner 定為 20:00 與 22:00 兩組：
 
 | 歸屬 | 表與最晚發布時間 |
 | --- | --- |
-| `early`（已上線 2 張） | `price` 15:50、`price_earning_ratio` 18:16 |
-| `early`（待加入 20 張） | `sellable_lending_quota` 07:17、`change_transaction` 08:14（兩張都在開盤前發布當天的資料）、`delayed_open_close` 14:17、`futures_institutional_investors_trading_summary` 15:19、`financial_statement`（只收 `etl:market_value`）15:55、`benchmark_return` 16:11、`intraday_odd_lot_trade` 17:01、`after_market_odd_lot_trade` 17:02、`rotc_price` 17:05、`cb_price` 17:25、`company_issued_share_history` 17:41、`futures_institutional_investors_trading_summary_after_hours` 18:11（平常 15:2x）、`tpex_cmode` 18:19、`trading_attention` 18:23、`tw_etf_nav_daily` 18:26、`esb_attention_disposal` 18:36、`limit_up_down_count` 18:39、`market_transaction_info` 19:14、`disposal_information` 19:32、`broker_transactions` 19:45 |
-| `late`（已上線 3 張） | `foreign_investors_shareholding` 21:04、`margin_transactions` 21:31、`security_lending` 21:34 |
-| `late`（待加入，22:00 前 9 張） | `intraday_lending_fee` 20:03、`intraday_trading_stat` 20:49、`intraday_trading` 21:06、`margin_balance` 21:09、`tw_credit_trading_daily` 21:18、`qfii_top_and_industry` 21:21、`margin_lending_auction` 21:30、`security_lending_sell` 21:30、`margin_short_sell_mark` 21:36 |
-| `late`（待加入，22:00 後 7 張） | `tw_tpex_etf_close_snapshot` 22:08、`tw_etf_primary_market_snapshot` 22:11、`tw_gov_bond_yield_curve_daily` 22:16、`tw_etf_pcf_daily` 22:40、`tw_etf_pcf_coverage` 23:01、`ceil_floor_unfilled` 23:41、`short_sell_value` 23:46 |
+| `early`（第一批上線 2 張） | `price` 15:50、`price_earning_ratio` 18:16 |
+| `early`（字典已加入 20 張，#957、#959） | `sellable_lending_quota` 07:17、`change_transaction` 08:14（兩張都在開盤前發布當天的資料）、`delayed_open_close` 14:17、`futures_institutional_investors_trading_summary` 15:19、`financial_statement`（只收 `etl:market_value`）15:55、`benchmark_return` 16:11、`intraday_odd_lot_trade` 17:01、`after_market_odd_lot_trade` 17:02、`rotc_price` 17:05、`cb_price` 17:25、`company_issued_share_history` 17:41、`futures_institutional_investors_trading_summary_after_hours` 18:11（平常 15:2x）、`tpex_cmode` 18:19、`trading_attention` 18:23、`tw_etf_nav_daily` 18:26、`esb_attention_disposal` 18:36、`limit_up_down_count` 18:39、`market_transaction_info` 19:14、`disposal_information` 19:32、`broker_transactions` 19:45 |
+| `late`（第一批上線 3 張） | `foreign_investors_shareholding` 21:04、`margin_transactions` 21:31、`security_lending` 21:34 |
+| `late`（本次字典加入，22:00 前 9 張） | `intraday_lending_fee` 20:03、`intraday_trading_stat` 20:49、`intraday_trading` 21:06、`margin_balance` 21:09、`tw_credit_trading_daily` 21:18、`qfii_top_and_industry` 21:21、`margin_lending_auction` 21:30、`security_lending_sell` 21:30、`margin_short_sell_mark` 21:36 |
+| `late`（本次字典加入，22:00 後 5 張） | `tw_etf_primary_market_snapshot` 22:11、`tw_gov_bond_yield_curve_daily` 22:16、`tw_etf_pcf_daily` 22:40、`ceil_floor_unfilled` 23:41、`short_sell_value` 23:46 |
+| 不收（2 張） | `tw_tpex_etf_close_snapshot` 22:08（只有抓取狀態、抓取時間與原始 JSON）、`tw_etf_pcf_coverage` 23:01（FinLab 自己的抓取稽核），依 Owner 2026-12-20「爬取欄位不收」的決定，整張不收 |
 
-- 22:00 之後發布的 7 張不另開 dataset：22:00 的第一輪先交付已發布的表，其餘由每 30 分鐘一次的重試在 00:00 前後
+- 22:00 之後發布的 5 張不另開 dataset：22:00 的第一輪先交付已發布的表，其餘由每 30 分鐘一次的重試在 00:00 前後
   補齊，早於隔日 04:00 的期限。
 - `esb_attention_disposal` 在 12-16 沒有任何列，FinLab 不發布那天；它在字典中標為 `sparse_days`，FinLab 當天最後
   一次檢查完成後以 0 列交付（見[抓取與轉換](../architecture/panel_tables.md#抓取與轉換)）。
@@ -293,7 +294,7 @@ Owner 定為 20:00 與 22:00 兩組：
 
 | 項目 | 說明 |
 | --- | --- |
-| 其餘 16 張表（`late`） | 以字典 PR 加入，欄位的英文名稱由 Owner 在 PR 審閱。`early` 的 20 張在兩個字典 PR 中。`late` 有日期型的值（`margin_lending_auction:標借日期`、`qfii_top_and_industry:來源資料日期` 與 ETF 申購買回清單的日期文字），Fetcher 已能轉成 `date32[day]`；ETF 快照表的爬取欄位（原始 JSON、抓取時間、來源網址等）依 Owner 2026-12-20 決定不收 |
+| 其餘的表上線 | 字典已涵蓋 2A 的 39 張表（2 張不收，見上表）；部署後 Owner 在名單頁手動更新兩個 dataset 的名單，staging 依排程跑完一個交易日再 promote |
 | 原始差異檔的保留 | 預定在 Raw R2 保留 90 天，刪除機制尚未實作 |
 | 歷史回補 | 兩條 feed 目前宣告為不支援。做法是整張面板下載一次、直接轉成月檔；是否要做、涵蓋多久由 Owner 決定 |
 

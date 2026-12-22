@@ -280,6 +280,20 @@ def test_the_dictionary_defines_each_table_and_its_layout() -> None:
         "margin_transactions",
         "foreign_investors_shareholding",
         "security_lending",
+        "intraday_lending_fee",
+        "intraday_trading",
+        "intraday_trading_stat",
+        "margin_balance",
+        "tw_credit_trading_daily",
+        "qfii_top_and_industry",
+        "margin_lending_auction",
+        "security_lending_sell",
+        "margin_short_sell_mark",
+        "tw_etf_primary_market_snapshot",
+        "tw_gov_bond_yield_curve_daily",
+        "tw_etf_pcf_daily",
+        "ceil_floor_unfilled",
+        "short_sell_value",
     ]
     margin = dictionary.table(TABLE)
     columns = margin.row_layout()
@@ -350,12 +364,35 @@ def test_only_a_table_finlab_skips_dates_of_is_sparse_and_full_keys_are_marked()
         "etl:broker_transactions:top15_sell",
         "etl:broker_transactions:buy_sell_ratio",
         "etl:broker_transactions:balance_index",
+        "etl:lending_fee_volume",
     }
-    # Scrape bookkeeping is not imported: the data source and FinLab's record version.
-    assert not {
-        "delayed_open_close:資料來源",
-        "company_issued_share_history:公司資料版本",
-    } & {field.source_key for table in dictionary.tables for field in table.fields}
+    # Scrape bookkeeping is not imported: the data source, FinLab's record version,
+    # when and where FinLab captured a page, and the raw page itself.
+    scrape = {
+        "資料來源",
+        "公司資料版本",
+        "captured_at",
+        "source_asof",
+        "source_updated_at",
+        "ref_url",
+        "source_payload",
+    }
+    keys = {field.source_key for table in dictionary.tables for field in table.fields}
+    assert not {key for key in keys if key.split(":")[-1] in scrape}
+    # Two tables hold nothing else: a page snapshot and FinLab's own capture audit.
+    assert dictionary.table("tw_tpex_etf_close_snapshot") is None
+    assert dictionary.table("tw_etf_pcf_coverage") is None
+
+
+def test_a_series_whose_rows_differ_in_unit_says_the_label_names_it() -> None:
+    dictionary = load_panel_dictionary()
+    by_label = {
+        (table.table, table.column_kind)
+        for table in dictionary.tables
+        for field in table.fields
+        if field.unit == "by_label"
+    }
+    assert by_label == {("margin_balance", "series")}
 
 
 def test_the_published_dictionary_carries_what_a_producer_needs() -> None:

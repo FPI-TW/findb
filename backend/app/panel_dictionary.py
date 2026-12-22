@@ -42,10 +42,13 @@ PanelUnit = Literal[
     "contract",
     "point",
     "minute",
+    "year",
     "text",
     "flag",
     "date",
     "time",
+    # The series label names the unit, for a series table whose rows differ in unit.
+    "by_label",
 ]
 
 
