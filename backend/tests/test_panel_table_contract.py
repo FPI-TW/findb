@@ -16,6 +16,7 @@ from app.models.canonical import PanelPartition
 from app.models.raw import RawMarketPayload
 from app.models.registry import DatasetRegistry, IngestionAttempt, IngestionRun
 from app.panel_dictionary import LEADING_COLUMNS, load_panel_dictionary, parse_panel_dictionary
+from app.schemas.full_market import UniverseMemberInput
 from app.schemas.ingress import PanelTableIngressRequest
 from app.services import ingress_contracts
 from app.services.ingress_contracts import (
@@ -248,6 +249,19 @@ def test_the_published_contract_lists_only_rules_that_apply_to_a_table() -> None
     assert "x-findb-panel-layout" not in get_contract_json_schema("intraday_partition", 1)
 
 
+def test_each_table_name_is_accepted_as_a_universe_member() -> None:
+    # The Fetcher lists each table as one member whose symbol is the table name, and
+    # Source refuses the whole release when one symbol breaks the member schema.
+    for table in load_panel_dictionary().tables:
+        UniverseMemberInput(
+            symbol=table.table,
+            provider_symbol=table.table,
+            exchange="TW",
+            currency="TWD",
+            asset_class="equity",
+        )
+
+
 def test_the_dictionary_defines_each_table_and_its_layout() -> None:
     dictionary = load_panel_dictionary()
 
@@ -263,8 +277,8 @@ def test_the_dictionary_defines_each_table_and_its_layout() -> None:
         "market_transaction_info",
         "limit_up_down_count",
         "benchmark_return",
-        "futures_institutional_investors_trading_summary",
-        "futures_institutional_investors_trading_summary_after_hours",
+        "futures_institutional_summary",
+        "futures_institutional_summary_after_hours",
         "sellable_lending_quota",
         "change_transaction",
         "delayed_open_close",
@@ -325,7 +339,7 @@ def test_the_dictionary_defines_each_table_and_its_layout() -> None:
 
 def test_series_tables_keep_their_labels_and_amounts_state_their_scale() -> None:
     dictionary = load_panel_dictionary()
-    futures = dictionary.table("futures_institutional_investors_trading_summary")
+    futures = dictionary.table("futures_institutional_summary")
     assert futures is not None
     assert (futures.column_kind, futures.label_format) == ("series", "code")
     units = {field.field: field.unit for field in futures.fields}

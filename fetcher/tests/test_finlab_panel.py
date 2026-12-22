@@ -108,7 +108,7 @@ def test_the_installed_dictionary_names_each_table_its_keys_and_its_layout() -> 
         "foreign_investors_shareholding",
         "security_lending",
         "rotc_price",
-        "futures_institutional_investors_trading_summary",
+        "futures_institutional_summary",
     } <= set(TABLES)
     assert (MARGIN.dataset_key, MARGIN.label_format, MARGIN.column_kind) == (
         "tw_market_panel_late",

@@ -1975,7 +1975,7 @@
       "non_trading_days": false,
       "provider": "finlab",
       "sparse_days": false,
-      "table": "futures_institutional_investors_trading_summary"
+      "table": "futures_institutional_summary"
     },
     {
       "column_kind": "series",
@@ -2100,7 +2100,7 @@
       "non_trading_days": false,
       "provider": "finlab",
       "sparse_days": false,
-      "table": "futures_institutional_investors_trading_summary_after_hours"
+      "table": "futures_institutional_summary_after_hours"
     },
     {
       "column_kind": "security",
