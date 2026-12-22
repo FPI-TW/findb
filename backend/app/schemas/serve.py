@@ -2027,12 +2027,13 @@ class PanelFieldResponse(BaseModel):
         description=(
             "Unit of the value: `lot` (1,000 shares), `share`, `twd`, `thousand_twd` "
             "(NT$1,000), `percent`, `ratio`, `count`, `contract` (futures contracts), `point` "
-            "(index points), `minute`, `text`, `flag`, `date` (a calendar date, `YYYY-MM-DD`) "
-            "or `time` (an instant in UTC)."
+            "(index points), `minute`, `year`, `text`, `flag`, `date` (a calendar date, "
+            "`YYYY-MM-DD`), `time` (an instant in UTC) or `by_label` (named by each row's "
+            "series label)."
             "\n\n值的單位：`lot`（張，1,000 股）、`share`（股）、`twd`（新台幣元）、`thousand_twd`"
             "（新台幣千元）、`percent`（%）、`ratio`（倍數）、`count`（筆數）、`contract`（期貨口數）、"
-            "`point`（指數點數）、`minute`（分鐘）、`text`（文字）、`flag`（旗標）、`date`（日期，"
-            "`YYYY-MM-DD`）或 `time`（UTC 時間點）。"
+            "`point`（指數點數）、`minute`（分鐘）、`year`（年）、`text`（文字）、`flag`（旗標）、"
+            "`date`（日期，`YYYY-MM-DD`）、`time`（UTC 時間點）或 `by_label`（由各列的序列名稱標明）。"
         )
     )
     description_en: str = Field(

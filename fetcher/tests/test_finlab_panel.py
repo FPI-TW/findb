@@ -1088,9 +1088,9 @@ def test_the_universe_of_a_panel_dataset_is_its_tables_from_the_dictionary(monke
     }
     # A table FinLab does not publish every key of is a gap, not a missing member.
     assert {member["symbol"]: member["mapping_status"] for member in late.members} == {
-        "margin_transactions": "mapped",
-        "foreign_investors_shareholding": "mapped",
-        "security_lending": "gap",
+        name: "gap" if name == "security_lending" else "mapped"
+        for name, table in TABLES.items()
+        if table.dataset_key == "tw_market_panel_late"
     }
     assert early.evidence == {REVISION_INDEX_URL: raw}
     # The index is stored with the panel datasets' own evidence.

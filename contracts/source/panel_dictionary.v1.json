@@ -2901,6 +2901,1846 @@
       "provider": "finlab",
       "sparse_days": false,
       "table": "broker_transactions"
+    },
+    {
+      "column_kind": "security",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Shares lent in securities-lending trades on data_date, as computed by FinLab; 0 when none were lent.",
+          "name": "lending_volume",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Volume-weighted average annual lending fee rate of the day's trades, in percent.",
+          "name": "lending_fee_rate_weighted_avg_pct",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Highest annual lending fee rate of the day's trades, in percent.",
+          "name": "lending_fee_rate_max_pct",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Simple average annual lending fee rate of the day's trades, in percent.",
+          "name": "lending_fee_rate_simple_avg_pct",
+          "nullable": true,
+          "type": "double"
+        }
+      ],
+      "dataset_key": "tw_market_panel_late",
+      "fields": [
+        {
+          "description_en": "Shares lent in securities-lending trades on data_date, as computed by FinLab; 0 when none were lent.",
+          "description_zh": "data_date 借券成交的股數，由 FinLab 計算；沒有成交時為 0。",
+          "differential": "full",
+          "field": "lending_volume",
+          "source_key": "etl:lending_fee_volume",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Volume-weighted average annual lending fee rate of the day's trades, in percent.",
+          "description_zh": "當日借券成交的成交量加權平均年費率（%）。",
+          "differential": "recent",
+          "field": "lending_fee_rate_weighted_avg_pct",
+          "source_key": "etl:lending_fee_rate_weighted_avg",
+          "type": "double",
+          "unit": "percent"
+        },
+        {
+          "description_en": "Highest annual lending fee rate of the day's trades, in percent.",
+          "description_zh": "當日借券成交的最高年費率（%）。",
+          "differential": "recent",
+          "field": "lending_fee_rate_max_pct",
+          "source_key": "etl:lending_fee_rate_max",
+          "type": "double",
+          "unit": "percent"
+        },
+        {
+          "description_en": "Simple average annual lending fee rate of the day's trades, in percent.",
+          "description_zh": "當日借券成交的簡單平均年費率（%）。",
+          "differential": "recent",
+          "field": "lending_fee_rate_simple_avg_pct",
+          "source_key": "etl:lending_fee_rate_simple_avg",
+          "type": "double",
+          "unit": "percent"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "e7bb650c27f7142004108707096f1bac9b21b55acc7791326b31cc7bf2168960",
+      "mapping_sha256": "1f5035030fe6bc81b8f6d649f0d2c4f1482ed9e3460664ec70c8f16ccfbbc3d9",
+      "name_en": "Securities lending trades and fee rates by security",
+      "name_zh": "當日借券成交量與費率",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "intraday_lending_fee"
+    },
+    {
+      "column_kind": "security",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Shares traded in day trades on data_date.",
+          "name": "day_trade_shares",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Value bought in day trades, in New Taiwan dollars.",
+          "name": "day_trade_buy_value",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Value sold in day trades, in New Taiwan dollars.",
+          "name": "day_trade_sell_value",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "True when the security may be day-traded by selling first.",
+          "name": "sell_first_day_trade_allowed",
+          "nullable": true,
+          "type": "bool"
+        }
+      ],
+      "dataset_key": "tw_market_panel_late",
+      "fields": [
+        {
+          "description_en": "Shares traded in day trades on data_date.",
+          "description_zh": "data_date 當日沖銷交易的成交股數。",
+          "differential": "recent",
+          "field": "day_trade_shares",
+          "source_key": "intraday_trading:當日沖銷交易成交股數",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Value bought in day trades, in New Taiwan dollars.",
+          "description_zh": "當日沖銷交易的買進成交金額，單位：新台幣元。",
+          "differential": "recent",
+          "field": "day_trade_buy_value",
+          "source_key": "intraday_trading:當日沖銷交易買進成交金額",
+          "type": "int64",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Value sold in day trades, in New Taiwan dollars.",
+          "description_zh": "當日沖銷交易的賣出成交金額，單位：新台幣元。",
+          "differential": "recent",
+          "field": "day_trade_sell_value",
+          "source_key": "intraday_trading:當日沖銷交易賣出成交金額",
+          "type": "int64",
+          "unit": "twd"
+        },
+        {
+          "description_en": "True when the security may be day-traded by selling first.",
+          "description_zh": "可先賣後買當沖時為 true。",
+          "differential": "recent",
+          "field": "sell_first_day_trade_allowed",
+          "source_key": "intraday_trading:得先賣後買當沖",
+          "type": "bool",
+          "unit": "flag"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "ce83b1b7864f4e2a997bbe36279d27718a3e65d431a8dc84cbf02e09944ec9ec",
+      "mapping_sha256": "6fb844aca2d9af05bca6edc7aa8d42e7e8b5eab8f65199558427ef4f9a9c6b19",
+      "name_en": "Day trading by security",
+      "name_zh": "現股當沖成交資訊",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "intraday_trading"
+    },
+    {
+      "column_kind": "series",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Shares traded in day trades across the market (`sii` listed, `otc` OTC).",
+          "name": "day_trade_shares",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Day-trade shares as a percent of the market's traded shares.",
+          "name": "day_trade_shares_pct",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Value bought in day trades, in New Taiwan dollars.",
+          "name": "day_trade_buy_value",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Day-trade buy value as a percent of the market's turnover.",
+          "name": "day_trade_buy_value_pct",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Value sold in day trades, in New Taiwan dollars.",
+          "name": "day_trade_sell_value",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Day-trade sell value as a percent of the market's turnover.",
+          "name": "day_trade_sell_value_pct",
+          "nullable": true,
+          "type": "double"
+        }
+      ],
+      "dataset_key": "tw_market_panel_late",
+      "fields": [
+        {
+          "description_en": "Shares traded in day trades across the market (`sii` listed, `otc` OTC).",
+          "description_zh": "整體市場當日沖銷交易的成交股數（`sii` 上市、`otc` 上櫃）。",
+          "differential": "recent",
+          "field": "day_trade_shares",
+          "source_key": "intraday_trading_stat:當日沖銷交易總成交股數",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Day-trade shares as a percent of the market's traded shares.",
+          "description_zh": "當沖成交股數占市場成交股數的比重（%）。",
+          "differential": "recent",
+          "field": "day_trade_shares_pct",
+          "source_key": "intraday_trading_stat:當日沖銷交易總成交股數占市場比重",
+          "type": "double",
+          "unit": "percent"
+        },
+        {
+          "description_en": "Value bought in day trades, in New Taiwan dollars.",
+          "description_zh": "當沖買進成交金額，單位：新台幣元。",
+          "differential": "recent",
+          "field": "day_trade_buy_value",
+          "source_key": "intraday_trading_stat:當日沖銷交易總買進成交金額",
+          "type": "int64",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Day-trade buy value as a percent of the market's turnover.",
+          "description_zh": "當沖買進成交金額占市場成交金額的比重（%）。",
+          "differential": "recent",
+          "field": "day_trade_buy_value_pct",
+          "source_key": "intraday_trading_stat:當日沖銷交易總買進成交金額占市場比重",
+          "type": "double",
+          "unit": "percent"
+        },
+        {
+          "description_en": "Value sold in day trades, in New Taiwan dollars.",
+          "description_zh": "當沖賣出成交金額，單位：新台幣元。",
+          "differential": "recent",
+          "field": "day_trade_sell_value",
+          "source_key": "intraday_trading_stat:當日沖銷交易總賣出成交金額",
+          "type": "int64",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Day-trade sell value as a percent of the market's turnover.",
+          "description_zh": "當沖賣出成交金額占市場成交金額的比重（%）。",
+          "differential": "recent",
+          "field": "day_trade_sell_value_pct",
+          "source_key": "intraday_trading_stat:當日沖銷交易總賣出成交金額占市場比重",
+          "type": "double",
+          "unit": "percent"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "7f2530add596be2d789756090ba029d2c72a0dd8b440792688fcd28c5e5309f7",
+      "mapping_sha256": "3f482afcf99e881bc7aad24df5c2de66cad9d1a57519833851ad96cd4fb398bb",
+      "name_en": "Market-wide day trading",
+      "name_zh": "整體市場當沖統計",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "intraday_trading_stat"
+    },
+    {
+      "column_kind": "series",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Total bought on margin or to cover shorts; the series label names market, kind and unit (張數 in lots, 金額 in New Taiwan dollars).",
+          "name": "total_buy",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Total sold on margin or short; the series label names the unit (張數 in lots, 金額 in New Taiwan dollars).",
+          "name": "total_sell",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Total repaid in cash or in stock; the series label names the unit (張數 in lots, 金額 in New Taiwan dollars).",
+          "name": "total_cash_or_stock_repayment",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Total outstanding balance; the series label names the unit (張數 in lots, 金額 in New Taiwan dollars).",
+          "name": "total_balance",
+          "nullable": true,
+          "type": "int64"
+        }
+      ],
+      "dataset_key": "tw_market_panel_late",
+      "fields": [
+        {
+          "description_en": "Total bought on margin or to cover shorts; the series label names market, kind and unit (張數 in lots, 金額 in New Taiwan dollars).",
+          "description_zh": "融資融券總買進；序列名稱標明市場、種類與單位（張數為張、金額為新台幣元）。",
+          "differential": "recent",
+          "field": "total_buy",
+          "source_key": "margin_balance:融資券總買進",
+          "type": "int64",
+          "unit": "by_label"
+        },
+        {
+          "description_en": "Total sold on margin or short; the series label names the unit (張數 in lots, 金額 in New Taiwan dollars).",
+          "description_zh": "融資融券總賣出；單位見序列名稱（張數為張、金額為新台幣元）。",
+          "differential": "recent",
+          "field": "total_sell",
+          "source_key": "margin_balance:融資券總賣出",
+          "type": "int64",
+          "unit": "by_label"
+        },
+        {
+          "description_en": "Total repaid in cash or in stock; the series label names the unit (張數 in lots, 金額 in New Taiwan dollars).",
+          "description_zh": "現金（券）總償還；單位見序列名稱（張數為張、金額為新台幣元）。",
+          "differential": "recent",
+          "field": "total_cash_or_stock_repayment",
+          "source_key": "margin_balance:現金(券)總償還",
+          "type": "int64",
+          "unit": "by_label"
+        },
+        {
+          "description_en": "Total outstanding balance; the series label names the unit (張數 in lots, 金額 in New Taiwan dollars).",
+          "description_zh": "融資融券總餘額；單位見序列名稱（張數為張、金額為新台幣元）。",
+          "differential": "recent",
+          "field": "total_balance",
+          "source_key": "margin_balance:融資券總餘額",
+          "type": "int64",
+          "unit": "by_label"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "09877cfb2267d527c1e97883505aba9f6072ed246038a1e1ee2e10b82da237de",
+      "mapping_sha256": "c7b1e12e0f57519f02fc2c34e7759e0e5a681a54af474a704e75b95ff8df2c3f",
+      "name_en": "Market-wide margin trading totals",
+      "name_zh": "整體市場融資融券統計",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "margin_balance"
+    },
+    {
+      "column_kind": "series",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Aggregate collateral maintenance ratio, in percent (上市 listed, 上櫃 OTC, 全市場 whole market).",
+          "name": "maintenance_ratio_pct",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Accounts that received a margin call.",
+          "name": "margin_call_accounts",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Amount called, in New Taiwan dollars.",
+          "name": "margin_call_amount",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Accounts whose collateral was sold off.",
+          "name": "forced_sale_accounts",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Amount of collateral sold off, in New Taiwan dollars.",
+          "name": "forced_sale_amount",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Accounts that traded on margin.",
+          "name": "credit_accounts",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Accounts that traded on margin as a percent of all opened accounts.",
+          "name": "credit_accounts_pct",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Value traded on margin, in New Taiwan dollars.",
+          "name": "credit_turnover",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Value traded on margin as a percent of the market's turnover.",
+          "name": "credit_turnover_pct",
+          "nullable": true,
+          "type": "double"
+        }
+      ],
+      "dataset_key": "tw_market_panel_late",
+      "fields": [
+        {
+          "description_en": "Aggregate collateral maintenance ratio, in percent (上市 listed, 上櫃 OTC, 全市場 whole market).",
+          "description_zh": "整體擔保維持率（%；上市、上櫃、全市場）。",
+          "differential": "recent",
+          "field": "maintenance_ratio_pct",
+          "source_key": "tw_credit_trading_daily:擔保維持率",
+          "type": "double",
+          "unit": "percent"
+        },
+        {
+          "description_en": "Accounts that received a margin call.",
+          "description_zh": "被追繳的戶數。",
+          "differential": "recent",
+          "field": "margin_call_accounts",
+          "source_key": "tw_credit_trading_daily:追繳戶數",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Amount called, in New Taiwan dollars.",
+          "description_zh": "追繳金額，單位：新台幣元。",
+          "differential": "recent",
+          "field": "margin_call_amount",
+          "source_key": "tw_credit_trading_daily:追繳金額",
+          "type": "int64",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Accounts whose collateral was sold off.",
+          "description_zh": "被處分的戶數。",
+          "differential": "recent",
+          "field": "forced_sale_accounts",
+          "source_key": "tw_credit_trading_daily:處分戶數",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Amount of collateral sold off, in New Taiwan dollars.",
+          "description_zh": "處分金額，單位：新台幣元。",
+          "differential": "recent",
+          "field": "forced_sale_amount",
+          "source_key": "tw_credit_trading_daily:處分金額",
+          "type": "int64",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Accounts that traded on margin.",
+          "description_zh": "有信用交易的戶數。",
+          "differential": "recent",
+          "field": "credit_accounts",
+          "source_key": "tw_credit_trading_daily:信用交易戶數",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Accounts that traded on margin as a percent of all opened accounts.",
+          "description_zh": "信用交易戶數占總開戶數的比重（%）。",
+          "differential": "recent",
+          "field": "credit_accounts_pct",
+          "source_key": "tw_credit_trading_daily:信用交易戶數占總開戶數比重",
+          "type": "double",
+          "unit": "percent"
+        },
+        {
+          "description_en": "Value traded on margin, in New Taiwan dollars.",
+          "description_zh": "信用交易成交值，單位：新台幣元。",
+          "differential": "recent",
+          "field": "credit_turnover",
+          "source_key": "tw_credit_trading_daily:信用交易成交值",
+          "type": "int64",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Value traded on margin as a percent of the market's turnover.",
+          "description_zh": "信用交易占市場成交值的比重（%）。",
+          "differential": "recent",
+          "field": "credit_turnover_pct",
+          "source_key": "tw_credit_trading_daily:信用交易占成交值比重",
+          "type": "double",
+          "unit": "percent"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "8623a123f7443780b4c50663cf975002afdc2b70f34cf7a45b0a94eecf87ca05",
+      "mapping_sha256": "cd0ba1e0d682bc53a425c9f1e8f231dfdcf6daf87d7fefa722f0c0830b8a8845",
+      "name_en": "Margin account statistics",
+      "name_zh": "信用交易儀表板日資料",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "tw_credit_trading_daily"
+    },
+    {
+      "column_kind": "series",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Market, as published (上市 or 上櫃).",
+          "name": "market",
+          "nullable": true,
+          "type": "string"
+        },
+        {
+          "description": "Kind of row: 個股持股排行 for a top-20 security, 類股統計 for an industry.",
+          "name": "record_type",
+          "nullable": true,
+          "type": "string"
+        },
+        {
+          "description": "Security name as published.",
+          "name": "security_name",
+          "nullable": true,
+          "type": "string"
+        },
+        {
+          "description": "Industry, as published.",
+          "name": "industry",
+          "nullable": true,
+          "type": "string"
+        },
+        {
+          "description": "Rank by foreign holding percent among the top 20.",
+          "name": "rank",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Companies in the industry.",
+          "name": "company_count",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Issued shares.",
+          "name": "issued_shares",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Shares foreign and mainland investors may still buy.",
+          "name": "foreign_and_mainland_available_shares",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Shares held by all foreign and mainland investors.",
+          "name": "foreign_and_mainland_held_shares",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Percent of issued shares foreign and mainland investors may still buy.",
+          "name": "foreign_and_mainland_available_pct",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Percent of issued shares held by all foreign and mainland investors.",
+          "name": "foreign_and_mainland_held_pct",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Legal ownership limit shared by foreign and mainland investors, in percent.",
+          "name": "foreign_and_mainland_ownership_limit_pct",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Date of the exchange's statistics.",
+          "name": "source_date",
+          "nullable": true,
+          "type": "date32[day]"
+        },
+        {
+          "description": "Remark as published; null when empty.",
+          "name": "note",
+          "nullable": true,
+          "type": "string"
+        }
+      ],
+      "dataset_key": "tw_market_panel_late",
+      "fields": [
+        {
+          "description_en": "Market, as published (上市 or 上櫃).",
+          "description_zh": "市場，依發布值（上市或上櫃）。",
+          "differential": "recent",
+          "field": "market",
+          "source_key": "qfii_top_and_industry:市場",
+          "type": "string",
+          "unit": "text"
+        },
+        {
+          "description_en": "Kind of row: 個股持股排行 for a top-20 security, 類股統計 for an industry.",
+          "description_zh": "列的種類：個股持股排行（前 20 名證券）或類股統計（產業）。",
+          "differential": "recent",
+          "field": "record_type",
+          "source_key": "qfii_top_and_industry:資料類型",
+          "type": "string",
+          "unit": "text"
+        },
+        {
+          "description_en": "Security name as published.",
+          "description_zh": "證券名稱，依發布值。",
+          "differential": "recent",
+          "field": "security_name",
+          "source_key": "qfii_top_and_industry:證券名稱",
+          "type": "string",
+          "unit": "text"
+        },
+        {
+          "description_en": "Industry, as published.",
+          "description_zh": "產業類別，依發布值。",
+          "differential": "recent",
+          "field": "industry",
+          "source_key": "qfii_top_and_industry:產業類別",
+          "type": "string",
+          "unit": "text"
+        },
+        {
+          "description_en": "Rank by foreign holding percent among the top 20.",
+          "description_zh": "依外資持股比率的前 20 名排名。",
+          "differential": "recent",
+          "field": "rank",
+          "source_key": "qfii_top_and_industry:排名",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Companies in the industry.",
+          "description_zh": "該類股的公司家數。",
+          "differential": "recent",
+          "field": "company_count",
+          "source_key": "qfii_top_and_industry:家數",
+          "type": "int64",
+          "unit": "count"
+        },
+        {
+          "description_en": "Issued shares.",
+          "description_zh": "發行股數。",
+          "differential": "recent",
+          "field": "issued_shares",
+          "source_key": "qfii_top_and_industry:發行股數",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Shares foreign and mainland investors may still buy.",
+          "description_zh": "外資及陸資尚可投資股數。",
+          "differential": "recent",
+          "field": "foreign_and_mainland_available_shares",
+          "source_key": "qfii_top_and_industry:外資及陸資尚可投資股數",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Shares held by all foreign and mainland investors.",
+          "description_zh": "全體外資及陸資持有股數。",
+          "differential": "recent",
+          "field": "foreign_and_mainland_held_shares",
+          "source_key": "qfii_top_and_industry:全體外資及陸資持有股數",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Percent of issued shares foreign and mainland investors may still buy.",
+          "description_zh": "外資及陸資尚可投資比率（%）。",
+          "differential": "recent",
+          "field": "foreign_and_mainland_available_pct",
+          "source_key": "qfii_top_and_industry:外資及陸資尚可投資比率",
+          "type": "double",
+          "unit": "percent"
+        },
+        {
+          "description_en": "Percent of issued shares held by all foreign and mainland investors.",
+          "description_zh": "全體外資及陸資持股比率（%）。",
+          "differential": "recent",
+          "field": "foreign_and_mainland_held_pct",
+          "source_key": "qfii_top_and_industry:全體外資及陸資持股比率",
+          "type": "double",
+          "unit": "percent"
+        },
+        {
+          "description_en": "Legal ownership limit shared by foreign and mainland investors, in percent.",
+          "description_zh": "外資及陸資共用法令投資上限比率（%）。",
+          "differential": "recent",
+          "field": "foreign_and_mainland_ownership_limit_pct",
+          "source_key": "qfii_top_and_industry:外資及陸資共用法令投資上限比率",
+          "type": "double",
+          "unit": "percent"
+        },
+        {
+          "description_en": "Date of the exchange's statistics.",
+          "description_zh": "交易所統計資料的日期。",
+          "differential": "recent",
+          "field": "source_date",
+          "source_key": "qfii_top_and_industry:來源資料日期",
+          "type": "date32[day]",
+          "unit": "date"
+        },
+        {
+          "description_en": "Remark as published; null when empty.",
+          "description_zh": "備註，依發布原文；空白時為 null。",
+          "differential": "recent",
+          "field": "note",
+          "source_key": "qfii_top_and_industry:備註",
+          "type": "string",
+          "unit": "text"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "e38d7b23de0a403c10a0d96b1fc3e45c79e1b0c12f537254e45dd87e64571b06",
+      "mapping_sha256": "5baa5e4fbf5a00bedf5d45ea96f59d45efae379a27eccf0eb66c21fbe51536b1",
+      "name_en": "Top 20 foreign holdings and foreign holdings by industry",
+      "name_zh": "外資持股前 20 名與類股統計",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "qfii_top_and_industry"
+    },
+    {
+      "column_kind": "security",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Security name as published.",
+          "name": "security_name",
+          "nullable": true,
+          "type": "string"
+        },
+        {
+          "description": "Date of the borrowing auction.",
+          "name": "auction_date",
+          "nullable": true,
+          "type": "date32[day]"
+        },
+        {
+          "description": "Securities finance company that holds the auction.",
+          "name": "securities_finance_company",
+          "nullable": true,
+          "type": "string"
+        },
+        {
+          "description": "Lots sought, in lots (張; 1 lot = 1,000 shares).",
+          "name": "auction_lots",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Highest borrowing price offered per share, in New Taiwan dollars.",
+          "name": "max_auction_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Lots awarded, in lots (張; 1 lot = 1,000 shares).",
+          "name": "awarded_lots",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Range of awarded prices per share, as published (low~high).",
+          "name": "set_price_range",
+          "nullable": true,
+          "type": "string"
+        },
+        {
+          "description": "Lowest awarded price per share, in New Taiwan dollars.",
+          "name": "min_set_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Highest awarded price per share, in New Taiwan dollars.",
+          "name": "max_set_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Lots not covered by the auction, in lots (張; 1 lot = 1,000 shares).",
+          "name": "shortfall_lots",
+          "nullable": true,
+          "type": "int64"
+        }
+      ],
+      "dataset_key": "tw_market_panel_late",
+      "fields": [
+        {
+          "description_en": "Security name as published.",
+          "description_zh": "證券名稱，依發布值。",
+          "differential": "recent",
+          "field": "security_name",
+          "source_key": "margin_lending_auction:證券名稱",
+          "type": "string",
+          "unit": "text"
+        },
+        {
+          "description_en": "Date of the borrowing auction.",
+          "description_zh": "標借日期。",
+          "differential": "recent",
+          "field": "auction_date",
+          "source_key": "margin_lending_auction:標借日期",
+          "type": "date32[day]",
+          "unit": "date"
+        },
+        {
+          "description_en": "Securities finance company that holds the auction.",
+          "description_zh": "辦理標借的證券金融公司。",
+          "differential": "recent",
+          "field": "securities_finance_company",
+          "source_key": "margin_lending_auction:證金公司",
+          "type": "string",
+          "unit": "text"
+        },
+        {
+          "description_en": "Lots sought, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "標借張數，單位：張（1 張 = 1,000 股）。",
+          "differential": "recent",
+          "field": "auction_lots",
+          "source_key": "margin_lending_auction:標借張數",
+          "type": "int64",
+          "unit": "lot"
+        },
+        {
+          "description_en": "Highest borrowing price offered per share, in New Taiwan dollars.",
+          "description_zh": "每股最高標借單價，單位：新台幣元。",
+          "differential": "recent",
+          "field": "max_auction_price",
+          "source_key": "margin_lending_auction:最高標借單價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Lots awarded, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "得標張數，單位：張（1 張 = 1,000 股）。",
+          "differential": "recent",
+          "field": "awarded_lots",
+          "source_key": "margin_lending_auction:得標張數",
+          "type": "int64",
+          "unit": "lot"
+        },
+        {
+          "description_en": "Range of awarded prices per share, as published (low~high).",
+          "description_zh": "標定單價區間，依發布原文（低~高）。",
+          "differential": "recent",
+          "field": "set_price_range",
+          "source_key": "margin_lending_auction:標定單價區間",
+          "type": "string",
+          "unit": "text"
+        },
+        {
+          "description_en": "Lowest awarded price per share, in New Taiwan dollars.",
+          "description_zh": "每股最低標定單價，單位：新台幣元。",
+          "differential": "recent",
+          "field": "min_set_price",
+          "source_key": "margin_lending_auction:最低標定單價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Highest awarded price per share, in New Taiwan dollars.",
+          "description_zh": "每股最高標定單價，單位：新台幣元。",
+          "differential": "recent",
+          "field": "max_set_price",
+          "source_key": "margin_lending_auction:最高標定單價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Lots not covered by the auction, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "不足張數，單位：張（1 張 = 1,000 股）。",
+          "differential": "recent",
+          "field": "shortfall_lots",
+          "source_key": "margin_lending_auction:不足張數",
+          "type": "int64",
+          "unit": "lot"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "7c1f89b190b7c80447eab0e0108e08b7c4ff93d2d97438a92014942104b911d7",
+      "mapping_sha256": "44c040866e0009267ffa2b49aece18457ef00b48917cc8b04fa5ba6ebfe4585a",
+      "name_en": "OTC margin securities borrowing auctions",
+      "name_zh": "上櫃融資融券標借",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "margin_lending_auction"
+    },
+    {
+      "column_kind": "security",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Shares sold short with borrowed securities on data_date.",
+          "name": "lending_short_sell",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Shares returned against borrowed short sales.",
+          "name": "lending_short_sell_returned",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Outstanding borrowed short sales, in shares.",
+          "name": "lending_short_sell_balance",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Shares that may still be sold short with borrowed securities on the next trading day.",
+          "name": "lending_short_sell_limit",
+          "nullable": true,
+          "type": "int64"
+        }
+      ],
+      "dataset_key": "tw_market_panel_late",
+      "fields": [
+        {
+          "description_en": "Shares sold short with borrowed securities on data_date.",
+          "description_zh": "data_date 借券賣出股數。",
+          "differential": "recent",
+          "field": "lending_short_sell",
+          "source_key": "security_lending_sell:借券賣出",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Shares returned against borrowed short sales.",
+          "description_zh": "借券賣出還券股數。",
+          "differential": "recent",
+          "field": "lending_short_sell_returned",
+          "source_key": "security_lending_sell:借券賣出還券",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Outstanding borrowed short sales, in shares.",
+          "description_zh": "借券賣出餘額股數。",
+          "differential": "recent",
+          "field": "lending_short_sell_balance",
+          "source_key": "security_lending_sell:借券賣出餘額",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Shares that may still be sold short with borrowed securities on the next trading day.",
+          "description_zh": "次一營業日借券賣出限額股數。",
+          "differential": "recent",
+          "field": "lending_short_sell_limit",
+          "source_key": "security_lending_sell:借券賣出限額",
+          "type": "int64",
+          "unit": "share"
+        }
+      ],
+      "label_format": "code_name",
+      "layout_sha256": "6159d335123f552b9970752d68ff01793dd6058b143d71b5eb4447c7952349e0",
+      "mapping_sha256": "7a09fab361c1438800f512071d05ae6d45906372d7b0de9ae561f1b2b34247a8",
+      "name_en": "Short sales of borrowed securities",
+      "name_zh": "借券賣出",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "security_lending_sell"
+    },
+    {
+      "column_kind": "security",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Security name as published.",
+          "name": "security_name",
+          "nullable": true,
+          "type": "string"
+        },
+        {
+          "description": "True when short sales on margin are suspended.",
+          "name": "short_sell_suspended",
+          "nullable": true,
+          "type": "bool"
+        },
+        {
+          "description": "True when short sales of borrowed securities are suspended.",
+          "name": "lending_short_sell_suspended",
+          "nullable": true,
+          "type": "bool"
+        },
+        {
+          "description": "True when the security closed limit-down on the previous trading day, so short sales below the previous close are barred.",
+          "name": "below_close_short_sell_barred_after_limit_down",
+          "nullable": true,
+          "type": "bool"
+        },
+        {
+          "description": "True when short sales on margin below the previous close are allowed.",
+          "name": "below_close_short_sell_allowed",
+          "nullable": true,
+          "type": "bool"
+        },
+        {
+          "description": "True when short sales of borrowed securities below the previous close are allowed.",
+          "name": "below_close_lending_short_sell_allowed",
+          "nullable": true,
+          "type": "bool"
+        }
+      ],
+      "dataset_key": "tw_market_panel_late",
+      "fields": [
+        {
+          "description_en": "Security name as published.",
+          "description_zh": "證券名稱，依發布值。",
+          "differential": "recent",
+          "field": "security_name",
+          "source_key": "margin_short_sell_mark:證券名稱",
+          "type": "string",
+          "unit": "text"
+        },
+        {
+          "description_en": "True when short sales on margin are suspended.",
+          "description_zh": "暫停融券賣出時為 true。",
+          "differential": "recent",
+          "field": "short_sell_suspended",
+          "source_key": "margin_short_sell_mark:暫停融券賣出",
+          "type": "bool",
+          "unit": "flag"
+        },
+        {
+          "description_en": "True when short sales of borrowed securities are suspended.",
+          "description_zh": "暫停借券賣出時為 true。",
+          "differential": "recent",
+          "field": "lending_short_sell_suspended",
+          "source_key": "margin_short_sell_mark:暫停借券賣出",
+          "type": "bool",
+          "unit": "flag"
+        },
+        {
+          "description_en": "True when the security closed limit-down on the previous trading day, so short sales below the previous close are barred.",
+          "description_zh": "前一交易日跌停、禁止平盤下融（借）券賣出時為 true。",
+          "differential": "recent",
+          "field": "below_close_short_sell_barred_after_limit_down",
+          "source_key": "margin_short_sell_mark:前一交易日跌停禁止平盤下融借券賣出",
+          "type": "bool",
+          "unit": "flag"
+        },
+        {
+          "description_en": "True when short sales on margin below the previous close are allowed.",
+          "description_zh": "得平盤下融券賣出時為 true。",
+          "differential": "recent",
+          "field": "below_close_short_sell_allowed",
+          "source_key": "margin_short_sell_mark:得平盤下融券賣出",
+          "type": "bool",
+          "unit": "flag"
+        },
+        {
+          "description_en": "True when short sales of borrowed securities below the previous close are allowed.",
+          "description_zh": "得平盤下借券賣出時為 true。",
+          "differential": "recent",
+          "field": "below_close_lending_short_sell_allowed",
+          "source_key": "margin_short_sell_mark:得平盤下借券賣出",
+          "type": "bool",
+          "unit": "flag"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "86312f9e3af285b76ebbf9ad3e7c816c5bb40a3a7e07d523197e86d9a2dfd97a",
+      "mapping_sha256": "0d23c1857885a30e3f0da28ef2c968e688d0bf90ed28c7cb6321d4941e398dd9",
+      "name_en": "OTC securities allowed or barred from short sales below the previous close",
+      "name_zh": "上櫃平盤下得融（借）券賣出之證券名單",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "margin_short_sell_mark"
+    },
+    {
+      "column_kind": "security",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Fund units outstanding.",
+          "name": "issued_units",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Change in fund units outstanding from the previous trading day.",
+          "name": "issued_units_change",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Last trade price. Classes whose code ends in K are quoted in renminbi, as published.",
+          "name": "trade_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Estimated NAV per unit. Classes whose code ends in K are quoted in renminbi, as published.",
+          "name": "estimated_nav",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Premium (+) or discount (-) of the trade price to the estimated NAV, in percent.",
+          "name": "estimated_premium_pct",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "NAV per unit of the previous trading day. Classes whose code ends in K are quoted in renminbi, as published.",
+          "name": "previous_nav",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "The exchange's ETF type code (1 to 4), as published.",
+          "name": "etf_type_code",
+          "nullable": true,
+          "type": "string"
+        }
+      ],
+      "dataset_key": "tw_market_panel_late",
+      "fields": [
+        {
+          "description_en": "Fund units outstanding.",
+          "description_zh": "已發行受益權單位數。",
+          "differential": "recent",
+          "field": "issued_units",
+          "source_key": "tw_etf_primary_market_snapshot:issued_units",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Change in fund units outstanding from the previous trading day.",
+          "description_zh": "已發行受益權單位數較前一交易日的增減。",
+          "differential": "recent",
+          "field": "issued_units_change",
+          "source_key": "tw_etf_primary_market_snapshot:issued_units_diff",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Last trade price. Classes whose code ends in K are quoted in renminbi, as published.",
+          "description_zh": "成交價。代號以 K 結尾的級別以人民幣報價，依發布值。",
+          "differential": "recent",
+          "field": "trade_price",
+          "source_key": "tw_etf_primary_market_snapshot:trade_price",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Estimated NAV per unit. Classes whose code ends in K are quoted in renminbi, as published.",
+          "description_zh": "每單位估計淨值。代號以 K 結尾的級別以人民幣報價，依發布值。",
+          "differential": "recent",
+          "field": "estimated_nav",
+          "source_key": "tw_etf_primary_market_snapshot:estimated_nav",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Premium (+) or discount (-) of the trade price to the estimated NAV, in percent.",
+          "description_zh": "成交價相對估計淨值的折溢價（%）。",
+          "differential": "recent",
+          "field": "estimated_premium_pct",
+          "source_key": "tw_etf_primary_market_snapshot:estimated_premium_pct",
+          "type": "double",
+          "unit": "percent"
+        },
+        {
+          "description_en": "NAV per unit of the previous trading day. Classes whose code ends in K are quoted in renminbi, as published.",
+          "description_zh": "前一交易日每單位淨值。代號以 K 結尾的級別以人民幣報價，依發布值。",
+          "differential": "recent",
+          "field": "previous_nav",
+          "source_key": "tw_etf_primary_market_snapshot:previous_nav",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "The exchange's ETF type code (1 to 4), as published.",
+          "description_zh": "交易所的 ETF 類型代碼（1 到 4），依發布值。",
+          "differential": "recent",
+          "field": "etf_type_code",
+          "source_key": "tw_etf_primary_market_snapshot:etf_type_code",
+          "type": "string",
+          "unit": "text"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "0ece5a7f31ffcd06f24c3b8b744a332a1e2209ce6ef20d576eb5d1429c10d0e3",
+      "mapping_sha256": "6f63d22afca87a11506298c61e883c6af736bc44cc84bccc10e9cb42fe0e777f",
+      "name_en": "ETF creations, redemptions and estimated NAV at the close",
+      "name_zh": "ETF 申贖與估計淨值收盤快照",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "tw_etf_primary_market_snapshot"
+    },
+    {
+      "column_kind": "series",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Closing yield of the benchmark bond, in percent (series 2Y to 30Y).",
+          "name": "yield_pct",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Code of the benchmark bond.",
+          "name": "bond_code",
+          "nullable": true,
+          "type": "string"
+        },
+        {
+          "description": "Years to maturity of the benchmark bond.",
+          "name": "residual_years",
+          "nullable": true,
+          "type": "double"
+        }
+      ],
+      "dataset_key": "tw_market_panel_late",
+      "fields": [
+        {
+          "description_en": "Closing yield of the benchmark bond, in percent (series 2Y to 30Y).",
+          "description_zh": "指標公債收盤殖利率（%；序列為 2Y 到 30Y）。",
+          "differential": "recent",
+          "field": "yield_pct",
+          "source_key": "tw_gov_bond_yield_curve_daily:yield_pct",
+          "type": "double",
+          "unit": "percent"
+        },
+        {
+          "description_en": "Code of the benchmark bond.",
+          "description_zh": "指標公債代號。",
+          "differential": "recent",
+          "field": "bond_code",
+          "source_key": "tw_gov_bond_yield_curve_daily:bond_code",
+          "type": "string",
+          "unit": "text"
+        },
+        {
+          "description_en": "Years to maturity of the benchmark bond.",
+          "description_zh": "指標公債的剩餘年限。",
+          "differential": "recent",
+          "field": "residual_years",
+          "source_key": "tw_gov_bond_yield_curve_daily:residual_years",
+          "type": "double",
+          "unit": "year"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "afbf84a1784cd50108f8d191db74d2e289300e5d046af0d3162e516346419d72",
+      "mapping_sha256": "f00642d2f14ef5c6390cc26f6c8cae05883bb275d015de6bf0138b2942be1071",
+      "name_en": "Government bond benchmark yields at the close",
+      "name_zh": "公債收盤指標殖利率",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "tw_gov_bond_yield_curve_daily"
+    },
+    {
+      "column_kind": "security",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Fund units per creation or redemption basket.",
+          "name": "basket_units",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Fund units outstanding, as published by the issuer.",
+          "name": "issued_units",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "NAV per unit, as published by the issuer. Classes whose code ends in K are quoted in renminbi, as published.",
+          "name": "nav",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Fund management company.",
+          "name": "issuer",
+          "nullable": true,
+          "type": "string"
+        },
+        {
+          "description": "Trading date the basket applies to.",
+          "name": "basket_date",
+          "nullable": true,
+          "type": "date32[day]"
+        },
+        {
+          "description": "Date of the NAV.",
+          "name": "nav_date",
+          "nullable": true,
+          "type": "date32[day]"
+        }
+      ],
+      "dataset_key": "tw_market_panel_late",
+      "fields": [
+        {
+          "description_en": "Fund units per creation or redemption basket.",
+          "description_zh": "每一申購／買回基數的受益權單位數。",
+          "differential": "recent",
+          "field": "basket_units",
+          "source_key": "tw_etf_pcf_daily:basket_units",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "Fund units outstanding, as published by the issuer.",
+          "description_zh": "已發行受益權單位數，依投信公布值。",
+          "differential": "recent",
+          "field": "issued_units",
+          "source_key": "tw_etf_pcf_daily:issued_units",
+          "type": "int64",
+          "unit": "share"
+        },
+        {
+          "description_en": "NAV per unit, as published by the issuer. Classes whose code ends in K are quoted in renminbi, as published.",
+          "description_zh": "每單位淨值，依投信公布值。代號以 K 結尾的級別以人民幣報價，依發布值。",
+          "differential": "recent",
+          "field": "nav",
+          "source_key": "tw_etf_pcf_daily:nav",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Fund management company.",
+          "description_zh": "投信公司。",
+          "differential": "recent",
+          "field": "issuer",
+          "source_key": "tw_etf_pcf_daily:issuer",
+          "type": "string",
+          "unit": "text"
+        },
+        {
+          "description_en": "Trading date the basket applies to.",
+          "description_zh": "申購買回清單適用的交易日。",
+          "differential": "recent",
+          "field": "basket_date",
+          "source_key": "tw_etf_pcf_daily:basket_date",
+          "type": "date32[day]",
+          "unit": "date"
+        },
+        {
+          "description_en": "Date of the NAV.",
+          "description_zh": "淨值日期。",
+          "differential": "recent",
+          "field": "nav_date",
+          "source_key": "tw_etf_pcf_daily:nav_date",
+          "type": "date32[day]",
+          "unit": "date"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "20726485539fdae2f7b66c89f337b40f61412066c4a0724e9f94d4e31cf1eaac",
+      "mapping_sha256": "934fd7ee56449834279241843bcf02c46b2574dd25314cd5df0af07d6bcab337",
+      "name_en": "ETF creation and redemption baskets at the close",
+      "name_zh": "ETF 申購買回清單收盤快照",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "tw_etf_pcf_daily"
+    },
+    {
+      "column_kind": "security",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Security name as published.",
+          "name": "security_name",
+          "nullable": true,
+          "type": "string"
+        },
+        {
+          "description": "漲停 for limit-up, 跌停 for limit-down, as published.",
+          "name": "limit_direction",
+          "nullable": true,
+          "type": "string"
+        },
+        {
+          "description": "Closing price, in New Taiwan dollars.",
+          "name": "close_price",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Change from the previous close, in New Taiwan dollars.",
+          "name": "price_change",
+          "nullable": true,
+          "type": "double"
+        },
+        {
+          "description": "Lots traded on data_date, in lots (張; 1 lot = 1,000 shares).",
+          "name": "traded_lots",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Lots traded at the limit price, in lots (張; 1 lot = 1,000 shares).",
+          "name": "limit_traded_lots",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Lots ordered at the limit price, as published, in lots (張; 1 lot = 1,000 shares).",
+          "name": "limit_order_lots",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Lots left unfilled at the limit price, as published, in lots (張; 1 lot = 1,000 shares).",
+          "name": "limit_unfilled_lots",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Market, as published.",
+          "name": "market",
+          "nullable": true,
+          "type": "string"
+        }
+      ],
+      "dataset_key": "tw_market_panel_late",
+      "fields": [
+        {
+          "description_en": "Security name as published.",
+          "description_zh": "證券名稱，依發布值。",
+          "differential": "recent",
+          "field": "security_name",
+          "source_key": "ceil_floor_unfilled:證券名稱",
+          "type": "string",
+          "unit": "text"
+        },
+        {
+          "description_en": "漲停 for limit-up, 跌停 for limit-down, as published.",
+          "description_zh": "漲停或跌停，依發布值。",
+          "differential": "recent",
+          "field": "limit_direction",
+          "source_key": "ceil_floor_unfilled:漲跌停方向",
+          "type": "string",
+          "unit": "text"
+        },
+        {
+          "description_en": "Closing price, in New Taiwan dollars.",
+          "description_zh": "收盤價，單位：新台幣元。",
+          "differential": "recent",
+          "field": "close_price",
+          "source_key": "ceil_floor_unfilled:收盤價",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Change from the previous close, in New Taiwan dollars.",
+          "description_zh": "漲跌，單位：新台幣元。",
+          "differential": "recent",
+          "field": "price_change",
+          "source_key": "ceil_floor_unfilled:漲跌",
+          "type": "double",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Lots traded on data_date, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "總成交張數，單位：張（1 張 = 1,000 股）。",
+          "differential": "recent",
+          "field": "traded_lots",
+          "source_key": "ceil_floor_unfilled:總成交張數",
+          "type": "int64",
+          "unit": "lot"
+        },
+        {
+          "description_en": "Lots traded at the limit price, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "漲跌停價成交張數，單位：張（1 張 = 1,000 股）。",
+          "differential": "recent",
+          "field": "limit_traded_lots",
+          "source_key": "ceil_floor_unfilled:漲跌停成交張數",
+          "type": "int64",
+          "unit": "lot"
+        },
+        {
+          "description_en": "Lots ordered at the limit price, as published, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "漲跌停價委託張數，依發布值，單位：張（1 張 = 1,000 股）。",
+          "differential": "recent",
+          "field": "limit_order_lots",
+          "source_key": "ceil_floor_unfilled:漲跌停委託張數",
+          "type": "int64",
+          "unit": "lot"
+        },
+        {
+          "description_en": "Lots left unfilled at the limit price, as published, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "漲跌停價未成交張數，依發布值，單位：張（1 張 = 1,000 股）。",
+          "differential": "recent",
+          "field": "limit_unfilled_lots",
+          "source_key": "ceil_floor_unfilled:漲跌停未成交張數",
+          "type": "int64",
+          "unit": "lot"
+        },
+        {
+          "description_en": "Market, as published.",
+          "description_zh": "市場別，依發布值。",
+          "differential": "recent",
+          "field": "market",
+          "source_key": "ceil_floor_unfilled:市場別",
+          "type": "string",
+          "unit": "text"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "94f482ada10d9998f704e4be3e3a82611b0646bdc319d2622c925856f1bf56b6",
+      "mapping_sha256": "99ec0018aecc9920b04ba376c2181e444fb4ec82e530741cfd2763c71f8eb5a4",
+      "name_en": "OTC unfilled limit-up and limit-down orders",
+      "name_zh": "上櫃漲跌停未成交資訊",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "ceil_floor_unfilled"
+    },
+    {
+      "column_kind": "security",
+      "columns": [
+        {
+          "description": "date the values are for, exchange-local",
+          "name": "data_date",
+          "nullable": false,
+          "type": "date32[day]"
+        },
+        {
+          "description": "security code, or series name for a series table",
+          "name": "symbol",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "the provider's own column label",
+          "name": "source_label",
+          "nullable": false,
+          "type": "string"
+        },
+        {
+          "description": "Lots sold short on margin, in lots (張; 1 lot = 1,000 shares).",
+          "name": "short_sell_lots",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Value sold short on margin, in New Taiwan dollars.",
+          "name": "short_sell_value",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Lots sold short with borrowed securities, in lots (張; 1 lot = 1,000 shares).",
+          "name": "lending_short_sell_lots",
+          "nullable": true,
+          "type": "int64"
+        },
+        {
+          "description": "Value sold short with borrowed securities, in New Taiwan dollars.",
+          "name": "lending_short_sell_value",
+          "nullable": true,
+          "type": "int64"
+        }
+      ],
+      "dataset_key": "tw_market_panel_late",
+      "fields": [
+        {
+          "description_en": "Lots sold short on margin, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "融券賣出成交張數，單位：張（1 張 = 1,000 股）。",
+          "differential": "recent",
+          "field": "short_sell_lots",
+          "source_key": "short_sell_value:融券賣出成交張數",
+          "type": "int64",
+          "unit": "lot"
+        },
+        {
+          "description_en": "Value sold short on margin, in New Taiwan dollars.",
+          "description_zh": "融券賣出成交金額，單位：新台幣元。",
+          "differential": "recent",
+          "field": "short_sell_value",
+          "source_key": "short_sell_value:融券賣出成交金額",
+          "type": "int64",
+          "unit": "twd"
+        },
+        {
+          "description_en": "Lots sold short with borrowed securities, in lots (張; 1 lot = 1,000 shares).",
+          "description_zh": "借券賣出成交張數，單位：張（1 張 = 1,000 股）。",
+          "differential": "recent",
+          "field": "lending_short_sell_lots",
+          "source_key": "short_sell_value:借券賣出成交張數",
+          "type": "int64",
+          "unit": "lot"
+        },
+        {
+          "description_en": "Value sold short with borrowed securities, in New Taiwan dollars.",
+          "description_zh": "借券賣出成交金額，單位：新台幣元。",
+          "differential": "recent",
+          "field": "lending_short_sell_value",
+          "source_key": "short_sell_value:借券賣出成交金額",
+          "type": "int64",
+          "unit": "twd"
+        }
+      ],
+      "label_format": "code",
+      "layout_sha256": "1eb47970fac05d311996535c60ecd5d63948df56efa95f20c061d5f2c3738ce5",
+      "mapping_sha256": "6d1b66cc272c39f9eefa68beab21f55207a87bdae98ce3c5150ad09b4b7a49cc",
+      "name_en": "OTC short sales on margin and of borrowed securities",
+      "name_zh": "上櫃當日融券賣出與借券賣出成交量值",
+      "non_trading_days": false,
+      "provider": "finlab",
+      "sparse_days": false,
+      "table": "short_sell_value"
     }
   ],
   "version": 1
