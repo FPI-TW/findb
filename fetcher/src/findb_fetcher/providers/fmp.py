@@ -36,6 +36,14 @@ FMP_DAILY_PATH = "/stable/historical-price-eod/full"
 FMP_INDEX_LIST_PATH = "/stable/index-list"
 FMP_EOD_BULK_PATH = "/stable/eod-bulk"
 FMP_SYMBOL_CHANGE_PATH = "/stable/symbol-change"
+FMP_SPLITS_CALENDAR_PATH = "/stable/splits-calendar"
+FMP_DIVIDENDS_CALENDAR_PATH = "/stable/dividends-calendar"
+# Both calendars answer at most about 90 days back from ``to`` and 4,000 rows a page
+# (measured 2026-12-12): a window is asked in segments no longer than that, and a
+# full page means another (dividends) or a cut-off answer (splits).
+FMP_CALENDAR_SEGMENT_DAYS = 90
+FMP_CALENDAR_PAGE_ROWS = 4000
+FMP_CALENDAR_MAX_PAGES = 50
 # The newest rows of the list one refresh reads: about five months of changes, so a
 # change is still listed long after the new symbol's first row made it a listing.
 FMP_SYMBOL_CHANGE_ROWS = 200
@@ -620,6 +628,34 @@ class FMPClient:
         return self._get(
             FMP_EOD_BULK_PATH,
             {"date": day.isoformat()},
+            max_response_bytes=max_response_bytes,
+            on_http_rate_limited=on_http_rate_limited,
+            on_observed_bytes=on_observed_bytes,
+        )
+
+    def calendar_page(
+        self,
+        table: str,
+        start: date,
+        end: date,
+        *,
+        page: int = 0,
+        max_response_bytes: int | None = None,
+        on_http_rate_limited: Callable[[], None] | None = None,
+        on_observed_bytes: Callable[[int], None] | None = None,
+    ) -> bytes:
+        """The exact bytes of one page of FMP's ``splits`` or ``dividends`` calendar."""
+        if table == "splits":
+            path, params = FMP_SPLITS_CALENDAR_PATH, {}
+        elif table == "dividends":
+            path, params = FMP_DIVIDENDS_CALENDAR_PATH, {"page": str(page)}
+        else:
+            raise ValueError("FMP calendar table is invalid")
+        if end < start or (end - start).days >= FMP_CALENDAR_SEGMENT_DAYS + 1:
+            raise ValueError("FMP calendar segment is invalid")
+        return self._get(
+            path,
+            {"from": start.isoformat(), "to": end.isoformat(), **params},
             max_response_bytes=max_response_bytes,
             on_http_rate_limited=on_http_rate_limited,
             on_observed_bytes=on_observed_bytes,
