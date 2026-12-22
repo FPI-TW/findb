@@ -128,6 +128,8 @@ TARGET_TABLES = (
     "public.historical_backfill_request",
     "public.instrument_identifiers",
     "public.instrument_stats",
+    # TRUNCATE skips the row triggers that maintain EOD and intraday coverage.
+    "public.lookup_coverage",
     # Owner links between instruments go with the instruments they name.
     "public.symbol_change",
     "public.instruments",
