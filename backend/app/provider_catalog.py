@@ -37,6 +37,10 @@ PUBLICATION_FINAL_ROUND_LEAD_SECONDS = 1800
 PUBLICATION_RETRY_WINDOW_SECONDS = (
     COMPLETION_DEADLINE_HOURS_AFTER_SCHEDULE * 3600 - PUBLICATION_FINAL_ROUND_LEAD_SECONDS
 )
+# Contracts that describe a date before its session instead of its result: the
+# corporate action calendar is read before the open, when the day's splits must
+# already be known. Every other contract waits for the session to close.
+PRE_SESSION_CONTRACTS = frozenset({"corporate_action_calendar"})
 
 
 class CatalogModel(BaseModel):
@@ -187,6 +191,11 @@ class FeedDefinition(CatalogModel):
     unlisted_symbols: UnlistedSymbols
     # A weekday default never stands in for a missing exchange calendar: the date waits.
     calendar_required: bool
+
+    @property
+    def waits_for_session_close(self) -> bool:
+        """Whether a date may be acquired or accepted only after its session closed."""
+        return self.contract.schema_id not in PRE_SESSION_CONTRACTS
 
     @property
     def publication_retry_window_seconds(self) -> int | None:

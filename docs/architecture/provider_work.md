@@ -134,6 +134,7 @@ cancelled historical work 不阻擋其他 runnable work。先在 provider transa
 再檢查 consumer 的 dataset scope、kind 與 profile；較窄的 Source key 不能跳過無權處理的 head，
 也不能取得該工作的識別或內容。其他 provider 仍可獨立前進。
 Daily 首次 enqueue 凍結 published calendar close；重複 enqueue 不因後續 calendar 編輯提早 acquisition。
+一個日期的可開始時間是收盤與排程開始較晚的那個，建立 plan 與寫入也要求已收盤。唯一例外是描述開盤前狀態的契約（`PRE_SESSION_CONTRACTS`，目前只有分割與股息行事曆 `corporate_action_calendar`）：到排程開始就可以抓取、建立 plan 與寫入，仍不接受未來日期（#606）。
 不同 providers 可以並行；同 provider 的 universe／catalogue、抓取、raw persistence、prepared delivery、
 normalization 與 completion proof 共用整個 owner，不能以一次 Source `202` 作為釋放條件。
 
