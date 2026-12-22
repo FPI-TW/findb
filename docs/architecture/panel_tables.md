@@ -24,7 +24,8 @@ Canonical R2；PostgreSQL 只有索引表 `panel_partition`。兩個 dataset 是
 | `fields[]` | 英文欄位名稱、FinLab 的 key、型別、單位、差異檔種類（`recent` 或 `full`）、中英文說明 |
 
 單位照 FinLab 的原值保存（張、股、元、%），不換算。序列型的表若各列單位不同（例如整體市場融資融券統計的張數與金額），
-單位是 `by_label`，由序列名稱標明。FinLab 算出來的欄位只收旗標、彙總與市值，還原價不收。
+單位是 `by_label`，由序列名稱標明。上市的人民幣計價 ETF 級別（代號以 K 結尾）的價格與金額是人民幣，
+涵蓋它們的價格、金額與淨值欄位，單位是 `quote_currency`（該證券的交易幣別），不是 `twd`。FinLab 算出來的欄位只收旗標、彙總與市值，還原價不收。
 
 值的型別與 Fetcher 接受的 FinLab 值：
 

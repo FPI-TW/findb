@@ -35,6 +35,9 @@ PanelUnit = Literal[
     "lot",
     "share",
     "twd",
+    # The security's trading currency: renminbi for TWSE classes whose code ends
+    # in K, New Taiwan dollars otherwise.  A field carries one unit for every row.
+    "quote_currency",
     "thousand_twd",
     "percent",
     "ratio",
