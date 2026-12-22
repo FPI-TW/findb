@@ -833,6 +833,13 @@ class PanelPartition(Base):
 class CorporateAction(Base):
     """
     Corporate actions such as splits and dividends.
+
+    ``action_type`` is one of ``split``, ``cash_dividend`` and
+    ``special_cash_dividend``; a split's kind is the updatable ``action_subtype``,
+    so a provider retyping an event keeps its row. ``ratio`` is shares after per
+    share before (a ten-for-one split is 10, a one-for-ten merge 0.1).
+    ``withdrawn_at`` marks an event its source no longer lists; it is kept, not
+    deleted, and takes no part in checks until the source lists it again.
     """
 
     __tablename__ = "corporate_action"
@@ -841,6 +848,7 @@ class CorporateAction(Base):
             "instrument_id", "action_type", "ex_date", name="uq_ca_instrument_action_date"
         ),
         Index("idx_ca_action", "action_type"),
+        Index("idx_ca_ex_date", "ex_date"),
     )
 
     action_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid7)
@@ -856,6 +864,14 @@ class CorporateAction(Base):
     ratio: Mapped[Optional[Decimal]] = mapped_column(NUMERIC(20, 8), nullable=True)
     cash_amount: Mapped[Optional[Decimal]] = mapped_column(NUMERIC(20, 8), nullable=True)
     currency: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    action_subtype: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    split_numerator: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    split_denominator: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    declaration_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    first_seen_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    withdrawn_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     extra: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     source_priority: Mapped[int] = mapped_column(
@@ -872,6 +888,52 @@ class CorporateAction(Base):
     )
 
     instrument: Mapped["Instrument"] = relationship(back_populates="corporate_actions")
+
+
+class CorporateActionPublication(Base):
+    """The stored fetch of one calendar table on one data date.
+
+    Delivery evidence for the table's plan member, and the window the source's
+    events were last replaced for.
+    """
+
+    __tablename__ = "corporate_action_publication"
+    __table_args__ = (
+        UniqueConstraint("table_name", "trade_date", name="uq_corporate_action_publication"),
+        CheckConstraint("table_name IN ('splits', 'dividends')", name="table_name"),
+        CheckConstraint("row_count >= 0", name="rows"),
+        CheckConstraint("window_start <= window_end", name="window"),
+        CheckConstraint(
+            "source_raw_sha256 ~ '^[0-9a-f]{64}$' AND rows_sha256 ~ '^[0-9a-f]{64}$'",
+            name="sha256",
+        ),
+        Index("idx_corporate_action_publication_run", "run_id"),
+    )
+
+    publication_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid7
+    )
+    table_name: Mapped[str] = mapped_column(String(10), nullable=False)
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False)
+    window_start: Mapped[date] = mapped_column(Date, nullable=False)
+    window_end: Mapped[date] = mapped_column(Date, nullable=False)
+    dataset_key: Mapped[str] = mapped_column(String(50), nullable=False)
+    source: Mapped[str] = mapped_column(String(50), nullable=False)
+    source_fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source_raw_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    rows_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    run_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ingestion_run.run_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
 
 
 class ETFDetails(Base):

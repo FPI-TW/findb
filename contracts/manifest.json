@@ -1,6 +1,12 @@
 {
   "contracts": [
     {
+      "path": "corporate_action_calendar/v1.schema.json",
+      "schema_id": "corporate_action_calendar",
+      "schema_version": 1,
+      "sha256": "1c00cf68397b6ec88bb81561d6f5b9f06ed79b9cffba7f0d06b1be79ceb75408"
+    },
+    {
       "path": "exchange_daily_quote/v1.schema.json",
       "schema_id": "exchange_daily_quote",
       "schema_version": 1,

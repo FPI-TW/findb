@@ -313,6 +313,8 @@ class DQValidator:
         action_stmt = select(CorporateAction).where(
             CorporateAction.instrument_id == instrument_id,
             CorporateAction.ex_date == trade_date_value,
+            # An event its source no longer lists takes no part.
+            CorporateAction.withdrawn_at.is_(None),
         )
         action_result = await db.execute(action_stmt)
         actions = list(action_result.scalars().all())
