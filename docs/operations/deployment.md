@@ -1094,9 +1094,9 @@ Migration `e3a5c7d9f1b4` 新增兩個 dataset，由既有的 FinLab runtime 抓�
   （`r2.finlab.finance`）不帶 token、不計配額；差異檔的下載與日 K 共用同一個帳號配額。
 - **儲存**：資料列物件與 FinLab 的原始差異檔在 Raw R2，canonical 是 Canonical R2 的日檔（月份結束後由 Worker
   合併成月檔，不需要另外的設定或 migration），索引在 `panel_partition`；
-  兩個 bucket 沿用盤中資料的設定，不需要新的 bucket 或金鑰。原始差異檔預定保留 90 天，刪除機制尚未實作
-  （目前不會刪除；2A 的 39 張表全部上線後每天約 200 MB，其中 `broker_transactions` 沒有差異檔、每天整張下載約 67 MB），
-  列在 #904。
+  兩個 bucket 沿用盤中資料的設定，不需要新的 bucket 或金鑰。Raw R2 的物件由 raw bucket 既有的 90 天 lifecycle 刪除
+  （見[Raw retention](data_maintenance.md#raw-retention)）。2A 的 39 張表全部上線後每個交易日約 200 MB，其中
+  `broker_transactions` 沒有差異檔、每天整張下載約 67 MB；90 天約 60 個交易日，穩定後約 12 GB。
 - **部署順序**：替既有 provider 加 feed，見[Backend 與 Fetcher 的 feed 目錄版本落差](#backend-與-fetcher-的-feed-目錄版本落差)：
   停止 FinLab control、部署 FinDB、部署 Fetcher。之後兩個 dataset 各由 Owner 在 Dashboard 的名單頁手動更新一次，
   產生第一份 baseline（成員是字典的表，證據是 FinLab 的公開發布索引；字典裡有 key 不在索引的表記為 mapping gap），

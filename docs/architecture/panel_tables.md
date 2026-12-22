@@ -79,6 +79,10 @@ panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/part.parquet          
   落在一個 row group（跨界時兩個），查單一代號時只讀可能含該代號的 row group。
 - 參考大小（2026-12 以隨機值模擬 2,700 個代號、16 個欄位、22 個交易日）：月檔約 3.3 MB，footer 約 36 KB，
   單一代號所在的 row group 約 0.2 MB。實際資料重複值多，會更小。
+- 日檔與月檔在 Canonical R2，不會到期。FinLab 的原始差異檔、交付清單與轉成契約欄位的資料列物件在 Raw R2，
+  和其他 provider 的原始資料一樣由 raw bucket 的 Cloudflare lifecycle 在物件滿 90 天後刪除
+  （見[Raw retention](../operations/data_maintenance.md#raw-retention)）。過了 90 天的日期無法從原始檔重新轉換，
+  但已寫入的日檔、月檔與索引不受影響。
 
 ## 索引表
 
@@ -132,6 +136,4 @@ Serve 的 `/serve/panels/{table}`（`app/services/serve_panels.py`）：
 ## 尚未實作
 
 - 歷史回補：兩條 feed 的 historical 為 `unsupported`，目前只有首次交付帶入的最近約 40 個索引日與之後的每日更新。
-- Raw R2 的原始差異檔預定保留 90 天，刪除機制尚未實作。
-
-兩項都列在 [#904](https://github.com/FPI-TW/findb/issues/904)。
+  列在 [#904](https://github.com/FPI-TW/findb/issues/904)。
