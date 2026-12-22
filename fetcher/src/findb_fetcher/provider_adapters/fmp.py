@@ -7,6 +7,9 @@ them against FMP's own index list and publishes that list as the evidence.
 US equities (``us_equity_fmp_eod``) are read from the date's end-of-day file, which
 every member shares. Their list is the two Nasdaq Trader directories; FMP spells a
 class share with a hyphen.
+
+US corporate actions (``us_corporate_action``) are two fixed members, the split and
+the dividend calendar: each delivery is one whole table of an ex-date window.
 """
 
 from __future__ import annotations
@@ -24,6 +27,8 @@ from findb_fetcher.full_market_errors import (
 from findb_fetcher.full_market_universe import (
     NASDAQ_HALTS_URL,
     NASDAQ_URLS,
+    canonical_bytes,
+    checksum,
     nasdaq_effective_date,
     nasdaq_halt_evidence,
     parse_nasdaq,
@@ -40,8 +45,13 @@ from findb_fetcher.provider_adapters.base import (
     UniverseContext,
     UniverseSnapshot,
 )
+from findb_fetcher.providers import fmp_calendar
 from findb_fetcher.providers.fmp import (
+    FMP_CALENDAR_MAX_PAGES,
+    FMP_CALENDAR_PAGE_ROWS,
+    FMP_DIVIDENDS_CALENDAR_PATH,
     FMP_INDEX_LIST_PATH,
+    FMP_SPLITS_CALENDAR_PATH,
     FMP_SYMBOL_CHANGE_PATH,
     RETRYABLE_CATEGORIES,
     FMPBulkNotPublishedError,
@@ -158,6 +168,9 @@ EQUITY_DATASET = "us_equity_fmp_eod"
 # as complete as it will be.
 WHOLE_MARKET_MEMBERS = 1000
 PUBLISHING_DAYS = 2
+# FMP's split and dividend calendars: one table per member (#606).
+CORPORATE_ACTION_DATASET = "us_corporate_action"
+_CALENDAR_PATHS = {"splits": FMP_SPLITS_CALENDAR_PATH, "dividends": FMP_DIVIDENDS_CALENDAR_PATH}
 # Failures of the whole file a later fetch may clear; the rest end the work.
 _BULK_RETRYABLE = RETRYABLE_CATEGORIES | {"malformed_response"}
 
@@ -223,11 +236,14 @@ class FMPAdapter(ProviderAdapter):
         The equity list comes from the official directories alone.
         """
         datasets = [feed["dataset_key"] for feed in feeds]
-        if unknown := sorted(set(datasets) - set(INDEX_UNIVERSES) - {EQUITY_DATASET}):
+        known = {*INDEX_UNIVERSES, EQUITY_DATASET, CORPORATE_ACTION_DATASET}
+        if unknown := sorted(set(datasets) - known):
             raise ReadinessBlockedError(f"FMP has no index list for {unknown}")
         groups = {}
         if EQUITY_DATASET in datasets:
             groups[EQUITY_DATASET] = self._equity_universe(context)
+        if CORPORATE_ACTION_DATASET in datasets:
+            groups[CORPORATE_ACTION_DATASET] = self._calendar_universe(context)
         feeds = [feed for feed in feeds if feed["dataset_key"] in INDEX_UNIVERSES]
         if not feeds:
             return groups
@@ -290,6 +306,38 @@ class FMPAdapter(ProviderAdapter):
             member["provider_symbol"] = fmp_symbol(member["symbol"])
             member["mapping_status"] = "mapped"
         return UniverseSnapshot(next(iter(dates)), members, snapshots)
+
+    def _calendar_universe(self, context: UniverseContext) -> UniverseSnapshot:
+        """The two calendar tables, evidenced by the split calendar of the effective date."""
+        if context.http is None:
+            raise ReadinessBlockedError("FMP universe refresh needs the governed HTTP client")
+        lag = (context.target_date_lags or {}).get(CORPORATE_ACTION_DATASET)
+        if type(lag) is not int or lag < 0:
+            raise ReadinessBlockedError("FMP universe needs the published target date lag")
+        local = context.observed_at.astimezone(context.zones[CORPORATE_ACTION_DATASET]).date()
+        effective = local - timedelta(days=lag)
+        client = self.client(context.http)
+        raw = self._native(
+            context.observe_response,
+            lambda: client.calendar_page(
+                "splits", effective, effective, on_observed_bytes=context.observe_response
+            ),
+        )
+        fmp_calendar.page_rows(raw)
+        members = [
+            {
+                "symbol": table,
+                "provider_symbol": table,
+                "exchange": "FMP",
+                "currency": "USD",
+                "asset_class": "equity",
+                "mapping_status": "mapped",
+            }
+            for table in fmp_calendar.TABLES
+        ]
+        return UniverseSnapshot(
+            effective, members, {client.base_url + FMP_SPLITS_CALENDAR_PATH: raw}
+        )
 
     def symbol_change_list(
         self, dataset_key: str, context: UniverseContext
@@ -379,9 +427,126 @@ class FMPAdapter(ProviderAdapter):
             raise MemberUnavailableError(exc.code.lower()) from None
         return AcquisitionResult.data(self._request(context, row), stored)
 
+    def _calendar_pages(
+        self, table: str, start: date, end: date, context: AcquisitionContext
+    ) -> list[tuple[dict[str, Any], bytes]]:
+        """Every page of the table's window, each with its request parameters."""
+        client = self.client(context.http)
+        pages: list[tuple[dict[str, Any], bytes]] = []
+        for first, last in fmp_calendar.segments(start, end):
+            for page in range(FMP_CALENDAR_MAX_PAGES):
+                raw = self._native(
+                    context.observe_response,
+                    lambda first=first, last=last, page=page: client.calendar_page(
+                        table,
+                        first,
+                        last,
+                        page=page,
+                        max_response_bytes=context.max_response_bytes,
+                        on_http_rate_limited=context.rate_limited,
+                        on_observed_bytes=context.observe_response,
+                    ),
+                )
+                rows = fmp_calendar.page_rows(raw)
+                parameters: dict[str, Any] = {"from": first.isoformat(), "to": last.isoformat()}
+                if table == "dividends":
+                    parameters["page"] = page
+                pages.append((parameters, raw))
+                if page == 0:
+                    fmp_calendar.check_segment_start(rows, start=first, end=last)
+                if table == "splits":
+                    fmp_calendar.check_split_segment(rows)
+                    break
+                if len(rows) < FMP_CALENDAR_PAGE_ROWS:
+                    break
+            else:
+                raise FMPPayloadError("FMP dividends calendar has too many pages")
+        return pages
+
+    def _acquire_calendar(
+        self, member: Mapping[str, Any], context: AcquisitionContext
+    ) -> AcquisitionResult:
+        """One whole calendar table of the date's ex-date window.
+
+        A daily fetch covers 90 days on each side of the date; a historical date the
+        days since the previous trading day. Every page is kept, then a manifest of
+        them is the request's raw evidence.
+        """
+        if context.contract is None:
+            raise ReadinessBlockedError("FMP contract metadata is unavailable")
+        table = str(member["symbol"])
+        if table not in fmp_calendar.TABLES:
+            raise MemberUnavailableError("fmp_calendar_unknown")
+        day = context.trade_date
+        historical = str(context.delivery.get("work_item_id", "")).startswith("historical:")
+        start, end = (
+            fmp_calendar.historical_window(day) if historical else fmp_calendar.daily_window(day)
+        )
+        pages = self._calendar_pages(table, start, end, context)
+        listed: list[dict[str, Any]] = []
+        manifest_pages = []
+        for parameters, raw in pages:
+            stored_page = context.persist(raw, table)
+            manifest_pages.append(
+                {
+                    "path": _CALENDAR_PATHS[table],
+                    "parameters": parameters,
+                    "ref": stored_page.ref,
+                    "sha256": stored_page.sha256,
+                    "bytes": len(raw),
+                }
+            )
+            listed.extend(fmp_calendar.page_rows(raw))
+        rows, counts = fmp_calendar.us_rows(table, listed, start=start, end=end)
+        body = fmp_calendar.rows_object(table, rows)
+        stored_rows = context.persist(body, table)
+        manifest = context.persist(
+            canonical_bytes(
+                {
+                    "table": table,
+                    "window": [start.isoformat(), end.isoformat()],
+                    "pages": manifest_pages,
+                    "counts": counts,
+                    "rows_sha256": checksum(body),
+                }
+            ),
+            table,
+        )
+        request = {
+            "dataset_key": context.dataset_key,
+            "schema_id": context.contract["schema_id"],
+            "schema_version": context.contract["current_version"],
+            "source": self.provider,
+            "fetched_at": context.fetched_at.isoformat(),
+            "payload": {
+                "batch": {
+                    "data_date": day.isoformat(),
+                    "delivery_mode": "incremental",
+                    "declared_record_count": 1,
+                },
+                "data": [
+                    {
+                        "symbol": table,
+                        "trade_date": day.isoformat(),
+                        "window_start": start.isoformat(),
+                        "window_end": end.isoformat(),
+                        "row_count": len(rows),
+                        "rows_ref": stored_rows.ref,
+                        "rows_sha256": stored_rows.sha256,
+                        "rows_bytes": stored_rows.size_bytes,
+                        "rows_format": "json",
+                    }
+                ],
+            },
+            "delivery": dict(context.delivery),
+        }
+        return AcquisitionResult.data(request, manifest)
+
     def acquire(self, member: Mapping[str, Any], context: AcquisitionContext) -> AcquisitionResult:
         if context.dataset_key == EQUITY_DATASET:
             return self._acquire_equity(member, context)
+        if context.dataset_key == CORPORATE_ACTION_DATASET:
+            return self._acquire_calendar(member, context)
         day, symbol = context.trade_date, member["provider_symbol"]
         client = self.client(context.http)
         raw = self._native(
