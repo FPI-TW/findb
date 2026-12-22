@@ -16,7 +16,7 @@ from tests.test_serve_intraday import stored_day
 
 @pytest.mark.asyncio
 async def test_lookup_migration_backfills_existing_days_and_tracks_owner_changes():
-    before = "567a2df20b6e"
+    before = "c3e5a7b9d1f2"
     revision = "c9a3e7b21f06"
     async with get_active_migration_database_factory().clone("741a8915182d", "lookup") as (
         url,

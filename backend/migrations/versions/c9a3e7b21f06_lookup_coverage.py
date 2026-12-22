@@ -9,7 +9,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import DATEMULTIRANGE
 
 revision = "c9a3e7b21f06"
-down_revision = "567a2df20b6e"
+down_revision = "c3e5a7b9d1f2"
 branch_labels = None
 depends_on = None
 
