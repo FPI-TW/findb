@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -33,11 +34,15 @@ from app.services.split_checks import (
     PRICE_JUMP_WITHOUT_SPLIT,
     SPLIT_UNADJUSTED_MISMATCH,
     SPLIT_UNVERIFIED,
+    VOLUME_PREVIOUS_DAY,
+    VOLUME_SAME_DAY,
+    Candidate,
     EffectiveSplit,
     candidates,
     decide_volume,
     explained,
     merge_splits,
+    tolerance,
 )
 from app.utils import uuid7
 
@@ -236,24 +241,39 @@ def test_effective_splits_take_the_next_trading_day_and_merge_repeated_listings(
     assert not explained(splits, MON, FRI)
 
 
+SAME_DAY, PREVIOUS_DAY = math.log(VOLUME_SAME_DAY), math.log(VOLUME_PREVIOUS_DAY)
+
+
 @pytest.mark.parametrize(
-    ("bulk", "raw", "ratio", "reference", "decided"),
+    ("bulk", "raw", "reference", "base", "decided"),
     [
-        (1000, 1000, Decimal(2), None, (1000, "agree")),
-        # The endpoint multiplied the volume by the ratio: the file kept it (AZI).
-        (1000, 2000, Decimal(2), None, (1000, "bulk")),
-        # A reverse split: the file divided it, the endpoint kept it (BGL).
-        (100, 1000, Decimal("0.1"), None, (1000, "unadjusted")),
-        # Neither relation: far apart, the anchor's volume picks the nearer one.
-        (1000, 5000, Decimal(2), 4800, (5000, "unadjusted")),
-        (1000, 5000, Decimal(2), None, None),
-        (1000, 1500, Decimal(2), 1000, None),
-        (None, 1000, Decimal(2), 1000, None),
-        (None, None, Decimal(2), 1000, (None, "none")),
+        (1000, 1000, None, SAME_DAY, (1000, "agree")),
+        # The file kept the volume and the endpoint divided it by a 1-for-50 ratio (AZI).
+        (1000, 50000, 1010, SAME_DAY, (1000, "bulk")),
+        # The file divided it by a 1-for-10 ratio and the endpoint kept it (BGL): the
+        # same relation between the two, so only the anchor tells them apart.
+        (100, 1000, 980, SAME_DAY, (1000, "unadjusted")),
+        (1000, 50000, None, SAME_DAY, None),
+        # A same-day anchor near neither (a preliminary volume).
+        (1000, 2000, 300, SAME_DAY, None),
+        # The previous day's volume may be further off, but not past half the gap.
+        (1000, 50000, 2500, PREVIOUS_DAY, (1000, "bulk")),
+        (1000, 2000, 5000, PREVIOUS_DAY, None),
+        (None, 1000, 1000, SAME_DAY, None),
+        (None, None, 1000, SAME_DAY, (None, "none")),
     ],
 )
-def test_the_volume_of_a_restored_bar(bulk, raw, ratio, reference, decided):
-    assert decide_volume(bulk, raw, ratio, reference) == decided
+def test_the_volume_of_a_restored_bar(bulk, raw, reference, base, decided):
+    assert decide_volume(bulk, raw, reference, base) == decided
+
+
+def test_a_candidate_must_be_nearer_the_anchor_than_any_other_reading():
+    one, small, reverse = (Candidate(Decimal(r), ()) for r in ("1", "1.25", "0.02"))
+    # Half the distance to the other candidate, and to the bar itself (ratio 1).
+    assert tolerance(math.log(1.8), one, [one, small]) == pytest.approx(math.log(1.25) / 2)
+    assert tolerance(math.log(1.8), small, [small]) == pytest.approx(math.log(1.25) / 2)
+    assert tolerance(math.log(1.8), reverse, [reverse]) == pytest.approx(math.log(1.8))
+    assert tolerance(math.log(1.05), one, [one]) == pytest.approx(math.log(1.05))
 
 
 def test_unadjusted_values_need_their_close():
@@ -370,6 +390,27 @@ async def test_an_unverifiable_bar_is_not_written(test_session, datasets, row, m
     assert status.dq_error_types == [SPLIT_UNVERIFIED]
 
 
+@pytest.mark.parametrize(("adjusted", "ratio"), [("50", 2), ("100", 1)])
+async def test_a_split_on_the_fetch_day_may_not_be_applied_yet(
+    test_session, datasets, adjusted, ratio
+):
+    aaa = await instrument(test_session)
+    await split(test_session, aaa, SPLIT_LISTED, "2")  # effective NEXT_MON
+    await stored(test_session, aaa, FRI, "100")
+    run_id, result = await ingest(
+        test_session,
+        datasets,
+        bar(FRI, adjusted, raw=unadjusted("100", 1000)),
+        fetched=at_close(NEXT_MON),
+        mode="backfill",
+        created_by="operator",
+    )
+    assert result.success_records == 1, await issues(test_session, run_id)
+    assert await close_of(test_session, aaa, FRI) == Decimal(100)
+    restoration = (await test_session.scalars(select(EODSplitRestoration))).one()
+    assert restoration.ratio == ratio
+
+
 async def test_a_bar_with_no_trusted_anchor_is_not_written(test_session, datasets):
     aaa = await instrument(test_session)
     await split(test_session, aaa, SPLIT_LISTED, "2")
@@ -394,8 +435,8 @@ async def test_an_undecidable_volume_blocks_the_bar(test_session, datasets):
     run_id, result = await ingest(
         test_session,
         datasets,
-        # Within three times of each other: the anchor cannot tell them apart.
-        bar(FRI, "50", volume=1000, raw=unadjusted("100", 1500)),
+        # The stored day's volume is near neither value.
+        bar(FRI, "50", volume=5000, raw=unadjusted("100", 10000)),
         fetched=LATER,
         mode="backfill",
         created_by="operator",
