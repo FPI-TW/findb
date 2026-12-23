@@ -22,6 +22,7 @@ from app.models.canonical import (
     Instrument,
     MarketDataEOD,
     MarketDataMinute,
+    PanelPartition,
 )
 from app.models.provider_work import ProviderWork
 from app.models.registry import (
@@ -1007,8 +1008,8 @@ async def classify_plan(
     A member's state depends only on its own canonical rows, evidence, outcome and
     mapping, on the feed's other plans and rows of that member (earlier ones for a
     new listing, the latest later one for a delisting), on the exchange feed's halt
-    record of that member, and on a symbol change of that member with the new
-    symbol's row of the date, so a subset classifies exactly as it would inside the
+    record of that member, on a symbol change of that member with the new
+    symbol's row of the date, and on the stored date of a panel table, so a subset classifies exactly as it would inside the
     whole plan.
     """
     scoped = members is not None
@@ -1154,6 +1155,8 @@ async def classify_plan(
             or (part_id, snapshot_id, daily_update_id) in complete_groups
         ):
             canonical_keys.add(member_key)
+    if (unproven_tables := member_keys - canonical_keys) and is_panel_plan(plan):
+        canonical_keys.update(await _stored_panel_tables(db, plan, unproven_tables))
     proven_no_data: set[str] = set()
     if plan.dataset_key == "tw_futures_eod":
         repaired, proven_no_data = await _historical_futures(db, plan, members)
@@ -1518,6 +1521,38 @@ async def reconcile_plan(
         unlisted=await plan_unlisted(db, plan),
         now=now,
         gap_limit=gap_limit,
+    )
+
+
+def is_panel_plan(plan: DailyDeliveryPlan) -> bool:
+    """Whether the plan's members are panel tables (``panel_table`` contract)."""
+    feed = catalog_feed(plan.provider, plan.dataset_key)
+    return feed is not None and feed.contract.schema_id == "panel_table"
+
+
+async def _stored_panel_tables(
+    db: AsyncSession, plan: DailyDeliveryPlan, tables: set[str]
+) -> set[str]:
+    """Tables whose date a later delivery of the feed stored (#904).
+
+    Every panel delivery carries a window of recent dates and stores each date
+    not already held, so a date whose own delivery failed is written by the next
+    one that covers it. The index row of the date names the run that stored it;
+    like a historical write, it resolves monitoring and never settles a work.
+    """
+    return set(
+        await db.scalars(
+            select(PanelPartition.table_name)
+            .join(IngestionRun, IngestionRun.run_id == PanelPartition.run_id)
+            .where(
+                PanelPartition.dataset_key == plan.dataset_key,
+                PanelPartition.data_date == plan.trade_date,
+                PanelPartition.table_name.in_(sorted(tables)),
+                IngestionRun.source == plan.provider,
+                IngestionRun.dataset_key == plan.dataset_key,
+                IngestionRun.status.in_(("completed", "completed_with_errors")),
+            )
+        )
     )
 
 

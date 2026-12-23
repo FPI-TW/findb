@@ -11,6 +11,7 @@ from sqlalchemy import case, exists, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.canonical import PanelPartition
 from app.models.raw import RawMarketPayload
 from app.models.registry import (
     DailyDeliveryMember,
@@ -516,7 +517,8 @@ async def record_run_created(db: AsyncSession, run: IngestionRun) -> None:
 async def refresh_summaries_for_run(db: AsyncSession, run: IngestionRun) -> None:
     """Update only the parts a run can have changed.
 
-    A daily run changes its bound part; a sequenced retry invalidates a group
+    A daily run changes its bound part, and a panel delivery also the earlier
+    dates of its window it stored; a sequenced retry invalidates a group
     across runs, so its plan refreshes in full. A historical run repairs only the
     members it actually wrote, in that date's plans for its provider.
     """
@@ -532,6 +534,8 @@ async def refresh_summaries_for_run(db: AsyncSession, run: IngestionRun) -> None
             await refresh_plan_summary(db, plan_id)
         else:
             await refresh_part_summary(db, plan_id, run.delivery_part_id, run)
+        if run.schema_id == "panel_table" and run.status in ("completed", "completed_with_errors"):
+            await _refresh_panel_window(db, run)
         return
     if (
         run.batch_data_date is None
@@ -568,6 +572,45 @@ async def refresh_summaries_for_run(db: AsyncSession, run: IngestionRun) -> None
         ).all()
         for plan_id, part_id in sorted(parts):
             await refresh_part_summary(db, plan_id, part_id)
+
+
+async def _refresh_panel_window(db: AsyncSession, run: IngestionRun) -> None:
+    """Reclassify the earlier dates a panel delivery stored in those dates' plans (#904).
+
+    A delivery carries a window of dates; one it wrote names this run, and the
+    table counts in that date's plan even when the date's own delivery failed.
+    Later dates first, the order every panel run takes its own plan's lock in,
+    so two deliveries of the feed never wait on each other's plans.
+    """
+    if run.batch_data_date is None:
+        return
+    await db.flush()
+    parts = (
+        await db.execute(
+            select(
+                DailyDeliveryPlan.trade_date,
+                DailyDeliveryMember.plan_id,
+                DailyDeliveryMember.part_id,
+            )
+            .join(DailyDeliveryPlan, DailyDeliveryPlan.plan_id == DailyDeliveryMember.plan_id)
+            .join(
+                PanelPartition,
+                (PanelPartition.dataset_key == DailyDeliveryPlan.dataset_key)
+                & (PanelPartition.table_name == DailyDeliveryMember.member_key)
+                & (PanelPartition.data_date == DailyDeliveryPlan.trade_date),
+            )
+            .where(
+                PanelPartition.dataset_key == run.dataset_key,
+                PanelPartition.run_id == run.run_id,
+                PanelPartition.data_date < run.batch_data_date,
+                DailyDeliveryPlan.provider == run.source,
+                DailyDeliveryPlan.dataset_key == run.dataset_key,
+            )
+            .distinct()
+        )
+    ).all()
+    for _, plan_id, part_id in sorted(parts, reverse=True):
+        await refresh_part_summary(db, plan_id, part_id)
 
 
 async def refresh_summaries_for_historical_members(

@@ -18,6 +18,10 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.models.canonical import PanelPartition
 from app.models.registry import (
+    DailyDeliveryMember,
+    DailyDeliveryPart,
+    DailyDeliveryPlan,
+    DailyDeliveryPlanSummary,
     DatasetRegistry,
     DeliveryMemberEvidence,
     DQIssue,
@@ -25,13 +29,20 @@ from app.models.registry import (
     NormalizationJob,
 )
 from app.panel_dictionary import load_panel_dictionary, parse_panel_dictionary
+from app.schemas.full_market import UniverseSubmitRequest
 from app.services import panel_partitions as store
+from app.services.delivery_plan_summary import refresh_plan_summary, refresh_summaries_for_run
+from app.services.full_market import reconcile_plan
 from app.services.ingestion import CONTRACT_NORMALIZER_MAP, IngestionService
 from app.services.normalization_queue import execute_normalization
 from app.services.normalize import panel
 from app.services.normalize.panel import PanelTableContractNormalizer
 from app.services.source_clients import create_source_client
+from app.utils import utc_now, uuid7
+from scripts.seed_data import seed_datasets
 from tests.intraday_support import ACCOUNT, RAW_BUCKET, Stores, parquet_bytes
+from tests.test_full_market import EVIDENCE
+from tests.test_member_historical import _publish
 
 DATASET = "tw_market_panel_early"
 TABLE = load_panel_dictionary().table("price_earning_ratio")
@@ -109,9 +120,14 @@ async def deliver(
     fetched_at: datetime = FETCHED,
     published_at: datetime = PUBLISHED,
     table=TABLE,
+    part_id: UUID | None = None,
     **changes,
 ):
-    """Stage the rows object like a producer, then normalize its delivery."""
+    """Stage the rows object like a producer, then normalize its delivery.
+
+    With ``part_id`` the run is a daily plan's delivery, and the plan summaries it
+    can change are refreshed as the queue does after normalizing.
+    """
     body = rows if isinstance(rows, bytes) else parquet_bytes(rows)
     digest = hashlib.sha256(body).hexdigest()
     key = f"finlab/{DATASET}/0123456789abcdef/{digest}.rows.parquet"
@@ -152,6 +168,7 @@ async def deliver(
         schema_version=1,
         batch_data_date=data_date,
         delivery_mode="incremental",
+        delivery_part_id=part_id,
     )
     await test_session.commit()
     run_id = run.run_id
@@ -160,6 +177,9 @@ async def deliver(
         {**_dataset_config(), "_ingest_source": "finlab", "_ingest_fetched_at": fetched_at},
     )
     result = await normalizer.process(payload, run_id)
+    if part_id is not None:
+        await refresh_summaries_for_run(test_session, await test_session.get(IngestionRun, run_id))
+        await test_session.commit()
     return run_id, result
 
 
@@ -633,3 +653,158 @@ async def test_an_accepted_delivery_is_stored_by_the_queue_from_its_reference(
     run = await test_session.get(IngestionRun, run_id)
     assert (run.status, run.failure_code, run.success_records) == ("completed", None, 1)
     assert await _evidence(test_session, run_id) == {"price_earning_ratio"}
+
+
+@pytest.fixture
+async def seeded(test_session) -> None:
+    """The dataset as seed declares it: a plan needs its full-market governance."""
+    await seed_datasets(test_session)
+    await test_session.commit()
+
+
+async def _plans(test_session, days: list[date]) -> dict[date, tuple[UUID, UUID]]:
+    """Each date's daily plan holding the table, as frozen before its delivery."""
+    release = await _publish(
+        test_session,
+        UniverseSubmitRequest(
+            version=1,
+            dataset_key=DATASET,
+            provider="finlab",
+            effective_date=min(days),
+            observed_at=utc_now(),
+            source_timezone="Asia/Taipei",
+            evidence=[EVIDENCE],
+            members=[
+                {
+                    "symbol": TABLE.table,
+                    "provider_symbol": TABLE.table,
+                    "exchange": "TW",
+                    "currency": "TWD",
+                    "asset_class": "equity",
+                }
+            ],
+        ),
+        first=True,
+    )
+    plans: dict[date, tuple[UUID, UUID]] = {}
+    for day in days:
+        plan = DailyDeliveryPlan(
+            plan_id=uuid7(),
+            dataset_key=DATASET,
+            provider="finlab",
+            trade_date=day,
+            release_id=release.release_id,
+            execution_profile="full_market",
+            activation_cutoff=day,
+            deadline_at=datetime.combine(day, datetime.min.time(), timezone.utc)
+            + timedelta(days=1),
+            member_sha256="a" * 64,
+            expected_count=1,
+        )
+        test_session.add(plan)
+        await test_session.flush()
+        part = DailyDeliveryPart(
+            part_id=uuid7(),
+            plan_id=plan.plan_id,
+            part_number=1,
+            work_item_id="fp1:" + uuid7().hex,
+            member_sha256="a" * 64,
+            expected_count=1,
+        )
+        test_session.add(part)
+        await test_session.flush()
+        test_session.add(
+            DailyDeliveryMember(
+                member_id=uuid7(),
+                plan_id=plan.plan_id,
+                part_id=part.part_id,
+                member_key=TABLE.table,
+                symbol=TABLE.table,
+                provider_symbol=TABLE.table,
+                mapping_status="mapped",
+            )
+        )
+        await refresh_plan_summary(test_session, plan.plan_id)
+        plans[day] = (plan.plan_id, part.part_id)
+    await test_session.commit()
+    return plans
+
+
+async def _block(test_session, plan_id: UUID) -> None:
+    """The date's own delivery failed: the Fetcher reported the table blocked."""
+    member = await test_session.scalar(
+        select(DailyDeliveryMember).where(DailyDeliveryMember.plan_id == plan_id)
+    )
+    member.outcome, member.outcome_reason, member.outcome_at = "blocked", "source_error", FETCHED
+    await refresh_plan_summary(test_session, plan_id)
+    await test_session.commit()
+
+
+async def _counts(test_session, plan_id: UUID) -> tuple[int, int, int]:
+    """The stored (data, missing, blocked) counts, which must equal a fresh classification."""
+    summary = await test_session.get(DailyDeliveryPlanSummary, plan_id, populate_existing=True)
+    stored = (summary.data_count, summary.missing_count, summary.blocked_count)
+    fresh = await reconcile_plan(test_session, await test_session.get(DailyDeliveryPlan, plan_id))
+    assert (fresh.data, fresh.missing, fresh.blocked) == stored
+    return stored
+
+
+@pytest.mark.asyncio
+async def test_a_later_window_that_stores_a_failed_date_counts_in_that_dates_plan(
+    test_session, stores, seeded
+) -> None:
+    plans = await _plans(test_session, [D2, D3])
+    await _block(test_session, plans[D2][0])
+    assert await _counts(test_session, plans[D2][0]) == (0, 0, 1)
+
+    # The next delivery's window still covers D2 and stores it.
+    run_id, result = await deliver(
+        test_session,
+        stores,
+        window({D2: {"2330": ratios(25.4)}, D3: {"2330": ratios(26.3)}}),
+        days={D2: 1, D3: 1},
+        part_id=plans[D3][1],
+    )
+
+    assert result.success_records == 1
+    assert (await _index(test_session))[D2].run_id == run_id
+    assert await _counts(test_session, plans[D3][0]) == (1, 0, 0)
+    assert await _counts(test_session, plans[D2][0]) == (1, 0, 0)
+    # The run is still the delivery of its own data date only.
+    assert await _evidence(test_session, run_id) == {"price_earning_ratio"}
+
+
+@pytest.mark.asyncio
+async def test_a_date_no_delivery_stored_stays_missing_in_its_plan(
+    test_session, stores, seeded
+) -> None:
+    plans = await _plans(test_session, [D1, D3])
+
+    # FinLab has no D1 in the window any more: nothing stores it.
+    await deliver(
+        test_session,
+        stores,
+        window({D2: {"2330": ratios(25.4)}, D3: {"2330": ratios(26.3)}}),
+        days={D2: 1, D3: 1},
+        part_id=plans[D3][1],
+    )
+
+    assert await _counts(test_session, plans[D3][0]) == (1, 0, 0)
+    assert await _counts(test_session, plans[D1][0]) == (0, 1, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_window_repairs_no_earlier_plan(test_session, stores, seeded) -> None:
+    plans = await _plans(test_session, [D2, D3])
+
+    _, result = await deliver(
+        test_session,
+        stores,
+        window({D2: {"2330": ratios(25.4)}, D3: {"2330": ratios(26.3)}}),
+        days={D2: 1, D3: 2},
+        part_id=plans[D3][1],
+    )
+
+    assert result.failed_records == 1
+    assert await _index(test_session) == {}
+    assert await _counts(test_session, plans[D2][0]) == (0, 1, 0)
