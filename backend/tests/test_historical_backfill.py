@@ -720,6 +720,68 @@ async def _work_lanes(session, request) -> set[str]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("split_checked", [False, True])
+async def test_a_split_checked_date_waits_for_every_earlier_date_of_its_request(
+    test_session, monkeypatch, split_checked
+) -> None:
+    """A US equity date anchors on the previous date's verified bars (#606)."""
+    from app.models.provider_work import ProviderWork, ProviderWorkAttempt
+    from app.services import split_checks
+
+    if split_checked:
+        monkeypatch.setattr(
+            split_checks,
+            "SPLIT_CHECKED_DATASETS",
+            {
+                **split_checks.SPLIT_CHECKED_DATASETS,
+                "tw_equity_eod": split_checks.SplitCheck(restore=True),
+            },
+        )
+    now = datetime(2026, 9, 1, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(historical_backfill, "utc_now", lambda: now)
+    today = date(2026, 9, 1)
+    await _seed_scope(test_session, today)
+    request, _ = await create_request(
+        test_session,
+        provider="finlab",
+        dataset_key="tw_equity_eod",
+        start_date=today - timedelta(days=2),
+        end_date=today,
+        request_key="historic-oldest-first",
+        created_by="operator",
+        today=today,
+    )
+    first = min(request.items, key=lambda item: item.trade_date)
+    # The oldest date's retry is delayed past later runnable dates.
+    await test_session.execute(
+        update(ProviderWorkAttempt)
+        .where(
+            ProviderWorkAttempt.work_id
+            == select(ProviderWork.work_id)
+            .where(ProviderWork.stable_key == f"historical:{first.item_id}")
+            .scalar_subquery()
+        )
+        .values(not_before=now + timedelta(hours=1))
+    )
+    item = await claim_next_item(
+        test_session, provider="finlab", allowed_datasets=["tw_equity_eod"], now=now
+    )
+    if split_checked:
+        assert item is None
+    else:
+        assert item is not None and item.trade_date == today - timedelta(days=1)
+
+    # Once the oldest date has settled, the next one runs.
+    first.status = "completed"
+    await test_session.flush()
+    if split_checked:
+        item = await claim_next_item(
+            test_session, provider="finlab", allowed_datasets=["tw_equity_eod"], now=now
+        )
+        assert item is not None and item.trade_date == today - timedelta(days=1)
+
+
+@pytest.mark.asyncio
 async def test_a_historical_date_runs_in_its_feeds_lane(test_session, monkeypatch) -> None:
     _equity_eod_in_lane(monkeypatch, "tables")
     now = datetime(2026, 9, 1, 0, tzinfo=timezone.utc)

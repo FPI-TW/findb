@@ -129,6 +129,9 @@ class HistoricalBackfillItemResponse(BaseModel):
     result_evidence: dict[str, Any] | None = None
     # Served symbols outside the frozen cohort that the date wrote.
     unlisted_symbols: list[str] | None = None
+    # Members of the settled date that wrote no data, by reason (else outcome),
+    # e.g. ``split_unverified`` or ``no_source_row``.
+    member_reasons: dict[str, int] | None = None
     # Dated-release dates only: ``dated`` (the date's own release) or
     # ``earliest_release_backward`` (before the first release; survivorship bias).
     release_basis: str | None = None

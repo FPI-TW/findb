@@ -1,7 +1,7 @@
 # 公司行動（分割與股息）設計
 
-> 狀態：設計已由 Owner 於 2026-12-12 核准，2026-12-22 加入美股重新回補的分割處理（見「已定事項」）。PR 1–4 已上
-> staging；PR 5（Backend 的分割核對）實作中，PR 6、7 未開始。這是
+> 狀態：設計已由 Owner 於 2026-12-12 核准，2026-12-22 加入美股重新回補的分割處理（見「已定事項」）。PR 1–5 已合併；
+> PR 6（Fetcher 送出未調整值、回報受阻原因、回補日期順序）實作中，PR 7 未開始。這是
 > [FMP provider 導入規劃](fmp-provider.md) 的階段 3，追蹤 issue：
 > [#606](https://github.com/FPI-TW/findb/issues/606)。還原價的調整因子表是下一步，設計見
 > [還原價：調整因子表設計](price-adjustment-factors.md)。
@@ -397,8 +397,7 @@ Owner 於 2026-12-21 決定以 FMP 重新回補美股個股 2026-05-13～12-17�
 - **跳動**：與最近一根已存日線比（必須可信）；兩者之間有任何有效分割可能生效就不算。人工回補時，同一天既有的列與新值
   相差 2% 以內記 warning 照常寫入，否則 error 不寫。
 - **回補完成**：`SPLIT_UNVERIFIED`、`PRICE_JUMP_WITHOUT_SPLIT` 加進 `eod_completion.ROW_DQ_ERRORS`，成員以 `invalid`
-  結算；完成證據的 `reason` 新增 `split_unverified`、`price_jump`，報了就必須有同類別的 DQ error。Fetcher 回報這兩個
-  原因、Dashboard 的標籤在 PR 6。
+  結算；完成證據的 `reason` 新增 `split_unverified`、`price_jump`，報了就必須有同類別的 DQ error。
 - **旗標表 `market_data_eod_flag`**：原因 `split_unverified`（之後的分割可能已調整、未被核對過的值取代）與 `price_jump`；
   由稽核寫入。寫入通過分割核對（R=1 或已還原）時解除該日的 `split_unverified`，當次沒有跳動時解除該日的 `price_jump`。
   Serve 的 `GET /serve/eod` 與 `/serve/eod/latest` 每列帶 `flags`。
@@ -407,6 +406,30 @@ Owner 於 2026-12-21 決定以 FMP 重新回補美股個股 2026-05-13～12-17�
   日線」比，中間不可信的列不算。
 - **告警**：`infra/monitoring/publish_staging_metrics.py` 發佈 `PriceJumpWithoutSplitBars`（過去 24 小時、去重後的日線數），
   兩個環境的告警門檻 21。回補時的 error 照既有的 `ActiveFeedDQErrors` 告警。
+
+### PR 6 的實作
+
+- **哪些標的另外取未調整值**：只在 FMP 美股個股的歷史工作（`work_item_id` 是 `historical:`，含當天完整覆蓋）。每個
+  日期讀一次 FMP 分割清單，範圍是「交易日當天」到「抓取日（紐約）＋7 天」，比例不是 1 的事件所屬、且在名單內的標的
+  另外呼叫 `non-split-adjusted`（同一天的 `from`／`to`），把 `adjOpen`～`adjClose`（名稱有 adj，值是未調整的）與
+  `volume` 放進 `unadjusted_*`。每日抓取不讀分割清單（R 都是 1），速度不變。
+- **判斷權在 Backend**：Fetcher 的清單只決定要不要多一次請求。Backend 依自己的 `corporate_action` 算 R；清單漏了而
+  R≠1 時，該列沒有未調整值，照 PR 5 的規則以 `SPLIT_UNVERIFIED` 擋下。端點當天沒有列或收盤無效時照樣只送全市場檔的列；
+  單一價格或量無效時只省略該欄。
+- **證據**：分割清單的每一頁與一份清單 manifest（範圍、頁、筆數、符合的代號）每天保存一次；另取未調整值的列，raw 改為
+  一份 manifest，指向全市場檔、分割清單 manifest 與端點的原始回應。其他列仍指向全市場檔。
+- **失敗**：分割清單取不到時與全市場檔相同，整個日期等待重試（`fmp_split_calendar_unavailable`），權限或方案錯誤結束工作；
+  單一標的的端點錯誤只讓該成員重試。端點回應以 `fmp_non_split_adjusted` 記入 journal，有當天的列才重播。
+- **受阻原因**：Source 的 `GET /api/v1/source/runs/{run_id}` 多了 `dq_error_types`（該 run 嚴重度 error 的 DQ 類別，
+  去重排序，最多 32 個）。Fetcher 結算被拒的列時，只有一個分割類別時回報 `split_unverified` 或 `price_jump`，其餘照舊
+  `row_structure_invalid`；舊 Backend 不送這個欄位，一律是 `row_structure_invalid`，兩邊可以任意先後部署。
+- **日期順序**：`provider_work.claim` 對要還原分割的 dataset（`us_equity_fmp_eod`）的歷史工作加上條件：同一筆回補裡較早的日期還是
+  `pending` 或 `running` 時不給這一天，即使較早的日期因延後重試排到隊尾。工作結束（完成、部分完成、失敗）才放行，
+  而完成本身要求每個成員的 run 都已正規化完。
+- **Dashboard**：回補日期項目的「未寫入的標的」欄依原因列出筆數（`member_reasons`，Admin API 的回補項目回應新增），
+  含 `分割未核對`、`無分割的跳動`。每日計畫的缺口明細不會出現這兩個原因：每日抓取不阻擋。
+- **請求量**：每個日期多約 3 次分割清單請求，加上名單內有之後分割的標的各 1 次；越早的日期越多（2026-05 的日期約數百次）。
+  catalog 的 `historical_requests_per_date` 仍是 1，只是規劃時的估計。
 
 ## PR 切分
 
@@ -417,7 +440,7 @@ Owner 於 2026-12-21 決定以 FMP 重新回補美股個股 2026-05-13～12-17�
 | 3 | 啟用：catalog 新 feed、dataset 與 credential 範圍的 migration、監控、Dashboard 顯示、操作文件 |
 | 4 | Serve 端點與 API 文件 |
 | 5 | Backend：有效分割、未調整價欄位、取值與核對、`PRICE_JUMP_WITHOUT_SPLIT`、新的受阻原因、旗標表、稽核與 Serve 旗標（實作見「PR 5 的實作」） |
-| 6 | Fetcher：受影響標的呼叫 `non-split-adjusted`、回報受阻原因、回補日期順序；Dashboard 標籤 |
+| 6 | Fetcher：受影響標的呼叫 `non-split-adjusted`、回報受阻原因、回補日期順序；Dashboard 標籤（實作見「PR 6 的實作」） |
 | 7 | staging 驗收（排程跑完一個交易日＋含分割的回補）、production 上線、事件歷史回補、美股個股重新回補、文件整併並刪除本檔 |
 
 ## 已定事項

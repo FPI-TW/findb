@@ -23,6 +23,7 @@ from sqlalchemy import (
     Row,
     Select,
     bindparam,
+    cast,
     exists,
     func,
     insert,
@@ -33,6 +34,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -45,7 +47,12 @@ from app.models.provider_work import (
     ProviderWorkPrepared,
     ProviderWorkReceipt,
 )
-from app.models.registry import AdminAuditEvent, IngestionRun, SchedulerControl
+from app.models.registry import (
+    AdminAuditEvent,
+    HistoricalBackfillItem,
+    IngestionRun,
+    SchedulerControl,
+)
 from app.services.daily_runtime import daily_window
 from app.services.provider_metadata import (
     dataset_calendar_market,
@@ -624,6 +631,8 @@ async def claim(
         from app.services.historical_backfill import reconcile_cancelled_queue
 
         await reconcile_cancelled_queue(db, provider=provider, lane=lane, now=now)
+        from app.services.split_checks import SPLIT_CHECKED_DATASETS
+
         candidate = (
             await db.execute(
                 select(ProviderWork, ProviderWorkAttempt)
@@ -662,6 +671,27 @@ async def claim(
                             )
                         ),
                         literal(cooldown is None or cooldown <= now),
+                    ),
+                    # A restored date anchors on the previous date's verified bars: it
+                    # waits until every earlier date of its request has settled, even
+                    # behind that date's delayed retry (#606).
+                    or_(
+                        ProviderWork.kind != "historical",
+                        ProviderWork.dataset_key.not_in(
+                            sorted(
+                                key
+                                for key, check in SPLIT_CHECKED_DATASETS.items()
+                                if check.restore
+                            )
+                        ),
+                        ~exists(
+                            select(HistoricalBackfillItem.item_id).where(
+                                HistoricalBackfillItem.request_id
+                                == cast(ProviderWork.scope["request_id"].astext, PG_UUID),
+                                HistoricalBackfillItem.trade_date < ProviderWork.trade_date,
+                                HistoricalBackfillItem.status.in_(("pending", "running")),
+                            )
+                        ),
                     ),
                     or_(
                         ProviderWork.kind != "daily",

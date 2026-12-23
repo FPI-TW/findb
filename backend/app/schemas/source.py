@@ -166,6 +166,15 @@ class RunStatusResponse(BaseModel):
     attempt_count: int = 0
     max_attempts: int = 5
     next_retry_at: datetime | None = None
+    dq_error_types: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Distinct DQ issue types of the run's error-severity issues, sorted. A historical "
+            "backfill reports a rejected row's reason from them (for example SPLIT_UNVERIFIED).\n\n"
+            "此 run 中嚴重度為 error 的 DQ 類別（去重、排序）。歷史回補依此回報受阻列的原因"
+            "（例如 SPLIT_UNVERIFIED）。"
+        ),
+    )
 
 
 class DatasetInfo(BaseModel):

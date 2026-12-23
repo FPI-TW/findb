@@ -1146,3 +1146,6 @@ Migration `93eebf193729` 新增 `eod_split_restoration`（還原寫入的證據�
   之後有分割的日期時，在 PR 6 的 Fetcher 送出未調整值之前都會以 `SPLIT_UNVERIFIED` 擋下，既有的列不變。
 - 告警 `PriceJumpWithoutSplitBars`（兩個環境）需要 OpenTofu apply；未 apply 前指標照常發佈、只是沒有告警。
 - **Downgrade**：任一張新表有資料時拒絕；回退到舊 Backend image 前先 downgrade 到 `7062738ebc37`。
+- **Fetcher 送出未調整值**（PR 6）：沒有 migration、secret 或 bundle 版號。Backend 的 run 狀態多了選填的
+  `dq_error_types`，Fetcher 沒收到時照舊回報 `row_structure_invalid`，所以 FinDB 與 Fetcher 可以任意先後部署；要讓回補
+  結果顯示 `split_unverified`／`price_jump`，兩邊都要部署。FMP 美股的歷史日期改為依序執行，一天結束才給下一天。

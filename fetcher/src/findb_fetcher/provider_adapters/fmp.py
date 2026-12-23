@@ -18,6 +18,7 @@ import gzip
 from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from findb_fetcher.full_market_errors import (
     MemberUnavailableError,
@@ -51,6 +52,7 @@ from findb_fetcher.providers.fmp import (
     FMP_CALENDAR_PAGE_ROWS,
     FMP_DIVIDENDS_CALENDAR_PATH,
     FMP_INDEX_LIST_PATH,
+    FMP_NON_SPLIT_ADJUSTED_PATH,
     FMP_SPLITS_CALENDAR_PATH,
     FMP_SYMBOL_CHANGE_PATH,
     RETRYABLE_CATEGORIES,
@@ -69,6 +71,7 @@ from findb_fetcher.providers.fmp import (
     index_list,
     symbol_changes,
     target_row,
+    unadjusted_values,
 )
 from findb_fetcher.raw_storage import RawObject
 
@@ -171,8 +174,18 @@ PUBLISHING_DAYS = 2
 # FMP's split and dividend calendars: one table per member (#606).
 CORPORATE_ACTION_DATASET = "us_corporate_action"
 _CALENDAR_PATHS = {"splits": FMP_SPLITS_CALENDAR_PATH, "dividends": FMP_DIVIDENDS_CALENDAR_PATH}
+# A historical date's whole-market file is adjusted for every split since: listings
+# FMP's splits calendar shows from the date to this many days after the fetch also
+# send FMP's unadjusted bar, so Backend can restore and verify it (#606). The days
+# after the fetch cover a split the endpoint applies before its listed date.
+SPLIT_LOOKAHEAD_DAYS = 7
+NEW_YORK = ZoneInfo("America/New_York")
 # Failures of the whole file a later fetch may clear; the rest end the work.
 _BULK_RETRYABLE = RETRYABLE_CATEGORIES | {"malformed_response"}
+
+
+def _historical(context: AcquisitionContext) -> bool:
+    return str(context.delivery.get("work_item_id", "")).startswith("historical:")
 
 
 def fmp_symbol(symbol: str) -> str:
@@ -192,9 +205,12 @@ class FMPAdapter(ProviderAdapter):
         self._client: FMPClient | None = None
         # One date's end-of-day file, read once and cited by every member of the date.
         self._bulk: tuple[str, dict[str, dict[str, str]], RawObject] | None = None
+        # One historical date's split screen: the listings to restore and its evidence.
+        self._splits: tuple[str, frozenset[str], RawObject] | None = None
 
     def reset(self) -> None:
         self._bulk = None
+        self._splits = None
 
     def waits_for_same_day_universe(self, dataset_key: str) -> bool:
         # A listing new today is in the day's Nasdaq directories, not yesterday's
@@ -425,7 +441,107 @@ class FMPAdapter(ProviderAdapter):
             row = equity_contract_row(native, symbol=member["symbol"], currency=member["currency"])
         except FMPRowError as exc:
             raise MemberUnavailableError(exc.code.lower()) from None
+        if _historical(context):
+            symbols, screen = self._split_screen(context)
+            if member["provider_symbol"] in symbols:
+                row, stored = self._unadjusted(member, context, row, stored, screen)
         return AcquisitionResult.data(self._request(context, row), stored)
+
+    def _split_screen(self, context: AcquisitionContext) -> tuple[frozenset[str], RawObject]:
+        """The listings with a split from the date to a week after the fetch.
+
+        Read once per date from FMP's splits calendar, whose symbols are FMP's own
+        spelling; the pages and a manifest of them are kept as evidence. A calendar
+        failure is the cohort's, like the file's.
+        """
+        day = context.trade_date
+        if self._splits is None or self._splits[0] != day.isoformat():
+            fetched = context.fetched_at.astimezone(NEW_YORK).date()
+            start, end = day, max(day, fetched) + timedelta(days=SPLIT_LOOKAHEAD_DAYS)
+            try:
+                pages = self._calendar_pages("splits", start, end, context)
+            except (FMPResponseError, FMPPayloadError) as exc:
+                exc.whole_file = True
+                exc.split_calendar = True
+                raise
+            listed: list[dict[str, Any]] = []
+            manifest_pages = []
+            for parameters, raw in pages:
+                stored_page = context.persist(raw, "splits")
+                manifest_pages.append(
+                    {
+                        "path": FMP_SPLITS_CALENDAR_PATH,
+                        "parameters": parameters,
+                        "ref": stored_page.ref,
+                        "sha256": stored_page.sha256,
+                        "bytes": len(raw),
+                    }
+                )
+                listed.extend(fmp_calendar.page_rows(raw))
+            rows, counts = fmp_calendar.us_rows("splits", listed, start=start, end=end)
+            symbols = frozenset(str(row[0]) for row in rows if row[2] != row[3])
+            screen = context.persist(
+                canonical_bytes(
+                    {
+                        "table": "splits",
+                        "window": [start.isoformat(), end.isoformat()],
+                        "pages": manifest_pages,
+                        "counts": counts,
+                        "symbols": sorted(symbols),
+                    }
+                ),
+                "splits",
+            )
+            self._splits = (day.isoformat(), symbols, screen)
+        _, symbols, screen = self._splits
+        return symbols, screen
+
+    def _unadjusted(
+        self,
+        member: Mapping[str, Any],
+        context: AcquisitionContext,
+        row: dict[str, Any],
+        bulk: RawObject,
+        screen: RawObject,
+    ) -> tuple[dict[str, Any], RawObject]:
+        """The row with FMP's unadjusted bar, and a manifest citing all three sources.
+
+        A response without the date's bar leaves the row as the file has it; Backend
+        then writes it only when no later split applies.
+        """
+        day, symbol = context.trade_date, str(member["provider_symbol"])
+        client = self.client(context.http)
+        raw = self._native(
+            context.observe_response,
+            lambda: client.non_split_adjusted(
+                symbol,
+                day,
+                max_response_bytes=context.max_response_bytes,
+                on_http_rate_limited=context.rate_limited,
+                on_observed_bytes=context.observe_response,
+            ),
+        )
+        stored = context.persist(raw, symbol)
+        values = unadjusted_values(raw, symbol=symbol, day=day)
+        manifest = context.persist(
+            canonical_bytes(
+                {
+                    "symbol": symbol,
+                    "eod_bulk": {"ref": bulk.ref, "sha256": bulk.sha256},
+                    "split_screen": {"ref": screen.ref, "sha256": screen.sha256},
+                    "non_split_adjusted": {
+                        "path": FMP_NON_SPLIT_ADJUSTED_PATH,
+                        "parameters": {"from": day.isoformat(), "to": day.isoformat()},
+                        "ref": stored.ref,
+                        "sha256": stored.sha256,
+                        "bytes": len(raw),
+                        "row": values is not None,
+                    },
+                }
+            ),
+            symbol,
+        )
+        return ({**row, **values} if values else row), manifest
 
     def _calendar_pages(
         self, table: str, start: date, end: date, context: AcquisitionContext
@@ -480,7 +596,7 @@ class FMPAdapter(ProviderAdapter):
         if table not in fmp_calendar.TABLES:
             raise MemberUnavailableError("fmp_calendar_unknown")
         day = context.trade_date
-        historical = str(context.delivery.get("work_item_id", "")).startswith("historical:")
+        historical = _historical(context)
         start, end = (
             fmp_calendar.historical_window(day) if historical else fmp_calendar.daily_window(day)
         )
@@ -575,6 +691,13 @@ class FMPAdapter(ProviderAdapter):
             # The whole file waits as one: its date retries, never a member.
             return ProviderFailure(
                 FailureKind.ROUND_RETRY, wait="publication", code="fmp_bulk_not_published"
+            )
+        if getattr(exc, "split_calendar", False) and phase == "member":
+            # Every listing of the date waits on the splits calendar, as on the file.
+            if isinstance(exc, FMPResponseError) and exc.category not in _BULK_RETRYABLE:
+                return ProviderFailure(FailureKind.WORK_FAILED, code=exc.category)
+            return ProviderFailure(
+                FailureKind.ROUND_RETRY, wait="publication", code="fmp_split_calendar_unavailable"
             )
         if getattr(exc, "whole_file", False) and phase == "member":
             # No member can be read without the file. A failure a later fetch may

@@ -438,6 +438,10 @@ export const historicalBackfillItemSchema = z.object({
   failure_code: z.string().nullable(),
   failure_message: z.string().nullable(),
   unlisted_symbols: z.array(z.string()).nullable().default(null),
+  member_reasons: z
+    .record(z.string(), z.number().int().nonnegative())
+    .nullable()
+    .default(null),
 })
 export const historicalBackfillSchema = z.object({
   request_id: z.uuid(),

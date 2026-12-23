@@ -151,6 +151,23 @@ def current_release_cohort(item: HistoricalWorkItem) -> bool:
     return isinstance(snapshot, dict) and snapshot.get("cohort") == CURRENT_RELEASE_COHORT
 
 
+# A row Backend's split checks rejected settles with that check's reason (#606);
+# every other rejected row is one whose structure Backend could not accept.
+_INVALID_REASONS = {
+    "SPLIT_UNVERIFIED": "split_unverified",
+    "PRICE_JUMP_WITHOUT_SPLIT": "price_jump",
+}
+
+
+def _invalid_reason(terminal: Any) -> str:
+    reasons = {
+        _INVALID_REASONS[name]
+        for name in getattr(terminal, "dq_error_types", ())
+        if name in _INVALID_REASONS
+    }
+    return reasons.pop() if len(reasons) == 1 else "row_structure_invalid"
+
+
 class MemberHistoricalRunner:
     def __init__(
         self,
@@ -1007,7 +1024,7 @@ class MemberHistoricalRunner:
         ):
             outcome = {"member_key": key, "outcome": "data"}
         elif terminal.failed_records == 1 and terminal.success_records == 0:
-            outcome = {"member_key": key, "outcome": "invalid", "reason": "row_structure_invalid"}
+            outcome = {"member_key": key, "outcome": "invalid", "reason": _invalid_reason(terminal)}
         else:
             raise ValueError("historical member normalization did not produce a row outcome")
         owner.journal.response(_JOURNAL + "outcome:" + key, canonical_bytes(outcome))

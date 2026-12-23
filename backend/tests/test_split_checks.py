@@ -363,6 +363,11 @@ async def test_an_unverifiable_bar_is_not_written(test_session, datasets, row, m
     assert issue.raw_data["symbol"] == "AAA"
     # The stored bar stays.
     assert await close_of(test_session, aaa, FRI) == Decimal(100)
+    # The Fetcher reads the error type from the run's status to settle the member.
+    from app.api.v1.source import get_run_status
+
+    status = await get_run_status(run_id, _api_key="test", db=test_session)
+    assert status.dq_error_types == [SPLIT_UNVERIFIED]
 
 
 async def test_a_bar_with_no_trusted_anchor_is_not_written(test_session, datasets):
@@ -555,3 +560,47 @@ async def test_audit_flags_unverified_bars_and_jumps_and_a_verified_write_clears
     await test_session.commit()
     rerun = await audit_us_equity_splits(test_session, start=MON, end=FRI, apply=True)
     assert rerun["findings"] == {} and rerun["resolved"] == 1
+
+
+async def test_a_dates_unwritten_members_are_counted_by_reason(test_session, datasets):
+    """Operators see why a backfill date kept gaps (Dashboard's item table)."""
+    from app.services.historical_backfill import list_request_items
+
+    request = HistoricalBackfillRequest(
+        request_key=f"test:{uuid7()}",
+        provider="fmp",
+        dataset_key=FMP,
+        market="US",
+        start_date=MON,
+        end_date=TUE,
+        status="running",
+        created_by="operator",
+    )
+    test_session.add(request)
+    await test_session.flush()
+    members = [
+        {"member_key": "AAA", "outcome": "data"},
+        {"member_key": "BBB", "outcome": "invalid", "reason": "split_unverified"},
+        {"member_key": "CCC", "outcome": "invalid", "reason": "split_unverified"},
+        {"member_key": "DDD", "outcome": "invalid", "reason": "price_jump"},
+        {"member_key": "EEE", "outcome": "no_data"},
+    ]
+    test_session.add_all(
+        [
+            HistoricalBackfillItem(
+                request_id=request.request_id,
+                trade_date=MON,
+                status="partial",
+                result_evidence={"version": 2, "members": members},
+            ),
+            HistoricalBackfillItem(request_id=request.request_id, trade_date=TUE),
+        ]
+    )
+    await test_session.flush()
+    listed = await list_request_items(test_session, request.request_id, page=1, page_size=10)
+    assert listed is not None
+    reasons = {row["trade_date"]: row["member_reasons"] for row in listed[0]}
+    assert reasons == {
+        MON: {"split_unverified": 2, "price_jump": 1, "no_data": 1},
+        TUE: None,
+    }

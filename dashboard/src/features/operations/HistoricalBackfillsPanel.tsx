@@ -146,6 +146,17 @@ export type BackfillSeed = Pick<
   "source" | "dataset_key" | "expected_data_date"
 >
 
+// A settled date's members that wrote no data, by the reason its evidence records.
+export const memberReasonLabels: Record<string, string> = {
+  split_unverified: "分割未核對",
+  price_jump: "無分割的跳動",
+  no_source_row: "來源沒有此標的",
+  row_structure_invalid: "資料檢查未通過",
+  no_data: "確認無資料",
+  missing: "缺漏",
+  mapping_gap: "供應商未收錄",
+}
+
 const backfillStatusLabels: Record<HistoricalBackfill["status"], string> = {
   queued: "排隊中",
   running: "執行中",
@@ -214,6 +225,27 @@ const backfillItemColumns: ColumnDef<BackfillItem, unknown>[] = [
       ) : (
         "—"
       ),
+  },
+  {
+    id: "member_reasons",
+    header: "未寫入的標的",
+    meta: { minWidth: 220, wrap: true },
+    cell: ({ row }) => {
+      const reasons = Object.entries(row.original.member_reasons ?? {})
+      return reasons.length ? (
+        <span>
+          {reasons
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(
+              ([reason, count]) =>
+                `${memberReasonLabels[reason] ?? reason} ${count}`
+            )
+            .join("、")}
+        </span>
+      ) : (
+        "—"
+      )
+    },
   },
   {
     id: "unlisted",
