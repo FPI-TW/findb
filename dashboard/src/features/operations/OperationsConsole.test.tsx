@@ -1909,6 +1909,35 @@ describe("Operations presentation", () => {
     expect(screen.getByRole("button", { name: "建立回補" })).not.toBeDisabled()
   })
 
+  it("fills an empty end with the chosen start until the end is set", async () => {
+    mocks.loadDashboard.mockResolvedValue(deliveriesResponse())
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DeliveriesPage
+          role="operator"
+          search={deliveriesSearchSchema.parse({ tab: "backfills" })}
+        />
+      </QueryClientProvider>
+    )
+    await waitForBackfillScopes()
+    chooseBackfillScope("taifex", "tw_futures_eod")
+    const start = screen.getByLabelText("回補起始日期")
+    const end = screen.getByLabelText("回補結束日期")
+    fireEvent.change(start, { target: { value: "2026-08-30" } })
+    expect(end).toHaveValue("2026-08-30")
+    // A filled-in end keeps following a changed start.
+    fireEvent.change(start, { target: { value: "2026-08-28" } })
+    expect(end).toHaveValue("2026-08-28")
+    // An end the operator set stays.
+    fireEvent.change(end, { target: { value: "2026-08-31" } })
+    fireEvent.change(start, { target: { value: "2026-08-27" } })
+    expect(end).toHaveValue("2026-08-31")
+    // A cleared end takes the next start again.
+    fireEvent.change(end, { target: { value: "" } })
+    fireEvent.change(start, { target: { value: "2026-08-26" } })
+    expect(end).toHaveValue("2026-08-26")
+  })
+
   it("backfills an intraday dataset's gaps or pasted symbols and shows each date's members", async () => {
     const response = deliveriesResponse()
     response.backfillScopes.data.data.push({

@@ -410,6 +410,9 @@ export function HistoricalBackfillsPanel({
   > | null>(null)
   const [previewKey, setPreviewKey] = useState("")
   const previewRevision = useRef(0)
+  // An empty end takes the chosen start, and keeps following it until the
+  // operator sets the end themselves.
+  const endFollowsStart = useRef(false)
   const [backfillDraft, setBackfillDraft] = useState({
     provider: "",
     dataset: "",
@@ -573,6 +576,7 @@ export function HistoricalBackfillsPanel({
       start: seed.expected_data_date,
       end: seed.expected_data_date,
     })
+    endFollowsStart.current = false
     setMemberMode("gaps")
     setGranularity("date")
     setSymbolText("")
@@ -583,7 +587,13 @@ export function HistoricalBackfillsPanel({
     field: keyof typeof backfillDraft,
     value: string
   ) => {
-    setBackfillDraft(current => ({ ...current, [field]: value }))
+    if (field === "start" && (!backfillDraft.end || endFollowsStart.current)) {
+      endFollowsStart.current = Boolean(value)
+      setBackfillDraft(current => ({ ...current, start: value, end: value }))
+    } else {
+      if (field === "end") endFollowsStart.current = false
+      setBackfillDraft(current => ({ ...current, [field]: value }))
+    }
     invalidatePreview()
     setActionError("")
   }
@@ -791,6 +801,7 @@ export function HistoricalBackfillsPanel({
                         start: "",
                         end: "",
                       }))
+                      endFollowsStart.current = false
                       invalidatePreview()
                       setActionError("")
                     }}
