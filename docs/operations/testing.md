@@ -208,17 +208,19 @@ production drain／attestation／native 驗收與 rollback 均須另依部署 ru
 - Vitest 與 `@vitest/browser-playwright` 必須一起更新；其 browser、mocker、runner 等內部
   套件具有精確版本與 peer 限制。目前使用 4.1.12，修復 mock registration code injection
   與 Windows redirect allowlist bypass；Playwright 維持既有版本。
-- ESLint 使用 10.15.0，其 `@eslint/config-array` 改用 minimatch 11.0.9，修復 glob 展開的
-  DoS（[GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)）。minimatch 只在
-  lint 時使用，不在 Dashboard image 內。
-- Vite 最低版本為 8.1.6，修復內嵌 launch-editor、檔案 allowlist 與 custom middleware
-  漏洞。Devtools 另有獨立的 launch-editor 依賴；`pnpm-workspace.yaml` 只覆寫
+- ESLint 與 `@eslint/config-array` 使用 minimatch 11.0.10，ESLint 使用 cross-spawn 7.1.1。
+  Babel 使用 semver 6.3.2，jsdom 使用 parse5 8.1.1。這四項 override 只涵蓋各自主版本內
+  低於修補版的範圍。移除前須確認鎖定檔中所有間接依賴均達修補下限。
+- Vite 最低版本為 8.1.7，涵蓋 [GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)
+  及先前的內嵌 launch-editor、檔案 allowlist 與 custom middleware 漏洞修補。
+  Devtools 另有獨立的 launch-editor 依賴，`pnpm-workspace.yaml` 將
   `launch-editor@<2.14.2` 至 2.14.2，避免舊版仍留在依賴樹。上游已不再解析受影響版本後，
   可移除這個 override，但仍須重新執行 audit 與 Dashboard suite。
 - Backend 與 Fetcher 的 certifi 均使用 2026.10.19，移除受 compromised intermediate
   keys 影響的 emSign root 信任；更新 lockfile 後必須重建部署 image，既有 image 不會自動
-  換用新的 CA bundle。Backend 的 pre-commit 間接依賴 virtualenv 使用 21.14.12，
-  高於 activation scripts command injection 的修補下限 21.14.7。
+  換用新的 CA bundle。
+- Backend 開發工具 pre-commit 間接使用 virtualenv 21.14.13 與 filelock 4.7.0。
+  更新時以 `uv --directory backend audit --locked` 核對包含開發依賴的鎖定檔。
 - Dashboard 未使用 `@tailwindcss/typography`，不安裝此套件；避免引入其精確鎖定的舊版
   selector parser。日後需要 typography 時，重新確認 parser 修補版與上游相容性。
 - Backend 的 pyarrow 使用 26.0.1（下限 23.0.1），與 Fetcher 經 FinLab SDK 鎖定的版本相同；
