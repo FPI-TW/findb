@@ -27,6 +27,8 @@ _PROVIDER_PATTERN = re.compile(r"^[a-z0-9_]{1,50}$")
 _SYMBOL_PATTERN = re.compile(r"^\^?[A-Za-z0-9_.:-]{1,100}$")
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _MAX_OBJECT_BYTES_HARD = 16 * 1024 * 1024
+# The object size limit when ``CLOUDFLARE_R2_MAX_OBJECT_BYTES`` is not set.
+DEFAULT_MAX_OBJECT_BYTES = 8 * 1024 * 1024
 _MAX_REF_LENGTH = 2048
 RawPayloadFormat = Literal[
     "json",
@@ -34,6 +36,7 @@ RawPayloadFormat = Literal[
     "csv_gzip",
     "parquet",
     "feather",
+    "feather_part",
     "html_gzip",
     "pdf_gzip",
     "xlsx_gzip",
@@ -64,7 +67,7 @@ class RawStorageConfig:
     access_key_id: str = field(repr=False)
     secret_access_key: str = field(repr=False)
     session_token: str | None = field(default=None, repr=False)
-    max_object_bytes: int = 8 * 1024 * 1024
+    max_object_bytes: int = DEFAULT_MAX_OBJECT_BYTES
 
     def __post_init__(self) -> None:
         account_id = self.account_id.strip().lower()
@@ -109,7 +112,9 @@ class RawStorageConfig:
             access_key_id=access_key_id,
             secret_access_key=secret_access_key,
             session_token=os.getenv("CLOUDFLARE_R2_RAW_SESSION_TOKEN"),
-            max_object_bytes=_positive_int_env("CLOUDFLARE_R2_MAX_OBJECT_BYTES", 8 * 1024 * 1024),
+            max_object_bytes=_positive_int_env(
+                "CLOUDFLARE_R2_MAX_OBJECT_BYTES", DEFAULT_MAX_OBJECT_BYTES
+            ),
         )
 
 
@@ -204,6 +209,10 @@ class R2RawPayloadStore:
         elif payload_format == "feather":
             # A provider's own Arrow IPC file, kept exactly as served.
             extension, content_type = "feather", "application/vnd.apache.arrow.file"
+        elif payload_format == "feather_part":
+            # A consecutive byte range of a provider's Arrow IPC file larger than one
+            # object; only the parts joined in order are that file.
+            extension, content_type = "feather.part", "application/octet-stream"
         elif payload_format == "html_gzip":
             # The exchange's HTML file, gzip compressed by the producer; not a
             # Content-Encoding, so the object's bytes are the gzip itself.

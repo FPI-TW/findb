@@ -3132,6 +3132,7 @@ class FullMarketRuntime:
             earlier_plan_date=lambda: self.state.latest_plan_date_before(
                 self.provider, dataset, day
             ),
+            max_object_bytes=getattr(self.raw_store, "max_object_bytes", None),
         )
 
     @_governed

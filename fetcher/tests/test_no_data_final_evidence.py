@@ -287,3 +287,17 @@ def test_another_member_scoped_failure_never_asks_for_evidence(tmp_path, monkeyp
     assert reports == [("ACA", "source_error", None)]
     assert status == ("manual", "member_unavailable")
     assert asked == []
+
+
+def test_the_provider_context_carries_the_raw_store_object_limit(tmp_path):
+    runtime, _, raw = _runtime(tmp_path)
+    feed = runtime.feeds[0]
+    try:
+        # A store that does not state its limit leaves the adapter's default in force.
+        context = runtime._provider_context(feed["dataset_key"], DAY, feed, delivery={})
+        assert context.max_object_bytes is None
+        raw.max_object_bytes = 4096
+        context = runtime._provider_context(feed["dataset_key"], DAY, feed, delivery={})
+        assert context.max_object_bytes == 4096
+    finally:
+        runtime.close()

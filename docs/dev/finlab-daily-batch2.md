@@ -307,7 +307,7 @@ Owner 於 2026-12-09 確認：
 | dataset | `tw_market_panel_early`（交易日 20:00）與 `tw_market_panel_late`（交易日 22:00） |
 | 原始差異檔 | 存進 Raw R2，由 raw bucket 既有的 Cloudflare lifecycle 在 90 天後刪除（#412）；39 張表每個交易日約 200 MB，穩定後約 12 GB |
 | 欄位的英文名稱 | 隨第一個 PR 的字典起草，由 Owner 在 PR 審閱 |
-| 沒有差異檔的 key（2026-12-20） | 照樣收，每天整張下載；`broker_transactions` 的 4 個彙總欄位每天約 67 MB |
+| 沒有差異檔的 key（2026-12-20） | 照樣收，每天整張下載；`broker_transactions` 的 4 個彙總欄位每天約 67 MB。超過 Raw R2 單一物件上限的原始檔分成多個 part 存（staging 12-22 因此 5 次上傳失敗） |
 | 爬取欄位（2026-12-20） | 不收：資料來源、FinLab 的紀錄版本、ETF 快照表的原始 JSON、抓取時間與來源網址 |
 | FinLab 自算的市場分數（`etl:finlab_tw_stock_market_ind`） | 不收（2026-12-20） |
 | 第一次上線的表 | 先上 5 張：`price` 其餘欄位、`margin_transactions`、`foreign_investors_shareholding`、`security_lending`、`price_earning_ratio`；staging 驗收通過後，其餘的表以字典 PR 分批加入 |

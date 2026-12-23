@@ -105,6 +105,8 @@ class AcquisitionContext:
     delivered: Callable[[date], Mapping[str, Mapping[str, Any] | None] | None] | None = None
     # The latest earlier trade date of the dataset with a locally held plan, if any.
     earlier_plan_date: Callable[[], date | None] | None = None
+    # Largest object ``persist`` accepts; ``None`` when the store does not say.
+    max_object_bytes: int | None = None
 
     @property
     def max_response_bytes(self) -> int:

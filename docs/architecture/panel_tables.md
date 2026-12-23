@@ -59,7 +59,10 @@ Canonical R2；PostgreSQL 只有索引表 `panel_partition`。兩個 dataset 是
 4. 把範圍內每一天攤平成資料列（一列一個代號，欄位是這張表的各個 key；整列都是空值的不送），寫成 Parquet 存進
    Raw R2 後送出請求。範圍的起點是各差異檔都涵蓋的第一天，終點是目標資料日。該日每個 key 都沒有值，或依第 1 步
    判定沒有資料時，以 0 列交付。
-5. 原始差異檔以 `feather` 原樣存進 Raw R2，`source_raw_ref` 指向列出這些檔案的清單。
+5. 原始差異檔以 `feather` 原樣存進 Raw R2，`source_raw_ref` 指向列出這些檔案的清單。清單的每個檔案記名稱、
+   SHA-256 與大小。超過 Raw R2 單一物件上限（`CLOUDFLARE_R2_MAX_OBJECT_BYTES`，兩個環境都是 16 MiB）的檔案依序切成
+   多個 `.feather.part` 物件，清單以 `parts` 依序列出各段的參照、SHA-256 與大小，各段依序接起來就是原檔；
+   其餘檔案記一個 `ref`。整張下載的 key 常超過上限，例如 `broker_transactions` 的 4 個欄位每天約 64 MB。
 
 一張表是一個子行程作業，每個 key 各取一次授權。2026-12-09 以正式帳號實測 `margin_transactions`（16 個 key、
 40 個日期、約 8.9 萬列）：原始檔合計 24 MB、資料列物件 1.4 MB、耗時約 18 秒，子行程記憶體峰值約 340 MB。名單的成員是字典裡該 dataset 的表，證據是公開發布索引；
