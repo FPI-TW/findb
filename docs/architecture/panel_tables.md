@@ -109,6 +109,13 @@ panel/v1/<dataset_key>/table=<表>/year=<YYYY>/month=<MM>/part.parquet          
 一個 request 帶 FinLab 差異檔的整個範圍。`PanelTableContractNormalizer` 逐日比對內容雜湊，只寫入有變動的日期，
 每個日期寫成一個日檔（規則見[契約文件](ingress_contracts.md#panel_tablev1)）。差異檔範圍內的更正因此隨每日更新寫入。
 
+某一天自己的交付失敗（例如 2026-12-22 staging 的 `broker_transactions`），之後的交付只要範圍還涵蓋它，就會寫入
+這一天。該表在那一天的 daily plan 算 data：plan 分類時，表沒有自己那天交付的證據，但索引有這一天、寫入它的
+run 屬於同一個 provider 與 dataset 且已完成，就算寫入（`full_market._stored_panel_tables`）。交付的 run 正規化後，
+也會重算它寫入的較早日期的 plan 摘要（`delivery_plan_summary._refresh_panel_window`），由新到舊，與每個交付先鎖
+自己那天 plan 的順序一致。這和回補寫入一樣只修正監控：該日的 provider work 維持原本的結算（例如
+`failed`／`MANUAL_INTERVENTION_REQUIRED`）。範圍不再涵蓋的日期沒有任何交付寫入，plan 照實記為缺漏。
+
 已經合併進月檔的日期若被更正，照樣寫成日檔、索引改指向它；月檔保留舊的資料列但不再被讀取，下一輪合併時併回。
 已合併的日期若變成沒有資料列，索引改為不指向任何物件，月檔不重寫。
 
@@ -139,4 +146,5 @@ Serve 的 `/serve/panels/{table}`（`app/services/serve_panels.py`）：
 ## 尚未實作
 
 - 歷史回補：兩條 feed 的 historical 為 `unsupported`，目前只有首次交付帶入的最近約 40 個索引日與之後的每日更新。
+  某一天的交付失敗時，只能等之後的交付在範圍內寫入（見「寫入」）。
   列在 [#904](https://github.com/FPI-TW/findb/issues/904)。
