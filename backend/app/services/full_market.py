@@ -54,6 +54,7 @@ from app.schemas.full_market import (
 from app.schemas.ingress import (
     INDEX_REFERENCE_REQUESTS,
     INSTITUTIONAL_FLOW_REQUESTS,
+    CorporateActionCalendarIngressRequest,
     ExchangeDailyQuoteIngressRequest,
     ExchangeDailyQuoteRow,
     FuturesEODIngressRequest,
@@ -2214,6 +2215,7 @@ async def validate_ingest_part(
                 IntradayPartitionIngressRequest,
                 IntradayMonthIngressRequest,
                 *INSTITUTIONAL_FLOW_REQUESTS,
+                CorporateActionCalendarIngressRequest,
             ),
         )
         and member_evidence_feed(request.source, dataset.dataset_key)
