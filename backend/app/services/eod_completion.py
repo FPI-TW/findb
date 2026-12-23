@@ -33,9 +33,16 @@ from app.models.registry import (
 from app.schemas.eod_completion import EODCompletionEvidence
 
 # Contracts whose rows are one member's day each, settled member by member. An
-# exchange's institutional table is its board's one member of the day.
+# exchange's institutional table is its board's one member of the day; a corporate
+# action calendar table (splits, dividends) its own one member of the day.
 MEMBER_EOD_SCHEMAS = frozenset(
-    {"market_eod", "exchange_daily_quote", "institutional_flow_summary", "institutional_flow_stock"}
+    {
+        "market_eod",
+        "exchange_daily_quote",
+        "institutional_flow_summary",
+        "institutional_flow_stock",
+        "corporate_action_calendar",
+    }
 )
 # Contracts a historical date settles member by member: the EOD ones, and an intraday
 # partition, one member's day of bars or ticks (#731).

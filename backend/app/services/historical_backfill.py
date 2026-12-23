@@ -48,6 +48,7 @@ from app.models.registry import (
 from app.schemas.eod_completion import EODCompletionEvidence
 from app.schemas.historical_backfill import HistoricalResultEvidence
 from app.schemas.ingress import (
+    CorporateActionCalendarIngressRequest,
     ExchangeDailyQuoteIngressRequest,
     InstitutionalFlowStockIngressRequest,
     InstitutionalFlowSummaryIngressRequest,
@@ -3190,7 +3191,8 @@ async def validate_eod_historical_delivery(
     | InstitutionalFlowSummaryIngressRequest
     | InstitutionalFlowStockIngressRequest
     | IntradayPartitionIngressRequest
-    | IntradayMonthIngressRequest,
+    | IntradayMonthIngressRequest
+    | CorporateActionCalendarIngressRequest,
 ) -> None:
     """One frozen-cohort member delivery (current or dated release cohort) of a leased date.
 

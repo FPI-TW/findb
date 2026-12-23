@@ -39,13 +39,14 @@ class EODCompletionEvidence(BaseModel):
 
     version: Literal[2]
     # Every contract in ``eod_completion.MEMBER_COMPLETION_SCHEMAS``; an exchange's
-    # institutional table is its board's one member of the day, an intraday
-    # partition one member's day of bars or ticks.
+    # institutional table is its board's one member of the day, a corporate action
+    # calendar table its own, an intraday partition one member's day of bars or ticks.
     schema_id: Literal[
         "market_eod",
         "exchange_daily_quote",
         "institutional_flow_summary",
         "institutional_flow_stock",
+        "corporate_action_calendar",
         "intraday_partition",
     ]
     # FactSet delivers EOD v2; Full release cohorts deliver their feed contract (v1).
