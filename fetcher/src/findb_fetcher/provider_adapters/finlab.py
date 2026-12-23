@@ -83,7 +83,7 @@ from findb_fetcher.providers.finlab_panel import (
     load_panel_tables,
     publication,
 )
-from findb_fetcher.raw_storage import RawObject
+from findb_fetcher.raw_storage import DEFAULT_MAX_OBJECT_BYTES, RawObject
 
 # Shared FinLab evidence URL; the bundle checksum identifies the exact observation.
 FINLAB_PRICE_EVIDENCE_URL = "https://www.finlab.tw/data/price-close?dataset={dataset}"
@@ -702,16 +702,33 @@ class FinLabAdapter(ProviderAdapter):
         window = fetch_table(
             gateway, table, day, published_at=published_at, empty_allowed=empty_allowed
         )
-        stored = _persist_all(
-            context, table.table, [(body, "feather") for _, body in window.originals]
+        # A file larger than one raw object is kept as consecutive parts; the
+        # evidence names the whole file and its parts in order.
+        limit = context.max_object_bytes or DEFAULT_MAX_OBJECT_BYTES
+        pieces = [
+            [body[start : start + limit] for start in range(0, len(body), limit)]
+            if len(body) > limit
+            else [body]
+            for _, body in window.originals
+        ]
+        stored = iter(
+            _persist_all(
+                context,
+                table.table,
+                [
+                    (piece, "feather" if len(parts) == 1 else "feather_part")
+                    for parts in pieces
+                    for piece in parts
+                ],
+            )
         )
         evidence = context.persist(
             evidence_bytes(
                 table,
                 day,
                 [
-                    (name, item.ref, item.sha256, item.size_bytes)
-                    for (name, _), item in zip(window.originals, stored, strict=True)
+                    (name, checksum(body), len(body), [next(stored) for _ in parts])
+                    for (name, body), parts in zip(window.originals, pieces, strict=True)
                 ],
             ),
             table.table,

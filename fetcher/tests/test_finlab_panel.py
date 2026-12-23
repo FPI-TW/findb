@@ -44,7 +44,7 @@ from findb_fetcher.providers.finlab_panel import (
     publication,
     verify_panel_contract,
 )
-from findb_fetcher.raw_storage import RawObject
+from findb_fetcher.raw_storage import DEFAULT_MAX_OBJECT_BYTES, RawObject
 
 pd = pytest.importorskip("pandas")
 pq = pytest.importorskip("pyarrow.parquet")
@@ -1100,17 +1100,93 @@ def test_the_universe_of_a_panel_dataset_is_its_tables_from_the_dictionary(monke
 
 
 def test_the_evidence_lists_every_provider_file_in_a_stable_form() -> None:
-    files = [("a.recent", "r2://x/a", "a" * 64, 5), ("b.recent", "r2://x/b", "b" * 64, 3)]
+    files = [
+        ("a.recent", "a" * 64, 5, [RawObject("r2://x/a", "a" * 64, 5)]),
+        ("b.recent", "b" * 64, 3, [RawObject("r2://x/b", "b" * 64, 3)]),
+    ]
 
     first, again = evidence_bytes(RATIOS, D3, files), evidence_bytes(RATIOS, D3, files)
 
     assert first == again
-    assert json.loads(first)["files"][1] == {
-        "name": "b.recent",
-        "ref": "r2://x/b",
-        "sha256": "b" * 64,
-        "bytes": 3,
-    }
+    # A file kept as one object is listed exactly as before parts existed, so a
+    # table already delivered keeps the same evidence bytes.
+    assert (
+        first
+        == json.dumps(
+            {
+                "provider": "finlab",
+                "table": RATIOS.table,
+                "trade_date": D3.isoformat(),
+                "mapping_sha256": RATIOS.mapping_sha256,
+                "files": [
+                    {"name": "a.recent", "ref": "r2://x/a", "sha256": "a" * 64, "bytes": 5},
+                    {"name": "b.recent", "ref": "r2://x/b", "sha256": "b" * 64, "bytes": 3},
+                ],
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode()
+    )
+
+
+def test_a_file_larger_than_one_raw_object_is_kept_as_ordered_parts(monkeypatch) -> None:
+    # A key FinLab publishes no differential for is read whole: tens of MB, more
+    # than one raw object holds.
+    whole = b"".join(hashlib.sha256(b"%d" % i).digest() for i in range(320)) + b"tail"
+    window = dataclasses.replace(WINDOW, originals=(("a.recent", b"file a"), ("b", whole)))
+    adapter, _, _ = _adapter(monkeypatch, index=_ready_index(), window=window)
+    context, raw = _context(max_object_bytes=4096)
+
+    result = adapter.acquire(MEMBER, context)
+
+    # Files are uploaded together, so only the evidence fixes their order.
+    stored = {hashlib.sha256(body).hexdigest(): (body, kind) for body, _, kind in raw.calls}
+    assert sorted(kind for _, kind in stored.values()) == [
+        "feather",
+        *["feather_part"] * 3,
+        "json",
+        "parquet",
+    ]
+    (evidence,) = [json.loads(body) for body, kind in stored.values() if kind == "json"]
+    small, large = evidence["files"]
+    assert small["ref"].endswith(".feather") and "parts" not in small
+    assert "ref" not in large
+    assert (large["name"], large["sha256"], large["bytes"]) == (
+        "b",
+        hashlib.sha256(whole).hexdigest(),
+        len(whole),
+    )
+    parts = [stored[part["sha256"]] for part in large["parts"]]
+    assert [(len(body), kind) for body, kind in parts] == [
+        (4096, "feather_part"),
+        (4096, "feather_part"),
+        (len(whole) - 8192, "feather_part"),
+    ]
+    assert [part["bytes"] for part in large["parts"]] == [4096, 4096, len(whole) - 8192]
+    assert all(part["ref"].endswith(part["sha256"] + ".feather_part") for part in large["parts"])
+    assert b"".join(body for body, _ in parts) == whole
+    assert result.raw_object is not None
+    assert (
+        result.raw_object.sha256
+        == hashlib.sha256(
+            json.dumps(evidence, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
+        ).hexdigest()
+    )
+
+
+def test_without_a_store_limit_a_file_is_cut_at_the_default_object_size(monkeypatch) -> None:
+    whole = b"x" * (DEFAULT_MAX_OBJECT_BYTES + 1)
+    window = dataclasses.replace(WINDOW, originals=(("b", whole),))
+    adapter, _, _ = _adapter(monkeypatch, index=_ready_index(), window=window)
+    context, raw = _context()
+
+    adapter.acquire(MEMBER, context)
+
+    assert sorted((len(body), kind) for body, _, kind in raw.calls if kind == "feather_part") == [
+        (1, "feather_part"),
+        (DEFAULT_MAX_OBJECT_BYTES, "feather_part"),
+    ]
 
 
 def test_the_offline_check_maps_a_sample_of_every_table_to_the_installed_dictionary() -> None:

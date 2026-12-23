@@ -720,6 +720,7 @@ class MemberHistoricalRunner:
             rate_limited=lambda: None,
             snapshot=snapshot,
             cohort=cohort,
+            max_object_bytes=getattr(self.raw_store, "max_object_bytes", None),
         )
 
     def _evidence_snapshot(self, url: str, dataset: str, bound: int) -> bytes:

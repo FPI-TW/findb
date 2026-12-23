@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import date, datetime, time, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from findb_fetcher.acquisition import QuotaBlockedError
@@ -43,6 +43,9 @@ from findb_fetcher.providers.finlab import (
     _record_usage,
     _select_api_token,
 )
+
+if TYPE_CHECKING:
+    from findb_fetcher.raw_storage import RawObject
 
 PANEL_DICTIONARY = Path("source") / "panel_dictionary.v1.json"
 # FinLab's public index of what it has published; read without the account token.
@@ -731,22 +734,37 @@ def map_window(
 
 
 def evidence_bytes(
-    table: PanelTable, trade_date: date, originals: Sequence[tuple[str, str, str, int]]
+    table: PanelTable,
+    trade_date: date,
+    originals: Sequence[tuple[str, str, int, Sequence[RawObject]]],
 ) -> bytes:
     """The list of provider files one delivery was mapped from, as stored evidence.
 
-    ``originals`` holds ``(provider blob name, raw reference, sha256, bytes)``.
+    ``originals`` holds ``(provider blob name, sha256, bytes, stored objects)``. A
+    file stored as one object is listed with its reference; a larger one lists its
+    parts in order, whose bytes joined are the file named by ``sha256``.
     """
+
+    def entry(name: str, sha256: str, size: int, stored: Sequence[RawObject]) -> dict[str, Any]:
+        if len(stored) == 1:
+            return {"name": name, "ref": stored[0].ref, "sha256": sha256, "bytes": size}
+        return {
+            "name": name,
+            "sha256": sha256,
+            "bytes": size,
+            "parts": [
+                {"ref": part.ref, "sha256": part.sha256, "bytes": part.size_bytes}
+                for part in stored
+            ],
+        }
+
     return json.dumps(
         {
             "provider": "finlab",
             "table": table.table,
             "trade_date": trade_date.isoformat(),
             "mapping_sha256": table.mapping_sha256,
-            "files": [
-                {"name": name, "ref": ref, "sha256": sha256, "bytes": size}
-                for name, ref, sha256, size in originals
-            ],
+            "files": [entry(*original) for original in originals],
         },
         ensure_ascii=False,
         separators=(",", ":"),

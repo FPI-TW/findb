@@ -151,6 +151,24 @@ def test_r2_store_keeps_a_gzip_publisher_document_by_its_kind(payload_format, ex
     assert client.calls[0]["Key"].endswith(f"/{hashlib.sha256(raw).hexdigest()}.{extension}")
 
 
+def test_r2_store_keeps_a_part_of_a_provider_file_as_opaque_bytes() -> None:
+    raw = b"ARROW1 first bytes of a larger file"
+    client = FakeR2()
+
+    stored = R2RawPayloadStore(_config(), client=client).persist(
+        raw,
+        dataset_key="tw_market_panel_early",
+        source_symbol="broker_transactions",
+        provider="finlab",
+        payload_format="feather_part",
+    )
+
+    # A part alone is not an Arrow file, so it is not labelled as one.
+    assert client.calls[0]["ContentType"] == "application/octet-stream"
+    assert client.calls[0]["Key"].endswith(f"/{hashlib.sha256(raw).hexdigest()}.feather.part")
+    assert stored.size_bytes == len(raw)
+
+
 @pytest.mark.parametrize(("symbol", "accepted"), [("^GSPC", True), ("GS^PC", False), ("^", False)])
 def test_r2_store_accepts_only_a_leading_index_caret(symbol: str, accepted: bool) -> None:
     client = FakeR2()
