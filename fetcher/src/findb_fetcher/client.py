@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -142,6 +143,8 @@ class RunStatus:
     attempt_count: int
     max_attempts: int
     next_retry_at: datetime | None
+    # Distinct DQ error types of the run; an older Backend sends none.
+    dq_error_types: tuple[str, ...] = ()
 
 
 class SourceAPIClient:
@@ -283,6 +286,8 @@ class SourceAPIClient:
         if failure_code is not None and failure_code not in self._allowed_run_failure_codes:
             raise SourceAPIProtocolError("Source API run failure code was invalid")
 
+        dq_error_types = _dq_error_types(payload)
+
         run_status = RunStatus(
             run_id=response_run_id,
             dataset_key=dataset_key,
@@ -298,6 +303,7 @@ class SourceAPIClient:
             attempt_count=attempt_count,
             max_attempts=max_attempts,
             next_retry_at=next_retry_at,
+            dq_error_types=dq_error_types,
         )
         _check_deadline(deadline, monotonic)
         return run_status
@@ -556,6 +562,21 @@ def _required_uuid(payload: Mapping[str, Any], field: str) -> UUID:
         return UUID(value)
     except ValueError as exc:
         raise SourceAPIProtocolError(f"Source API {field} was invalid") from exc
+
+
+_DQ_ERROR_TYPE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+_DQ_ERROR_TYPES_MAX = 32
+
+
+def _dq_error_types(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    value = payload.get("dq_error_types", [])
+    if (
+        not isinstance(value, list)
+        or len(value) > _DQ_ERROR_TYPES_MAX
+        or not all(isinstance(item, str) and _DQ_ERROR_TYPE.fullmatch(item) for item in value)
+    ):
+        raise SourceAPIProtocolError("Source API run DQ error types were invalid")
+    return tuple(value)
 
 
 def _required_string(payload: Mapping[str, Any], field: str) -> str:

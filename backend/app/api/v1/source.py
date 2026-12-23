@@ -22,7 +22,7 @@ from app.api.deps import verify_source_api_key
 from app.api.v1.provider_work import router as provider_work_router
 from app.dependencies import get_db
 from app.execution_profiles import ExecutionProfile, unified_scheduler
-from app.models.registry import DailyDeliveryPlan
+from app.models.registry import DailyDeliveryPlan, DQIssue
 from app.schemas.execution_config import ExecutionConfigQuery, ExecutionConfigResponse
 from app.schemas.full_market import (
     CalendarSkipResponse,
@@ -120,6 +120,8 @@ from app.services.universe_refresh import owning_refresh
 from app.utils import utc_now
 
 router = APIRouter()
+# A run reports at most this many distinct DQ error types.
+DQ_ERROR_TYPES_LIMIT = 32
 
 router.include_router(provider_work_router)
 logger = logging.getLogger(__name__)
@@ -900,6 +902,17 @@ async def get_run_status(
         attempt_count=run.attempt_count,
         max_attempts=run.max_attempts,
         next_retry_at=run.next_retry_at,
+        dq_error_types=list(
+            (
+                await db.scalars(
+                    select(DQIssue.issue_type)
+                    .where(DQIssue.run_id == run.run_id, DQIssue.severity == "error")
+                    .distinct()
+                    .order_by(DQIssue.issue_type)
+                    .limit(DQ_ERROR_TYPES_LIMIT)
+                )
+            ).all()
+        ),
     )
 
 

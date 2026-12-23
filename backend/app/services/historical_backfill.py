@@ -18,9 +18,10 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
-from sqlalchemy import String, cast, func, literal, or_, select, tuple_
+from sqlalchemy import String, cast, func, literal, literal_column, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.sql.elements import Label
 
 from app.models.canonical import (
     CorporateActionPublication,
@@ -2192,6 +2193,28 @@ ITEM_SUMMARY_FIELDS = (
 )
 
 
+# Members of a settled date that wrote no data, counted by reason (else outcome).
+_MEMBER_REASONS: Label[Any] = literal_column(
+    """(
+        SELECT jsonb_object_agg(reason, members)
+        FROM (
+            SELECT coalesce(member->>'reason', member->>'outcome') AS reason,
+                   count(*) AS members
+            FROM jsonb_array_elements(
+                CASE
+                    WHEN jsonb_typeof(historical_backfill_item.result_evidence->'members')
+                        = 'array'
+                    THEN historical_backfill_item.result_evidence->'members'
+                    ELSE '[]'::jsonb
+                END
+            ) AS member
+            WHERE member->>'outcome' IS NOT NULL AND member->>'outcome' <> 'data'
+            GROUP BY 1
+        ) AS reasons
+    )"""
+).label("member_reasons")
+
+
 async def list_request_summaries(
     db: AsyncSession, *, page: int, page_size: int, include_items: bool = True
 ) -> tuple[list[tuple[HistoricalBackfillRequest, dict[str, int], list[dict]]], int]:
@@ -2280,7 +2303,7 @@ async def list_request_items(
     )
     rows = (
         await db.execute(
-            select(*(getattr(HistoricalBackfillItem, name) for name in names))
+            select(*(getattr(HistoricalBackfillItem, name) for name in names), _MEMBER_REASONS)
             .where(HistoricalBackfillItem.request_id == request_id)
             .order_by(HistoricalBackfillItem.trade_date)
             .offset((page - 1) * page_size)
@@ -2290,6 +2313,7 @@ async def list_request_items(
     return [
         {
             **{name: row[name] for name in names},
+            "member_reasons": row["member_reasons"],
             "release_basis": release_basis(request, row["trade_date"]),
         }
         for row in rows
@@ -2570,7 +2594,10 @@ async def claim_next_item(
     """Project the fenced FIFO owner's historical date into its item lease.
 
     Dates initially enqueue in order, but a delayed tail retry does not block
-    later runnable dates. This projection never selects an independent lease.
+    later runnable dates, except in a feed whose bars are restored for splits
+    (FMP US equities), whose dates run strictly oldest first
+    (``provider_work.claim``). This projection never selects
+    an independent lease.
     """
     now = now or utc_now()
 

@@ -55,10 +55,16 @@ class _S3:
 
 
 class _Delivery:
-    def __init__(self, invalid: set[str] = frozenset()) -> None:
+    def __init__(
+        self,
+        invalid: set[str] = frozenset(),
+        issue_types: dict[str, tuple[str, ...]] | None = None,
+    ) -> None:
         self.prepared: list[dict] = []
         self.job_keys: list[str | None] = []
         self.invalid = invalid
+        # A rejected row's DQ error types, by symbol (Source's ``dq_error_types``).
+        self.issue_types = issue_types or {}
 
     def prepare(self, request: dict, *, job_key: str | None = None) -> dict:
         self.prepared.append(json.loads(canonical_bytes(request)))
@@ -69,12 +75,14 @@ class _Delivery:
         return SimpleNamespace(run_id=UUID(int=len(self.prepared)))
 
     def get_run_status(self, run_id: UUID, *, expected: dict) -> Any:
-        bad = expected["payload"]["data"][0]["symbol"] in self.invalid
+        symbol = expected["payload"]["data"][0]["symbol"]
+        bad = symbol in self.invalid
         return SimpleNamespace(
             status="completed_with_errors" if bad else "completed",
             total_records=1,
             success_records=int(not bad),
             failed_records=int(bad),
+            dq_error_types=self.issue_types.get(symbol, ()),
         )
 
 

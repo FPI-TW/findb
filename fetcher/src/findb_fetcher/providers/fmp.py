@@ -38,6 +38,10 @@ FMP_EOD_BULK_PATH = "/stable/eod-bulk"
 FMP_SYMBOL_CHANGE_PATH = "/stable/symbol-change"
 FMP_SPLITS_CALENDAR_PATH = "/stable/splits-calendar"
 FMP_DIVIDENDS_CALENDAR_PATH = "/stable/dividends-calendar"
+# One listing's daily bars as traded, before later splits (#606). FMP names the
+# prices ``adjOpen`` .. ``adjClose`` although they are unadjusted, and its ``volume``
+# is sometimes the traded and sometimes the split-adjusted count: Backend decides.
+FMP_NON_SPLIT_ADJUSTED_PATH = "/stable/historical-price-eod/non-split-adjusted"
 # Both calendars answer at most about 90 days back from ``to`` and 4,000 rows a page
 # (measured 2026-12-12): a window is asked in segments no longer than that, and a
 # full page means another (dividends) or a cut-off answer (splits).
@@ -51,12 +55,15 @@ FMP_SYMBOL_CHANGE_ROWS = 200
 FMP_DAILY_RESPONSE = "fmp_index_daily"
 FMP_INDEX_LIST_RESPONSE = "fmp_index_list"
 FMP_EOD_BULK_RESPONSE = "fmp_eod_bulk"
+FMP_NON_SPLIT_ADJUSTED_RESPONSE = "fmp_non_split_adjusted"
 # The columns a whole-market end-of-day file must carry.
 _BULK_COLUMNS = frozenset({"symbol", "date", "open", "high", "low", "close", "volume"})
 _MAX_RESPONSE_BYTES_HARD = 16 * 1024 * 1024
 # FMP's index codes: caret indices (``^GSPC``, ``^SP500-45``) and the few it spells
 # with a venue suffix (``512.HK``, ``DX-Y.NYB``). A bare ticker is a listing.
 INDEX_SYMBOL = re.compile(r"^(?:\^[A-Z0-9][A-Z0-9.-]{0,19}|[A-Z0-9][A-Z0-9-]{0,14}\.[A-Z]{1,4})$")
+# FMP's spelling of a US listing: a class share takes a hyphen (``BRK-B``).
+LISTING_SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9-]{0,19}$")
 # Index levels above this do not fit the canonical NUMERIC(20, 8) column.
 _MAX_LEVEL = Decimal("1000000000000")
 # Bounded diagnostic vocabulary; provider messages never enter durable state.
@@ -86,6 +93,8 @@ class FMPError(RuntimeError):
     # Set where a response every member of a date shares failed: the failure is the
     # cohort's, never the member's whose acquisition happened to fetch it.
     whole_file = False
+    # Set where the failed response was a historical date's splits calendar (#606).
+    split_calendar = False
 
 
 class FMPConfigError(FMPError):
@@ -446,6 +455,60 @@ def equity_contract_row(native: dict[str, str], *, symbol: str, currency: str) -
     }
 
 
+_UNADJUSTED_PRICES = {
+    "unadjusted_open": "adjOpen",
+    "unadjusted_high": "adjHigh",
+    "unadjusted_low": "adjLow",
+    "unadjusted_close": "adjClose",
+}
+
+
+def unadjusted_values(raw: bytes, *, symbol: str, day: date) -> dict[str, Any] | None:
+    """The ``unadjusted_*`` contract fields of ``symbol`` on ``day``, or None.
+
+    None when FMP has no row for the date or its close is unusable: the bar is then
+    delivered without them and Backend writes it only if no later split applies.
+    A price or volume FMP leaves out or prints invalid is left out alone.
+    """
+    rows = [
+        row
+        for row in daily_rows(raw)
+        if row.get("date") == day.isoformat() and row.get("symbol") == symbol
+    ]
+    if len(rows) > 1:
+        raise FMPPayloadError("FMP non-split-adjusted response repeats the target date")
+    if not rows:
+        return None
+    native = rows[0]
+    values: dict[str, Any] = {}
+    for contract_name, name in _UNADJUSTED_PRICES.items():
+        try:
+            values[contract_name] = str(_level(native.get(name)))
+        except FMPRowError:
+            continue
+    if "unadjusted_close" not in values:
+        return None
+    volume = native.get("volume")
+    if not isinstance(volume, bool) and isinstance(volume, (int, float, str)):
+        try:
+            number = Decimal(str(volume))
+        except InvalidOperation:
+            number = Decimal(-1)
+        if number.is_finite() and 0 <= number <= 2**63 - 1:
+            values["unadjusted_volume"] = int(number.to_integral_value(rounding=ROUND_FLOOR))
+    return values
+
+
+def _unadjusted_present(value: Any, arguments: dict[str, Any]) -> bool:
+    """Replay a journaled response only when it already held the date's row."""
+    try:
+        return (
+            unadjusted_values(value, symbol=arguments["symbol"], day=arguments["day"]) is not None
+        )
+    except (FMPError, TypeError, KeyError):
+        return False
+
+
 def _bulk_present(value: Any, arguments: dict[str, Any]) -> bool:
     """Replay a journaled end-of-day file only when it already held the date.
 
@@ -571,6 +634,29 @@ class FMPClient:
             raise ValueError("FMP index symbol is invalid")
         return self._get(
             FMP_DAILY_PATH,
+            {"symbol": symbol, "from": day.isoformat(), "to": day.isoformat()},
+            max_response_bytes=max_response_bytes,
+            on_http_rate_limited=on_http_rate_limited,
+            on_observed_bytes=on_observed_bytes,
+        )
+
+    @durable_response(
+        FMP_NON_SPLIT_ADJUSTED_RESPONSE, ("symbol", "day"), target_valid=_unadjusted_present
+    )
+    def non_split_adjusted(
+        self,
+        symbol: str,
+        day: date,
+        *,
+        max_response_bytes: int | None = None,
+        on_http_rate_limited: Callable[[], None] | None = None,
+        on_observed_bytes: Callable[[int], None] | None = None,
+    ) -> bytes:
+        """The exact response bytes of one listing's unadjusted bar for one date."""
+        if not LISTING_SYMBOL.fullmatch(symbol):
+            raise ValueError("FMP listing symbol is invalid")
+        return self._get(
+            FMP_NON_SPLIT_ADJUSTED_PATH,
             {"symbol": symbol, "from": day.isoformat(), "to": day.isoformat()},
             max_response_bytes=max_response_bytes,
             on_http_rate_limited=on_http_rate_limited,

@@ -340,6 +340,42 @@ def test_run_status_is_typed_and_identity_checked(
     assert status.total_records == 1
 
 
+@pytest.mark.parametrize(
+    ("served", "expected"),
+    [
+        (None, ()),
+        ([], ()),
+        (["PRICE_JUMP_WITHOUT_SPLIT", "SPLIT_UNVERIFIED"],
+         ("PRICE_JUMP_WITHOUT_SPLIT", "SPLIT_UNVERIFIED")),
+        (["split unverified"], SourceAPIProtocolError),
+        ("SPLIT_UNVERIFIED", SourceAPIProtocolError),
+        (["X"] * 33, SourceAPIProtocolError),
+    ],
+)  # fmt: skip
+def test_run_status_reports_bounded_dq_error_types(
+    contracts_dir: Path, market_request: dict[str, Any], served: Any, expected: Any
+) -> None:
+    """An older Backend sends none; anything but a short list of codes is refused."""
+    payload = _run_payload()
+    if served is not None:
+        payload["dq_error_types"] = served
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload, request=request)
+
+    client = SourceAPIClient(
+        _config(),
+        ContractRegistry(contracts_dir),
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    prepared = client.prepare(market_request)
+    if isinstance(expected, type):
+        with pytest.raises(expected):
+            client.get_run_status(UUID(RUN_ID), expected=prepared)
+    else:
+        assert client.get_run_status(UUID(RUN_ID), expected=prepared).dq_error_types == expected
+
+
 def test_post_and_get_request_identity_encoding(
     contracts_dir: Path, market_request: dict[str, Any]
 ) -> None:

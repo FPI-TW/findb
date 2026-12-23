@@ -2267,6 +2267,7 @@ describe("Operations presentation", () => {
               failure_code: null,
               failure_message: null,
               unlisted_symbols: ["9999"],
+              member_reasons: { split_unverified: 2, no_source_row: 1 },
             },
             {
               item_id: "019565d2-f838-7c91-85c1-72d4d7bbbeb4",
@@ -2276,6 +2277,7 @@ describe("Operations presentation", () => {
               failure_code: null,
               failure_message: null,
               unlisted_symbols: null,
+              member_reasons: null,
             },
           ],
         },
@@ -2314,6 +2316,7 @@ describe("Operations presentation", () => {
     expect(items).toHaveTextContent("部分完成，保留缺漏")
     expect(items).toHaveTextContent("019565d2-f838-7c91-85c1-72d4d7bbbeb3")
     expect(items).toHaveTextContent("1 檔：9999")
+    expect(items).toHaveTextContent("來源沒有此標的 1、分割未核對 2")
 
     fireEvent.click(
       within(row!).getByRole("button", {
