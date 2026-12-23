@@ -1048,7 +1048,7 @@
         "slot_id": "western_markets_window"
       },
       "historical_cohort": "current_release",
-      "historical_requests_per_date": 2,
+      "historical_requests_per_date": 3,
       "historical_lookback_days": 10200,
       "universe_mode": "refreshed",
       "unlisted_symbols": "none",
