@@ -112,6 +112,57 @@ async def test_actual_writes_and_dq_errors_cover_partial_without_false_success(t
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("issue_type", "reason", "accepted"),
+    [
+        ("SPLIT_UNVERIFIED", "split_unverified", True),
+        ("PRICE_JUMP_WITHOUT_SPLIT", "price_jump", True),
+        ("SPLIT_UNVERIFIED", None, True),
+        # The reported reason must be the member's own split error (#606).
+        ("PRICE_JUMP_WITHOUT_SPLIT", "split_unverified", False),
+        ("OHLC_HIGH_CHECK", "price_jump", False),
+    ],
+)
+async def test_a_split_check_error_settles_its_member_invalid_with_its_reason(
+    test_session, issue_type, reason, accepted
+):
+    work = await scope(test_session)
+    written = await run(test_session)
+    test_session.add(DeliveryMemberEvidence(run_id=written.run_id, member_key="00700"))
+    test_session.add(
+        DQIssue(
+            run_id=written.run_id,
+            issue_type=issue_type,
+            severity="error",
+            trade_date=datetime(2026, 10, 15, tzinfo=timezone.utc),
+            raw_data={"symbol": "00005"},
+        )
+    )
+    await test_session.flush()
+    evidence = EODCompletionEvidence(
+        version=2,
+        schema_id="market_eod",
+        schema_version=2,
+        trade_date=DAY,
+        members=[
+            {"member_key": "00700", "outcome": "data"},
+            {"member_key": "00005", "outcome": "invalid", "reason": reason},
+            {"member_key": "00001", "outcome": "mapping_gap"},
+        ],
+    )
+    if accepted:
+        result = await validate_eod_completion(
+            test_session, work, [written], evidence, outcome="partial"
+        )
+        assert result["gaps"] == ["00005"]
+    else:
+        with pytest.raises(ValueError, match="reason differs"):
+            await validate_eod_completion(
+                test_session, work, [written], evidence, outcome="partial"
+            )
+
+
 @pytest.mark.parametrize("outcome", ["data", "no_data", "invalid", "mapping_gap"])
 async def test_unproven_claim_never_completes_a_mapped_member(test_session, outcome):
     work = await scope(test_session)

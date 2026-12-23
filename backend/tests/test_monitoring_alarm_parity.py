@@ -61,6 +61,8 @@ CONTRACT: dict[tuple[str, str], Rule] = {
     ("FinDB", "ActiveFeedRejectedAttempts"): Rule(GTE, 1, 1, 1, "notBreaching"),
     ("FinDB", "ActiveFeedEmptySnapshots"): Rule(GTE, 1, 1, 1, "notBreaching"),
     ("FinDB", "ActiveFeedDQErrors"): Rule(GTE, 1, 1, 1, "notBreaching"),
+    # A rolling day of unexplained US equity jumps (#606): a handful are real moves.
+    ("FinDB", "PriceJumpWithoutSplitBars"): Rule(GTE, 21, 1, 1, "notBreaching"),
     ("FinDB", "LocalStateBusyDiagnostics"): Rule(GTE, 1, 1, 1, "notBreaching"),
     ("FinDB", "LocalStateErrorDiagnostics"): Rule(GTE, 1, 1, 1, "notBreaching"),
     ("FinDB", "DeploymentFailure"): Rule(GTE, 1, 1, 1, "notBreaching"),

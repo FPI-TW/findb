@@ -98,9 +98,20 @@ class MarketEODContractNormalizer(BaseNormalizer):
                     raw_data=item,
                     identifier_type=_identifier_type(source) if identifier_value else None,
                     identifier_value=identifier_value,
+                    unadjusted=self._unadjusted(item),
                 )
             )
         return records
+
+    def _unadjusted(self, item: dict) -> dict | None:
+        if item.get("unadjusted_close") is None:
+            return None
+        values: dict = {
+            field: self._parse_decimal(item.get(f"unadjusted_{field}"))
+            for field in ("open", "high", "low", "close")
+        }
+        values["volume"] = self._parse_int(item.get("unadjusted_volume"))
+        return values
 
 
 class MarketEODV2ContractNormalizer(MarketEODContractNormalizer):

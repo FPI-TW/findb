@@ -936,6 +936,99 @@ class CorporateActionPublication(Base):
     )
 
 
+class EODSplitRestoration(Base):
+    """How a daily bar adjusted for a later split was restored and verified.
+
+    One row per write whose values are the provider's split-unadjusted ones: the
+    cumulative ratio of the effective splits between the bar's date and the fetch,
+    the events behind it, the anchor the values agreed with, and the incoming
+    adjusted values. A bar whose ``run_id`` matches is trusted as an anchor.
+    """
+
+    __tablename__ = "eod_split_restoration"
+    __table_args__ = (
+        UniqueConstraint(
+            "instrument_id", "trade_date", "run_id", name="uq_eod_split_restoration_run"
+        ),
+        CheckConstraint("ratio > 0", name="ratio"),
+        CheckConstraint(
+            "volume_basis IN ('agree', 'bulk', 'unadjusted', 'none')", name="volume_basis"
+        ),
+        Index("idx_eod_split_restoration_bar", "instrument_id", "trade_date"),
+    )
+
+    restoration_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid7
+    )
+    instrument_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("instruments.instrument_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False)
+    run_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ingestion_run.run_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    ratio: Mapped[Decimal] = mapped_column(NUMERIC(30, 12), nullable=False)
+    action_ids: Mapped[list] = mapped_column(JSONB, nullable=False)
+    anchor: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    volume_basis: Mapped[str] = mapped_column(String(20), nullable=False)
+    adjusted: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
+class MarketDataEODFlag(Base):
+    """A stored daily bar that may be wrong, kept and marked instead of deleted.
+
+    ``split_unverified``: a later effective split may have adjusted the bar and no
+    verified unadjusted value replaced it. ``price_jump``: the close moved past the
+    jump threshold from the previous bar with no effective split to explain it. A
+    write that passes the split checks resolves the date's open flags.
+    """
+
+    __tablename__ = "market_data_eod_flag"
+    __table_args__ = (
+        CheckConstraint("reason IN ('split_unverified', 'price_jump')", name="reason"),
+        CheckConstraint(
+            "resolved_at IS NULL OR resolved_at >= created_at", name="resolved_after_created"
+        ),
+        Index(
+            "uq_market_data_eod_flag_open",
+            "instrument_id",
+            "trade_date",
+            "reason",
+            unique=True,
+            postgresql_where=text("resolved_at IS NULL"),
+        ),
+    )
+
+    flag_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid7)
+    instrument_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("instruments.instrument_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False)
+    reason: Mapped[str] = mapped_column(String(30), nullable=False)
+    evidence: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_run_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ingestion_run.run_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+
 class ETFDetails(Base):
     """ETF-specific instrument metadata."""
 

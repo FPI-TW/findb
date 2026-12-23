@@ -32,6 +32,7 @@ from app.models.canonical import (
     Instrument,
     InstrumentStats,
     MarketDataEOD,
+    MarketDataEODFlag,
     MarketDataMinute,
     SymbolChange,
 )
@@ -58,6 +59,7 @@ from app.schemas.serve import (
     DatasetListResponse,
     DatasetResponse,
     EODCoverageResponse,
+    EODFlag,
     EODLatestMissing,
     EODLatestQuote,
     EODLatestResponse,
@@ -1517,6 +1519,7 @@ async def list_eod(
             }
         )
         rows = rows[:page_size]
+    flags = await _open_bar_flags(db, [(eod.instrument_id, eod.trade_date) for eod, _ in rows])
     return EODListResponse(
         units=_eod_units(eod_pairs),
         data=[
@@ -1536,6 +1539,7 @@ async def list_eod(
                 turnover=eod.turnover,
                 source=eod.source,
                 field_sources=eod.field_sources or None,
+                flags=flags.get((eod.instrument_id, eod.trade_date)),
                 source_fetched_at=eod.source_fetched_at,
                 asof_ts=eod.asof_ts,
                 created_at=eod.created_at,
@@ -1545,6 +1549,31 @@ async def list_eod(
         ],
         pagination=CursorPaginationInfo(page_size=page_size, next_cursor=next_cursor),
     )
+
+
+async def _open_bar_flags(
+    db: AsyncSession, keys: list[tuple[UUID, date]]
+) -> dict[tuple[UUID, date], list[EODFlag]]:
+    """Open quality flags of the given bars, sorted per bar (#606)."""
+    if not keys:
+        return {}
+    flags: dict[tuple[UUID, date], list[EODFlag]] = {}
+    for instrument_id, trade_date, reason in (
+        await db.execute(
+            select(
+                MarketDataEODFlag.instrument_id,
+                MarketDataEODFlag.trade_date,
+                MarketDataEODFlag.reason,
+            )
+            .where(
+                tuple_(MarketDataEODFlag.instrument_id, MarketDataEODFlag.trade_date).in_(keys),
+                MarketDataEODFlag.resolved_at.is_(None),
+            )
+            .order_by(MarketDataEODFlag.reason)
+        )
+    ).tuples():
+        flags.setdefault((instrument_id, trade_date), []).append(cast(EODFlag, reason))
+    return flags
 
 
 async def _open_days_between_bars(
@@ -1621,6 +1650,15 @@ async def latest_eod(
         ):
             recent_rows.setdefault(row.instrument_id, []).append(row)
     open_days = await _open_days_between_bars(db, matches, recent_rows)
+    latest_keys = [
+        (rows[0].instrument_id, rows[0].trade_date)
+        for rows in (
+            sorted(bars, key=lambda row: row.trade_date, reverse=True)
+            for bars in recent_rows.values()
+        )
+        if rows
+    ]
+    flags = await _open_bar_flags(db, latest_keys)
     data: list[EODLatestQuote] = []
     missing: list[EODLatestMissing] = []
     for match in matches:
@@ -1683,6 +1721,7 @@ async def latest_eod(
                 ),
                 source=latest.source,
                 field_sources=latest.field_sources or None,
+                flags=flags.get((latest.instrument_id, latest.trade_date)),
             )
         )
     return EODLatestResponse(

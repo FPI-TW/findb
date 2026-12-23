@@ -485,7 +485,13 @@ def test_active_feed_ingestion_metrics_are_bounded_and_low_cardinality(
             return_value=Mock(
                 returncode=0,
                 stdout=json.dumps(
-                    {"rejected_attempts": 2, "empty_snapshots": 1, "dq_errors": 3, "feeds": 21}
+                    {
+                        "rejected_attempts": 2,
+                        "empty_snapshots": 1,
+                        "dq_errors": 3,
+                        "price_jump_warnings": 7,
+                        "feeds": 21,
+                    }
                 ),
             )
         ),
@@ -498,6 +504,7 @@ def test_active_feed_ingestion_metrics_are_bounded_and_low_cardinality(
         module._metric("ActiveFeedRejectedAttempts", 2, "Count", "findb", "active-feeds"),
         module._metric("ActiveFeedEmptySnapshots", 1, "Count", "findb", "active-feeds"),
         module._metric("ActiveFeedDQErrors", 3, "Count", "findb", "active-feeds"),
+        module._metric("PriceJumpWithoutSplitBars", 7, "Count", "findb", "active-feeds"),
     ]
     assert "request" not in json.dumps(metrics)
     # Every active catalog feed of every provider, not a hand-kept list (#725).

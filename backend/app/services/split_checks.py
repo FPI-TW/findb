@@ -1,0 +1,671 @@
+"""Split checks for US equity daily bars (#606).
+
+A provider re-serving a past date adjusts it for every split since, so a bar
+fetched after a split cannot be stored as it comes. Before a US equity bar is
+written:
+
+- **Restoration** (FMP, every delivery): the cumulative ratio R of the effective
+  splits after the bar's date up to the fetch decides. R = 1 writes the bar as it
+  comes. Otherwise the provider's split-unadjusted values must agree with the bar
+  times R and with an anchor (the same day stored before the split, or the
+  previous trading day's trusted close); they are written, or the bar is not
+  (``SPLIT_UNVERIFIED``).
+- **Jump** (every source): a close past ``JUMP_THRESHOLD`` times the previous
+  trusted close with no effective split between them is ``PRICE_JUMP_WITHOUT_SPLIT``:
+  a warning for daily and automatic work, an error for an operator's backfill
+  unless the stored bar of the day already agrees.
+
+Effective splits are FMP's events as stored in ``corporate_action``, read through
+three rules: an ex-date that is not a trading day takes the next one; the same
+ratio listed within ``DUPLICATE_SESSIONS`` trading days is one event (whose day is
+then one of the listed ones); a withdrawn event takes no part.
+"""
+
+from __future__ import annotations
+
+import bisect
+import itertools
+import math
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Iterable
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.canonical import (
+    CorporateAction,
+    EODSplitRestoration,
+    MarketDataEOD,
+    MarketDataEODFlag,
+)
+from app.models.registry import HistoricalBackfillItem, HistoricalBackfillRequest, IngestionRun
+from app.services.dq.validators import DQIssueRecord
+from app.services.effective_calendar import effective_days
+from app.services.normalize.types import MappedRecord
+from app.utils import utc_now, uuid7
+
+SPLIT_UNVERIFIED = "SPLIT_UNVERIFIED"
+SPLIT_UNADJUSTED_MISMATCH = "SPLIT_UNADJUSTED_MISMATCH"
+PRICE_JUMP_WITHOUT_SPLIT = "PRICE_JUMP_WITHOUT_SPLIT"
+
+# Owner, 2026-12-23: 1.8 still catches a 2-for-1 split on a day the price also moved
+# a tenth; trade-time FMP files showed 5-8 unexplained moves a day past it.
+JUMP_THRESHOLD = 1.8
+# The unadjusted value against the adjusted one times R.
+AGREEMENT = 0.01
+# A same-day anchor stored before the split.
+SAME_DAY_TOLERANCE = 0.05
+# The stored bar of the day that lets an operator's backfill write a jump anyway.
+STORED_AGREEMENT = 0.02
+# The two volumes must differ by more than this for the anchor to pick one.
+VOLUME_GAP = 3.0
+DUPLICATE_SESSIONS = 3
+# Beyond this many ambiguous events a bar is not verifiable.
+MAX_AMBIGUOUS = 4
+# Calendar days read around the bar for the ex-dates and their trading days.
+MARGIN_DAYS = 12
+
+NEW_YORK = ZoneInfo("America/New_York")
+PRICE_FIELDS = ("open", "high", "low", "close")
+
+
+@dataclass(frozen=True)
+class SplitCheck:
+    """Which checks a dataset's bars take."""
+
+    restore: bool
+
+
+# ``us_equity_eod`` (Twelve Data) is re-served unadjusted (``adjust=none``), so only
+# the jump check applies to it.
+SPLIT_CHECKED_DATASETS: dict[str, SplitCheck] = {
+    "us_equity_fmp_eod": SplitCheck(restore=True),
+    "us_equity_eod": SplitCheck(restore=False),
+}
+
+
+@dataclass(frozen=True)
+class EffectiveSplit:
+    """One split: the trading day(s) it may have taken effect and its ratio."""
+
+    dates: tuple[date, ...]
+    ratio: Decimal
+    action_ids: tuple[UUID, ...]
+
+    def within(self, low: date, high: date) -> tuple[bool, bool]:
+        """(any, all) of its dates in ``(low, high]``."""
+        inside = [low < day <= high for day in self.dates]
+        return any(inside), all(inside)
+
+
+@dataclass(frozen=True)
+class Candidate:
+    ratio: Decimal
+    action_ids: tuple[UUID, ...]
+
+
+@dataclass
+class SplitOutcome:
+    """The bar to write, or why not, and what to record with it."""
+
+    record: MappedRecord
+    issues: list[DQIssueRecord] = field(default_factory=list)
+    restoration: dict | None = None
+    jumped: bool = False
+    # The written values are on the trade date's own basis: no later effective
+    # split up to the fetch, or restored from the unadjusted values.
+    settled: bool = False
+
+    @property
+    def blocked(self) -> bool:
+        return any(issue.severity == "error" for issue in self.issues)
+
+
+def _day(value: date | datetime) -> date:
+    return value.date() if isinstance(value, datetime) else value
+
+
+def fetched_day(value: datetime | None) -> date:
+    moment = value or utc_now()
+    return moment.astimezone(NEW_YORK).date()
+
+
+def _log_gap(a: Decimal | int | float, b: Decimal | int | float) -> float:
+    return abs(math.log(float(a) / float(b)))
+
+
+def _agrees(adjusted: Decimal | None, unadjusted: Decimal | None, ratio: Decimal) -> bool:
+    """The unadjusted value is the adjusted one times the ratio, within AGREEMENT."""
+    if adjusted is None:
+        return True
+    if unadjusted is None:
+        return False
+    if adjusted == 0:
+        return unadjusted == 0
+    return abs(unadjusted / (adjusted * ratio) - 1) <= AGREEMENT
+
+
+def _close(a: int, b: Decimal | int) -> bool:
+    return abs(Decimal(a) - Decimal(b)) <= max(
+        Decimal(1), Decimal(str(AGREEMENT)) * abs(Decimal(b))
+    )
+
+
+def decide_volume(
+    bulk: int | None, raw: int | None, ratio: Decimal, reference: int | None
+) -> tuple[int | None, str] | None:
+    """The trade-time volume of a restored bar, and where it came from; None if undecidable.
+
+    A later split multiplies a volume by the ratio (one share becomes ``ratio``), and
+    either value may carry it: FMP's file mostly keeps the volume, the unadjusted
+    endpoint mostly multiplies it. Equal values, or one exactly the other times the
+    ratio, decide by themselves; otherwise the anchor's volume picks the nearer one
+    when the two are more than ``VOLUME_GAP`` apart.
+    """
+    if bulk is None and raw is None:
+        return None, "none"
+    if bulk is None or raw is None:
+        return None
+    if _close(bulk, raw):
+        return bulk, "agree"
+    if ratio != 1:
+        if _close(raw, bulk * ratio):
+            return bulk, "bulk"
+        if _close(bulk, raw * ratio):
+            return raw, "unadjusted"
+    if not reference or (max(bulk, raw) + 1) / (min(bulk, raw) + 1) <= VOLUME_GAP:
+        return None
+    if _log_gap(bulk + 1, reference + 1) <= _log_gap(raw + 1, reference + 1):
+        return bulk, "bulk"
+    return raw, "unadjusted"
+
+
+def _text(value) -> str | None:
+    return None if value is None else str(value)
+
+
+def merge_splits(
+    actions: Iterable[tuple[UUID, date | None, Decimal | None]], open_days: list[date]
+) -> list[EffectiveSplit]:
+    """Effective splits from stored events (id, ex_date, ratio), by the module's rules."""
+
+    def session(day: date) -> date | None:
+        index = bisect.bisect_left(open_days, day)
+        return open_days[index] if index < len(open_days) else None
+
+    events = sorted(
+        (
+            (session(ex_date), ratio, action_id)
+            for action_id, ex_date, ratio in actions
+            if ex_date is not None and ratio is not None and ratio > 0 and ratio != 1
+        ),
+        key=lambda item: (item[1], item[0] or date.max),
+    )
+    merged: list[EffectiveSplit] = []
+    for effective, ratio, action_id in events:
+        if effective is None:
+            continue
+        last = merged[-1] if merged else None
+        if last is not None and last.ratio == ratio:
+            gap = bisect.bisect_left(open_days, effective) - bisect.bisect_left(
+                open_days, last.dates[-1]
+            )
+            if gap <= DUPLICATE_SESSIONS:
+                dates = tuple(sorted({*last.dates, effective}))
+                merged[-1] = EffectiveSplit(dates, ratio, (*last.action_ids, action_id))
+                continue
+        merged.append(EffectiveSplit((effective,), ratio, (action_id,)))
+    return sorted(merged, key=lambda split: split.dates[0])
+
+
+def candidates(splits: list[EffectiveSplit], low: date, high: date) -> list[Candidate] | None:
+    """Every cumulative ratio of the splits in ``(low, high]``; None when too ambiguous."""
+    certain: list[EffectiveSplit] = []
+    ambiguous: list[EffectiveSplit] = []
+    for split in splits:
+        some, every = split.within(low, high)
+        if every:
+            certain.append(split)
+        elif some:
+            ambiguous.append(split)
+    if len(ambiguous) > MAX_AMBIGUOUS:
+        return None
+    base = Decimal(1)
+    ids: tuple[UUID, ...] = ()
+    for split in certain:
+        base *= split.ratio
+        ids += split.action_ids
+    found: dict[Decimal, Candidate] = {}
+    for chosen in itertools.product((False, True), repeat=len(ambiguous)):
+        ratio, chosen_ids = base, ids
+        for take, split in zip(chosen, ambiguous):
+            if take:
+                ratio *= split.ratio
+                chosen_ids += split.action_ids
+        found.setdefault(ratio, Candidate(ratio, chosen_ids))
+    return list(found.values())
+
+
+def explained(splits: list[EffectiveSplit], low: date, high: date) -> bool:
+    """Whether an effective split may have taken effect in ``(low, high]``."""
+    return any(split.within(low, high)[0] for split in splits)
+
+
+async def strict_backfill(db: AsyncSession, run: IngestionRun | None) -> bool:
+    """Whether the run is an operator's backfill: jumps there block the write.
+
+    Daily deliveries and the automatic historical work (the Twelve Data complement,
+    the same-day overwrite, the previous-day refetch; all created by ``system:``)
+    keep the daily rule.
+    """
+    if run is None or run.delivery_mode != "backfill":
+        return False
+    delivery = (run.metadata_ or {}).get("delivery") or {}
+    work_item = str(delivery.get("work_item_id") or "")
+    if not work_item.startswith("historical:"):
+        return True
+    try:
+        item_id = UUID(work_item.removeprefix("historical:"))
+    except ValueError:
+        return True
+    created_by = await db.scalar(
+        select(HistoricalBackfillRequest.created_by)
+        .join(
+            HistoricalBackfillItem,
+            HistoricalBackfillItem.request_id == HistoricalBackfillRequest.request_id,
+        )
+        .where(HistoricalBackfillItem.item_id == item_id)
+    )
+    return not str(created_by or "").startswith("system:")
+
+
+@dataclass(frozen=True)
+class _Bar:
+    trade_date: date
+    open: Decimal | None
+    high: Decimal | None
+    low: Decimal | None
+    close: Decimal | None
+    volume: int | None
+    run_id: UUID | None
+    source: str | None
+    fetched: date
+    restored: bool
+
+    def anchor(self, kind: str) -> dict:
+        return {
+            "kind": kind,
+            "trade_date": self.trade_date.isoformat(),
+            "close": _text(self.close),
+            "volume": self.volume,
+            "run_id": _text(self.run_id),
+            "source": self.source,
+        }
+
+
+class SplitChecker:
+    """Checks one dataset's bars within one run."""
+
+    def __init__(
+        self,
+        db: AsyncSession,
+        check: SplitCheck,
+        *,
+        strict: bool,
+        fetched_at: datetime | None,
+    ):
+        self.db = db
+        self.check = check
+        self.strict = strict
+        self.fetched = fetched_day(fetched_at)
+
+    async def _bars(self, instrument_id: UUID, day: date) -> tuple[_Bar | None, _Bar | None]:
+        """The stored bar of the day and the latest one before it."""
+        same = await self.db.scalar(
+            select(MarketDataEOD).where(
+                MarketDataEOD.instrument_id == instrument_id,
+                MarketDataEOD.trade_date == day,
+            )
+        )
+        previous = await self.db.scalar(
+            select(MarketDataEOD)
+            .where(
+                MarketDataEOD.instrument_id == instrument_id,
+                MarketDataEOD.trade_date < day,
+            )
+            .order_by(MarketDataEOD.trade_date.desc())
+            .limit(1)
+        )
+        rows = [row for row in (same, previous) if row is not None]
+        restored: set[tuple[date, UUID]] = set()
+        if rows:
+            restored = {
+                (trade_date, run_id)
+                for trade_date, run_id in (
+                    await self.db.execute(
+                        select(EODSplitRestoration.trade_date, EODSplitRestoration.run_id).where(
+                            EODSplitRestoration.instrument_id == instrument_id,
+                            EODSplitRestoration.trade_date.in_([row.trade_date for row in rows]),
+                        )
+                    )
+                ).tuples()
+            }
+
+        def bar(row: MarketDataEOD | None) -> _Bar | None:
+            if row is None:
+                return None
+            return _Bar(
+                trade_date=row.trade_date,
+                open=row.open,
+                high=row.high,
+                low=row.low,
+                close=row.close,
+                volume=row.volume,
+                run_id=row.run_id,
+                source=row.source,
+                fetched=fetched_day(row.source_fetched_at or row.updated_at),
+                restored=(row.trade_date, row.run_id) in restored,
+            )
+
+        return bar(same), bar(previous)
+
+    async def _splits(
+        self, instrument_id: UUID, low: date, high: date
+    ) -> tuple[list[EffectiveSplit], list[date]]:
+        actions = list(
+            (
+                await self.db.execute(
+                    select(
+                        CorporateAction.action_id, CorporateAction.ex_date, CorporateAction.ratio
+                    ).where(
+                        CorporateAction.instrument_id == instrument_id,
+                        CorporateAction.action_type == "split",
+                        CorporateAction.withdrawn_at.is_(None),
+                        CorporateAction.ex_date > low - timedelta(days=MARGIN_DAYS),
+                        CorporateAction.ex_date <= high + timedelta(days=MARGIN_DAYS),
+                    )
+                )
+            ).tuples()
+        )
+        if not actions:
+            return [], []
+        start = low - timedelta(days=3 * MARGIN_DAYS)
+        end = high + timedelta(days=3 * MARGIN_DAYS)
+        open_days = sorted(
+            date.fromisoformat(day["trade_date"])
+            for day in await effective_days(self.db, "US", start, end)
+            if day["is_open"]
+        )
+        return merge_splits(actions, open_days), open_days
+
+    @staticmethod
+    def _trusted(bar: _Bar | None, splits: list[EffectiveSplit]) -> bool:
+        """Stored before any later split could adjust it, or written restored."""
+        if bar is None or bar.close is None or bar.close <= 0:
+            return False
+        return bar.restored or not explained(splits, bar.trade_date, bar.fetched)
+
+    async def check_bar(self, instrument_id: UUID, record: MappedRecord) -> SplitOutcome:
+        outcome = SplitOutcome(record=record)
+        if record.close is None or record.close <= 0:
+            return outcome
+        day = _day(record.trade_date)
+        same, previous = await self._bars(instrument_id, day)
+        low = min(day, previous.trade_date if previous else day)
+        high = max(
+            self.fetched,
+            day,
+            same.fetched if same else day,
+            previous.fetched if previous else day,
+        )
+        splits, open_days = await self._splits(instrument_id, low, high)
+        if self.check.restore:
+            self._restore(outcome, splits, open_days, same, previous)
+            if outcome.blocked:
+                return outcome
+        outcome.settled = outcome.restoration is not None or not explained(
+            splits, day, self.fetched
+        )
+        self._jump(outcome, splits, same, previous)
+        return outcome
+
+    def _issue(self, outcome: SplitOutcome, issue_type: str, severity: str, detail: dict):
+        record = outcome.record
+        outcome.issues.append(
+            DQIssueRecord(
+                issue_type=issue_type,
+                severity=severity,
+                description=detail["message"],
+                trade_date=record.trade_date if isinstance(record.trade_date, datetime) else None,
+                raw_data={**(record.raw_data or {}), "split_check": detail},
+            )
+        )
+
+    def _restore(
+        self,
+        outcome: SplitOutcome,
+        splits: list[EffectiveSplit],
+        open_days: list[date],
+        same: _Bar | None,
+        previous: _Bar | None,
+    ) -> None:
+        record = outcome.record
+        day = _day(record.trade_date)
+        found = candidates(splits, day, self.fetched)
+        unadjusted = record.unadjusted
+        if found is not None and all(c.ratio == 1 for c in found):
+            if unadjusted and not all(
+                unadjusted.get(name) is None
+                or _agrees(getattr(record, name), unadjusted[name], Decimal(1))
+                for name in PRICE_FIELDS
+            ):
+                self._issue(
+                    outcome,
+                    SPLIT_UNADJUSTED_MISMATCH,
+                    "warning",
+                    {
+                        "message": (
+                            "No effective split after the date, but the unadjusted values "
+                            "differ from the bar; the bar is written as delivered"
+                        ),
+                        "unadjusted": {k: _text(v) for k, v in unadjusted.items()},
+                    },
+                )
+            return
+
+        def fail(message: str, **detail) -> None:
+            self._issue(
+                outcome,
+                SPLIT_UNVERIFIED,
+                "error",
+                {
+                    "message": message,
+                    "ratios": [str(c.ratio) for c in found or ()],
+                    "fetched": self.fetched.isoformat(),
+                    **detail,
+                },
+            )
+
+        if found is None:
+            fail("Too many ambiguous splits after the date to verify the bar")
+            return
+        if not unadjusted or unadjusted.get("close") is None:
+            fail("An effective split follows the date and no unadjusted values were delivered")
+            return
+        missing = [
+            name
+            for name in PRICE_FIELDS
+            if getattr(record, name) is not None and unadjusted.get(name) is None
+        ]
+        if missing:
+            fail("Unadjusted values are missing for delivered fields", fields=missing)
+            return
+
+        anchor: dict | None = None
+        if self._trusted(same, splits):
+            anchor_bar, kind, base = same, "same_day", math.log(1 + SAME_DAY_TOLERANCE)
+            on_day = [Candidate(Decimal(1), ())]
+        else:
+            index = bisect.bisect_left(open_days, day)
+            prior = open_days[index - 1] if index > 0 else None
+            if (
+                previous is None
+                or previous.trade_date != prior
+                or not self._trusted(previous, splits)
+            ):
+                fail("No trusted anchor: neither the stored day nor the previous trading day")
+                return
+            anchor_bar, kind, base = previous, "previous_day", math.log(JUMP_THRESHOLD)
+            on_day = candidates(splits, previous.trade_date, day) or []
+        assert anchor_bar is not None and anchor_bar.close is not None
+
+        accepted: Candidate | None = None
+        for candidate in found:
+            agree = all(
+                _agrees(getattr(record, name), unadjusted[name], candidate.ratio)
+                for name in PRICE_FIELDS
+            )
+            if not agree:
+                continue
+            tolerance = (
+                base
+                if candidate.ratio == 1
+                else min(base, abs(math.log(float(candidate.ratio))) / 2)
+            )
+            if any(
+                _log_gap(unadjusted["close"] * step.ratio, anchor_bar.close) <= tolerance
+                for step in on_day
+            ):
+                accepted = candidate
+                break
+        anchor = anchor_bar.anchor(kind)
+        if accepted is None:
+            fail(
+                "The unadjusted values agree with neither the bar times the split ratio "
+                "and the anchor",
+                anchor=anchor,
+                unadjusted={k: _text(v) for k, v in unadjusted.items()},
+            )
+            return
+
+        bulk_volume, raw_volume = record.volume, unadjusted.get("volume")
+        decided = decide_volume(bulk_volume, raw_volume, accepted.ratio, anchor_bar.volume)
+        if decided is None:
+            fail(
+                "The volume cannot be decided between the bar and the unadjusted value",
+                anchor=anchor,
+                volumes={"bar": bulk_volume, "unadjusted": raw_volume},
+            )
+            return
+        volume, basis = decided
+
+        outcome.record = replace(
+            record,
+            open=unadjusted.get("open") if record.open is not None else None,
+            high=unadjusted.get("high") if record.high is not None else None,
+            low=unadjusted.get("low") if record.low is not None else None,
+            close=unadjusted["close"],
+            volume=volume,
+        )
+        outcome.restoration = {
+            "ratio": accepted.ratio,
+            "action_ids": [str(action_id) for action_id in accepted.action_ids],
+            "anchor": anchor,
+            "volume_basis": basis,
+            "adjusted": {
+                **{name: _text(getattr(record, name)) for name in PRICE_FIELDS},
+                "volume": record.volume,
+            },
+        }
+
+    def _jump(
+        self,
+        outcome: SplitOutcome,
+        splits: list[EffectiveSplit],
+        same: _Bar | None,
+        previous: _Bar | None,
+    ) -> None:
+        record = outcome.record
+        day = _day(record.trade_date)
+        if record.close is None or record.close <= 0 or previous is None:
+            return
+        if not self._trusted(previous, splits):
+            # An untrusted previous bar would only measure its own adjustment.
+            return
+        assert previous.close is not None
+        if _log_gap(record.close, previous.close) < math.log(JUMP_THRESHOLD):
+            return
+        if explained(splits, previous.trade_date, day):
+            return
+        outcome.jumped = True
+        stored_agrees = (
+            same is not None
+            and same.close is not None
+            and same.close > 0
+            and abs(record.close / same.close - 1) <= STORED_AGREEMENT
+        )
+        severity = "error" if self.strict and not stored_agrees else "warning"
+        self._issue(
+            outcome,
+            PRICE_JUMP_WITHOUT_SPLIT,
+            severity,
+            {
+                "message": (
+                    f"Close {record.close} is {float(record.close / previous.close):.4g} times "
+                    f"the previous close {previous.close} ({previous.trade_date}) with no "
+                    "effective split between them"
+                ),
+                "previous": previous.anchor("previous_day"),
+                "threshold": JUMP_THRESHOLD,
+                "stored_agrees": stored_agrees,
+            },
+        )
+
+    async def record_write(
+        self,
+        instrument_id: UUID,
+        outcome: SplitOutcome,
+        run_id: UUID,
+    ) -> None:
+        """After an applied write: keep the restoration and resolve what it settles."""
+        day = _day(outcome.record.trade_date)
+        if outcome.restoration is not None:
+            statement = insert(EODSplitRestoration).values(
+                restoration_id=uuid7(),
+                instrument_id=instrument_id,
+                trade_date=day,
+                run_id=run_id,
+                created_at=utc_now(),
+                **outcome.restoration,
+            )
+            # A run normalized again restores the same bar the same way.
+            await self.db.execute(
+                statement.on_conflict_do_update(
+                    constraint="uq_eod_split_restoration_run",
+                    set_={
+                        key: statement.excluded[key]
+                        for key in ("ratio", "action_ids", "anchor", "volume_basis", "adjusted")
+                    },
+                )
+            )
+        reasons = (["split_unverified"] if outcome.settled else []) + (
+            [] if outcome.jumped else ["price_jump"]
+        )
+        if not reasons:
+            return
+        now = utc_now()
+        await self.db.execute(
+            update(MarketDataEODFlag)
+            .where(
+                MarketDataEODFlag.instrument_id == instrument_id,
+                MarketDataEODFlag.trade_date == day,
+                MarketDataEODFlag.reason.in_(reasons),
+                MarketDataEODFlag.resolved_at.is_(None),
+            )
+            .values(resolved_at=now, resolved_run_id=run_id, updated_at=now)
+        )

@@ -393,6 +393,19 @@ locals {
         treat_missing_data  = "notBreaching"
         description         = "An active staging feed produced a blocking DQ error in the overlapping ten-minute observation window."
       }
+      price_jump_without_split = {
+        alarm_name          = "findb-staging-price-jump-without-split"
+        metric_name         = "PriceJumpWithoutSplitBars"
+        comparison_operator = "GreaterThanOrEqualToThreshold"
+        threshold           = 21
+        unit                = "Count"
+        deployment_unit     = "findb"
+        resource            = "active-feeds"
+        evaluation_periods  = 1
+        datapoints_to_alarm = 1
+        treat_missing_data  = "notBreaching"
+        description         = "More than 20 US equity bars in the last 24 hours moved past the jump threshold with no effective split; a few a day are real moves, a burst means missing split events."
+      }
       lineage_orphans = {
         alarm_name          = "findb-staging-lineage-orphan-rows"
         metric_name         = "LineageOrphanRows"

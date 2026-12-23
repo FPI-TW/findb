@@ -1133,3 +1133,16 @@ Migration `c3e5a7b9d1f2` 為 `corporate_action` 加上分割比例、宣告日�
   停止 FMP control、部署 FinDB、部署 Fetcher。之後 Owner 在 Dashboard 的名單頁手動更新 `us_corporate_action` 一次，
   產生第一份 baseline（兩張表，證據是當天的分割行事曆），把首日設成單一日期，再由 Owner start。
 - Native feed evidence 不抽樣這個契約（它寫入事件表，不是 EOD canonical）。
+
+### 美股個股的分割核對
+
+Migration `93eebf193729` 新增 `eod_split_restoration`（還原寫入的證據）、`market_data_eod_flag`（保留但標記的日線）與
+`dq_issue` 的 partial index `idx_dq_price_jump_created`（#606，規則見
+[公司行動設計](../dev/corporate-actions.md#pr-5-的實作)）。
+
+- 只改 Backend：契約 `market_eod.v2` 多了選填的 `unadjusted_*` 欄位，舊 Fetcher 不送也照常接受；沒有新的 dataset、
+  consumer 或 secret。
+- 合併後，美股個股日線寫入前會做分割核對與跳動檢查。每日抓取只多出 `PRICE_JUMP_WITHOUT_SPLIT` 警告；FMP 的人工回補遇到
+  之後有分割的日期時，在 PR 6 的 Fetcher 送出未調整值之前都會以 `SPLIT_UNVERIFIED` 擋下，既有的列不變。
+- 告警 `PriceJumpWithoutSplitBars`（兩個環境）需要 OpenTofu apply；未 apply 前指標照常發佈、只是沒有告警。
+- **Downgrade**：任一張新表有資料時拒絕；回退到舊 Backend image 前先 downgrade 到 `7062738ebc37`。

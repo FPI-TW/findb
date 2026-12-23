@@ -576,7 +576,17 @@ SELECT
         JOIN active_feed f USING (dataset_key, source)
         WHERE d.severity = 'error'
           AND d.created_at >= now() - interval '10 minutes'
-    ) AS dq_errors
+    ) AS dq_errors,
+    (
+        -- Distinct bars: a later delivery of the same day repeats the warning.
+        SELECT count(DISTINCT (d.instrument_id, d.trade_date))
+        FROM dq_issue d
+        JOIN ingestion_run r ON r.run_id = d.run_id
+        JOIN active_feed f USING (dataset_key, source)
+        WHERE d.issue_type = 'PRICE_JUMP_WITHOUT_SPLIT'
+          AND d.severity = 'warning'
+          AND d.created_at >= now() - interval '24 hours'
+    ) AS price_jump_warnings
 \"\"\")
 
 async def main():
@@ -616,6 +626,15 @@ asyncio.run(main())
             _metric(
                 "ActiveFeedDQErrors",
                 float(values["dq_errors"]),
+                "Count",
+                "findb",
+                "active-feeds",
+            ),
+            # US equity closes past the jump threshold with no split, last 24 hours
+            # (#606). A handful a day are real moves; a burst means missing events.
+            _metric(
+                "PriceJumpWithoutSplitBars",
+                float(values["price_jump_warnings"]),
                 "Count",
                 "findb",
                 "active-feeds",

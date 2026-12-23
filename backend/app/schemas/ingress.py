@@ -150,12 +150,35 @@ class MarketEODRow(_OHLCRow):
 
 
 class MarketEODRowV2(MarketEODRow):
-    """The v1 fields, with relational OHLC checks deferred to row-level DQ."""
+    """The v1 fields, with relational OHLC checks deferred to row-level DQ.
+
+    The optional ``unadjusted_*`` fields carry the provider's split-unadjusted
+    values of the same day when the row's own values may already be adjusted for
+    a later split. FinDB checks them against the row and an anchor before writing.
+    """
+
+    unadjusted_open: Optional[NonNegativeDecimal] = None
+    unadjusted_high: Optional[NonNegativeDecimal] = None
+    unadjusted_low: Optional[NonNegativeDecimal] = None
+    unadjusted_close: Optional[NonNegativeDecimal] = None
+    unadjusted_volume: Optional[NonNegativeInt] = None
 
     @model_validator(mode="after")
     def validate_ohlc_bounds(self) -> "MarketEODRowV2":
         # Override only the inherited relational validator. Field constraints,
         # including required close and non-negative prices, remain unchanged.
+        return self
+
+    @model_validator(mode="after")
+    def validate_unadjusted(self) -> "MarketEODRowV2":
+        unadjusted = (
+            self.unadjusted_open,
+            self.unadjusted_high,
+            self.unadjusted_low,
+            self.unadjusted_volume,
+        )
+        if self.unadjusted_close is None and any(value is not None for value in unadjusted):
+            raise ValueError("unadjusted values require unadjusted_close")
         return self
 
 
