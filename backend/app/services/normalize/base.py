@@ -32,6 +32,7 @@ from app.services.normalize.exchange_overlay import (
     lock_quote_date,
 )
 from app.services.normalize.types import InstrumentResolvableRecord, MappedRecord
+from app.services.split_checks import SPLIT_CHECKED_DATASETS, SplitChecker, strict_backfill
 from app.utils import utc_now, uuid7
 from app.utils.datetime_utils import ensure_utc, parse_datetime
 from app.vocabulary import normalize_asset_class, normalize_market
@@ -752,6 +753,20 @@ class BaseNormalizer(ABC):
             return f"Processing error: {joined_samples}"
         return f"{len(processing_errors)} processing errors. Samples: {joined_samples}"
 
+    async def _split_checker(self, run_id: UUID) -> SplitChecker | None:
+        """The run's split checks, when its dataset takes them (US equity bars)."""
+        run = await self.db.get(IngestionRun, run_id)
+        check = SPLIT_CHECKED_DATASETS.get(run.dataset_key) if run is not None else None
+        if check is None:
+            return None
+        _, fetched_at = self._source_control_values(None)
+        return SplitChecker(
+            self.db,
+            check,
+            strict=await strict_backfill(self.db, run),
+            fetched_at=fetched_at,
+        )
+
     async def process(
         self, raw_payload: dict, run_id: UUID, *, commit: bool = True
     ) -> NormalizeResult:
@@ -777,6 +792,7 @@ class BaseNormalizer(ABC):
 
             seen_keys: set[tuple[str, str, datetime]] = set()
             processed_records = 0
+            split_checker = await self._split_checker(run_id)
 
             for record in mapped_records:
                 instrument: Instrument | None = None
@@ -828,6 +844,24 @@ class BaseNormalizer(ABC):
                         result.failed_records += 1
                         continue
 
+                    split_outcome = None
+                    if split_checker is not None and instrument.market == "US":
+                        split_outcome = await split_checker.check_bar(
+                            instrument.instrument_id, record
+                        )
+                        issues.extend(split_outcome.issues)
+                        if split_outcome.blocked:
+                            for issue in issues:
+                                await self.record_dq_issue(
+                                    issue,
+                                    run_id,
+                                    instrument.instrument_id,
+                                )
+                                result.dq_issues.append(issue)
+                            result.failed_records += 1
+                            continue
+                        record = split_outcome.record
+
                     record_asset_class = getattr(record, "asset_class", None) or self.asset_class
                     if record_asset_class == "equity":
                         continuity_issue = (
@@ -864,6 +898,8 @@ class BaseNormalizer(ABC):
                     applied = await self.upsert_eod(instrument_id, record, run_id)
                     if applied:
                         result.success_records += 1
+                        if split_checker is not None and split_outcome is not None:
+                            await split_checker.record_write(instrument_id, split_outcome, run_id)
                     else:
                         result.precedence_rejected_records += 1
                     if applied and quoted_market:

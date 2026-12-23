@@ -1,6 +1,7 @@
 # 公司行動（分割與股息）設計
 
-> 狀態：設計已由 Owner 於 2026-12-12 核准，2026-12-22 加入美股重新回補的分割處理（見「已定事項」），尚未實作。這是
+> 狀態：設計已由 Owner 於 2026-12-12 核准，2026-12-22 加入美股重新回補的分割處理（見「已定事項」）。PR 1–4 已上
+> staging；PR 5（Backend 的分割核對）實作中，PR 6、7 未開始。這是
 > [FMP provider 導入規劃](fmp-provider.md) 的階段 3，追蹤 issue：
 > [#606](https://github.com/FPI-TW/findb/issues/606)。還原價的調整因子表是下一步，設計見
 > [還原價：調整因子表設計](price-adjustment-factors.md)。
@@ -372,6 +373,41 @@ Owner 於 2026-12-21 決定以 FMP 重新回補美股個股 2026-05-13～12-17�
 - staging 回補一段含已知分割的日期（例如 2026-12-08～12-17）並逐列核對。
 - 端點的值會變，正式回補當天再跑一次同樣的核對。
 
+### PR 5 的實作
+
+與上面的規則不同或補充的地方：
+
+- **程式位置**：`backend/app/services/split_checks.py`（有效分割、還原、跳動），在 `BaseNormalizer.process` 的連續性檢查
+  之前執行，只對 `SPLIT_CHECKED_DATASETS`：`us_equity_fmp_eod` 做還原與跳動，`us_equity_eod`（Twelve Data 以
+  `adjust=none` 重抓）只做跳動。
+- **還原適用 FMP 美股個股的每一次交付**，不分每日或回補：R≠1 而無法核對時一律不寫（`SPLIT_UNVERIFIED`，error），
+  不會把調整後的值寫進去。每日抓取 R 通常是 1。美股的前一日重抓沒有開，當天完整覆蓋在收盤後 4 小時，所以 PR 5 合併後
+  production 的自動工作不會因此多出 error。
+- **可信的列**：交易日 D 的列，若在「D 之後到它抓取的日期（紐約）」之間沒有任何有效分割可能生效，或是由還原寫入
+  （`eod_split_restoration` 有同一個 run），才可以當錨點，也才拿來算跳動。
+- **重複列出的分割**：同比例、相隔 3 個交易日以內的事件合為一次，生效日是列出的其中一天；落在兩個日期之間的 D，兩種
+  R 都試，任一個同時通過兩項核對即可寫入（寫的是端點的值，與選哪個 R 無關）。超過 4 筆無法判定的事件時不寫。
+- **錨點容差**：比例為 1 的候選（重複列出時「分割已發生」的那一種）沒有 |ln R| 可以參考，只用同日 5%／前一日 1.8 倍。
+- **成交量**：先看結構，不靠錨點：兩值相差 1% 以內就用全市場檔；端點約等於全市場檔 × R 時用全市場檔（AZI 的情形），
+  全市場檔約等於端點 × R 時用端點（BGL 的情形）。都不是才用設計的錨點規則（兩值差 3 倍以上、取量級接近錨點的那個）。
+  設計原本只有錨點規則，但一拆二這類小比例的分割兩值本來就只差 2 倍，會全部被擋下。只送了其中一個值時不寫。
+- **取值證據不放 `field_sources`**：Serve 的 `field_sources` 是「欄位 → 來源」的字串對照，放不下 R、事件與錨點。改存
+  `eod_split_restoration`（每次還原寫入一列：R、事件 id、錨點、成交量依據、收到的調整後值），列的 `field_sources`
+  維持 null（值仍是 FMP 自己的）。
+- **跳動**：與最近一根已存日線比（必須可信）；兩者之間有任何有效分割可能生效就不算。人工回補時，同一天既有的列與新值
+  相差 2% 以內記 warning 照常寫入，否則 error 不寫。
+- **回補完成**：`SPLIT_UNVERIFIED`、`PRICE_JUMP_WITHOUT_SPLIT` 加進 `eod_completion.ROW_DQ_ERRORS`，成員以 `invalid`
+  結算；完成證據的 `reason` 新增 `split_unverified`、`price_jump`，報了就必須有同類別的 DQ error。Fetcher 回報這兩個
+  原因、Dashboard 的標籤在 PR 6。
+- **旗標表 `market_data_eod_flag`**：原因 `split_unverified`（之後的分割可能已調整、未被核對過的值取代）與 `price_jump`；
+  由稽核寫入。寫入通過分割核對（R=1 或已還原）時解除該日的 `split_unverified`，當次沒有跳動時解除該日的 `price_jump`。
+  Serve 的 `GET /serve/eod` 與 `/serve/eod/latest` 每列帶 `flags`。
+- **稽核**：`backend/scripts/audit_us_equity_splits.py --start 2026-05-13 [--end] [--symbol X] [--apply]`，預設只列出
+  （JSON：各原因與來源的筆數、樣本）；`--apply` 寫入或更新旗標，並解除範圍內已不成立的旗標。跳動與「最近一根可信的
+  日線」比，中間不可信的列不算。
+- **告警**：`infra/monitoring/publish_staging_metrics.py` 發佈 `PriceJumpWithoutSplitBars`（過去 24 小時、去重後的日線數），
+  兩個環境的告警門檻 21。回補時的 error 照既有的 `ActiveFeedDQErrors` 告警。
+
 ## PR 切分
 
 | PR | 內容 |
@@ -380,7 +416,7 @@ Owner 於 2026-12-21 決定以 FMP 重新回補美股個股 2026-05-13～12-17�
 | 2 | Fetcher：FMP 兩個行事曆端點的 client、範圍與續頁、篩選、歷史回補；同分支跑 Backend 測試 |
 | 3 | 啟用：catalog 新 feed、dataset 與 credential 範圍的 migration、監控、Dashboard 顯示、操作文件 |
 | 4 | Serve 端點與 API 文件 |
-| 5 | Backend：有效分割、未調整價欄位、取值與核對、`PRICE_JUMP_WITHOUT_SPLIT`、新的受阻原因、旗標表、稽核與 Serve 旗標 |
+| 5 | Backend：有效分割、未調整價欄位、取值與核對、`PRICE_JUMP_WITHOUT_SPLIT`、新的受阻原因、旗標表、稽核與 Serve 旗標（實作見「PR 5 的實作」） |
 | 6 | Fetcher：受影響標的呼叫 `non-split-adjusted`、回報受阻原因、回補日期順序；Dashboard 標籤 |
 | 7 | staging 驗收（排程跑完一個交易日＋含分割的回補）、production 上線、事件歷史回補、美股個股重新回補、文件整併並刪除本檔 |
 
@@ -404,6 +440,16 @@ Owner 於 2026-12-22 決定（美股個股重新回補，見「美股個股重�
 - **還原用的分割事件只用 FMP**，不加 Twelve Data 比對；事件錯或漏由核對與跳動檢查擋下。
 - **核對後仍無法替換的列保留並標記**，不刪除。
 - **每日的 `PRICE_JUMP_WITHOUT_SPLIT` 只警告**（加告警），不阻擋；回補時才阻擋。
+
+Owner 於 2026-12-23 決定（PR 5）：
+
+- **跳動門檻 1.8 倍。** 以成交當天保存的 FMP 全市場檔量（12-11→12-14、12-21→12-22，只看 FinDB 有的美股個股），
+  沒有分割可以解釋的跳動每天：≥1.5 倍 11–18 筆、≥1.8 倍 5–8 筆、≥2 倍 3–5 筆、≥3 倍 1–2 筆、≥5 倍 0 筆，多數是低價股的
+  真實漲跌。1.8 倍在一拆二的分割當天價格再變動一成時仍抓得到。
+- **每日告警只在數量超過時發**：過去 24 小時超過 20 根日線（`PriceJumpWithoutSplitBars` ≥ 21），用來抓整批漏分割或來源
+  異常；每筆警告仍記在 DQ。
+- **只有人工建立的回補阻擋跳動**（`created_by` 不是 `system:`）。Twelve Data 補缺、FMP 當天完整覆蓋與前一日重抓
+  照每日規則只警告；補缺的標的本來就沒有既有的列可以比對，阻擋會讓真實的大漲跌缺資料。
 
 ### 消失的事件
 

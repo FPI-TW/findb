@@ -64,7 +64,7 @@
       "path": "market_eod/v2.schema.json",
       "schema_id": "market_eod",
       "schema_version": 2,
-      "sha256": "025fbff74024bf8377ba457465a5f5ed2984cad85702181b5ef94dc466df37e1"
+      "sha256": "f71f610d3af98f25356682a27da20b0eb488ce4769eb85e75a29dbd92d0a1f58"
     },
     {
       "path": "market_minute/v1.schema.json",

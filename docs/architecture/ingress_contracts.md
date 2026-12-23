@@ -102,6 +102,12 @@ OHLC 衝突列保留原 raw 與 error DQ（含 symbol、trade_date、source_symb
 批次的 run 均為 `completed_with_errors`，可依原 v2 raw 重跑；這不是完整交付或 no_data 證明。
 Source precedence 仍適用，既有其他來源行情不能充當本次寫入證據。
 
+選填的 `unadjusted_open`、`unadjusted_high`、`unadjusted_low`、`unadjusted_close`、`unadjusted_volume`
+是 provider 同一天未依分割調整的值，只在列本身可能已被之後的分割調整時送；送任何一欄就必須有
+`unadjusted_close`。美股個股（`us_equity_fmp_eod`）的 normalizer 以有效分割、這組值與錨點核對後
+才決定寫哪個值，規則見[公司行動設計](../dev/corporate-actions.md#美股個股重新回補的分割處理)；
+其他 dataset 忽略這組欄位。
+
 HK seed 同時接受 v1／v2；FactSet 抓取輸出 v2。Serve 對 `market_eod` 明確支援版本 1／2，使用相同唯讀
 canonical read model；不支援的版本仍 fail closed。
 

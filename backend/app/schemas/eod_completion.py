@@ -31,7 +31,11 @@ class EODMemberResult(BaseModel):
     member_key: str = Field(min_length=1, max_length=150)
     outcome: Literal["data", "no_data", "invalid", "missing", "mapping_gap"]
     raw: EODRawEvidence | None = None
-    reason: Literal["row_structure_invalid", "no_source_row"] | None = None
+    # ``split_unverified`` and ``price_jump``: the bar failed a US equity split check
+    # (#606); each needs the matching DQ error of the member's run.
+    reason: (
+        Literal["row_structure_invalid", "no_source_row", "split_unverified", "price_jump"] | None
+    ) = None
 
 
 class EODCompletionEvidence(BaseModel):

@@ -112,7 +112,15 @@ def test_v2_preserves_structural_rejections(mutation):
 def test_v2_only_removes_relational_ingress_semantics():
     v1 = get_contract_json_schema("market_eod", 1)
     v2 = get_contract_json_schema("market_eod", 2)
-    assert v2["$defs"]["MarketEODRowV2"]["properties"] == v1["$defs"]["MarketEODRow"]["properties"]
+    v2_properties = dict(v2["$defs"]["MarketEODRowV2"]["properties"])
+    # v2 alone carries the provider's split-unadjusted values, all optional (#606).
+    unadjusted = {name for name in v2_properties if name.startswith("unadjusted_")}
+    assert unadjusted == {
+        f"unadjusted_{field}" for field in ("open", "high", "low", "close", "volume")
+    }
+    for name in unadjusted:
+        v2_properties.pop(name)
+    assert v2_properties == v1["$defs"]["MarketEODRow"]["properties"]
     assert v2["$defs"]["MarketEODRowV2"]["required"] == v1["$defs"]["MarketEODRow"]["required"]
     assert v2["x-findb-semantic-rules"] == [
         rule for rule in v1["x-findb-semantic-rules"] if not rule["id"].startswith("row.ohlc.")

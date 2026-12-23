@@ -62,8 +62,17 @@ ROW_DQ_ERRORS = frozenset(
         "INSTITUTIONAL_TABLE_REJECTED",
         # One member's day of intraday rows broke a contract rule.
         "INTRADAY_PARTITION_REJECTED",
+        # A US equity bar a later split may have adjusted, not verified (#606).
+        "SPLIT_UNVERIFIED",
+        # A US equity jump no split explains, in an operator's backfill (#606).
+        "PRICE_JUMP_WITHOUT_SPLIT",
     }
 )
+# The reason an invalid member may report, and the error that must stand behind it.
+INVALID_REASON_ISSUES = {
+    "split_unverified": "SPLIT_UNVERIFIED",
+    "price_jump": "PRICE_JUMP_WITHOUT_SPLIT",
+}
 
 
 def month_work(work: ProviderWork) -> bool:
@@ -376,14 +385,17 @@ async def validate_eod_completion(
     if any(issue.issue_type not in ROW_DQ_ERRORS for issue in issues):
         raise ValueError("non-data normalization failures cannot settle partial")
     first, last = _work_dates(work)
-    invalid = {
-        str((issue.raw_data or {}).get("symbol", "")).strip().upper()
-        for issue in issues
-        if issue.trade_date
-        and first is not None
-        and last is not None
-        and first <= issue.trade_date.date() <= last
-    }
+    invalid_issues: dict[str, set[str]] = {}
+    for issue in issues:
+        if (
+            issue.trade_date
+            and first is not None
+            and last is not None
+            and first <= issue.trade_date.date() <= last
+        ):
+            symbol = str((issue.raw_data or {}).get("symbol", "")).strip().upper()
+            invalid_issues.setdefault(symbol, set()).add(issue.issue_type)
+    invalid = set(invalid_issues)
     no_data: set[str] = set()
     if work.kind == "daily" and manifest.get("plan_id"):
         no_data = set(
@@ -419,6 +431,11 @@ async def validate_eod_completion(
             if expected[key].get("mapping_status") != "gap":
                 raise ValueError("EOD mapping gap differs from frozen universe")
         elif member.outcome == "invalid" and key in invalid:
+            if (
+                member.reason in INVALID_REASON_ISSUES
+                and INVALID_REASON_ISSUES[member.reason] not in invalid_issues[key]
+            ):
+                raise ValueError("EOD invalid reason differs from the member's DQ error")
             gaps.add(key)
         elif cohort and member.outcome == "missing" and member.raw is None:
             # No series was served, or every attempt failed; the member stays a gap.

@@ -29,6 +29,9 @@ class MappedRecord:
     raw_data: Optional[dict] = None
     identifier_type: Optional[str] = None
     identifier_value: Optional[str] = None
+    # The provider's split-unadjusted values of the same day (``market_eod`` v2
+    # ``unadjusted_*``), keyed open/high/low/close/volume; None when not sent.
+    unadjusted: Optional[dict] = None
 
 
 @dataclass

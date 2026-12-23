@@ -98,6 +98,8 @@ TARGET_TABLES = (
     "public.daily_delivery_plan",
     "public.daily_execution_decision",
     "public.eod_field_correction",
+    # Split restoration evidence and kept-but-flagged bars follow the bars (#606).
+    "public.eod_split_restoration",
     # Index only, like intraday_partition: archived reports stay in R2.
     "public.exchange_daily_quote",
     "public.exchange_report_archive",
@@ -142,6 +144,7 @@ TARGET_TABLES = (
     "public.macro_observation",
     "public.macro_series",
     "public.market_data_eod",
+    "public.market_data_eod_flag",
     "public.market_data_minute",
     "public.missing_delivery_alert",
     "public.normalization_job",

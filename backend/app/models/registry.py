@@ -1605,6 +1605,12 @@ class DQIssue(Base):
         Index("idx_dq_resolved", "resolved"),
         # Recent blocking issues, counted by the metric publisher every five minutes (#725).
         Index("idx_dq_error_created", "created_at", postgresql_where=text("severity = 'error'")),
+        # The day's unexplained US equity jumps, counted by the metric publisher (#606).
+        Index(
+            "idx_dq_price_jump_created",
+            "created_at",
+            postgresql_where=text("issue_type = 'PRICE_JUMP_WITHOUT_SPLIT'"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid7)

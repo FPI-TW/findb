@@ -179,7 +179,7 @@
     },
     "MarketEODRowV2": {
       "additionalProperties": false,
-      "description": "The v1 fields, with relational OHLC checks deferred to row-level DQ.",
+      "description": "The v1 fields, with relational OHLC checks deferred to row-level DQ.\n\nThe optional ``unadjusted_*`` fields carry the provider's split-unadjusted\nvalues of the same day when the row's own values may already be adjusted for\na later split. FinDB checks them against the row and an anchor before writing.",
       "properties": {
         "close": {
           "anyOf": [
@@ -328,6 +328,87 @@
           ],
           "default": null,
           "title": "Turnover"
+        },
+        "unadjusted_close": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unadjusted Close"
+        },
+        "unadjusted_high": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unadjusted High"
+        },
+        "unadjusted_low": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unadjusted Low"
+        },
+        "unadjusted_open": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unadjusted Open"
+        },
+        "unadjusted_volume": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unadjusted Volume"
         },
         "volume": {
           "anyOf": [
