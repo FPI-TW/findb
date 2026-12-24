@@ -62,8 +62,10 @@ AGREEMENT = 0.01
 SAME_DAY_TOLERANCE = 0.05
 # The stored bar of the day that lets an operator's backfill write a jump anyway.
 STORED_AGREEMENT = 0.02
-# The two volumes must differ by more than this for the anchor to pick one.
-VOLUME_GAP = 3.0
+# How far a restored volume may be from its anchor's: a same-day bar is the same
+# session; the previous day's volume moves much more than its price.
+VOLUME_SAME_DAY = 1.5
+VOLUME_PREVIOUS_DAY = 3.0
 DUPLICATE_SESSIONS = 3
 # Beyond this many ambiguous events a bar is not verifiable.
 MAX_AMBIGUOUS = 4
@@ -157,15 +159,17 @@ def _close(a: int, b: Decimal | int) -> bool:
 
 
 def decide_volume(
-    bulk: int | None, raw: int | None, ratio: Decimal, reference: int | None
+    bulk: int | None, raw: int | None, reference: int | None, base: float
 ) -> tuple[int | None, str] | None:
     """The trade-time volume of a restored bar, and where it came from; None if undecidable.
 
-    A later split multiplies a volume by the ratio (one share becomes ``ratio``), and
-    either value may carry it: FMP's file mostly keeps the volume, the unadjusted
-    endpoint mostly multiplies it. Equal values, or one exactly the other times the
-    ratio, decide by themselves; otherwise the anchor's volume picks the nearer one
-    when the two are more than ``VOLUME_GAP`` apart.
+    Either value may be the trade-time one, and the other then differs from it by the
+    split ratio in the same direction: FMP's file keeps the volume while the endpoint
+    divides it by the ratio once more (AZI, DCX), or the file is adjusted and the
+    endpoint right (BGL). The values alone cannot tell the two apart (trade-time files
+    of 2026-10-27..12-18: 98 and 225 cases), so unless they agree the anchor's volume
+    decides: the one value within ``base`` (log) of it, and nearer than half the gap
+    between the two.
     """
     if bulk is None and raw is None:
         return None, "none"
@@ -173,16 +177,13 @@ def decide_volume(
         return None
     if _close(bulk, raw):
         return bulk, "agree"
-    if ratio != 1:
-        if _close(raw, bulk * ratio):
-            return bulk, "bulk"
-        if _close(bulk, raw * ratio):
-            return raw, "unadjusted"
-    if not reference or (max(bulk, raw) + 1) / (min(bulk, raw) + 1) <= VOLUME_GAP:
+    if not reference:
         return None
-    if _log_gap(bulk + 1, reference + 1) <= _log_gap(raw + 1, reference + 1):
-        return bulk, "bulk"
-    return raw, "unadjusted"
+    tolerance = min(base, _log_gap(bulk + 1, raw + 1) / 2)
+    for value, basis in ((bulk, "bulk"), (raw, "unadjusted")):
+        if _log_gap(value + 1, reference + 1) < tolerance:
+            return value, basis
+    return None
 
 
 def _text(value) -> str | None:
@@ -249,6 +250,14 @@ def candidates(splits: list[EffectiveSplit], low: date, high: date) -> list[Cand
                 chosen_ids += split.action_ids
         found.setdefault(ratio, Candidate(ratio, chosen_ids))
     return list(found.values())
+
+
+def tolerance(base: float, candidate: Candidate, found: list[Candidate]) -> float:
+    """How near the anchor a candidate's value must be: within ``base`` and less than half
+    the (log) distance to every other reading of the delivered values, the adjusted bar
+    itself (ratio 1) included."""
+    others = {Decimal(1), *(other.ratio for other in found)} - {candidate.ratio}
+    return min([base, *(abs(math.log(float(candidate.ratio / other))) / 2 for other in others)])
 
 
 def explained(splits: list[EffectiveSplit], low: date, high: date) -> bool:
@@ -403,6 +412,24 @@ class SplitChecker:
         )
         return merge_splits(actions, open_days), open_days
 
+    def _candidates(self, splits: list[EffectiveSplit], day: date) -> list[Candidate] | None:
+        """The cumulative ratios the delivered bar may carry.
+
+        A split taking effect on the fetch day itself may not be in FMP's values yet
+        (BOLD, KAPA, ZBAO fetched 2026-12-21, the day of their splits): both readings
+        are candidates, the applied one first.
+        """
+        found = candidates(splits, day, self.fetched)
+        if found is None or not any(self.fetched in split.dates for split in splits):
+            return found
+        before = candidates(splits, day, self.fetched - timedelta(days=1))
+        if before is None:
+            return None
+        merged = {candidate.ratio: candidate for candidate in found}
+        for candidate in before:
+            merged.setdefault(candidate.ratio, candidate)
+        return list(merged.values())
+
     @staticmethod
     def _trusted(bar: _Bar | None, splits: list[EffectiveSplit]) -> bool:
         """Stored before any later split could adjust it, or written restored."""
@@ -456,7 +483,7 @@ class SplitChecker:
     ) -> None:
         record = outcome.record
         day = _day(record.trade_date)
-        found = candidates(splits, day, self.fetched)
+        found = self._candidates(splits, day)
         unadjusted = record.unadjusted
         if found is not None and all(c.ratio == 1 for c in found):
             if unadjusted and not all(
@@ -509,6 +536,7 @@ class SplitChecker:
         anchor: dict | None = None
         if self._trusted(same, splits):
             anchor_bar, kind, base = same, "same_day", math.log(1 + SAME_DAY_TOLERANCE)
+            volume_base = math.log(VOLUME_SAME_DAY)
             on_day = [Candidate(Decimal(1), ())]
         else:
             index = bisect.bisect_left(open_days, day)
@@ -521,6 +549,7 @@ class SplitChecker:
                 fail("No trusted anchor: neither the stored day nor the previous trading day")
                 return
             anchor_bar, kind, base = previous, "previous_day", math.log(JUMP_THRESHOLD)
+            volume_base = math.log(VOLUME_PREVIOUS_DAY)
             on_day = candidates(splits, previous.trade_date, day) or []
         assert anchor_bar is not None and anchor_bar.close is not None
 
@@ -532,13 +561,9 @@ class SplitChecker:
             )
             if not agree:
                 continue
-            tolerance = (
-                base
-                if candidate.ratio == 1
-                else min(base, abs(math.log(float(candidate.ratio))) / 2)
-            )
+            allowed = tolerance(base, candidate, found)
             if any(
-                _log_gap(unadjusted["close"] * step.ratio, anchor_bar.close) <= tolerance
+                _log_gap(unadjusted["close"] * step.ratio, anchor_bar.close) <= allowed
                 for step in on_day
             ):
                 accepted = candidate
@@ -554,7 +579,7 @@ class SplitChecker:
             return
 
         bulk_volume, raw_volume = record.volume, unadjusted.get("volume")
-        decided = decide_volume(bulk_volume, raw_volume, accepted.ratio, anchor_bar.volume)
+        decided = decide_volume(bulk_volume, raw_volume, anchor_bar.volume, volume_base)
         if decided is None:
             fail(
                 "The volume cannot be decided between the bar and the unadjusted value",
