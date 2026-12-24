@@ -29,7 +29,7 @@ import math
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -46,8 +46,11 @@ from app.models.canonical import (
 from app.models.registry import HistoricalBackfillItem, HistoricalBackfillRequest, IngestionRun
 from app.services.dq.validators import DQIssueRecord
 from app.services.effective_calendar import effective_days
-from app.services.normalize.types import MappedRecord
 from app.utils import utc_now, uuid7
+
+if TYPE_CHECKING:
+    # Annotations only: the normalize package imports this module (#606).
+    from app.services.normalize.types import MappedRecord
 
 SPLIT_UNVERIFIED = "SPLIT_UNVERIFIED"
 SPLIT_UNADJUSTED_MISMATCH = "SPLIT_UNADJUSTED_MISMATCH"
@@ -62,10 +65,15 @@ AGREEMENT = 0.01
 SAME_DAY_TOLERANCE = 0.05
 # The stored bar of the day that lets an operator's backfill write a jump anyway.
 STORED_AGREEMENT = 0.02
-# How far a restored volume may be from its anchor's: a same-day bar is the same
-# session; the previous day's volume moves much more than its price.
+# How far a restored volume may be from its anchor's, and the share of the gap between
+# the two readings it must be within: a same-day bar is the same session; the previous
+# day's volume moves much more than its price, so it may be further off but must sit
+# clearly nearer one reading (ZNB 2026-12-17 fell 3.16x with a 1-for-8 split, leaving
+# the anchor between the two).
 VOLUME_SAME_DAY = 1.5
 VOLUME_PREVIOUS_DAY = 3.0
+VOLUME_SHARE_SAME_DAY = 1 / 2
+VOLUME_SHARE_PREVIOUS_DAY = 1 / 4
 DUPLICATE_SESSIONS = 3
 # Beyond this many ambiguous events a bar is not verifiable.
 MAX_AMBIGUOUS = 4
@@ -159,7 +167,7 @@ def _close(a: int, b: Decimal | int) -> bool:
 
 
 def decide_volume(
-    bulk: int | None, raw: int | None, reference: int | None, base: float
+    bulk: int | None, raw: int | None, reference: int | None, base: float, share: float
 ) -> tuple[int | None, str] | None:
     """The trade-time volume of a restored bar, and where it came from; None if undecidable.
 
@@ -168,7 +176,7 @@ def decide_volume(
     divides it by the ratio once more (AZI, DCX), or the file is adjusted and the
     endpoint right (BGL). The values alone cannot tell the two apart (trade-time files
     of 2026-10-27..12-18: 98 and 225 cases), so unless they agree the anchor's volume
-    decides: the one value within ``base`` (log) of it, and nearer than half the gap
+    decides: the one value within ``base`` (log) of it and within ``share`` of the gap
     between the two.
     """
     if bulk is None and raw is None:
@@ -179,7 +187,7 @@ def decide_volume(
         return bulk, "agree"
     if not reference:
         return None
-    tolerance = min(base, _log_gap(bulk + 1, raw + 1) / 2)
+    tolerance = min(base, _log_gap(bulk + 1, raw + 1) * share)
     for value, basis in ((bulk, "bulk"), (raw, "unadjusted")):
         if _log_gap(value + 1, reference + 1) < tolerance:
             return value, basis
@@ -536,7 +544,7 @@ class SplitChecker:
         anchor: dict | None = None
         if self._trusted(same, splits):
             anchor_bar, kind, base = same, "same_day", math.log(1 + SAME_DAY_TOLERANCE)
-            volume_base = math.log(VOLUME_SAME_DAY)
+            volume_rule = math.log(VOLUME_SAME_DAY), VOLUME_SHARE_SAME_DAY
             on_day = [Candidate(Decimal(1), ())]
         else:
             index = bisect.bisect_left(open_days, day)
@@ -549,7 +557,7 @@ class SplitChecker:
                 fail("No trusted anchor: neither the stored day nor the previous trading day")
                 return
             anchor_bar, kind, base = previous, "previous_day", math.log(JUMP_THRESHOLD)
-            volume_base = math.log(VOLUME_PREVIOUS_DAY)
+            volume_rule = math.log(VOLUME_PREVIOUS_DAY), VOLUME_SHARE_PREVIOUS_DAY
             on_day = candidates(splits, previous.trade_date, day) or []
         assert anchor_bar is not None and anchor_bar.close is not None
 
@@ -579,7 +587,7 @@ class SplitChecker:
             return
 
         bulk_volume, raw_volume = record.volume, unadjusted.get("volume")
-        decided = decide_volume(bulk_volume, raw_volume, anchor_bar.volume, volume_base)
+        decided = decide_volume(bulk_volume, raw_volume, anchor_bar.volume, *volume_rule)
         if decided is None:
             fail(
                 "The volume cannot be decided between the bar and the unadjusted value",

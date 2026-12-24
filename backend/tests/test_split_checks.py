@@ -36,6 +36,8 @@ from app.services.split_checks import (
     SPLIT_UNVERIFIED,
     VOLUME_PREVIOUS_DAY,
     VOLUME_SAME_DAY,
+    VOLUME_SHARE_PREVIOUS_DAY,
+    VOLUME_SHARE_SAME_DAY,
     Candidate,
     EffectiveSplit,
     candidates,
@@ -241,11 +243,12 @@ def test_effective_splits_take_the_next_trading_day_and_merge_repeated_listings(
     assert not explained(splits, MON, FRI)
 
 
-SAME_DAY, PREVIOUS_DAY = math.log(VOLUME_SAME_DAY), math.log(VOLUME_PREVIOUS_DAY)
+SAME_DAY = math.log(VOLUME_SAME_DAY), VOLUME_SHARE_SAME_DAY
+PREVIOUS_DAY = math.log(VOLUME_PREVIOUS_DAY), VOLUME_SHARE_PREVIOUS_DAY
 
 
 @pytest.mark.parametrize(
-    ("bulk", "raw", "reference", "base", "decided"),
+    ("bulk", "raw", "reference", "rule", "decided"),
     [
         (1000, 1000, None, SAME_DAY, (1000, "agree")),
         # The file kept the volume and the endpoint divided it by a 1-for-50 ratio (AZI).
@@ -256,15 +259,24 @@ SAME_DAY, PREVIOUS_DAY = math.log(VOLUME_SAME_DAY), math.log(VOLUME_PREVIOUS_DAY
         (1000, 50000, None, SAME_DAY, None),
         # A same-day anchor near neither (a preliminary volume).
         (1000, 2000, 300, SAME_DAY, None),
-        # The previous day's volume may be further off, but not past half the gap.
+        # The previous day's volume may be further off, but must sit clearly nearer one.
         (1000, 50000, 2500, PREVIOUS_DAY, (1000, "bulk")),
         (1000, 2000, 5000, PREVIOUS_DAY, None),
+        # ZNB 2026-12-17 (1-for-8): the volume fell 3.16x from the anchor's day, which
+        # sat between the file's 4.67M and the endpoint's 37.4M; the endpoint is wrong.
+        (4672044, 37376352, 14763562, PREVIOUS_DAY, None),
+        # The same day's anchor that near the endpoint would decide it.
+        (4672044, 37376352, 30000000, SAME_DAY, (37376352, "unadjusted")),
+        # Previous-day cases of the 2026-12-08..17 staging backfill that stay decided
+        # (AZI, COOT 2026-12-17).
+        (34231, 1711550, 3249900, PREVIOUS_DAY, (1711550, "unadjusted")),
+        (1155632, 92450560, 107911600, PREVIOUS_DAY, (92450560, "unadjusted")),
         (None, 1000, 1000, SAME_DAY, None),
         (None, None, 1000, SAME_DAY, (None, "none")),
     ],
 )
-def test_the_volume_of_a_restored_bar(bulk, raw, reference, base, decided):
-    assert decide_volume(bulk, raw, reference, base) == decided
+def test_the_volume_of_a_restored_bar(bulk, raw, reference, rule, decided):
+    assert decide_volume(bulk, raw, reference, *rule) == decided
 
 
 def test_a_candidate_must_be_nearer_the_anchor_than_any_other_reading():
@@ -645,3 +657,27 @@ async def test_a_dates_unwritten_members_are_counted_by_reason(test_session, dat
         MON: {"split_unverified": 2, "price_jump": 1, "no_data": 1},
         TUE: None,
     }
+
+
+@pytest.mark.parametrize(
+    "module",
+    ["app.services.split_audit", "app.services.split_checks", "app.services.dq.validators"],
+)
+def test_the_split_modules_import_on_their_own(module):
+    # The audit script imports split_audit first; a cycle through the normalize package
+    # failed it on staging (2026-12-24). A fresh interpreter sees the real import order.
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from tests.script_env import script_env
+
+    backend = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-c", f"import {module}"],
+        cwd=backend,
+        env={**script_env(), "PYTHONPATH": str(backend), "DEBUG": "true"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
