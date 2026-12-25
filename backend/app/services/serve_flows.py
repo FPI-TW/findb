@@ -256,6 +256,12 @@ def _flow_fields(
     }
 
 
+# TWSE and TPEx warrant codes: six characters, `03`-`08` or `7` first, a digit or a letter
+# last (`030001`, `03011T`, `72572U`). Checked against 2022-2026 tables, it matches exactly
+# the codes TWSE T86 `ALLBUT0999` and TPEx dailyTrade `sect=EW` leave out.
+TW_WARRANT_PATTERN = r"^(0[3-8][0-9]{3}|7[0-9]{4})[0-9A-Z]$"
+
+
 async def rank_institutional_flows(
     db: AsyncSession,
     *,
@@ -293,7 +299,7 @@ async def rank_institutional_flows(
         column > 0 if side == "buy" else column < 0,
     ]
     if not include_warrants:
-        filters.append(InstitutionalFlowStock.instrument_id.is_not(None))
+        filters.append(~InstitutionalFlowStock.symbol.regexp_match(TW_WARRANT_PATTERN))
     total_records = int(
         await db.scalar(select(func.count()).select_from(InstitutionalFlowStock).where(*filters))
         or 0
