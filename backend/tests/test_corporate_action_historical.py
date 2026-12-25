@@ -331,3 +331,70 @@ async def test_a_backfilled_date_freezes_both_tables_and_repairs_the_daily_plan(
     assert await _summary(test_session, plan_id) == (2, 0, 0, 0, 0)
     await refresh_plan_summary(test_session, plan_id)
     assert await _summary(test_session, plan_id) == (2, 0, 0, 0, 0)
+
+
+def _publication(table: str) -> CorporateActionPublication:
+    return CorporateActionPublication(
+        publication_id=uuid7(),
+        table_name=table,
+        trade_date=DAY,
+        window_start=WINDOW[0],
+        window_end=WINDOW[1],
+        dataset_key=DATASET,
+        source="fmp",
+        source_fetched_at=NOW,
+        source_raw_sha256=SHA,
+        rows_sha256=SHA,
+        row_count=0,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_date_backfills_only_the_tables_it_has_not_stored(test_session, monkeypatch):
+    """A gaps backfill skips a table whose fetch of the date is stored (#606)."""
+    await _setup(test_session, monkeypatch)
+    test_session.add(_publication("splits"))
+    await test_session.commit()
+
+    assert await historical_backfill.preview_member_counts(
+        test_session, provider="fmp", dataset_key=DATASET, days=[DAY]
+    ) == {DAY: 1}
+    request, _ = await historical_backfill.create_request(
+        test_session,
+        provider="fmp",
+        dataset_key=DATASET,
+        start_date=DAY,
+        end_date=DAY,
+        request_key="calendar-gaps",
+        created_by="owner",
+        member_scope="gaps",
+    )
+    snapshot = request.universe_snapshot
+    assert snapshot["selection"] == {"mode": "gaps"}
+    assert snapshot["dates"][DAY.isoformat()]["selected"] == ["dividends"]
+    # A full refetch still takes both tables, to pick up the provider's revisions.
+    full, _ = await historical_backfill.create_request(
+        test_session,
+        provider="fmp",
+        dataset_key=DATASET,
+        start_date=DAY,
+        end_date=DAY,
+        request_key="calendar-all",
+        created_by="owner",
+        member_scope="all",
+    )
+    assert "selection" not in full.universe_snapshot
+    await test_session.commit()
+
+    test_session.add(_publication("dividends"))
+    await test_session.commit()
+    assert await historical_backfill.preview_member_counts(
+        test_session, provider="fmp", dataset_key=DATASET, days=[DAY]
+    ) == {DAY: 0}
+
+
+def test_a_calendar_table_is_not_a_symbol_to_choose():
+    assert historical_backfill.member_selection_feed("fmp", DATASET)
+    assert not historical_backfill.symbol_selection_feed("fmp", DATASET)
+    with pytest.raises(historical_backfill.HistoricalBackfillScopeError):
+        historical_backfill.resolve_member_scope("fmp", DATASET, ["dividends"], "symbols")

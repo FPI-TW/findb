@@ -149,6 +149,7 @@ def build_artifacts(catalog: ProviderCatalog) -> dict[Path, str]:
         "exchange_daily_quote",
         "institutional_flow_summary",
         "institutional_flow_stock",
+        "corporate_action_calendar",
     }
     daily_selection_datasets = sorted(
         {
@@ -158,13 +159,15 @@ def build_artifacts(catalog: ProviderCatalog) -> dict[Path, str]:
             and feed.get("historical_cohort") in {"dated_release", "current_release"}
         }
     )
-    # TWSE and TPEx feeds have one member per date: nothing for a symbol list to choose.
+    # TWSE and TPEx feeds have one member per date, and a corporate action date its two
+    # calendar tables: nothing for a symbol list to choose.
     symbol_selection_datasets = sorted(
         {
             feed["dataset_key"]
             for feed in data["feeds"]
             if feed["dataset_key"] in daily_selection_datasets
             and feed["provider"] not in {"twse", "tpex"}
+            and feed["contract"]["schema_id"] != "corporate_action_calendar"
         }
         | set(intraday_datasets)
     )

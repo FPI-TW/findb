@@ -284,6 +284,8 @@ OTC 代號整天沒寫入；而且 `CORPORATE_ACTION_TABLE_REJECTED` 漏列在 `
 - 每個日期凍結建立回補當下名單的兩張表（`splits`、`dividends`），逐表以 `backfill` 交付、以成員結果完成，與三大法人表相同
   （`corporate_action_calendar` 在 `eod_completion.MEMBER_EOD_SCHEMAS`）。寫入的表會補上該日 daily 計畫缺的成員。
 - 回補不刪除範圍外的事件，可以重跑。
+- 成員範圍與其他 `current_release` feed 相同：預設只補缺口（該日該表沒有已存的抓取紀錄），`all` 整批重抓以取得
+  FMP 的修訂；成員是兩張表，不接受代號清單（2026-12-25 補上，原本一律整批重抓）。
 - 回補完成後，每日抓取的 90 天範圍負責之後的修訂；更早的事件若要複核，重送該段回補即可。
 
 ### Serve
