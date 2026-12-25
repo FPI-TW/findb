@@ -20,8 +20,9 @@ evidence = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(evidence)
 
 
-@pytest.fixture
-def native_case(tmp_path, monkeypatch):
+@pytest.fixture(params=["json"])
+def native_case(tmp_path, monkeypatch, request):
+    kind = request.param
     state = FullMarketState(tmp_path / "state.sqlite3")
     state.bind_profile("full_market")
     plan = {
@@ -42,7 +43,9 @@ def native_case(tmp_path, monkeypatch):
     state.record_plan(plan, "twelve_data")
     raw = b'{"native":1}'
     digest = hashlib.sha256(raw).hexdigest()
-    ref = "r2://" + "a" * 32 + "/fixture-raw/twelve_data/us_equity_eod/symbol/" + digest + ".json"
+    ref = (
+        "r2://" + "a" * 32 + "/fixture-raw/twelve_data/us_equity_eod/symbol/" + digest + "." + kind
+    )
     request = {
         "source": "twelve_data",
         "dataset_key": "us_equity_eod",
@@ -103,7 +106,9 @@ def native_case(tmp_path, monkeypatch):
     )
 
 
+@pytest.mark.parametrize("native_case", ["json", "csv.gz", "parquet"], indirect=True)
 def test_verified_native_checkpoint_and_exact_raw_bytes(native_case):
+    """A JSON response, FMP's market file or FinLab's Parquet file is read back byte for byte."""
     state, spec, stream, calls = native_case
     before = state.prepared("fp1:part:A")
     result = evidence.export(spec)
@@ -169,3 +174,11 @@ def test_governor_keeps_unknown_liability_and_official_usage(native_case):
     assert result["recent_operations"][0]["outcome"] == "unknown"
     with state.connection() as db:
         assert db.execute("SELECT status FROM acquisition_intent").fetchone()[0] == "unknown"
+
+
+@pytest.mark.parametrize("native_case", ["csv"], indirect=True)
+def test_a_provider_file_of_another_kind_is_rejected_before_r2(native_case):
+    _, spec, _, calls = native_case
+    with pytest.raises(ValueError, match="identity"):
+        evidence.export(spec)
+    assert not calls
