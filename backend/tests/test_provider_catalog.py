@@ -831,3 +831,27 @@ def test_only_refreshed_market_eod_feeds_deliver_unlisted_symbols(declaration):
         feed["unlisted_symbols"] = "deliver"
         with pytest.raises(ValidationError, match="only refreshed market_eod"):
             ProviderCatalog.model_validate(changed)
+
+
+def _ts_list(ui: str, name: str) -> set[str]:
+    block = ui.split(f"export const {name}: readonly string[] = [", 1)[1].split("]", 1)[0]
+    return {line.strip().strip(",").strip('"') for line in block.splitlines() if line.strip()}
+
+
+def test_dashboard_backfill_scopes_match_the_backend_rules():
+    """The Dashboard offers a scope exactly when Source accepts it (#606: corporate actions)."""
+    from app.services.historical_backfill import member_selection_feed, symbol_selection_feed
+
+    catalog = load_catalog(ROOT / CATALOG_PATH, contracts_dir=ROOT / "contracts")
+    ui = build_artifacts(catalog)[Path("dashboard/src/lib/generated/provider-catalog.ts")]
+    feeds = [feed for feed in catalog.feeds if feed.lifecycle != "retired"]
+    daily = {
+        feed.dataset_key
+        for feed in feeds
+        if feed.frequency == "daily" and member_selection_feed(feed.provider, feed.dataset_key)
+    }
+    assert _ts_list(ui, "DAILY_SELECTION_DATASETS") == daily
+    assert "us_corporate_action" in daily
+    assert _ts_list(ui, "SYMBOL_SELECTION_DATASETS") == {
+        feed.dataset_key for feed in feeds if symbol_selection_feed(feed.provider, feed.dataset_key)
+    }

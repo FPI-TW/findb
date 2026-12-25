@@ -263,11 +263,20 @@ MemberScope = Literal["gaps", "symbols", "all"]
 
 # Member-keyed contracts whose historical dates can fetch only their gaps (#827).
 _DAILY_SELECTION_SCHEMAS = frozenset(
-    {"market_eod", "exchange_daily_quote", "institutional_flow_summary", "institutional_flow_stock"}
+    {
+        "market_eod",
+        "exchange_daily_quote",
+        "institutional_flow_summary",
+        "institutional_flow_stock",
+        # FMP's split and dividend tables, one stored fetch per table and day (#606).
+        "corporate_action_calendar",
+    }
 )
 # One fixed member per date (an index or an exchange's table): a date is a gap or
 # not as a whole, so a symbol list has nothing to choose.
 _SINGLE_MEMBER_PROVIDERS = frozenset({"twse", "tpex"})
+# Fixed table members, not symbols: a symbol list has nothing to choose either.
+_TABLE_MEMBER_SCHEMAS = frozenset({"corporate_action_calendar"})
 
 
 def member_selection_feed(provider: str, dataset_key: str) -> bool:
@@ -289,7 +298,13 @@ def member_selection_feed(provider: str, dataset_key: str) -> bool:
 
 def symbol_selection_feed(provider: str, dataset_key: str) -> bool:
     """Selection feeds that also take a chosen symbol list."""
-    return member_selection_feed(provider, dataset_key) and provider not in _SINGLE_MEMBER_PROVIDERS
+    feed = catalog_feed(provider, dataset_key)
+    return (
+        member_selection_feed(provider, dataset_key)
+        and provider not in _SINGLE_MEMBER_PROVIDERS
+        and feed is not None
+        and feed.contract.schema_id not in _TABLE_MEMBER_SCHEMAS
+    )
 
 
 def full_refetch_feed(provider: str, dataset_key: str) -> bool:

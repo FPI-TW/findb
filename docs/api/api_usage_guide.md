@@ -670,7 +670,7 @@ Admin 計畫查詢支援 `dataset_key` 與 `trade_date`；指定任一 `page/pag
     [以 historical 回補 Full 缺漏](../operations/full_market.md#以-historical-回補-full-缺漏twelve-datafinlab)；
     FactSet、HKEX、FMP、TWSE／TPEx 以建立時的現行名單為準，每個日期一樣只抓該日的缺口。
   - TAIFEX 期貨的成員來自當日報表，一律抓全部，只接受不帶或 `all`。
-  - TWSE／TPEx 每個日期只有一個成員，不接受 `symbols`。
+  - TWSE／TPEx 每個日期只有一個成員，`us_corporate_action` 的成員是分割與股息兩張表，兩者都不接受 `symbols`。
   - 範圍不符時建立回 422，預覽的 `scope_reason` 依情況為：
     - `symbols_unsupported`：feed 不接受代號清單；
     - `gaps_unsupported`：feed 不能只補缺口；

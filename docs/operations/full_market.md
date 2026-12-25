@@ -965,10 +965,11 @@ mapped 成員時拒絕建立。
   有缺口的日期仍下載整表、只送選中的成員；選取範圍的日期不送名單外代號（見下方補查段落）。
 - 缺口以建立當下為準；建立後才補上的成員仍會再抓一次。同一個 `request_key` 帶不同範圍回 409。
 
-FactSet `hk_equity_eod`、HKEX `hk_equity_official_eod`、FMP 三條指數與 TWSE／TPEx 的指數、三大法人表
-（`current_release`）適用同一套範圍：缺口以建立時的現行名單逐日計算，只選已對上（mapped）的成員；三大法人表的
-「已有資料」是該日已有同一 provider 的發布紀錄。整天沒有缺口的日期直接 `skipped_no_members`；有缺口的日期照常
-下載整表或報表，但只送缺口成員。TWSE／TPEx 每個日期只有一個成員，不接受代號清單。FMP 前一交易日重抓（#680）
+FactSet `hk_equity_eod`、HKEX `hk_equity_official_eod`、FMP 三條指數、FMP 公司行動行事曆（`us_corporate_action`）
+與 TWSE／TPEx 的指數、三大法人表（`current_release`）適用同一套範圍：缺口以建立時的現行名單逐日計算，只選已對上
+（mapped）的成員；三大法人表的「已有資料」是該日已有同一 provider 的發布紀錄，公司行動是該日該表已存的抓取紀錄
+（`corporate_action_publication`）。整天沒有缺口的日期直接 `skipped_no_members`；有缺口的日期照常下載整表或報表，
+但只送缺口成員。TWSE／TPEx 每個日期只有一個成員、公司行動的成員是兩張表，都不接受代號清單。FMP 前一交易日重抓（#680）
 固定全部重抓以更新成交量。TAIFEX 期貨（`daily_report`）的成員來自當日報表，一律整份回補。
 FactSet 的缺口另外排除 HKEX 已證明當天停牌或無成交的成員：也就是 FactSet 結算時會引用的同一份 HKEX 證據
 （daily plan 的 `no_data/halted`、`no_data/no_trade`，或 HKEX 回補日期引用日報的 `no_data`，#849）。
