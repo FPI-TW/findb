@@ -19,6 +19,7 @@ vi.mock("./auth.server", () => ({
 }))
 import { createUser } from "./admin-governance.functions"
 import { calendarJsonRequest } from "./calendar.server"
+import { confirmSymbolChangeCandidate } from "./symbol-change.functions"
 import { DashboardAuthenticationError } from "./auth-errors"
 
 beforeEach(() => {
@@ -46,6 +47,13 @@ describe("governance and calendar protected mutation transport", () => {
         { expected_revision: 1 },
         ["owner"]
       ),
+    () =>
+      confirmSymbolChangeCandidate({
+        data: {
+          candidateId: "019565d2-f838-7c91-85c1-72d4d7bbbe90",
+          evidence: "https://example.com/notice",
+        },
+      }),
   ]
   it.each(actions)(
     "signals local rejected sessions before attempting upstream writes",
@@ -89,4 +97,44 @@ describe("governance and calendar protected mutation transport", () => {
       )
     }
   )
+})
+
+describe("symbol change candidate decisions", () => {
+  it("are refused locally for a non-owner and keep the API's conflict reason", async () => {
+    const transport = vi.fn()
+    vi.stubGlobal("fetch", transport)
+    const decide = () =>
+      confirmSymbolChangeCandidate({
+        data: {
+          candidateId: "019565d2-f838-7c91-85c1-72d4d7bbbe90",
+          evidence: "https://example.com/notice",
+        },
+      })
+    session.require.mockResolvedValue({
+      token: "fixture-session",
+      user: { role: "operator" },
+    })
+    await expect(decide()).rejects.toThrow("沒有執行此操作的權限。")
+    expect(transport).not.toHaveBeenCalled()
+
+    session.require.mockResolvedValue({
+      token: "fixture-session",
+      user: { role: "owner" },
+    })
+    transport.mockResolvedValue(
+      Response.json(
+        { detail: "Symbol change candidate is already decided" },
+        { status: 409 }
+      )
+    )
+    await expect(decide()).rejects.toThrow(
+      "Symbol change candidate is already decided"
+    )
+    expect(transport.mock.calls[0]?.[0].toString()).toBe(
+      "http://fixture.internal/api/v1/admin/symbol-change-candidates/019565d2-f838-7c91-85c1-72d4d7bbbe90/confirm"
+    )
+    expect(JSON.parse(transport.mock.calls[0]?.[1].body as string)).toEqual({
+      evidence: "https://example.com/notice",
+    })
+  })
 })
