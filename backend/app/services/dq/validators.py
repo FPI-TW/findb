@@ -2,10 +2,12 @@
 Data Quality validators.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -14,8 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.canonical import CorporateAction, MarketDataEOD
 from app.services.index_quality import close_only
-from app.services.normalize.types import EODLikeRecord, MarketMinuteRecord
 from app.services.ohlc_range import ohlc_range_severity
+
+if TYPE_CHECKING:
+    # Annotations only: importing the normalize package here would load its base
+    # module, which imports this one, and break any import that starts here.
+    from app.services.normalize.types import EODLikeRecord, MarketMinuteRecord
 
 
 @dataclass
