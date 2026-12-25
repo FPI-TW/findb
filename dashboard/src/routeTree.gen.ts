@@ -23,6 +23,7 @@ import { Route as AuthenticatedOperationsCredentialsRouteImport } from './routes
 import { Route as AuthenticatedOperationsDeliveriesRouteImport } from './routes/_authenticated/operations.deliveries'
 import { Route as AuthenticatedOperationsQualityRouteImport } from './routes/_authenticated/operations.quality'
 import { Route as AuthenticatedOperationsRawPayloadsRouteImport } from './routes/_authenticated/operations.raw-payloads'
+import { Route as AuthenticatedOperationsSymbolChangesRouteImport } from './routes/_authenticated/operations.symbol-changes'
 import { Route as AuthenticatedOperationsUsersRouteImport } from './routes/_authenticated/operations.users'
 
 const IndexRoute = IndexRouteImport.update({
@@ -103,6 +104,12 @@ const AuthenticatedOperationsRawPayloadsRoute =
     path: '/raw-payloads',
     getParentRoute: () => AuthenticatedOperationsRoute,
   } as any)
+const AuthenticatedOperationsSymbolChangesRoute =
+  AuthenticatedOperationsSymbolChangesRouteImport.update({
+    id: '/symbol-changes',
+    path: '/symbol-changes',
+    getParentRoute: () => AuthenticatedOperationsRoute,
+  } as any)
 const AuthenticatedOperationsUsersRoute =
   AuthenticatedOperationsUsersRouteImport.update({
     id: '/users',
@@ -123,6 +130,7 @@ export interface FileRoutesByFullPath {
   '/operations/deliveries': typeof AuthenticatedOperationsDeliveriesRoute
   '/operations/quality': typeof AuthenticatedOperationsQualityRoute
   '/operations/raw-payloads': typeof AuthenticatedOperationsRawPayloadsRoute
+  '/operations/symbol-changes': typeof AuthenticatedOperationsSymbolChangesRoute
   '/operations/users': typeof AuthenticatedOperationsUsersRoute
   '/operations/': typeof AuthenticatedOperationsIndexRoute
 }
@@ -138,6 +146,7 @@ export interface FileRoutesByTo {
   '/operations/deliveries': typeof AuthenticatedOperationsDeliveriesRoute
   '/operations/quality': typeof AuthenticatedOperationsQualityRoute
   '/operations/raw-payloads': typeof AuthenticatedOperationsRawPayloadsRoute
+  '/operations/symbol-changes': typeof AuthenticatedOperationsSymbolChangesRoute
   '/operations/users': typeof AuthenticatedOperationsUsersRoute
   '/operations': typeof AuthenticatedOperationsIndexRoute
 }
@@ -156,6 +165,7 @@ export interface FileRoutesById {
   '/_authenticated/operations/deliveries': typeof AuthenticatedOperationsDeliveriesRoute
   '/_authenticated/operations/quality': typeof AuthenticatedOperationsQualityRoute
   '/_authenticated/operations/raw-payloads': typeof AuthenticatedOperationsRawPayloadsRoute
+  '/_authenticated/operations/symbol-changes': typeof AuthenticatedOperationsSymbolChangesRoute
   '/_authenticated/operations/users': typeof AuthenticatedOperationsUsersRoute
   '/_authenticated/operations/': typeof AuthenticatedOperationsIndexRoute
 }
@@ -174,6 +184,7 @@ export interface FileRouteTypes {
     | '/operations/deliveries'
     | '/operations/quality'
     | '/operations/raw-payloads'
+    | '/operations/symbol-changes'
     | '/operations/users'
     | '/operations/'
   fileRoutesByTo: FileRoutesByTo
@@ -189,6 +200,7 @@ export interface FileRouteTypes {
     | '/operations/deliveries'
     | '/operations/quality'
     | '/operations/raw-payloads'
+    | '/operations/symbol-changes'
     | '/operations/users'
     | '/operations'
   id:
@@ -206,6 +218,7 @@ export interface FileRouteTypes {
     | '/_authenticated/operations/deliveries'
     | '/_authenticated/operations/quality'
     | '/_authenticated/operations/raw-payloads'
+    | '/_authenticated/operations/symbol-changes'
     | '/_authenticated/operations/users'
     | '/_authenticated/operations/'
   fileRoutesById: FileRoutesById
@@ -317,6 +330,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedOperationsRawPayloadsRouteImport
       parentRoute: typeof AuthenticatedOperationsRoute
     }
+    '/_authenticated/operations/symbol-changes': {
+      id: '/_authenticated/operations/symbol-changes'
+      path: '/symbol-changes'
+      fullPath: '/operations/symbol-changes'
+      preLoaderRoute: typeof AuthenticatedOperationsSymbolChangesRouteImport
+      parentRoute: typeof AuthenticatedOperationsRoute
+    }
     '/_authenticated/operations/users': {
       id: '/_authenticated/operations/users'
       path: '/users'
@@ -335,6 +355,7 @@ interface AuthenticatedOperationsRouteChildren {
   AuthenticatedOperationsDeliveriesRoute: typeof AuthenticatedOperationsDeliveriesRoute
   AuthenticatedOperationsQualityRoute: typeof AuthenticatedOperationsQualityRoute
   AuthenticatedOperationsRawPayloadsRoute: typeof AuthenticatedOperationsRawPayloadsRoute
+  AuthenticatedOperationsSymbolChangesRoute: typeof AuthenticatedOperationsSymbolChangesRoute
   AuthenticatedOperationsUsersRoute: typeof AuthenticatedOperationsUsersRoute
   AuthenticatedOperationsIndexRoute: typeof AuthenticatedOperationsIndexRoute
 }
@@ -354,6 +375,8 @@ const AuthenticatedOperationsRouteChildren: AuthenticatedOperationsRouteChildren
     AuthenticatedOperationsQualityRoute: AuthenticatedOperationsQualityRoute,
     AuthenticatedOperationsRawPayloadsRoute:
       AuthenticatedOperationsRawPayloadsRoute,
+    AuthenticatedOperationsSymbolChangesRoute:
+      AuthenticatedOperationsSymbolChangesRoute,
     AuthenticatedOperationsUsersRoute: AuthenticatedOperationsUsersRoute,
     AuthenticatedOperationsIndexRoute: AuthenticatedOperationsIndexRoute,
   }

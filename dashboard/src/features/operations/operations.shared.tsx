@@ -3,6 +3,7 @@ import { Link, Outlet, useNavigate } from "@tanstack/react-router"
 import { useServerFn } from "@tanstack/react-start"
 import {
   Archive,
+  ArrowRightLeft,
   CalendarClock,
   CheckCircle2,
   Clock3,
@@ -324,6 +325,12 @@ const navigation = [
     to: "/operations/corrections",
     label: "修正稽核",
     icon: Archive,
+    exact: false,
+  },
+  {
+    to: "/operations/symbol-changes",
+    label: "改代號",
+    icon: ArrowRightLeft,
     exact: false,
   },
   {
