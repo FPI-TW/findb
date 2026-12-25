@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
@@ -16,6 +17,7 @@ from app.models.institutional_flow import (
     InstitutionalFlowSummary,
 )
 from app.models.registry import DatasetRegistry
+from app.services.serve_flows import TW_WARRANT_PATTERN
 from app.utils import uuid7
 from tests.test_serve_api import assert_error, dataset, instrument
 
@@ -371,12 +373,39 @@ async def test_rankings_rank_by_the_chosen_investor_with_stable_ties(
 
 
 @pytest.mark.asyncio
-async def test_rankings_list_only_findb_instruments_by_default(client: AsyncClient, seeded) -> None:
+async def test_rankings_leave_out_only_warrants_by_default(client: AsyncClient, seeded) -> None:
+    """Like the exchanges' own rankings: a security FinDB has no instrument for is ranked."""
     response = await client.get(RANKINGS, params={"trade_date": "2026-11-20"})
-    assert ranked(response) == [(1, "2330", 505)]
+    assert ranked(response) == [(1, "2330", 505), (2, "6488", 305)]
+    assert response.json()["data"][1]["instrument"] is None
     assert response.json()["pagination"]["page_size"] == 10
     sells = await client.get(RANKINGS, params={"trade_date": "2026-11-20", "side": "sell"})
-    assert ranked(sells) == []
+    assert ranked(sells) == [(1, "2317", -795)]
+
+
+@pytest.mark.parametrize(
+    ("symbol", "warrant"),
+    [
+        ("030001", True),
+        ("089999", True),
+        ("03011T", True),
+        ("700024", True),
+        ("72572U", True),
+        ("2330", False),
+        ("0050", False),
+        ("009830", False),
+        ("00632R", False),
+        ("00679B", False),
+        ("01007T", False),
+        ("020000", False),
+        ("02001L", False),
+        ("2881A", False),
+        ("911608", False),
+        ("6488", False),
+    ],
+)
+def test_warrants_are_told_apart_by_their_code(symbol: str, warrant: bool) -> None:
+    assert (re.fullmatch(TW_WARRANT_PATTERN[1:-1], symbol) is not None) is warrant
 
 
 @pytest.mark.asyncio
