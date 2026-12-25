@@ -624,6 +624,13 @@ def test_the_equity_list_is_the_official_directories_under_fmps_symbols() -> Non
         ("BRK.B", "BRK-B", "XNYS", "mapped"),
         ("BGR", "BGR", "XNYS", "mapped"),
     ]
+    # Each member carries the directory's security name, for Source's symbol change
+    # candidates (#919).
+    assert [member["name"] for member in snapshot.members] == [
+        "Apple Inc. - Common Stock",
+        "Berkshire Hathaway Inc. Class B Common Stock",
+        "BlackRock Energy and Resources Trust",
+    ]
     # The snapshots are stored with the dataset of the provider that read them.
     for url in NASDAQ_URLS:
         assert official_snapshot_dataset(url, [EQUITY_DATASET, "us_index_eod"]) == EQUITY_DATASET

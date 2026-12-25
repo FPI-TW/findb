@@ -26,12 +26,14 @@ from findb_fetcher.full_market_errors import (
     retryable_http_status,
 )
 from findb_fetcher.full_market_universe import (
+    MEMBER_NAME_LENGTH,
     NASDAQ_HALTS_URL,
     NASDAQ_URLS,
     canonical_bytes,
     checksum,
     nasdaq_effective_date,
     nasdaq_halt_evidence,
+    nasdaq_security_names,
     parse_nasdaq,
 )
 from findb_fetcher.provider_adapters.base import (
@@ -318,9 +320,16 @@ class FMPAdapter(ProviderAdapter):
             raise ReadinessBlockedError(
                 "Nasdaq official directories have different effective dates"
             )
+        # The directories' security names let Source find a listing that only
+        # changed its symbol (#919); they are not part of the list's identity.
+        names = nasdaq_security_names(snapshots[NASDAQ_URLS[0]]) | nasdaq_security_names(
+            snapshots[NASDAQ_URLS[1]], other=True
+        )
         for member in members:
             member["provider_symbol"] = fmp_symbol(member["symbol"])
             member["mapping_status"] = "mapped"
+            if name := " ".join(names.get(member["symbol"], "").split())[:MEMBER_NAME_LENGTH]:
+                member["name"] = name
         return UniverseSnapshot(next(iter(dates)), members, snapshots)
 
     def _calendar_universe(self, context: UniverseContext) -> UniverseSnapshot:

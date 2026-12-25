@@ -289,6 +289,10 @@ def parse_nasdaq(raw: bytes, *, other: bool = False) -> list[dict[str, Any]]:
     return members
 
 
+# Longest member name Source keeps (``UniverseMemberInput.name``, #919).
+MEMBER_NAME_LENGTH = 200
+
+
 def nasdaq_security_names(raw: bytes, *, other: bool = False) -> dict[str, str]:
     """Official security names, which members leave out of the published contract."""
     column = "ACT Symbol" if other else "Symbol"
