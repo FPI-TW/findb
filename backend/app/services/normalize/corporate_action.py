@@ -54,6 +54,7 @@ TABLE_STALE = "CORPORATE_ACTION_TABLE_STALE"
 SPLIT_RATIO_ONE = "CORPORATE_ACTION_SPLIT_RATIO_ONE"
 DIVIDEND_LARGE = "CORPORATE_ACTION_DIVIDEND_LARGE"
 EX_DATE_CLOSED = "CORPORATE_ACTION_EX_DATE_NOT_TRADING_DAY"
+EVENT_REPEATED = "CORPORATE_ACTION_EVENT_REPEATED"
 
 SPLIT = "split"
 CASH_DIVIDEND = "cash_dividend"
@@ -177,9 +178,18 @@ def _cash(value: Any, *, where: Mapping[str, Any]) -> Decimal:
     return amount
 
 
+@dataclass(frozen=True)
+class CalendarRows:
+    """A table's events, and the events it lists more than once with different values."""
+
+    events: list[CalendarEvent]
+    # Every row of a symbol, category and day listed twice; none of them is written.
+    repeated: dict[tuple[str, str, date], list[CalendarEvent]]
+
+
 def read_calendar_rows(
     body: bytes, *, table: str, row_count: int, window_start: date, window_end: date
-) -> list[CalendarEvent]:
+) -> CalendarRows:
     """The rows object as published by the table's layout, checked row by row."""
     columns = [column.name for column in CORPORATE_ACTION_COLUMNS[table]]
     try:
@@ -194,8 +204,7 @@ def read_calendar_rows(
     if not isinstance(rows, list) or len(rows) != row_count:
         raise TableRejectedError("row_count", {"declared": row_count})
     pattern = re.compile(CORPORATE_ACTION_SYMBOL_PATTERN)
-    events: list[CalendarEvent] = []
-    seen: set[tuple[str, str, date]] = set()
+    listed: dict[tuple[str, str, date], list[CalendarEvent]] = {}
     for position, row in enumerate(rows):
         if not isinstance(row, list) or len(row) != len(columns):
             raise TableRejectedError("row_shape", {"row": position})
@@ -245,15 +254,13 @@ def read_calendar_rows(
                 ),
                 extra={"frequency": frequency},
             )
-        if event.key in seen:
-            # Never summed: two rows of one category on one day are a source error.
-            raise TableRejectedError(
-                "event_repeated",
-                {"symbol": provider_symbol, "ex_date": str(ex_date), "type": event.action_type},
-            )
-        seen.add(event.key)
-        events.append(event)
-    return events
+        listed.setdefault(event.key, []).append(event)
+    # Never summed or chosen: two rows of one category on one day are a source error
+    # of that symbol and day only, so the rest of the table is still written (#606).
+    return CalendarRows(
+        events=[found[0] for found in listed.values() if len(found) == 1],
+        repeated={key: found for key, found in listed.items() if len(found) > 1},
+    )
 
 
 # Stored fields an event's listing sets; a change of any is a revision.
@@ -471,7 +478,7 @@ class CorporateActionCalendarNormalizer(BaseNormalizer):
             )
             return
         try:
-            events = read_calendar_rows(
+            calendar = read_calendar_rows(
                 body,
                 table=table.symbol,
                 row_count=table.row_count,
@@ -486,17 +493,31 @@ class CorporateActionCalendarNormalizer(BaseNormalizer):
 
         fetched_at = ensure_utc(self.dataset_config["_ingest_fetched_at"])
         source = str(self.dataset_config.get("_ingest_source") or run.source)
-        instruments = await self._instruments({event.symbol for event in events})
-        linked: dict[tuple[UUID, str, date], CalendarEvent] = {}
-        for event in events:
+        events = calendar.events
+        instruments = await self._instruments(
+            {event.symbol for event in events} | {key[0] for key in calendar.repeated}
+        )
+
+        def instrument_of(event: CalendarEvent) -> UUID | None:
             found = instruments.get(event.symbol)
             if found is None:
-                continue
+                return None
             instrument_id, first_price = found
             if first_price is None or event.ex_date < first_price:
                 # Possibly an earlier company's event under a reused symbol.
-                continue
-            linked[(instrument_id, event.action_type, event.ex_date)] = event
+                return None
+            return instrument_id
+
+        linked: dict[tuple[UUID, str, date], CalendarEvent] = {}
+        for event in events:
+            if (instrument_id := instrument_of(event)) is not None:
+                linked[(instrument_id, event.action_type, event.ex_date)] = event
+        # A repeated event of a FinDB listing keeps what is stored and is reported;
+        # one FinDB does not hold is left out like any other unlinked row.
+        held: dict[tuple[UUID, str, date], list[CalendarEvent]] = {}
+        for found in calendar.repeated.values():
+            if (instrument_id := instrument_of(found[0])) is not None:
+                held[(instrument_id, found[0].action_type, found[0].ex_date)] = found
 
         action_types = TABLE_ACTION_TYPES[table.symbol]
         stored_rows = (
@@ -546,7 +567,10 @@ class CorporateActionCalendarNormalizer(BaseNormalizer):
             if row.withdrawn_at is None and older(row) and row.first_seen_at is not None
         ]
         withdrawing = [
-            row for row in listed if (row.instrument_id, row.action_type, row.ex_date) not in linked
+            row
+            for row in listed
+            if (key := (row.instrument_id, row.action_type, row.ex_date)) not in linked
+            and key not in held
         ]
         if len(listed) >= WITHDRAWAL_GUARD_MIN_EVENTS and Decimal(
             len(withdrawing)
@@ -625,6 +649,26 @@ class CorporateActionCalendarNormalizer(BaseNormalizer):
             row.updated_at = now
         await self.db.flush()
         await self._warn(result, run.run_id, table, revised)
+        for (instrument_id, _, ex_date), found in held.items():
+            await self._issue(
+                result,
+                run.run_id,
+                issue_type=EVENT_REPEATED,
+                severity="warning",
+                description="The table lists one event more than once; none was written",
+                table=table.symbol,
+                trade_date=table.trade_date,
+                detail={
+                    "event_symbol": found[0].provider_symbol,
+                    "ex_date": ex_date.isoformat(),
+                    "type": found[0].action_type,
+                    "values": [
+                        str(event.cash_amount if event.cash_amount is not None else event.ratio)
+                        for event in found
+                    ],
+                },
+                instrument_id=instrument_id,
+            )
         result.success_records = 1
 
     async def _warn(
