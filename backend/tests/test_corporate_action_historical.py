@@ -152,11 +152,12 @@ async def _claim(client, headers):
     return owner, work_headers, lease.json()
 
 
-def _delivery(item: dict, table: str, stores: Stores) -> dict:
+def _delivery(item: dict, table: str, stores: Stores, *, rejected: bool = False) -> dict:
     """The Fetcher's historical table: the days since the previous week, as daily does."""
     columns = [column.name for column in CORPORATE_ACTION_COLUMNS[table]]
     rows = (
-        [["KO", "2026-12-18", "0.51", None, None, None, "Quarterly"]]
+        # A negative amount is a rule the whole table breaks.
+        [["KO", "2026-12-18", "-0.51" if rejected else "0.51", None, None, None, "Quarterly"]]
         if table == "dividends"
         else []
     )
@@ -219,9 +220,15 @@ async def _summary(db, plan_id: UUID) -> tuple[int, ...]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("rejected", [False, True])
 async def test_a_backfilled_date_freezes_both_tables_and_repairs_the_daily_plan(
-    client, test_session, test_engine, monkeypatch, stores
+    client, test_session, test_engine, monkeypatch, stores, rejected
 ):
+    """A rejected table settles its date partial with that member invalid (#606).
+
+    Production 2026-12-25: a rejected dividends table had no completion Source would
+    accept, so the date was never settled and the Fetcher restarted on it.
+    """
     headers, release = await _setup(test_session, monkeypatch)
     plan_id = await _plan(test_session, release.release_id)
     assert await _summary(test_session, plan_id) == (0, 0, 2, 0, 0)
@@ -262,7 +269,7 @@ async def test_a_backfilled_date_freezes_both_tables_and_repairs_the_daily_plan(
     assert frozen.status_code == 200, frozen.text
 
     for table in TABLES:
-        delivered = _delivery(item, table, stores)
+        delivered = _delivery(item, table, stores, rejected=rejected)
         accepted = await client.post(
             "/api/v1/source/ingest",
             headers={**work_headers, "X-FinDB-Work-Member": delivered["idempotency_key"]},
@@ -278,22 +285,39 @@ async def test_a_backfilled_date_freezes_both_tables_and_repairs_the_daily_plan(
         "trade_date": DAY.isoformat(),
         "item_id": item["item_id"],
         "request_id": str(request_id),
-        "members": [{"member_key": table, "outcome": "data"} for table in TABLES],
+        "members": [
+            # The Fetcher's reason when the run's error has no member-level mapping.
+            {"member_key": table, "outcome": "invalid", "reason": "row_structure_invalid"}
+            if rejected and table == "dividends"
+            else {"member_key": table, "outcome": "data"}
+            for table in TABLES
+        ],
     }
+    status = "partial" if rejected else "completed"
     path = f"/api/v1/source/historical-backfills/{item['item_id']}/complete"
     complete = await client.post(
         path,
         headers=work_headers,
-        json={"status": "completed", "lease_token": owner["token"], "result_evidence": evidence},
+        json={"status": status, "lease_token": owner["token"], "result_evidence": evidence},
     )
     assert complete.status_code == 200, complete.text
 
     loaded = await test_session.get(HistoricalBackfillRequest, request_id, populate_existing=True)
-    assert loaded.status == "completed"
+    assert loaded.status == status
     stored = await test_session.get(
         HistoricalBackfillItem, UUID(item["item_id"]), populate_existing=True
     )
-    assert stored.status == "completed"
+    assert stored.status == status
+    if rejected:
+        assert {
+            row.table_name
+            for row in await test_session.scalars(
+                select(CorporateActionPublication).where(
+                    CorporateActionPublication.trade_date == DAY
+                )
+            )
+        } == {"splits"}
+        return
     # An empty split window is still the table's stored fetch of the date.
     publications = {
         row.table_name: row.row_count

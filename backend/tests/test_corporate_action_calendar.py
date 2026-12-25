@@ -29,6 +29,7 @@ from app.services.ingress_contracts import get_contract_json_schema, validate_in
 from app.services.normalize import intraday
 from app.services.normalize.corporate_action import (
     DIVIDEND_LARGE,
+    EVENT_REPEATED,
     EX_DATE_CLOSED,
     SPLIT_RATIO_ONE,
     TABLE_REJECTED,
@@ -370,14 +371,61 @@ async def test_dividends_split_regular_and_special_of_one_day(test_session, stor
     assert future.extra == {"frequency": "Quarterly"}
 
 
+async def test_a_repeated_event_is_held_and_the_rest_of_the_table_written(
+    test_session, stores, dataset
+):
+    """FMP listed DRPRF twice on 2026-06-25; one symbol's day must not reject the table."""
+    ko = await listed(test_session, "KO")
+    await listed(test_session, "PEP")
+    await deliver(
+        test_session,
+        stores,
+        "dividends",
+        [dividend("KO", "2026-12-01", "0.4")],
+        fetched_at=FETCHED - timedelta(days=1),
+    )
+    before = {e.ex_date: (e.action_id, e.cash_amount) for e in await _events(test_session)}
+    run_id, result = await deliver(
+        test_session,
+        stores,
+        "dividends",
+        [
+            dividend("KO", "2026-12-01", "0.51"),
+            dividend("KO", "2026-12-01", "0.52"),
+            # A special dividend the same day is another event and is written.
+            dividend("KO", "2026-12-01", "1", "Special"),
+            dividend("PEP", "2026-12-04", "1.42"),
+            # Not a FinDB listing: left out without a report, as any unlinked row.
+            dividend("DRPRF", "2026-12-02", "0.84597", "Annual"),
+            dividend("DRPRF", "2026-12-02", "2.2996", "Annual"),
+        ],
+    )
+    assert (result.failed_records, result.success_records) == (0, 1)
+    events = await _events(test_session)
+    assert [(e.ex_date, e.action_type, e.cash_amount, e.withdrawn_at) for e in events] == [
+        # The stored event is kept as it was, neither revised nor withdrawn.
+        (date(2026, 12, 1), "cash_dividend", Decimal("0.40000000"), None),
+        (date(2026, 12, 1), "special_cash_dividend", Decimal("1.00000000"), None),
+        (date(2026, 12, 4), "cash_dividend", Decimal("1.42000000"), None),
+    ]
+    assert events[0].action_id == before[date(2026, 12, 1)][0]
+    issues = await _issues(test_session, run_id)
+    assert [(i.issue_type, i.severity, i.instrument_id) for i in issues] == [
+        (EVENT_REPEATED, "warning", ko)
+    ]
+    assert issues[0].raw_data == {
+        "symbol": "dividends",
+        "event_symbol": "KO",
+        "ex_date": "2026-12-01",
+        "type": "cash_dividend",
+        "values": ["0.51000000", "0.52000000"],
+    }
+    assert await _evidence(test_session, run_id) == {"dividends"}
+
+
 @pytest.mark.parametrize(
     ("table", "rows", "rule"),
     [
-        (
-            "dividends",
-            [dividend("KO", "2026-12-01", "0.51"), dividend("KO", "2026-12-01", "0.52")],
-            "event_repeated",
-        ),
         ("splits", [split("NVDA", "2027-06-01", 10, 1)], "ex_date_outside_window"),
         ("splits", [split("NVDA", "2026-12-22", 0, 1)], "split_ratio"),
         ("splits", [split("NVDA", "2026-12-22", 1.5, 1)], "split_ratio"),

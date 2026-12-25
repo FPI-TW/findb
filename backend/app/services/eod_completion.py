@@ -60,6 +60,8 @@ ROW_DQ_ERRORS = frozenset(
         "QUOTE_TURNOVER_WITHOUT_VOLUME",
         # The whole table broke a printed relation: its board member is invalid.
         "INSTITUTIONAL_TABLE_REJECTED",
+        # A corporate action table broke a rule: its member is invalid (#606).
+        "CORPORATE_ACTION_TABLE_REJECTED",
         # One member's day of intraday rows broke a contract rule.
         "INTRADAY_PARTITION_REJECTED",
         # A US equity bar a later split may have adjusted, not verified (#606).
@@ -430,10 +432,11 @@ async def validate_eod_completion(
         elif member.outcome == "mapping_gap":
             if expected[key].get("mapping_status") != "gap":
                 raise ValueError("EOD mapping gap differs from frozen universe")
-        elif member.outcome == "invalid" and key in invalid:
+        # Issues name a symbol in capitals; a table member (``dividends``) is lower case.
+        elif member.outcome == "invalid" and key.upper() in invalid:
             if (
                 member.reason in INVALID_REASON_ISSUES
-                and INVALID_REASON_ISSUES[member.reason] not in invalid_issues[key]
+                and INVALID_REASON_ISSUES[member.reason] not in invalid_issues[key.upper()]
             ):
                 raise ValueError("EOD invalid reason differs from the member's DQ error")
             gaps.add(key)
