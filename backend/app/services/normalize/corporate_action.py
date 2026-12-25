@@ -32,6 +32,7 @@ from app.models.canonical import (
     CorporateAction,
     CorporateActionPublication,
     Instrument,
+    InstrumentStats,
     MarketDataEOD,
 )
 from app.models.registry import IngestionRun
@@ -391,6 +392,18 @@ class CorporateActionCalendarNormalizer(BaseNormalizer):
         await self.db.flush()
         return stored.publication_id
 
+    async def _market_first_price(self) -> date | None:
+        """The first stored price of any US equity: the date FinDB's history begins.
+
+        Read from each listing's stats, which every EOD write lowers to its earliest
+        date; probing the bars themselves visits every yearly partition per listing.
+        """
+        return await self.db.scalar(
+            select(func.min(InstrumentStats.eod_first_date))
+            .join(Instrument, Instrument.instrument_id == InstrumentStats.instrument_id)
+            .where(Instrument.market == MARKET, Instrument.asset_class == ASSET_CLASS)
+        )
+
     async def _instruments(self, symbols: set[str]) -> dict[str, tuple[UUID, date | None]]:
         """Existing US equities by symbol, with the date of their first stored price."""
         if not symbols:
@@ -497,14 +510,19 @@ class CorporateActionCalendarNormalizer(BaseNormalizer):
         instruments = await self._instruments(
             {event.symbol for event in events} | {key[0] for key in calendar.repeated}
         )
+        history_start = await self._market_first_price() if instruments else None
 
         def instrument_of(event: CalendarEvent) -> UUID | None:
             found = instruments.get(event.symbol)
             if found is None:
                 return None
             instrument_id, first_price = found
-            if first_price is None or event.ex_date < first_price:
-                # Possibly an earlier company's event under a reused symbol.
+            # Before any US equity price FinDB holds, an event adjusts nothing stored and
+            # may be an earlier company's under a reused symbol. Within that history it
+            # is kept even before the listing's own first price: a backfill can still
+            # write that listing's earlier bars, and restoring them needs the split
+            # (production 2026-12-25: LNAI 05-22, YFOR 06-23, #606).
+            if first_price is None or history_start is None or event.ex_date < history_start:
                 return None
             return instrument_id
 

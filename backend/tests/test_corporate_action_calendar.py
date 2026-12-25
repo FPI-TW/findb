@@ -17,6 +17,7 @@ from app.models.canonical import (
     CorporateAction,
     CorporateActionPublication,
     Instrument,
+    InstrumentStats,
     MarketDataEOD,
 )
 from app.models.registry import DatasetRegistry, DeliveryMemberEvidence, DQIssue, IngestionRun
@@ -147,6 +148,14 @@ async def listed(test_session, symbol: str, *, first=FIRST_PRICE, close="10") ->
     test_session.add(instrument)
     await test_session.flush()
     instrument_id = instrument.instrument_id
+    # Every EOD write keeps the listing's stats; the history's start is read from them.
+    test_session.add(
+        InstrumentStats(
+            instrument_id=instrument_id,
+            eod_first_date=first,
+            eod_latest_date=DAY - timedelta(days=4),
+        )
+    )
     for day in (first, DAY - timedelta(days=4)):
         test_session.add(
             MarketDataEOD(
@@ -287,9 +296,12 @@ def test_ratio_subtype_and_symbol_conventions():
 # --- Storage -------------------------------------------------------------------------
 
 
-async def test_splits_link_existing_listings_from_their_first_price(test_session, stores, dataset):
-    nvda = await listed(test_session, "NVDA")
-    brk = await listed(test_session, "BRK.B")
+async def test_splits_link_existing_listings_from_the_start_of_us_history(
+    test_session, stores, dataset
+):
+    # FinDB's US history begins 10-05 here: the earliest first price of any listing.
+    nvda = await listed(test_session, "NVDA", first=date(2026, 10, 5))
+    brk = await listed(test_session, "BRK.B", first=date(2026, 10, 6))
     late = await listed(test_session, "LATE", first=date(2026, 11, 2))
     run_id, result = await deliver(
         test_session,
@@ -298,8 +310,11 @@ async def test_splits_link_existing_listings_from_their_first_price(test_session
         [
             split("NVDA", "2026-12-22", 10, 1),
             split("BRK-B", "2026-12-23", 1, 20),
-            # Before LATE's first price: possibly an earlier company's event.
-            split("LATE", "2026-10-01", 1, 5),
+            # Before LATE's own first price but within FinDB's US history: a backfill
+            # may still write LATE's earlier bars, and restoring them needs the split.
+            split("LATE", "2026-10-20", 1, 5),
+            # Before any US equity price: possibly an earlier company's event.
+            split("LATE", "2026-10-01", 1, 4),
             split("LATE", "2026-12-28", 3, 2, "stock-dividend"),
             # Not a FinDB listing.
             split("OTCX", "2026-12-22", 1, 100),
@@ -310,6 +325,7 @@ async def test_splits_link_existing_listings_from_their_first_price(test_session
     assert set(events) == {
         (nvda, date(2026, 12, 22)),
         (brk, date(2026, 12, 23)),
+        (late, date(2026, 10, 20)),
         (late, date(2026, 12, 28)),
     }
     forward = events[(nvda, date(2026, 12, 22))]
@@ -329,7 +345,7 @@ async def test_splits_link_existing_listings_from_their_first_price(test_session
     assert (publication.table_name, publication.trade_date, publication.row_count) == (
         "splits",
         DAY,
-        5,
+        6,
     )
     assert (publication.window_start, publication.window_end) == WINDOW
     assert publication.run_id == run_id
