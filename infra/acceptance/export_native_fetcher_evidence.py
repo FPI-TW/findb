@@ -15,6 +15,10 @@ from findb_fetcher.execution_metadata import provider_ids
 from findb_fetcher.full_market_universe import canonical_bytes
 from findb_fetcher.raw_storage import R2RawPayloadStore, RawStorageConfig
 
+# Extensions of a sampled delivery's provider file: a JSON response, FMP's whole-market
+# end-of-day CSV (gzip), or FinLab's own intraday Parquet file.
+RAW_KINDS = ("json", "csv.gz", "parquet")
+
 
 def governor_evidence(provider: str) -> dict[str, Any]:
     """Observe shared account usage/liability without starting another SDK session."""
@@ -154,7 +158,7 @@ def export(spec: dict[str, Any]) -> dict[str, Any]:
                     or parsed.query
                     or parsed.fragment
                     or not key.startswith(f"{provider}/{target['dataset_key']}/")
-                    or key.rsplit("/", 1)[-1] != digest + ".json"
+                    or key.rsplit("/", 1)[-1] not in {digest + "." + kind for kind in RAW_KINDS}
                 ):
                     raise ValueError("raw object identity mismatch")
                 response = client.get_object(Bucket=bucket, Key=key)

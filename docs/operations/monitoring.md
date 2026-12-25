@@ -220,8 +220,9 @@ observation window to hide the signal; let the next datum return it to `OK`.
 ## Active-feed evidence and anomaly calibration
 
 `infra/acceptance/collect_native_feed_evidence.py` 以明確的 environment 與 trade date 收集共用 catalog 中有
-acquisition 且有 table-backed 讀取模型的 feeds（`native_feed_evidence.sampled_feed()`，目前十條日線 feeds）；
-FinLab 的四條盤中 feed 與兩條每日面板表 feed（Canonical R2 物件）、HKEX 官方行情、三大法人表、HSIL 參考資料與 FMP 美股分割與股息行事曆尚未涵蓋。
+acquisition 且有 table-backed 讀取模型的 feeds（`native_feed_evidence.sampled_feed()`，目前十條日線與 FinLab 四條盤中 feeds，
+盤中以索引列取樣，規則見[測試指南](testing.md)）；
+兩條每日面板表 feed（Canonical R2 物件）、HKEX 官方行情、三大法人表、HSIL 參考資料與 FMP 美股分割與股息行事曆尚未涵蓋。
 
 ```bash
 AWS_PROFILE=staging python3 infra/acceptance/collect_native_feed_evidence.py \

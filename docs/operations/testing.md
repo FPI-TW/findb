@@ -370,9 +370,13 @@ scope／supported contracts、兩環境期貨 provisioning 政策，以及 TAIFE
 與重送；CI 缺少新 provider 的 catalog／startup acceptance 時 fail closed。
 
 Fixture tests 與 live pipeline observations 分開；live 門檻是 catalog 中有 acquisition 且有 table-backed
-讀取模型的每條 feed（`native_feed_evidence.sampled_feed()`，目前七個 providers、十條日線 feeds）各自最新
+讀取模型的每條 feed（`native_feed_evidence.sampled_feed()`，目前六個 providers、十條日線與四條盤中 feeds）各自最新
 eligible 已完成交易日的 frozen Full cohort coverage、同 run lineage 的 Source 202、raw、completed
 queue／canonical 與 Serve proof。兩日期觀測不要求歷史 backfill。
+盤中 feed 的 canonical 是 `intraday_partition` 索引列：取樣的那一天必須由同一次交付的 FinLab 原始檔建立
+（索引的 `source_raw_sha256` 等於交付的），而且不超過 5,000 列；Serve proof 以每頁 1,000 列讀完整天，
+每一列的交易日、來源與抓取時間都要等於索引，合計列數等於索引的 `row_count`，最後一頁沒有 cursor。
+Fetcher 端照日線的方式核對該次交付的 FinLab 原始 Parquet 檔（由盤中 lane 的 consumer 與 checkpoint 讀取）。
 
 `collect_native_feed_evidence.py` 由操作人員以 `--trade-date` 指定交易日，collector 不依時鐘選日，
 也不從最新成功 run 推導日期。

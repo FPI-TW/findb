@@ -127,20 +127,25 @@ def test_native_coordinator_scopes_readonly_probes(
             return {"command_id": str(len(calls)), "payload": backend}
         prefix = f"findb-{profile.replace('_', '-')}-"
         asked = {p["dataset_key"] for p in spec["plans"]}
-        # FMP's US equity feed is read from its own lane's consumer and checkpoint.
-        lane = {"us_equity_fmp_eod"} if provider == "fmp" else set()
-        if kwargs["container"] == prefix + "equity-fmp":
-            assert asked == lane
-        else:
-            assert kwargs["container"] == prefix + provider.replace("_", "-")
-            assert (
-                asked
-                == {f["dataset_key"] for f in backend["feeds"] if f["provider"] == provider} - lane
-            )
+        # A lane's feeds (FMP's US equities, FinLab's intraday) are read from that lane's
+        # own consumer and checkpoint, the provider's other feeds from its default one.
+        assert asked == lanes[kwargs["container"].removeprefix(prefix)]
+        assert all(f["provider"] == provider for f in backend["feeds"] if f["dataset_key"] in asked)
         payload = deepcopy(fetchers[provider])
         payload["plans"] = [p for p in payload["plans"] if p["dataset_key"] in asked]
         return {"command_id": str(len(calls)), "payload": payload}
 
+    lanes = {
+        (provider if lane == "default" else f"{lane}-{provider}").replace("_", "-"): set(datasets)
+        for (provider, lane), datasets in module.sampled_consumers().items()
+    }
+    assert lanes["equity-fmp"] == {"us_equity_fmp_eod"}
+    assert lanes["intraday-finlab"] == {
+        "tw_equity_bar_1m",
+        "tw_equity_tick",
+        "tw_etf_bar_1m",
+        "tw_etf_tick",
+    }
     monkeypatch.setattr(collector, "_ssm_probe", probe)
     output = tmp_path / "evidence.json"
     monkeypatch.setattr(
@@ -163,10 +168,13 @@ def test_native_coordinator_scopes_readonly_probes(
         ],
     )
     assert collector.main() == 0
-    # The Backend, then each sampled consumer: FactSet, FinLab, TAIFEX, FMP and its
-    # equity lane, TWSE and TPEx. Twelve Data acquires nothing daily (#932).
-    assert len(calls) == 8
-    assert [call["container"] for call in calls].count("findb-full-market-equity-fmp") == 1
+    # The Backend, then each sampled consumer: FactSet, FinLab and its intraday lane,
+    # TAIFEX, FMP and its equity lane, TWSE and TPEx. Twelve Data acquires nothing
+    # daily (#932).
+    assert len(calls) == 9
+    containers = [call["container"] for call in calls]
+    assert containers.count("findb-full-market-equity-fmp") == 1
+    assert containers.count("findb-full-market-intraday-finlab") == 1
     assert not any("twelve-data" in call["container"] for call in calls)
     assert os.stat(output).st_mode & 0o777 == 0o600
     assert json.loads(output.read_text())["assessment"]["passed"]
@@ -174,7 +182,7 @@ def test_native_coordinator_scopes_readonly_probes(
     with pytest.raises(ValueError, match="account"):
         collector.main()
     # A wrong account is refused before any further probe.
-    assert len(calls) == 8
+    assert len(calls) == 9
 
 
 @pytest.mark.parametrize(
