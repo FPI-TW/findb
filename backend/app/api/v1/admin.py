@@ -6,7 +6,7 @@ Admin API 端點。
 from base64 import b64decode
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
-from typing import Literal, Optional
+from typing import Literal, Optional, cast
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
@@ -127,6 +127,12 @@ from app.schemas.admin import (
     SourceClientListResponse,
     SourceClientResponse,
     SuccessResponse,
+    SymbolChangeCandidateConfirmRequest,
+    SymbolChangeCandidateConfirmResponse,
+    SymbolChangeCandidateDismissRequest,
+    SymbolChangeCandidateListResponse,
+    SymbolChangeCandidateResponse,
+    SymbolChangeCandidateStatus,
     SymbolChangeCreateRequest,
     SymbolChangeListResponse,
     SymbolChangeResponse,
@@ -263,6 +269,14 @@ from app.services.source_clients import (
     list_source_clients,
     revoke_source_client,
     rotate_source_client,
+)
+from app.services.symbol_change_candidates import (
+    CandidateView,
+    confirm_candidate,
+    dismiss_candidate,
+    get_candidate,
+    list_candidates,
+    suggested_evidence,
 )
 from app.services.symbol_changes import (
     SymbolChangeConflictError,
@@ -1002,6 +1016,151 @@ async def retire_symbol_change_endpoint(
         details={"reason": row.retired_reason, "refreshed_plans": refreshed},
     )
     return response
+
+
+def _candidate_response(view: CandidateView) -> SymbolChangeCandidateResponse:
+    row = view.candidate
+    return SymbolChangeCandidateResponse(
+        candidate_id=row.candidate_id,
+        market=row.market,
+        asset_class=row.asset_class,
+        exchange=row.exchange,
+        old_symbol=row.old_symbol,
+        new_symbol=row.new_symbol,
+        old_name=row.old_name,
+        new_name=row.new_name,
+        effective_date=row.effective_date,
+        provider=row.provider,
+        dataset_key=row.dataset_key,
+        detected_at=row.detected_at,
+        status=cast(SymbolChangeCandidateStatus, row.status),
+        decided_by=row.decided_by,
+        decided_at=row.decided_at,
+        decision_note=row.decision_note,
+        change_id=row.change_id,
+        old_instrument_id=view.old_instrument_id,
+        new_instrument_id=view.new_instrument_id,
+        recorded_change_id=view.recorded_change_id,
+        suggested_evidence=suggested_evidence(row),
+    )
+
+
+@router.get(
+    "/symbol-change-candidates",
+    response_model=SymbolChangeCandidateListResponse,
+    summary="List symbol change candidates / 列出改代號候選",
+)
+async def list_symbol_change_candidates_endpoint(
+    status: SymbolChangeCandidateStatus = Query(
+        "open", description="Candidates of this status.\n\n要列出的候選狀態。"
+    ),
+    include_recorded: bool = Query(
+        False,
+        description=(
+            "Include open candidates a live record already links."
+            "\n\n包含已有有效紀錄連結的待決候選。"
+        ),
+    ),
+    _: AdminPrincipal = Depends(require_viewer),
+    db: AsyncSession = Depends(get_db),
+) -> SymbolChangeCandidateListResponse:
+    """Listings that look like they only changed their symbol, newest first.
+
+    A candidate is found when a release is published: a symbol left and another
+    joined on the same exchange, as the same class, under the same security name.
+    At most 200 are listed.
+
+    看起來只改了代號的標的，由新到舊。名單發布時，若有代號被移除、另一個代號在同一交易所以相同類別與
+    證券名稱加入，就列為候選。最多列出 200 筆。
+    """
+    views = await list_candidates(db, status=status, include_recorded=include_recorded)
+    return SymbolChangeCandidateListResponse(data=[_candidate_response(view) for view in views])
+
+
+@router.post(
+    "/symbol-change-candidates/{candidate_id}/confirm",
+    response_model=SymbolChangeCandidateConfirmResponse,
+    summary="Confirm a symbol change candidate / 確認改代號候選",
+)
+async def confirm_symbol_change_candidate_endpoint(
+    candidate_id: UUID,
+    body: SymbolChangeCandidateConfirmRequest,
+    principal: AdminPrincipal = Depends(require_owner),
+    db: AsyncSession = Depends(get_db),
+) -> SymbolChangeCandidateConfirmResponse:
+    """Record the candidate's change from its effective date with the Owner's evidence.
+
+    Both symbols must already be instruments. Daily plans that froze the old
+    symbol on or after the date are reclassified, as for a record made directly.
+
+    以候選的生效日與 Owner 提供的依據登記改代號。兩個代號都必須已是 instrument。生效日起凍結了舊代號的
+    daily plan 會重新分類，和直接登記相同。
+    """
+    try:
+        row, change = await confirm_candidate(
+            db, candidate_id, evidence=body.evidence, actor=principal.display_name
+        )
+    except SymbolChangeError as exc:
+        await db.rollback()
+        raise _symbol_change_http_error(exc) from exc
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    change_response = _symbol_change_response(change)
+    refreshed = await refresh_affected_plans(db, change)
+    await record_admin_audit(
+        db,
+        principal,
+        action="create",
+        resource_type="symbol_change",
+        resource_id=str(change.change_id),
+        details={
+            **change_response.model_dump(mode="json"),
+            "refreshed_plans": refreshed,
+            "candidate_id": str(row.candidate_id),
+        },
+    )
+    return SymbolChangeCandidateConfirmResponse(
+        candidate=_candidate_response(await get_candidate(db, candidate_id)),
+        change=change_response,
+    )
+
+
+@router.post(
+    "/symbol-change-candidates/{candidate_id}/dismiss",
+    response_model=SymbolChangeCandidateResponse,
+    summary="Dismiss a symbol change candidate / 駁回改代號候選",
+)
+async def dismiss_symbol_change_candidate_endpoint(
+    candidate_id: UUID,
+    body: SymbolChangeCandidateDismissRequest,
+    principal: AdminPrincipal = Depends(require_owner),
+    db: AsyncSession = Depends(get_db),
+) -> SymbolChangeCandidateResponse:
+    """Set a candidate aside with the reason; the same pair is not offered again.
+
+    附理由駁回候選；同一組代號之後不會再列出。
+    """
+    try:
+        row = await dismiss_candidate(
+            db, candidate_id, reason=body.reason, actor=principal.display_name
+        )
+    except SymbolChangeError as exc:
+        await db.rollback()
+        raise _symbol_change_http_error(exc) from exc
+    await record_admin_audit(
+        db,
+        principal,
+        action="dismiss",
+        resource_type="symbol_change_candidate",
+        resource_id=str(candidate_id),
+        details={
+            "old_symbol": row.old_symbol,
+            "new_symbol": row.new_symbol,
+            "reason": row.decision_note,
+        },
+    )
+    return _candidate_response(await get_candidate(db, candidate_id))
 
 
 def _calendar_revision_response(row: CalendarYearRevision) -> CalendarRevisionResponse:

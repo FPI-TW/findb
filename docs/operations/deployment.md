@@ -1134,6 +1134,16 @@ Migration `c3e5a7b9d1f2` 為 `corporate_action` 加上分割比例、宣告日�
   產生第一份 baseline（兩張表，證據是當天的分割行事曆），把首日設成單一日期，再由 Owner start。
 - Native feed evidence 不抽樣這個契約（它寫入事件表，不是 EOD canonical）。
 
+### 改代號候選
+
+Migration `b4e7c2a9d1f6` 新增 `universe_member_name`（名單成員的證券名稱）與 `symbol_change_candidate`（#919）。
+
+- 只改 Backend：名單契約多了選填的成員 `name`，舊 Fetcher 不送也照常接受；沒有新的 dataset、consumer 或 secret。
+  Fetcher 開始送名稱（PR 2）必須在這個 revision 上線之後，因為舊 Backend 會以 422 拒收多出的欄位。
+- 合併後，每次名單發布都和前一份已發布名單比對；在 Fetcher 送名稱之前，沒有名稱可比，不會產生候選。
+- **Downgrade**：Owner 已確認或駁回任一筆候選時拒絕；只有待決的候選時直接刪表。回退到舊 Backend image 前先
+  downgrade 到 `93eebf193729`。
+
 ### 美股個股的分割核對
 
 Migration `93eebf193729` 新增 `eod_split_restoration`（還原寫入的證據）、`market_data_eod_flag`（保留但標記的日線）與

@@ -29,6 +29,7 @@ from app.models.canonical import (
     PanelPartition,
     RollRule,
     SymbolChange,
+    SymbolChangeCandidate,
     TradingCalendar,
 )
 from app.models.correction import CanonicalCorrection
@@ -96,6 +97,7 @@ from app.models.registry import (
     TWMinuteUniverseMember,
     TWMinuteUniverseRelease,
     UniverseMember,
+    UniverseMemberName,
     UniverseRelease,
     UniverseSupplement,
 )
@@ -115,6 +117,7 @@ __all__ = [
     "Instrument",
     "InstrumentIdentifier",
     "SymbolChange",
+    "SymbolChangeCandidate",
     "IntradayPartition",
     "EODFieldCorrection",
     "ExchangeDailyQuote",
@@ -155,6 +158,7 @@ __all__ = [
     "UniverseRelease",
     "UniverseSupplement",
     "UniverseMember",
+    "UniverseMemberName",
     "DailyDeliveryPlan",
     "DailyDeliveryPlanSummary",
     "DailyExecutionDecision",

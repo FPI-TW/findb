@@ -36,6 +36,7 @@ from app.models.registry import (
     IngestionRun,
     UniverseMember,
     UniverseMemberListing,
+    UniverseMemberName,
     UniverseRelease,
 )
 from app.schemas.full_market import (
@@ -265,6 +266,18 @@ def _member_key(member: UniverseMemberInput, session: str | None = None) -> str:
     return member.symbol
 
 
+async def _record_candidates(db: AsyncSession, release: UniverseRelease) -> None:
+    """Offer the Owner the symbol changes a newly published release suggests (#919)."""
+    from app.services.symbol_change_candidates import record_release_candidates
+
+    await record_release_candidates(db, release)
+
+
+def _member_names(body: UniverseSubmitRequest) -> dict[str, str]:
+    """Each named member's security name by symbol."""
+    return {member.symbol: member.name for member in body.members if member.name}
+
+
 def _expanded_members(body: UniverseSubmitRequest) -> list[dict]:
     members: list[dict] = []
     for member in body.members:
@@ -273,6 +286,8 @@ def _expanded_members(body: UniverseSubmitRequest) -> list[dict]:
             values = member.model_dump(exclude={"sessions"})
             if values["listed_date"] is None:
                 values.pop("listed_date")
+            # A name never enters the digest or the change count; it is stored apart.
+            values.pop("name")
             values["session"] = session
             values["member_key"] = _member_key(member, session)
             members.append(values)
@@ -481,6 +496,7 @@ async def submit_universe(
     )
     db.add(release)
     await db.flush()
+    names = _member_names(body)
     for member in members:
         values = dict(member)
         listed_date = values.pop("listed_date", None)
@@ -488,9 +504,14 @@ async def submit_universe(
         db.add(UniverseMember(member_id=member_id, release_id=release.release_id, **values))
         if listed_date is not None:
             db.add(UniverseMemberListing(member_id=member_id, listed_date=listed_date))
+        if (name := names.get(member["symbol"])) is not None:
+            db.add(UniverseMemberName(member_id=member_id, name=name))
     if status == "candidate" and manual_refresh is not None:
         await db.flush()
         await _approve_manual_refresh(db, release, manual_refresh)
+    elif status == "published":
+        await db.flush()
+        await _record_candidates(db, release)
     await db.commit()
     return _release_response(release)
 
@@ -2505,6 +2526,7 @@ async def publish_universe(
     release.published_by = actor
     release.approval_note = body.evidence_note
     await db.flush()
+    await _record_candidates(db, release)
     return _release_response(release)
 
 

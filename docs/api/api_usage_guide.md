@@ -757,6 +757,19 @@ daily plan 會立即重算摘要，舊代號的缺口改看新代號的資料列
 規則見 [Full market 操作指南](../operations/full_market.md)。自動登記的紀錄有誤時同樣以 retire 撤銷，
 撤銷後清單不會再登記同一組代號。
 
+改代號候選（`/api/v1/admin/symbol-change-candidates`，#919）是名單發布時找到的「只改代號」組合，規則見
+[Full market 操作指南](../operations/full_market.md)。候選不會自動成為紀錄：
+
+- `GET /symbol-change-candidates`（Viewer）：`status` 為 `open`（預設）、`confirmed` 或 `dismissed`，由新到舊最多
+  200 筆。`open` 預設略過已有有效紀錄連結的組合（例如 FMP 清單之後登記了），`include_recorded=true` 一併列出並附
+  `recorded_change_id`。每筆附兩邊的 instrument（新代號寫入第一筆資料後才有）與 `suggested_evidence`（偵測摘要）。
+- `POST /symbol-change-candidates/{candidate_id}/confirm`（Owner）：附 `evidence`，以候選的生效日登記改代號紀錄，
+  回傳候選與紀錄。兩個代號都要已是 instrument，否則 404；候選已決定過回 409。
+- `POST /symbol-change-candidates/{candidate_id}/dismiss`（Owner）：附 `reason` 駁回，同一組代號之後不再列出。
+
+確認寫入 `resource_type=symbol_change` 的 audit（附 `candidate_id`），駁回寫入
+`resource_type=symbol_change_candidate`。
+
 Instrument cache的coverage包含`eod`、`minute`，以及可空的`futures`、`intraday_bars`與`intraday_ticks`；
 既有只含前兩者的cache仍可讀取，下一次Admin替換或更新時缺少的domain會正規化為null。
 

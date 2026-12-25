@@ -107,6 +107,7 @@ TARGET_TABLES = (
     "public.full_market_admission",
     "public.full_market_admission_feed",
     "public.universe_member_listing",
+    "public.universe_member_name",
     "public.universe_member",
     "public.universe_release",
     "public.universe_supplement",
@@ -135,6 +136,7 @@ TARGET_TABLES = (
     # TRUNCATE skips the row triggers that maintain EOD and intraday coverage.
     "public.lookup_coverage",
     # Owner links between instruments go with the instruments they name.
+    "public.symbol_change_candidate",
     "public.symbol_change",
     "public.instruments",
     # Index only: the canonical objects it names live in R2 and are not removed here.

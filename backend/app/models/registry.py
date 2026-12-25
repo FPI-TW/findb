@@ -257,6 +257,25 @@ class UniverseMemberListing(Base):
     listed_date: Mapped[date] = mapped_column(Date, nullable=False)
 
 
+class UniverseMemberName(Base):
+    """The security name a member's official list gives it (#919).
+
+    Kept beside ``universe_member`` like the listing date, and never part of a
+    release's digest or change count: a name alone is not a membership change, and
+    releases submitted before names existed hash exactly as before. Names let two
+    releases be compared for a listing that only changed its symbol.
+    """
+
+    __tablename__ = "universe_member_name"
+
+    member_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("universe_member.member_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
 class UniverseSupplement(Base):
     """Provider catalogue symbols outside the official list, observed with one refresh.
 
