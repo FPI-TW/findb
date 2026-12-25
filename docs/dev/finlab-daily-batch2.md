@@ -5,7 +5,7 @@
 > 2A 其餘的表、2B、2C 與待決定的項目。各子批的細部設計在取樣之後補上，各自再經 Owner 核准。
 > 追蹤 issue：[#904](https://github.com/FPI-TW/findb/issues/904)（承接
 > [#564](https://github.com/FPI-TW/findb/issues/564)）。第一波的盤中資料見
-> [finlab-intraday-batch1.md](finlab-intraday-batch1.md)。
+> [盤中資料的儲存](../architecture/intraday_storage.md)。
 
 ## 範圍
 
