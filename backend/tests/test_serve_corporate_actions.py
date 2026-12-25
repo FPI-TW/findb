@@ -215,6 +215,45 @@ async def test_withdrawn_events_type_filter_and_date_range(client: AsyncClient, 
 
 
 @pytest.mark.asyncio
+async def test_subtype_filter(client: AsyncClient, seeded) -> None:
+    params = {"start_date": "2026-01-01", "end_date": "2027-12-31", "include_withdrawn": "true"}
+
+    async def rows(**extra: str) -> list[tuple[str, str, str | None]]:
+        response = await client.get(URL, params={**params, **extra})
+        assert response.status_code == 200, response.text
+        return [
+            (r["ex_date"], r["instrument"]["symbol"], r["action_subtype"])
+            for r in response.json()["data"]
+        ]
+
+    assert await rows(action_subtype="reverse_split") == [("2027-02-01", "KO", "reverse_split")]
+    assert await rows(action_subtype="forward_split", action_type="split") == [
+        ("2026-12-22", "NVDA", "forward_split")
+    ]
+    # Dividends have no subtype.
+    assert await rows(action_subtype="forward_split", action_type="cash_dividend") == []
+    assert await rows(action_subtype="spin_off") == []
+    invalid = await client.get(URL, params={**params, "action_subtype": "merger"})
+    assert invalid.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_cursor_keeps_its_subtype(client: AsyncClient, seeded) -> None:
+    params = {"instruments": "US:NVDA,US:KO", "include_withdrawn": "true", "page_size": 1}
+    first = await client.get(URL, params={**params, "action_type": "split"})
+    cursor = first.json()["pagination"]["next_cursor"]
+    assert cursor is not None
+    # A cursor of the unfiltered query does not continue a filtered one, nor the reverse.
+    filtered = {**params, "action_type": "split", "action_subtype": "reverse_split"}
+    assert_error(
+        await client.get(URL, params={**filtered, "cursor": cursor}), 422, "INVALID_CURSOR"
+    )
+    response = await client.get(URL, params={**params, "action_type": "split", "cursor": cursor})
+    assert response.status_code == 200, response.text
+    assert [r["action_subtype"] for r in response.json()["data"]] == ["forward_split"]
+
+
+@pytest.mark.asyncio
 async def test_pages_follow_the_order_and_keep_their_query(client: AsyncClient, seeded) -> None:
     params = {"start_date": "2026-01-01", "end_date": "2027-12-31", "page_size": 1}
     seen: list[tuple[str, str, str]] = []

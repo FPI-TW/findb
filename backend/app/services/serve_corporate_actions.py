@@ -46,6 +46,7 @@ async def list_corporate_actions(
     instruments_raw: str | None,
     action_type: CorporateActionTypeValue | None,
     start_date: date | None,
+    action_subtype: CorporateActionSubtypeValue | None = None,
     end_date: date | None,
     include_withdrawn: bool,
     order: SortDirection,
@@ -79,6 +80,9 @@ async def list_corporate_actions(
         "include_withdrawn": include_withdrawn,
         "order": order,
     }
+    if action_subtype is not None:
+        # Only when given, so cursors issued before the filter existed stay valid.
+        scope["action_subtype"] = action_subtype
     query = (
         select(CorporateAction, Instrument)
         .join(Instrument, Instrument.instrument_id == CorporateAction.instrument_id)
@@ -93,6 +97,8 @@ async def list_corporate_actions(
         query = query.where(CorporateAction.instrument_id.in_([UUID(i) for i in instrument_ids]))
     if action_type is not None:
         query = query.where(CorporateAction.action_type == action_type)
+    if action_subtype is not None:
+        query = query.where(CorporateAction.action_subtype == action_subtype)
     if start_date is not None:
         query = query.where(CorporateAction.ex_date >= start_date)
     if end_date is not None:

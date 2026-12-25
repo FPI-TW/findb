@@ -29,6 +29,7 @@ from app.schemas.serve import (
     CalendarListResponse,
     CalendarResponse,
     CorporateActionListResponse,
+    CorporateActionSubtypeValue,
     CorporateActionTypeValue,
     DatasetListResponse,
     EODLatestResponse,
@@ -1451,13 +1452,15 @@ async def rank_institutional_flows(
         "US equity splits, reverse splits and cash dividends by ex-date, as FMP's calendars "
         "list them. Give `instruments` (up to 50 US equities), or `start_date` and `end_date` "
         "for every event whose ex-date falls between them; both together narrow the "
-        "instruments to those dates. Cash amounts are per share as announced, not adjusted "
+        "instruments to those dates. `action_type` and `action_subtype` narrow the events, "
+        "for example `action_subtype=reverse_split` for reverse splits only. Cash amounts are per share as announced, not adjusted "
         "for later splits, and prices from `list_eod` are not adjusted by these events. "
         "Future events may still be revised; an event that left the calendar is returned "
         "only with `include_withdrawn=true`, with `withdrawn_at`."
         "\n\n依 FMP 行事曆列出的美股分割、合併與現金股息，依除權息日排列。可給 `instruments`"
         "（最多 50 檔美股個股），或給 `start_date` 與 `end_date` 取得除權息日落在其間的所有事件；"
-        "兩者同時給時，限定這些標的在該期間的事件。現金金額是公告當時的每股金額，沒有依之後的"
+        "兩者同時給時，限定這些標的在該期間的事件。`action_type` 與 `action_subtype` 可再篩選事件，"
+        "例如 `action_subtype=reverse_split` 只取合併。現金金額是公告當時的每股金額，沒有依之後的"
         "分割調整；`list_eod` 的價格也沒有依這些事件調整。未來的事件仍可能修改；從行事曆消失的"
         "事件只有在 `include_withdrawn=true` 時才回傳，並附上 `withdrawn_at`。"
     ),
@@ -1498,6 +1501,21 @@ async def list_corporate_actions(
                 "`special_cash_dividend`."
                 "\n\n只回傳此類型的事件：`split`、`cash_dividend` 或 `special_cash_dividend`。"
             )
+        ),
+    ] = None,
+    action_subtype: Annotated[
+        CorporateActionSubtypeValue | None,
+        Query(
+            description=(
+                "Only splits of this kind, as the provider classifies them: `forward_split`, "
+                "`reverse_split`, `stock_dividend`, `bonus_issue`, `spin_off`, `rights_issue`, "
+                "`adr_ratio_change` or `unknown`. Dividends have no subtype, so any value "
+                "returns splits only."
+                "\n\n只回傳此細分的分割，依來源的分類：`forward_split`（分割）、`reverse_split`（合併）、"
+                "`stock_dividend`、`bonus_issue`、`spin_off`、`rights_issue`、`adr_ratio_change` "
+                "或 `unknown`。股息沒有細分，所以給任何值都只會回傳分割。"
+            ),
+            examples=["reverse_split"],
         ),
     ] = None,
     start_date: Annotated[
@@ -1546,6 +1564,7 @@ async def list_corporate_actions(
         db,
         instruments_raw=instruments,
         action_type=action_type,
+        action_subtype=action_subtype,
         start_date=start_date,
         end_date=end_date,
         include_withdrawn=include_withdrawn,

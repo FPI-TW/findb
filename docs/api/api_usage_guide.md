@@ -333,6 +333,7 @@ Serve只讀canonical tables，且只公開active registry可解析的EOD／minut
   - 查詢方式：`instruments`（最多 50 檔美股個股），或 `start_date` 與 `end_date`（除權息日，紐約日期）取得
     期間內所有事件；兩者同時給時限定這些標的在該期間的事件。`end_date` 可以是未來的日期。
   - `action_type` 篩選 `split`、`cash_dividend` 或 `special_cash_dividend`；同一檔同一天每種類型最多一筆。
+  - `action_subtype` 篩選分割的細分，例如 `reverse_split` 只取合併、`forward_split` 只取分割；股息沒有細分，給任何值都只回傳分割。
   - 分割以 `split_numerator`／`split_denominator` 表示（一拆十為 10／1，二十併一為 1／20），`ratio` 是兩者相除；
     細分（`forward_split`、`reverse_split`、`stock_dividend` 等）在 `action_subtype`，來源可能修改。
   - `cash_amount` 是公告當時的每股金額，沒有依之後的分割調整；`/serve/eod` 的價格也沒有依這些事件調整。
