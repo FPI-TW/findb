@@ -376,6 +376,8 @@ TWSE 與 TPEx 每個交易日各發布兩張三大法人表：市場彙總（TWD
   - 寫入以（表、板別、交易日）為單位整張替換；`source_fetched_at` 較早的送達記為 precedence rejected。
   - 個股列只連到既有的 TW 股票或 ETF instrument，不建立新的；查不到的（例如權證）`instrument_id` 為空。
     同一代號同時是股票與 ETF 時也不連，並記 `INSTITUTIONAL_INSTRUMENT_AMBIGUOUS` warning。
+  - 每次寫入也會補連交易日前 30 天內同代號、還沒連上的列。新 ETF 的 instrument 常在上市第一天的表寫入後才建立，
+    那天的列等下一張列出它的表寫入時補上（#949）。只往前補、限 30 天，避免連到很久以前用過同一代號的證券。
   - Canonical tables 是 `institutional_flow_publication`、`institutional_flow_summary`、`institutional_flow_stock`。
     寫入時記下 `run_id`，delivery evidence 以板別記為 data。
 
