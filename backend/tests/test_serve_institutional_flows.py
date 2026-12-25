@@ -316,9 +316,9 @@ def ranked(response) -> list[tuple[int, str, int]]:
 async def test_rankings_list_a_days_net_buys_and_sells_page_by_page(
     client: AsyncClient, seeded
 ) -> None:
-    friday = {"trade_date": "2026-11-20", "include_warrants": "true"}
-    first = await client.get(RANKINGS, params={**friday, "page_size": 2})
-    assert ranked(first) == [(1, "2330", 505), (2, "6488", 305)]
+    friday = {"trade_date": "2026-11-20"}
+    first = await client.get(RANKINGS, params={**friday, "page_size": 1})
+    assert ranked(first) == [(1, "2330", 505)]
     body = first.json()
     assert (body["trade_date"], body["side"], body["investor"], body["unit"]) == (
         "2026-11-20",
@@ -328,36 +328,34 @@ async def test_rankings_list_a_days_net_buys_and_sells_page_by_page(
     )
     assert body["pagination"] == {
         "page": 1,
-        "page_size": 2,
-        "total_records": 4,
+        "page_size": 1,
+        "total_records": 2,
         "total_pages": 2,
         "next_cursor": None,
     }
     assert body["data"][0]["instrument"]["instrument_id"] == str(seeded["tsmc"])
     assert body["data"][0]["total_net"] == 505 and body["data"][0]["source"] == "twse"
-    second = await client.get(RANKINGS, params={**friday, "page_size": 2, "page": 2})
-    assert ranked(second) == [(3, "030001", 55), (4, "700024", 5)]
-    beyond = await client.get(RANKINGS, params={**friday, "page_size": 2, "page": 3})
+    second = await client.get(RANKINGS, params={**friday, "page_size": 1, "page": 2})
+    assert ranked(second) == [(2, "6488", 305)]
+    beyond = await client.get(RANKINGS, params={**friday, "page_size": 1, "page": 3})
     assert ranked(beyond) == []
 
     sells = await client.get(RANKINGS, params={**friday, "side": "sell"})
     assert ranked(sells) == [(1, "2317", -795)]
     tpex = await client.get(RANKINGS, params={**friday, "board": "TPEX"})
-    assert ranked(tpex) == [(1, "6488", 305), (2, "700024", 5)]
+    assert ranked(tpex) == [(1, "6488", 305)]
 
 
 @pytest.mark.asyncio
 async def test_rankings_rank_by_the_chosen_investor_with_stable_ties(
     client: AsyncClient, seeded
 ) -> None:
-    friday = {"trade_date": "2026-11-20", "include_warrants": "true"}
+    friday = {"trade_date": "2026-11-20"}
     trusts = await client.get(RANKINGS, params={**friday, "investor": "investment_trust"})
     assert [(rank, symbol) for rank, symbol, _ in ranked(trusts)] == [
         (1, "6488"),
-        (2, "700024"),
-        (3, "030001"),
-        (4, "2317"),
-        (5, "2330"),
+        (2, "2317"),
+        (3, "2330"),
     ]
     assert {net for _, _, net in ranked(trusts)} == {10}
     foreign_sells = await client.get(
@@ -369,16 +367,21 @@ async def test_rankings_rank_by_the_chosen_investor_with_stable_ties(
     dealer_sells = await client.get(
         RANKINGS, params={**friday, "investor": "dealer", "side": "sell", "page_size": 100}
     )
-    assert len(ranked(dealer_sells)) == 5
+    assert len(ranked(dealer_sells)) == 3
 
 
 @pytest.mark.asyncio
-async def test_rankings_leave_out_only_warrants_by_default(client: AsyncClient, seeded) -> None:
+async def test_rankings_leave_out_warrants(client: AsyncClient, seeded) -> None:
     """Like the exchanges' own rankings: a security FinDB has no instrument for is ranked."""
     response = await client.get(RANKINGS, params={"trade_date": "2026-11-20"})
     assert ranked(response) == [(1, "2330", 505), (2, "6488", 305)]
     assert response.json()["data"][1]["instrument"] is None
     assert response.json()["pagination"]["page_size"] == 10
+    # The removed include_warrants parameter no longer ranks warrants.
+    former = await client.get(
+        RANKINGS, params={"trade_date": "2026-11-20", "include_warrants": "true"}
+    )
+    assert ranked(former) == ranked(response)
     sells = await client.get(RANKINGS, params={"trade_date": "2026-11-20", "side": "sell"})
     assert ranked(sells) == [(1, "2317", -795)]
 

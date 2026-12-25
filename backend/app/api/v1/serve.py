@@ -1368,16 +1368,16 @@ async def list_institutional_flow_summary(
         "a net buy (or sell) are left out. `investor` picks the net ranked: the three "
         "investors' `total` (default), `foreign` (excluding foreign dealers), "
         "`investment_trust` or `dealer`. Every security the boards list is ranked except "
-        "warrants, as the exchanges' own rankings do; `include_warrants=true` ranks warrants "
-        "too. Both boards are ranked together unless `board` is given. "
+        "warrants (six-character codes starting with `03`-`08` or `7`), as the exchanges' own "
+        "rankings do. Both boards are ranked together unless `board` is given. "
         "`page_size` sets how many securities a page lists (default 10, at most 100); `page` "
         "walks further down the ranking. "
         + INTERNAL_USE.en
         + "\n\n依某個法人別的買賣超股數排名單一交易日的證券：`side=buy` 由買超最多排起，"
         "`side=sell` 由賣超最多排起；沒有買超（或賣超）的證券不列入。`investor` 選擇排名依據："
         "三大法人合計 `total`（預設）、外資 `foreign`（不含外資自營商）、投信 "
-        "`investment_trust` 或自營商 `dealer`。和交易所自己的排行一樣，預設排名權證以外的所有"
-        "證券，`include_warrants=true` 時連權證一起排。未指定 `board` 時上市與上櫃一起排。"
+        "`investment_trust` 或自營商 `dealer`。和交易所自己的排行一樣，排名權證（`03`～`08` 或 "
+        "`7` 開頭的 6 碼代號）以外的所有證券。未指定 `board` 時上市與上櫃一起排。"
         "`page_size` 設定每頁列出幾檔（預設 10，最多 100）；`page` 往下翻排行。" + INTERNAL_USE.zh
     ),
     responses=_errors(
@@ -1426,18 +1426,6 @@ async def rank_institutional_flows(
         ),
     ] = "total",
     board: BoardQuery = None,
-    include_warrants: Annotated[
-        bool,
-        Query(
-            description=(
-                "true: also rank warrants (six-character codes starting with `03`-`08` or `7`). "
-                "Default false: every other security, including those FinDB has no instrument "
-                "for, such as preferred shares, ETNs and TDRs."
-                "\n\ntrue：連權證（`03`～`08` 或 `7` 開頭的 6 碼代號）一起排名。預設 false："
-                "權證以外的所有證券，包括 FinDB 沒有標的的特別股、ETN 與 TDR。"
-            )
-        ),
-    ] = False,
     page: Annotated[int, Query(ge=1, description=PAGE_DESCRIPTION)] = 1,
     page_size: Annotated[int, _page_size(10, 100)] = 10,
     _: str | None = Depends(verify_paginated_serve_api_key(10)),
@@ -1449,7 +1437,6 @@ async def rank_institutional_flows(
         side=side,
         investor=investor,
         board=board,
-        include_warrants=include_warrants,
         page=page,
         page_size=page_size,
     )
