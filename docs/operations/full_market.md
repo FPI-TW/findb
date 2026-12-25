@@ -738,7 +738,8 @@ docker exec findb-ingest python scripts/reconcile_taifex_rollover.py \
 四條盤中 feed 是 1 分 K 與逐筆成交，股票與 ETF 各一條，契約為 `intraday_partition.v1`：每個（標的、交易日）
 一筆交付（整月大量回補使用 v2），資料存 Canonical R2（見 [盤中儲存](../architecture/intraday_storage.md)）。
 Production 每日執行四條 feed，Serve 查詢見
-[API 使用說明](../api/api_usage_guide.md#盤中資料)。剩餘工作見 [設計文件](../dev/finlab-intraday-batch1.md)。
+[API 使用說明](../api/api_usage_guide.md#盤中資料)；FinLab 盤中資料的實測與設計理由見
+[盤中儲存](../architecture/intraday_storage.md#finlab-的盤中資料)。
 
 - **啟用**：四個 dataset 由 migration 建立，和其他 dataset 一樣是啟用狀態（系統沒有「啟用 dataset」的操作；
   未啟用的 dataset 會讓排程卡片顯示設定錯誤，交付也會被拒收）。部署不會開始抓取：dataset 沒有 baseline 就不會

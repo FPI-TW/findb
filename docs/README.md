@@ -23,8 +23,7 @@
 | 執行partial dump、seed、backfill、cache、reset或raw retention | [operations/data_maintenance.md](operations/data_maintenance.md) |
 | 重跑staging／production效能基線、判斷何時進行效能優化，或查 provider 吞吐與序列點 | [operations/performance.md](operations/performance.md) |
 | 查看尚未完成且已核准的工作 | [dev/backlog.md](dev/backlog.md) |
-| 盤中資料（1 分 K、逐筆成交）在 Canonical R2 的物件、索引表、正規化規則與月底合併 | [architecture/intraday_storage.md](architecture/intraday_storage.md) |
-| FinLab 盤中資料的實測事實、設計理由與尚未整併的項目 | [dev/finlab-intraday-batch1.md](dev/finlab-intraday-batch1.md) |
+| 盤中資料（1 分 K、逐筆成交）的 FinLab 實測、設計理由、Canonical R2 的物件、索引表、正規化規則與月底合併 | [architecture/intraday_storage.md](architecture/intraday_storage.md) |
 | FinLab 每日面板表的欄位字典、抓取與轉換、Canonical R2 的物件、索引表、月底合併與讀取 | [architecture/panel_tables.md](architecture/panel_tables.md) |
 | FinLab 每日更新資料（第二波，#904）的三波劃分、盤點、已核准的設計方向、子批次，以及 2A 尚未加入的表 | [dev/finlab-daily-batch2.md](dev/finlab-daily-batch2.md) |
 | FMP provider 的需求範圍、實測、指數選取依據、後續階段與待決事項 | [dev/fmp-provider.md](dev/fmp-provider.md) |
