@@ -321,9 +321,9 @@ Serve只讀canonical tables，且只公開active registry可解析的EOD／minut
   - `side`：`buy`（預設）依買超由多到少、`sell` 依賣超由多到少；沒有買超（或賣超）的證券不列入。
   - `investor`：排名依據，`total`（預設，交易所公布的 `total_net`）、`foreign`（`foreign_ex_dealer_net`）、
     `investment_trust`、`dealer`（`dealer_total_net`）。
-  - 預設和交易所自己的排行（TWSE T86 `ALLBUT0999`、TPEx `EW`）一樣，排名權證以外的所有證券，包括 FinDB
-    沒有標的的特別股、ETN、TDR 與受益證券（這些列的 `instrument` 為 null）；`include_warrants=true` 時連權證
-    一起排。權證以代號判斷：`03`～`08` 或 `7` 開頭的 6 碼，最後一碼可以是字母。
+  - 和交易所自己的排行（TWSE T86 `ALLBUT0999`、TPEx `EW`）一樣，排名權證以外的所有證券，包括 FinDB 沒有
+    標的的特別股、ETN、TDR 與受益證券（這些列的 `instrument` 為 null）；權證不列入排行，要看權證請用
+    `/serve/institutional-flows`。權證以代號判斷：`03`～`08` 或 `7` 開頭的 6 碼，最後一碼可以是字母。
   - 未指定 `board` 時上市與上櫃一起排名；同值時依板別、代號排序。
   - 頁碼分頁：`page_size` 為每頁檔數（預設 10，最多 100），`page` 往下翻；每列附跨頁連續的 `rank`
     與排名依據的 `net`，`pagination` 附總數與總頁數。

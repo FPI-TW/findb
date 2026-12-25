@@ -269,7 +269,6 @@ async def rank_institutional_flows(
     side: FlowRankingSide,
     investor: FlowRankingInvestor,
     board: str | None,
-    include_warrants: bool,
     page: int,
     page_size: int,
 ) -> InstitutionalFlowRankingResponse:
@@ -297,9 +296,8 @@ async def rank_institutional_flows(
         InstitutionalFlowStock.trade_date == trade_date,
         InstitutionalFlowStock.board.in_(boards),
         column > 0 if side == "buy" else column < 0,
+        ~InstitutionalFlowStock.symbol.regexp_match(TW_WARRANT_PATTERN),
     ]
-    if not include_warrants:
-        filters.append(~InstitutionalFlowStock.symbol.regexp_match(TW_WARRANT_PATTERN))
     total_records = int(
         await db.scalar(select(func.count()).select_from(InstitutionalFlowStock).where(*filters))
         or 0
