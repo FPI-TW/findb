@@ -69,6 +69,10 @@ class EvidenceReference(FullMarketModel):
         return _safe_evidence_url(value)
 
 
+# Longest member name kept; a longer official name is cut, never refused.
+MEMBER_NAME_LENGTH = 200
+
+
 class UniverseMemberInput(FullMarketModel):
     # A leading caret marks an index symbol as the provider spells it, e.g. ``^GSPC``.
     symbol: str = Field(min_length=1, max_length=50, pattern=r"^\^?[A-Za-z0-9._:-]+$")
@@ -89,6 +93,17 @@ class UniverseMemberInput(FullMarketModel):
     raw_evidence_ref: str | None = Field(default=None, max_length=2048)
     # Official listing date; a member listed after a trade date is not expected then.
     listed_date: date | None = None
+    # The security name the official list gives; kept outside the release digest (#919).
+    name: str | None = Field(default=None, max_length=MEMBER_NAME_LENGTH)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def bound_name(cls, value: object) -> object:
+        """A name only advises, so a blank or long one never refuses the list."""
+        if isinstance(value, str):
+            value = " ".join(value.split())[:MEMBER_NAME_LENGTH]
+            return value or None
+        return value
 
     @model_validator(mode="after")
     def validate_futures_identity(self) -> "UniverseMemberInput":

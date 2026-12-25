@@ -205,6 +205,68 @@ class SymbolChange(Base):
     successor: Mapped["Instrument"] = relationship(foreign_keys=[successor_id])
 
 
+class SymbolChangeCandidate(Base):
+    """A listing that looks like it only changed its symbol, for the Owner to judge (#919).
+
+    Found when a release is published: a member left and another joined between
+    two published releases with the same exchange, class and security name. Only a
+    confirmation makes a ``SymbolChange``; a dismissal is kept so the same pair is
+    not offered again.
+    """
+
+    __tablename__ = "symbol_change_candidate"
+    __table_args__ = (
+        UniqueConstraint(
+            "market", "asset_class", "old_symbol", "new_symbol", name="uq_symbol_change_candidate"
+        ),
+        CheckConstraint(
+            "status IN ('open', 'confirmed', 'dismissed')", name="candidate_status_valid"
+        ),
+        CheckConstraint("old_symbol <> new_symbol", name="candidate_distinct_symbols"),
+        CheckConstraint(
+            "(status = 'open') = (decided_at IS NULL) "
+            "AND (decided_at IS NULL) = (decided_by IS NULL) "
+            "AND (status = 'confirmed') = (change_id IS NOT NULL) "
+            "AND (status <> 'dismissed' OR length(btrim(decision_note)) > 0)",
+            name="candidate_decision_complete",
+        ),
+        Index("idx_symbol_change_candidate_status", "status", "effective_date"),
+    )
+
+    candidate_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid7
+    )
+    market: Mapped[str] = mapped_column(String(10), nullable=False)
+    asset_class: Mapped[str] = mapped_column(String(20), nullable=False)
+    exchange: Mapped[str] = mapped_column(String(30), nullable=False)
+    old_symbol: Mapped[str] = mapped_column(String(50), nullable=False)
+    new_symbol: Mapped[str] = mapped_column(String(50), nullable=False)
+    old_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    new_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    # The effective date of the first release listing the new symbol.
+    effective_date: Mapped[date] = mapped_column(Date, nullable=False)
+    provider: Mapped[str] = mapped_column(String(50), nullable=False)
+    dataset_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    previous_release_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("universe_release.release_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    release_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("universe_release.release_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="open")
+    decided_by: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    change_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("symbol_change.change_id"), nullable=True
+    )
+
+
 class TradingCalendar(Base):
     """
     Trading calendar for different markets.

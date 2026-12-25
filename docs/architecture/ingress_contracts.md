@@ -421,6 +421,8 @@ Control protocol v1 定義在 `backend/app/schemas/full_market.py`，與 ingest 
 - `/source/universes` 提交／列出不可變 release，`/{release_id}` 讀取完整成員與 evidence。
   Catch-up 使用 `GET /source/universes?dataset_key=...&as_of=YYYY-MM-DD` 取得該日適用 release；
   不以今天的 published universe 改寫過去分母。
+  成員可帶選填的 `name`（官方目錄的證券名稱；超過 200 字截斷、空白視為沒有，都不會讓名單被拒收）。名稱另表保存，不算進 release 的雜湊與變動比例，
+  只用來比對改代號候選（#919）；舊 Backend 不接受這個欄位，Fetcher 要在 migration `b4e7c2a9d1f6` 上線後才送。
 - `/source/symbol-changes` 提交 provider 觀測到的代號變更清單（僅限逐檔行情的 feed）；Source 只登記沒有疑義的列，
   回應新增、已登記與依原因略過的筆數。規則見[Full market 操作指南](../operations/full_market.md)。
 - `/source/delivery-plans` 建立／列出交易日 plan，`/{plan_id}` 讀取 frozen parts。

@@ -220,6 +220,20 @@ Owner 的紀錄與撤銷優先：已登記的同一組代號不改生效日（�
 不影響名單更新。自動登記只建立新舊代號的關聯；改名當天新舊代號在 provider 都沒有列時（例如 2026-12-16 的
 KRAQ→NTAQ），當天仍是缺口。
 
+FMP 的清單會漏掉一些改代號（2026-10～12 漏了 ATII→NANO、EZRA→XGPU、KAZR→CRMN、PBK→POWB，#919）。所以美股名單
+發布時，Source 另外比對這份名單和前一份已發布的名單，把「只改代號」的組合列為**改代號候選**，等 Owner 確認：
+
+- 條件：一個代號被移除、另一個代號加入，兩者的交易所、類別相同，而且官方目錄的證券名稱相同。名稱正規化後比對，
+  分成發行人與證券類型兩部分（去掉 Inc、Corp 等字），所以同一家公司的 Unit、Warrant 與普通股不會互配。
+  同一個名稱有兩個以上的代號同時移除或加入時不列。名稱來自名單成員的 `name`（FMP 美股名單取 Nasdaq Trader
+  目錄的 Security Name），不算進名單的雜湊與變動比例。
+- 已有有效紀錄連結的組合不列；被駁回過的同一組不會再列出。
+- 公司連名稱一起改的（例如 SPAC 合併），這個比對找不到，仍靠 FMP 清單或 Owner 手動登記。2026-10～12 的驗證中，
+  名稱比對找到 13 筆已登記的改代號，約是全部的四分之一，沒有誤判（要求證券類型相同之後）。
+- Owner 在 Admin API `/api/v1/admin/symbol-change-candidates`（見 [Admin API](../api/api_usage_guide.md#admin-api)）
+  確認或駁回。確認時以候選的生效日與 Owner 補的依據登記改代號紀錄，和直接登記一樣重算受影響的 plan。
+  候選只是建議：比對失敗只寫 log，不影響名單發布。
+
 它們不算 missing 或 blocked，不讓 plan 逾時、不開缺漏告警、不影響 freshness，也不計入 FactSet
 連續缺漏；summary 的 `unavailable` 與 `mapping_gap` 分別是總數與其中 mapping gap 的數量，`gaps` 以
 `status = unavailable` 列出這些成員。`is_late` 只看抓取進度：超過 deadline 時仍有 missing 或 blocked。Admin 對待補缺的 FMP 美股個股暫時回傳 `is_late=false`。

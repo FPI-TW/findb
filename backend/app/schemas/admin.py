@@ -1442,3 +1442,94 @@ class SymbolChangeResponse(BaseModel):
 
 class SymbolChangeListResponse(BaseModel):
     data: list[SymbolChangeResponse]
+
+
+SymbolChangeCandidateStatus = Literal["open", "confirmed", "dismissed"]
+
+
+class SymbolChangeCandidateResponse(BaseModel):
+    """A listing that looks like it only changed its symbol.
+
+    看起來只改了代號的同一檔標的。
+    """
+
+    candidate_id: UUID
+    market: str
+    asset_class: str
+    exchange: str
+    old_symbol: str
+    new_symbol: str
+    old_name: str = Field(description="Security name under the old symbol.\n\n舊代號的證券名稱。")
+    new_name: str = Field(description="Security name under the new symbol.\n\n新代號的證券名稱。")
+    effective_date: date = Field(
+        description=(
+            "Effective date of the first release listing the new symbol."
+            "\n\n第一個列出新代號的名單的生效日。"
+        )
+    )
+    provider: str
+    dataset_key: str
+    detected_at: datetime
+    status: SymbolChangeCandidateStatus
+    decided_by: Optional[str] = None
+    decided_at: Optional[datetime] = None
+    decision_note: Optional[str] = None
+    change_id: Optional[UUID] = None
+    old_instrument_id: Optional[UUID] = Field(
+        default=None,
+        description=(
+            "The old symbol's instrument; a confirmation needs both."
+            "\n\n舊代號的 instrument；確認時兩邊都要有。"
+        ),
+    )
+    new_instrument_id: Optional[UUID] = Field(
+        default=None,
+        description=(
+            "The new symbol's instrument, created with its first stored row."
+            "\n\n新代號的 instrument，寫入第一筆資料時建立。"
+        ),
+    )
+    recorded_change_id: Optional[UUID] = Field(
+        default=None,
+        description=(
+            "A live record that already links the two symbols.\n\n已連結這兩個代號的有效紀錄。"
+        ),
+    )
+    suggested_evidence: str = Field(
+        description=(
+            "What the candidate rests on, to complete with a notice or filing."
+            "\n\n候選的依據摘要，可再補上公告或申報文件。"
+        )
+    )
+
+
+class SymbolChangeCandidateListResponse(BaseModel):
+    data: list[SymbolChangeCandidateResponse]
+
+
+class SymbolChangeCandidateConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    evidence: str = Field(
+        min_length=1,
+        max_length=2000,
+        description=(
+            "What the change rests on, such as an exchange notice URL."
+            "\n\n改代號的依據，例如交易所公告的網址。"
+        ),
+    )
+
+
+class SymbolChangeCandidateDismissRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(
+        min_length=1,
+        max_length=2000,
+        description="Why the pair is not one listing.\n\n這兩個代號不是同一檔標的的原因。",
+    )
+
+
+class SymbolChangeCandidateConfirmResponse(BaseModel):
+    candidate: SymbolChangeCandidateResponse
+    change: SymbolChangeResponse
