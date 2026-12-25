@@ -406,7 +406,8 @@ FMP 的分割與股息行事曆（#606）。一個請求只送一張表，`data`
     記一筆 `CORPORATE_ACTION_EVENT_REPEATED` warning（列出各列的值），其餘照常寫入。
   - 新增或內容改變的事件：比例 1 比 1 的分割、超過前一日收盤 50% 的現金股息、`ex_date` 不是交易日，各記 warning。
 - **寫入**
-  - 只連到既有的美股個股，且除權息日不早於該商品最早一筆行情；查不到的列不寫入，只計數。
+  - 只連到已有行情的既有美股個股，且除權息日不早於美股個股最早一筆行情（整個市場最早的日期，不是該商品自己的）；
+    查不到的列不寫入，只計數。
   - 以（表、範圍）為單位整段取代這個來源的事件：範圍內原本有、這次沒有的事件保留並記下 `withdrawn_at`，之後又出現就
     清除標記。`source_fetched_at` 較早的送達記為 precedence rejected。
   - Canonical tables 是 `corporate_action` 與 `corporate_action_publication`。寫入時記下 `run_id`，delivery evidence
