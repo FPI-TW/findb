@@ -213,18 +213,19 @@ async def deliver_stock(
     fetched_at=FETCHED,
     source="twse",
     row_count: int | None = None,
+    day: date = DAY,
 ):
     body = rows if isinstance(rows, bytes) else _rows_object(rows)
     digest = hashlib.sha256(body).hexdigest()
     key = f"{source}/{DATASETS[(source, 'stock')]}/{digest}.rows.json"
     stores.r2.objects[(RAW_BUCKET, key)] = body
     payload = {
-        "batch": _batch(),
+        "batch": _batch(data_date=day.isoformat()),
         "data": [
             {
                 "symbol": source.upper(),
                 "source_symbol": "T86",
-                "trade_date": DAY.isoformat(),
+                "trade_date": day.isoformat(),
                 "currency": "TWD",
                 "row_count": row_count if row_count is not None else len(rows),
                 "rows_ref": f"r2://{ACCOUNT}/{RAW_BUCKET}/{key}",
@@ -446,6 +447,30 @@ async def test_every_security_is_stored_and_listed_ones_are_linked(
             select(DeliveryMemberEvidence.member_key).where(DeliveryMemberEvidence.run_id == run_id)
         )
     ) == {"TWSE"}
+
+
+async def test_a_stock_table_links_earlier_rows_stored_before_their_instrument(
+    test_session, datasets, stores
+) -> None:
+    """A new ETF's first day is stored before its instrument exists; the next table links it."""
+    rows = [_security("009830"), _security("2330"), _security("030001")]
+    for days in (40, 30, 1):
+        await deliver_stock(test_session, stores, rows, day=DAY - timedelta(days=days))
+    tsmc = await _instrument(test_session, "2330")
+    etf = await _instrument(test_session, "009830", "etf")
+
+    _, result = await deliver_stock(test_session, stores, rows)
+
+    assert result.success_records == 1
+    linked = {
+        (row.trade_date, row.symbol): row.instrument_id
+        for row in await test_session.scalars(select(InstitutionalFlowStock))
+    }
+    for days, expected in ((0, True), (1, True), (30, True), (40, False)):
+        day = DAY - timedelta(days=days)
+        assert (linked[(day, "009830")] == etf.instrument_id) is expected, days
+        assert (linked[(day, "2330")] == tsmc.instrument_id) is expected, days
+        assert linked[(day, "030001")] is None  # a warrant has no instrument
 
 
 async def test_a_stock_table_names_listed_instruments_whose_name_is_empty(

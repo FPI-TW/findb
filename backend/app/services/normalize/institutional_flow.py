@@ -14,7 +14,7 @@ import asyncio
 import json
 import re
 from collections.abc import Iterable, Mapping
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -374,6 +374,45 @@ async def resolve_tw_instruments(db: AsyncSession, symbols: Iterable[str]) -> di
     return {symbol: ids[0] for symbol, ids in found.items() if len(ids) == 1}
 
 
+RELINK_WINDOW = timedelta(days=30)
+
+
+async def link_earlier_rows(
+    db: AsyncSession, trade_date: date, instruments: Mapping[str, UUID]
+) -> int:
+    """Link the unlinked rows of the 30 days before ``trade_date`` that a table now resolves.
+
+    A row is linked once, when its table is stored. A new ETF's instrument is often
+    created only after its first day's table was stored, so that row would stay
+    unlinked (and out of the default rankings) for good; the next table that lists
+    the security links it. Earlier rows only, within the window, so a code reused
+    by another security long ago is never linked to the new one.
+    """
+    if not instruments:
+        return 0
+    linked = 0
+    items = sorted(instruments.items())
+    for start in range(0, len(items), 2000):
+        resolved = sql_values(
+            sql_column("symbol", String),
+            sql_column("instrument_id", PG_UUID(as_uuid=True)),
+            name="resolved",
+        ).data(items[start : start + 2000])
+        result = await db.execute(
+            update(InstitutionalFlowStock)
+            .where(
+                InstitutionalFlowStock.symbol == resolved.c.symbol,
+                InstitutionalFlowStock.instrument_id.is_(None),
+                InstitutionalFlowStock.trade_date >= trade_date - RELINK_WINDOW,
+                InstitutionalFlowStock.trade_date < trade_date,
+            )
+            .values(instrument_id=resolved.c.instrument_id)
+            .execution_options(synchronize_session=False)
+        )
+        linked += int(getattr(result, "rowcount", 0) or 0)
+    return linked
+
+
 async def fill_empty_instrument_names(db: AsyncSession, names: Mapping[UUID, str | None]) -> int:
     """Name instruments whose name is still empty; an existing name is never replaced.
 
@@ -492,6 +531,7 @@ class InstitutionalFlowStockNormalizer(_InstitutionalTableNormalizer):
         ]
         for start in range(0, len(values), 2000):
             await self.db.execute(insert(InstitutionalFlowStock), values[start : start + 2000])
+        await link_earlier_rows(self.db, table.trade_date, instruments)
         await fill_empty_instrument_names(
             self.db,
             {
