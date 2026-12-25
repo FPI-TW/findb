@@ -1143,6 +1143,9 @@ Migration `b4e7c2a9d1f6` 新增 `universe_member_name`（名單成員的證券�
 - 合併後，每次名單發布都和前一份已發布名單比對；在 Fetcher 送名稱之前，沒有名稱可比，不會產生候選。
 - **Downgrade**：Owner 已確認或駁回任一筆候選時拒絕；只有待決的候選時直接刪表。回退到舊 Backend image 前先
   downgrade 到 `93eebf193729`。
+- **Fetcher 送名稱**（PR 2）：FMP 的 `us_equity_fmp_eod` 名單更新時，每個成員附上 Nasdaq Trader 目錄的
+  Security Name。沒有 migration、secret 或 bundle 版號；必須在 FinDB 已是 `b4e7c2a9d1f6` 之後部署。第一份帶名稱的
+  名單發布時，前一份名單沒有名稱可比，所以第二天的名單才開始產生候選。
 
 ### 美股個股的分割核對
 
