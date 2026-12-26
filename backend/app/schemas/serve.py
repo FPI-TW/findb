@@ -23,11 +23,13 @@ EODFlag = Literal["split_unverified", "price_jump"]
 EOD_FLAGS = (
     "Open quality flags of this bar; null when it has none. `split_unverified`: a split "
     "took effect after this date and the stored values were fetched after it without being "
-    "verified, so they may be adjusted for that split. `price_jump`: the close moved at "
+    "verified, so they may be adjusted for that split; it also marks a bar whose prices were "
+    "verified from the provider's two readings while its volume could not be. `price_jump`: the close moved at "
     "least 1.8 times from the previous bar with no split to explain it. The bar is kept as "
     "stored; a later verified write clears the flag."
     "\n\n這根日線尚未解除的品質標記；沒有時為 null。`split_unverified`：這天之後有分割生效，"
-    "而存的值是在分割後才抓、且未經核對，可能已依該分割調整。`price_jump`：收盤相對前一根"
+    "而存的值是在分割後才抓、且未經核對，可能已依該分割調整；價格已由來源的兩份讀數核對、"
+    "但成交量無法核對的日線也會標記。`price_jump`：收盤相對前一根"
     "日線變動達 1.8 倍以上，卻沒有分割可以解釋。日線照原值保留；之後核對通過的寫入會解除標記。"
 )
 InstrumentSort = Literal[
