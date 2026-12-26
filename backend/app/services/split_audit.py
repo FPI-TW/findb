@@ -6,7 +6,9 @@ Every bar from ``start`` is read in date order per instrument:
 - ``split_unverified``: an effective split took effect after the bar's date and no
   later than when its values were fetched, and no verified restoration wrote it.
   Such a bar may be adjusted for that split (FMP's later files, or Twelve Data's
-  re-served values under #926).
+  re-served values under #926). A bar restored without an anchor whose volume is the
+  endpoint's, unverified, keeps this flag with ``volume_unverified`` in its evidence:
+  its prices are verified (and anchor the jump check), its volume is not.
 - ``price_jump``: the close is ``JUMP_THRESHOLD`` times or more away from the
   previous trusted bar with no effective split between them.
 
@@ -42,6 +44,8 @@ from app.services.split_checks import (
     explained,
     fetched_day,
     merge_splits,
+    volume_flag_evidence,
+    volume_unverified,
 )
 from app.utils import utc_now
 
@@ -74,9 +78,10 @@ def audit_instrument(
     instrument_id: UUID,
     symbol: str,
     bars: list,
-    restored: set[tuple[date, UUID]],
+    restored: dict[tuple[date, UUID], dict],
     splits: list[EffectiveSplit],
 ) -> list[Finding]:
+    """``restored``: each verified restoration (date, run) and its row's values."""
     """Findings for one instrument's bars, given in date order."""
     findings: list[Finding] = []
     # The latest trusted bar: an untrusted one between only measures its adjustment.
@@ -85,8 +90,22 @@ def audit_instrument(
         if bar.close is None or bar.close <= 0:
             continue
         fetched = fetched_day(bar.source_fetched_at or bar.updated_at)
-        is_restored = (bar.trade_date, bar.run_id) in restored
-        trusted = is_restored or not explained(splits, bar.trade_date, fetched)
+        restoration = restored.get((bar.trade_date, bar.run_id))
+        trusted = restoration is not None or not explained(splits, bar.trade_date, fetched)
+        if restoration is not None and volume_unverified(restoration):
+            findings.append(
+                Finding(
+                    instrument_id,
+                    symbol,
+                    bar.trade_date,
+                    "split_unverified",
+                    {
+                        "close": str(bar.close),
+                        "fetched": fetched.isoformat(),
+                        **volume_flag_evidence(restoration, bar.volume, bar.run_id, bar.source),
+                    },
+                )
+            )
         if not trusted:
             findings.append(
                 Finding(
@@ -172,20 +191,27 @@ async def audit_us_equity_splits(
             bars.setdefault(row.instrument_id, []).append(row)
         if not bars:
             continue
-        restored: dict[UUID, set] = {}
-        for instrument_id, trade_date, run_id in (
+        restored: dict[UUID, dict] = {}
+        for instrument_id, trade_date, run_id, ratio, anchor, adjusted in (
             await db.execute(
                 select(
                     EODSplitRestoration.instrument_id,
                     EODSplitRestoration.trade_date,
                     EODSplitRestoration.run_id,
+                    EODSplitRestoration.ratio,
+                    EODSplitRestoration.anchor,
+                    EODSplitRestoration.adjusted,
                 ).where(
                     EODSplitRestoration.instrument_id.in_(list(bars)),
                     EODSplitRestoration.trade_date.between(start, end),
                 )
             )
         ).tuples():
-            restored.setdefault(instrument_id, set()).add((trade_date, run_id))
+            restored.setdefault(instrument_id, {})[(trade_date, run_id)] = {
+                "ratio": ratio,
+                "anchor": anchor,
+                "adjusted": adjusted,
+            }
         actions: dict[UUID, list] = {}
         for instrument_id, action_id, ex_date, ratio in (
             await db.execute(
@@ -211,7 +237,7 @@ async def audit_us_equity_splits(
                     instrument_id,
                     chunk[instrument_id],
                     rows,
-                    restored.get(instrument_id, set()),
+                    restored.get(instrument_id, {}),
                     splits,
                 )
             )

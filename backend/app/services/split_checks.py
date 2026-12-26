@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from app.services.normalize.types import MappedRecord
 
 SPLIT_UNVERIFIED = "SPLIT_UNVERIFIED"
+SPLIT_VOLUME_UNVERIFIED = "SPLIT_VOLUME_UNVERIFIED"
 SPLIT_UNADJUSTED_MISMATCH = "SPLIT_UNADJUSTED_MISMATCH"
 PRICE_JUMP_WITHOUT_SPLIT = "PRICE_JUMP_WITHOUT_SPLIT"
 
@@ -134,6 +135,29 @@ class SplitOutcome:
     @property
     def blocked(self) -> bool:
         return any(issue.severity == "error" for issue in self.issues)
+
+
+def volume_unverified(restoration: dict) -> bool:
+    """A restoration whose volume is the endpoint's, written unverified (no anchor)."""
+    return bool((restoration.get("anchor") or {}).get("volume_unverified"))
+
+
+def volume_flag_evidence(
+    restoration: dict, written: int | None, run_id: UUID | None, source: str | None
+) -> dict:
+    """The ``split_unverified`` flag of a bar whose prices were restored without an anchor
+    and whose volume is the endpoint's, unverified: the prices are on the trade date's
+    basis, the volume may not be. The flag keeps its reason so a rolled-back Serve still
+    reads it."""
+    adjusted = restoration.get("adjusted") or {}
+    return {
+        "volume_unverified": True,
+        "ratio": _text(restoration.get("ratio")),
+        "file_volume": adjusted.get("volume"),
+        "written_volume": written,
+        "source": source,
+        "run_id": _text(run_id),
+    }
 
 
 def _day(value: date | datetime) -> date:
@@ -313,6 +337,9 @@ class _Bar:
     source: str | None
     fetched: date
     restored: bool
+    # Restored with the endpoint's volume unverified: its prices anchor, its volume
+    # only carries the mark on.
+    volume_unverified: bool = False
 
     def anchor(self, kind: str) -> dict:
         return {
@@ -359,13 +386,17 @@ class SplitChecker:
             .limit(1)
         )
         rows = [row for row in (same, previous) if row is not None]
-        restored: set[tuple[date, UUID]] = set()
+        restored: dict[tuple[date, UUID | None], bool] = {}
         if rows:
             restored = {
-                (trade_date, run_id)
-                for trade_date, run_id in (
+                (trade_date, run_id): volume_unverified({"anchor": anchor})
+                for trade_date, run_id, anchor in (
                     await self.db.execute(
-                        select(EODSplitRestoration.trade_date, EODSplitRestoration.run_id).where(
+                        select(
+                            EODSplitRestoration.trade_date,
+                            EODSplitRestoration.run_id,
+                            EODSplitRestoration.anchor,
+                        ).where(
                             EODSplitRestoration.instrument_id == instrument_id,
                             EODSplitRestoration.trade_date.in_([row.trade_date for row in rows]),
                         )
@@ -387,6 +418,7 @@ class SplitChecker:
                 source=row.source,
                 fetched=fetched_day(row.source_fetched_at or row.updated_at),
                 restored=(row.trade_date, row.run_id) in restored,
+                volume_unverified=restored.get((row.trade_date, row.run_id), False),
             )
 
         return bar(same), bar(previous)
@@ -554,7 +586,7 @@ class SplitChecker:
                 or previous.trade_date != prior
                 or not self._trusted(previous, splits)
             ):
-                fail("No trusted anchor: neither the stored day nor the previous trading day")
+                self._restore_without_anchor(outcome, found, same, fail)
                 return
             anchor_bar, kind, base = previous, "previous_day", math.log(JUMP_THRESHOLD)
             volume_rule = math.log(VOLUME_PREVIOUS_DAY), VOLUME_SHARE_PREVIOUS_DAY
@@ -588,6 +620,12 @@ class SplitChecker:
 
         bulk_volume, raw_volume = record.volume, unadjusted.get("volume")
         decided = decide_volume(bulk_volume, raw_volume, anchor_bar.volume, *volume_rule)
+        if anchor_bar.volume_unverified and (decided is None or decided[1] != "agree"):
+            # The anchor's own volume is unverified: whatever it picks stays unverified.
+            if decided is None:
+                decided = raw_volume, "unadjusted"
+            anchor["volume_unverified"] = True
+            self._volume_issue(outcome, accepted, bulk_volume, raw_volume)
         if decided is None:
             fail(
                 "The volume cannot be decided between the bar and the unadjusted value",
@@ -596,7 +634,98 @@ class SplitChecker:
             )
             return
         volume, basis = decided
+        self._write_restored(outcome, accepted, anchor, volume, basis)
 
+    def _restore_without_anchor(self, outcome: SplitOutcome, found, same: _Bar | None, fail):
+        """Restore a bar no trusted bar anchors, from FMP's two readings alone.
+
+        Production 2026-12-26 (#606): the re-backfill's stored bars before a split were
+        Twelve Data's, fetched after it, and 05-12 is not stored, so from 05-13 to each
+        split no bar had an anchor (17,534 bars of 425 listings by 07-23). The file
+        times the split ratio agreed with the endpoint in 98.6% of them, while 5,626 of
+        the stored values were wrong (#926).
+
+        The prices are written when exactly one candidate ratio other than 1 makes the
+        two readings agree: the endpoint repeating the file's adjusted values agrees
+        only with ratio 1, so it is not enough. The volume is the readings' own when
+        they agree, else the one the stored bar of the day decides if its prices are on
+        the trade date's basis (an independent reading although fetched after the
+        split). Otherwise it is the endpoint's (98% right where a stored bar decided)
+        and marked unverified: Owner decision 2026-12-26.
+        """
+        record = outcome.record
+        unadjusted = record.unadjusted
+        assert unadjusted is not None
+        agreeing = [
+            candidate
+            for candidate in found
+            if candidate.ratio != 1
+            and all(
+                _agrees(getattr(record, name), unadjusted[name], candidate.ratio)
+                for name in PRICE_FIELDS
+            )
+        ]
+        if len(agreeing) != 1:
+            fail(
+                "No trusted anchor (neither the stored day nor the previous trading day), "
+                "and the unadjusted values do not single out one split ratio",
+                unadjusted={k: _text(v) for k, v in unadjusted.items()},
+            )
+            return
+        (accepted,) = agreeing
+        anchor: dict = {"kind": "none"}
+        bulk_volume, raw_volume = record.volume, unadjusted.get("volume")
+        reference = None
+        if (
+            same is not None
+            and same.close is not None
+            and same.close > 0
+            and _log_gap(unadjusted["close"], same.close) <= math.log(1 + SAME_DAY_TOLERANCE)
+        ):
+            reference = same.volume
+            anchor["volume_reference"] = same.anchor("same_day_untrusted")
+        decided = decide_volume(
+            bulk_volume,
+            raw_volume,
+            reference,
+            math.log(VOLUME_SAME_DAY),
+            VOLUME_SHARE_SAME_DAY,
+        )
+        if decided is None:
+            decided = raw_volume, "unadjusted"
+            anchor["volume_unverified"] = True
+            self._volume_issue(outcome, accepted, bulk_volume, raw_volume)
+        volume, basis = decided
+        self._write_restored(outcome, accepted, anchor, volume, basis)
+
+    def _volume_issue(
+        self, outcome: SplitOutcome, accepted: Candidate, bulk: int | None, raw: int | None
+    ) -> None:
+        self._issue(
+            outcome,
+            SPLIT_VOLUME_UNVERIFIED,
+            "warning",
+            {
+                "message": (
+                    "The prices are restored but the volume cannot be verified: the endpoint's "
+                    "is written and marked"
+                ),
+                "ratio": str(accepted.ratio),
+                "volumes": {"bar": bulk, "unadjusted": raw},
+            },
+        )
+
+    def _write_restored(
+        self,
+        outcome: SplitOutcome,
+        accepted: Candidate,
+        anchor: dict,
+        volume: int | None,
+        basis: str,
+    ) -> None:
+        record = outcome.record
+        unadjusted = record.unadjusted
+        assert unadjusted is not None
         outcome.record = replace(
             record,
             open=unadjusted.get("open") if record.open is not None else None,
@@ -686,12 +815,35 @@ class SplitChecker:
                     },
                 )
             )
-        reasons = (["split_unverified"] if outcome.settled else []) + (
+        unverified_volume = outcome.restoration is not None and volume_unverified(
+            outcome.restoration
+        )
+        now = utc_now()
+        if unverified_volume:
+            # Marked at the write: the audit keeps it open while the restoration stands.
+            assert outcome.restoration is not None
+            flag = insert(MarketDataEODFlag).values(
+                instrument_id=instrument_id,
+                trade_date=day,
+                reason="split_unverified",
+                evidence=volume_flag_evidence(
+                    outcome.restoration, outcome.record.volume, run_id, outcome.record.source
+                ),
+                created_at=now,
+                updated_at=now,
+            )
+            await self.db.execute(
+                flag.on_conflict_do_update(
+                    index_elements=["instrument_id", "trade_date", "reason"],
+                    index_where=MarketDataEODFlag.resolved_at.is_(None),
+                    set_={"evidence": flag.excluded.evidence, "updated_at": now},
+                )
+            )
+        reasons = (["split_unverified"] if outcome.settled and not unverified_volume else []) + (
             [] if outcome.jumped else ["price_jump"]
         )
         if not reasons:
             return
-        now = utc_now()
         await self.db.execute(
             update(MarketDataEODFlag)
             .where(
