@@ -218,6 +218,11 @@ def decide_volume(
     return None
 
 
+def _endpoint_volume(bulk: int | None, raw: int | None) -> tuple[int | None, str]:
+    """The volume written unverified: the endpoint's, or the file's if only it came."""
+    return (raw, "unadjusted") if raw is not None else (bulk, "bulk")
+
+
 def _text(value) -> str | None:
     return None if value is None else str(value)
 
@@ -620,21 +625,43 @@ class SplitChecker:
 
         bulk_volume, raw_volume = record.volume, unadjusted.get("volume")
         decided = decide_volume(bulk_volume, raw_volume, anchor_bar.volume, *volume_rule)
-        if anchor_bar.volume_unverified and (decided is None or decided[1] != "agree"):
-            # The anchor's own volume is unverified: whatever it picks stays unverified.
-            if decided is None:
-                decided = raw_volume, "unadjusted"
+        fallback = None
+        if anchor_bar.volume_unverified and decided is not None and decided[1] != "agree":
+            # The anchor's own volume is unverified: what it picks is only a fallback.
+            fallback, decided = decided, None
+        if decided is None and kind == "previous_day":
+            # Production 2026-12-27 (#606): a day's volume often differs from the day
+            # before's by more than the previous-day rule allows (35 bars on 10-05). The
+            # stored bar of the day decides it then, as when there is no anchor.
+            decided = self._stored_day_volume(same, unadjusted, bulk_volume, raw_volume, anchor)
+        if decided is None:
+            # Owner decision 2026-12-27: written and marked, as when there is no anchor.
+            decided = fallback or _endpoint_volume(bulk_volume, raw_volume)
             anchor["volume_unverified"] = True
             self._volume_issue(outcome, accepted, bulk_volume, raw_volume)
-        if decided is None:
-            fail(
-                "The volume cannot be decided between the bar and the unadjusted value",
-                anchor=anchor,
-                volumes={"bar": bulk_volume, "unadjusted": raw_volume},
-            )
-            return
         volume, basis = decided
         self._write_restored(outcome, accepted, anchor, volume, basis)
+
+    @staticmethod
+    def _stored_day_volume(
+        same: _Bar | None, unadjusted: dict, bulk: int | None, raw: int | None, anchor: dict
+    ) -> tuple[int | None, str] | None:
+        """Decide the volume by the stored bar of the day when it cannot anchor.
+
+        Fetched after a split, it is no anchor, but if its close is within 5% of the
+        endpoint's it is on the trade date's basis: an independent reading of the volume.
+        """
+        if (
+            same is None
+            or same.close is None
+            or same.close <= 0
+            or _log_gap(unadjusted["close"], same.close) > math.log(1 + SAME_DAY_TOLERANCE)
+        ):
+            return None
+        anchor["volume_reference"] = same.anchor("same_day_untrusted")
+        return decide_volume(
+            bulk, raw, same.volume, math.log(VOLUME_SAME_DAY), VOLUME_SHARE_SAME_DAY
+        )
 
     def _restore_without_anchor(self, outcome: SplitOutcome, found, same: _Bar | None, fail):
         """Restore a bar no trusted bar anchors, from FMP's two readings alone.
@@ -675,24 +702,11 @@ class SplitChecker:
         (accepted,) = agreeing
         anchor: dict = {"kind": "none"}
         bulk_volume, raw_volume = record.volume, unadjusted.get("volume")
-        reference = None
-        if (
-            same is not None
-            and same.close is not None
-            and same.close > 0
-            and _log_gap(unadjusted["close"], same.close) <= math.log(1 + SAME_DAY_TOLERANCE)
-        ):
-            reference = same.volume
-            anchor["volume_reference"] = same.anchor("same_day_untrusted")
         decided = decide_volume(
-            bulk_volume,
-            raw_volume,
-            reference,
-            math.log(VOLUME_SAME_DAY),
-            VOLUME_SHARE_SAME_DAY,
-        )
+            bulk_volume, raw_volume, None, math.log(VOLUME_SAME_DAY), VOLUME_SHARE_SAME_DAY
+        ) or self._stored_day_volume(same, unadjusted, bulk_volume, raw_volume, anchor)
         if decided is None:
-            decided = raw_volume, "unadjusted"
+            decided = _endpoint_volume(bulk_volume, raw_volume)
             anchor["volume_unverified"] = True
             self._volume_issue(outcome, accepted, bulk_volume, raw_volume)
         volume, basis = decided
