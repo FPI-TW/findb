@@ -593,7 +593,9 @@ async def test_an_unverified_volume_does_not_verify_the_next_days(test_session, 
     }
 
 
-async def test_an_undecidable_volume_blocks_the_bar(test_session, datasets):
+async def test_an_undecidable_volume_against_the_same_day_is_the_endpoints_and_marked(
+    test_session, datasets
+):
     aaa = await instrument(test_session)
     await split(test_session, aaa, SPLIT_LISTED, "2")
     await stored(test_session, aaa, FRI, "100", volume=1000)
@@ -606,8 +608,75 @@ async def test_an_undecidable_volume_blocks_the_bar(test_session, datasets):
         mode="backfill",
         created_by="operator",
     )
-    assert result.failed_records == 1
-    assert await issues(test_session, run_id) == {SPLIT_UNVERIFIED: "error"}
+    assert result.success_records == 1
+    assert await issues(test_session, run_id) == {SPLIT_VOLUME_UNVERIFIED: "warning"}
+    row = await test_session.get(MarketDataEOD, (aaa, FRI), populate_existing=True)
+    assert (row.close, row.volume) == (Decimal(100), 10000)
+    restoration = (await test_session.scalars(select(EODSplitRestoration))).one()
+    assert (restoration.anchor["kind"], restoration.anchor["volume_unverified"]) == (
+        "same_day",
+        True,
+    )
+    assert restoration.volume_basis == "unadjusted"
+    assert list(await _open_flags(test_session)) == [(FRI, "split_unverified")]
+
+
+async def test_a_previous_day_that_cannot_decide_the_volume_leaves_it_to_the_stored_day(
+    test_session, datasets
+):
+    """Production 2026-12-27: a day's volume often differs from the day before's by more
+    than the previous-day rule allows (35 bars on 10-05, #606)."""
+    aaa = await instrument(test_session)
+    await split(test_session, aaa, SPLIT_LISTED, "2")
+    # Thursday is a trusted anchor, but its volume is midway between the two readings.
+    await stored(test_session, aaa, THU, "100", volume=1414)
+    # Friday was stored after the split, on the trade basis: it decides the volume.
+    await stored(test_session, aaa, FRI, "99", fetched=LATER, volume=2010)
+    run_id, result = await ingest(
+        test_session,
+        datasets,
+        bar(FRI, "50", volume=1000, raw=unadjusted("100", 2000)),
+        fetched=LATER,
+        mode="backfill",
+        created_by="operator",
+    )
+    assert result.success_records == 1 and await issues(test_session, run_id) == {}
+    row = await test_session.get(MarketDataEOD, (aaa, FRI), populate_existing=True)
+    assert (row.close, row.volume) == (Decimal(100), 2000)
+    restoration = (await test_session.scalars(select(EODSplitRestoration))).one()
+    assert restoration.anchor["kind"] == "previous_day"
+    assert restoration.anchor["volume_reference"]["kind"] == "same_day_untrusted"
+    assert "volume_unverified" not in restoration.anchor
+    assert restoration.volume_basis == "unadjusted"
+    assert await _open_flags(test_session) == {}
+
+
+async def test_a_previous_day_that_cannot_decide_the_volume_alone_marks_it(test_session, datasets):
+    aaa = await instrument(test_session)
+    await split(test_session, aaa, SPLIT_LISTED, "2")
+    await stored(test_session, aaa, THU, "100", volume=1414)
+    run_id, result = await ingest(
+        test_session,
+        datasets,
+        bar(FRI, "50", volume=1000, raw=unadjusted("100", 2000)),
+        fetched=LATER,
+        mode="backfill",
+        created_by="operator",
+    )
+    assert result.success_records == 1
+    assert await issues(test_session, run_id) == {SPLIT_VOLUME_UNVERIFIED: "warning"}
+    assert await close_of(test_session, aaa, FRI) == Decimal(100)
+    restoration = (await test_session.scalars(select(EODSplitRestoration))).one()
+    assert restoration.anchor["kind"] == "previous_day"
+    assert restoration.anchor["volume_unverified"] is True
+    assert (
+        restoration.volume_basis,
+        (await test_session.get(MarketDataEOD, (aaa, FRI))).volume,
+    ) == (
+        "unadjusted",
+        2000,
+    )
+    assert list(await _open_flags(test_session)) == [(FRI, "split_unverified")]
 
 
 async def test_twelve_data_bars_take_no_restoration(test_session, datasets):
