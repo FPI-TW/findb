@@ -42,6 +42,7 @@ INFRA_PLAN_INPUTS = frozenset(
         "infra/deploy/ensure_journald_limit.sh",
         "infra/deploy/ensure_swap.sh",
         "infra/deploy/generated/provider_inventory.v1.json",
+        "infra/monitoring/normalization_metrics.py",
         "infra/monitoring/publish_staging_metrics.py",
     }
 )

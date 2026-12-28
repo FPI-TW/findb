@@ -8,13 +8,14 @@ import time
 from datetime import timedelta
 from uuid import UUID
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, literal, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
 from app.db_engine import create_app_engine
+from app.models.provider_work import ProviderWork, ProviderWorkReceipt
 from app.models.raw import RawMarketPayload
 from app.models.registry import (
     DatasetRegistry,
@@ -456,20 +457,33 @@ async def _acquire_dataset_lock(session: AsyncSession, dataset_key: str) -> bool
 
 
 async def _current_delivery(
-    session: AsyncSession, run_id: UUID, delivery_id: UUID
-) -> tuple[NormalizationJob, IngestionRun] | None:
+    session: AsyncSession, run_id: UUID, delivery_id: UUID, *, include_kind: bool = False
+) -> tuple[NormalizationJob, IngestionRun, str | None] | None:
     """Return the job and run only while this delivery still owns unfinished work."""
-    job = (
+    # Read the immutable receipt by primary key only on entry. No extra round
+    # trip and no receipt lookup during the recheck under the dataset lock.
+    work_kind = (
+        (
+            select(ProviderWork.kind)
+            .join(ProviderWorkReceipt, ProviderWorkReceipt.work_id == ProviderWork.work_id)
+            .where(ProviderWorkReceipt.run_id == run_id)
+            .scalar_subquery()
+        )
+        if include_kind
+        else literal(None)
+    )
+    row = (
         await session.execute(
-            select(NormalizationJob)
+            select(NormalizationJob, work_kind)
             .where(NormalizationJob.run_id == run_id)
             .execution_options(populate_existing=True)
         )
-    ).scalar_one_or_none()
+    ).one_or_none()
     run = await session.get(IngestionRun, run_id, populate_existing=True)
-    if job is None or run is None:
+    if row is None or run is None:
         logger.warning("Ignoring normalization message for missing run %s", run_id)
         return None
+    job, kind = row
     if run.status in TERMINAL_STATUSES or job.status in TERMINAL_STATUSES:
         if job.status not in TERMINAL_STATUSES:
             job.status = run.status
@@ -480,7 +494,7 @@ async def _current_delivery(
     if job.delivery_id != delivery_id:
         logger.info("Ignoring stale delivery %s for run %s", delivery_id, run_id)
         return None
-    return job, run
+    return job, run, kind
 
 
 async def execute_normalization(
@@ -490,6 +504,8 @@ async def execute_normalization(
     database_url: str | None = None,
 ) -> None:
     """Execute one idempotent normalization delivery in a process-local event loop."""
+    entered_at = utc_now()
+    entered = time.perf_counter()
     worker_id = f"{socket.gethostname()}:{os.getpid()}"
     engine = create_app_engine(
         database_url or settings.DATABASE_URL,
@@ -499,6 +515,7 @@ async def execute_normalization(
     )
     try:
         async with engine.connect() as connection:
+            connected = time.perf_counter()
             session_factory = async_sessionmaker(
                 bind=connection,
                 class_=AsyncSession,
@@ -506,15 +523,19 @@ async def execute_normalization(
             )
             async with session_factory() as session:
                 await _heartbeat(session, worker_id, run_id)
-                current = await _current_delivery(session, run_id, delivery_id)
+                current = await _current_delivery(session, run_id, delivery_id, include_kind=True)
                 if current is None:
                     await _heartbeat(session, worker_id, None)
                     return
-                job, run = current
+                job, run, kind = current
                 job_id = job.job_id
                 dataset_key = job.dataset_key
 
-                if not await _acquire_dataset_lock(session, dataset_key):
+                lock_started = time.perf_counter()
+                acquired = await _acquire_dataset_lock(session, dataset_key)
+                lock_finished = time.perf_counter()
+                lock_ms = (lock_finished - lock_started) * 1000
+                if not acquired:
                     deferred = await _defer_for_lock_contention(
                         session,
                         job_id=job_id,
@@ -522,9 +543,13 @@ async def execute_normalization(
                         delivery_id=delivery_id,
                     )
                     logger.info(
-                        "%s normalization delivery %s after dataset lock contention",
+                        "%s normalization delivery %s after dataset lock contention "
+                        "run_id=%s dataset=%s lock_ms=%.1f",
                         "Deferred" if deferred else "Ignored duplicate or stale",
                         delivery_id,
+                        run_id,
+                        dataset_key,
+                        lock_ms,
                     )
                     await _heartbeat(session, worker_id, None)
                     return
@@ -534,7 +559,7 @@ async def execute_normalization(
                     current = await _current_delivery(session, run_id, delivery_id)
                     if current is None:
                         return
-                    job, run = current
+                    job, run, _ = current
                     if job.status != "processing":
                         job.attempt_count += 1
                     attempt_count = job.attempt_count
@@ -547,9 +572,28 @@ async def execute_normalization(
                     run.status = "processing"
                     run.attempt_count = attempt_count
                     run.next_retry_at = None
+                    first_start = run.started_at is None
                     if run.started_at is None:
                         run.started_at = now
                     await session.commit()
+                    # Log after the generation recheck and commit, including runs that
+                    # subsequently fail. Replays must not re-sample the first wait.
+                    logger.info(
+                        "Normalization started: first=%d queue_wait_ms=%.1f connect_ms=%.1f "
+                        "lock_ms=%.1f kind=%s entered_at=%s before_lock_ms=%.1f "
+                        "run_id=%s delivery_id=%s dataset=%s attempt=%s",
+                        first_start,
+                        max(0.0, (run.started_at - job.created_at).total_seconds() * 1000),
+                        (connected - entered) * 1000,
+                        lock_ms,
+                        kind or "unknown",
+                        entered_at.isoformat(),
+                        (lock_started - entered) * 1000,
+                        run_id,
+                        delivery_id,
+                        dataset_key,
+                        attempt_count,
+                    )
 
                     raw = None
                     if run.raw_payload_id:
@@ -630,7 +674,8 @@ async def execute_normalization(
                             )
                     logger.info(
                         "Normalization settled: run_id=%s dataset=%s status=%s attempt=%s "
-                        "queue_wait_ms=%.0f normalize_ms=%.1f settle_ms=%.1f",
+                        "queue_wait_ms=%.0f normalize_ms=%.1f settle_ms=%.1f "
+                        "cleanup_ms=%.1f delivery_id=%s",
                         run_id,
                         dataset_key,
                         job.status,
@@ -638,6 +683,8 @@ async def execute_normalization(
                         (run.started_at - job.created_at).total_seconds() * 1000,
                         (normalized - normalize_started) * 1000,
                         (committed - normalized) * 1000,
+                        (time.perf_counter() - committed) * 1000,
+                        delivery_id,
                     )
                 except EODPartitionUnavailableError as exc:
                     await session.rollback()
