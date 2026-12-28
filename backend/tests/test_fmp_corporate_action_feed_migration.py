@@ -47,7 +47,7 @@ async def _report(engine) -> dict[str, str]:
 
 
 def test_the_deploy_preflight_and_seed_inspect_this_revision() -> None:
-    module = migration_module()
+    module = migration_module().previous
 
     assert module.revision == REVISION
     assert DATASET in module.FEEDS

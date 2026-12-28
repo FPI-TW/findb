@@ -26,6 +26,7 @@ def test_index_and_institutional_feeds_require_a_calendar() -> None:
         if feed.calendar_required
     } == {
         ("fmp", "hk_index_eod"),
+        ("fmp", "hk_equity_fmp_eod"),
         ("fmp", "us_index_eod"),
         ("fmp", "us_dollar_index_eod"),
         # FMP's whole-market file has no row for a closed day; nothing else says so.

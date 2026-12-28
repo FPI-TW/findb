@@ -36,6 +36,7 @@ SUPPORTED_DATASETS = (
     "tw_equity_minute",
     "tw_etf_minute",
     "hk_equity_eod",
+    "hk_equity_fmp_eod",
     "hk_equity_official_eod",
     "hk_index_constituents",
     "hk_index_changes",
@@ -698,6 +699,7 @@ DATASETS.extend(
         # schema-valid) come from the catalog; new FactSet acquisition is separately
         # gated by the explicit HK cutover transaction.
         _staged_eod_dataset("hk_equity_eod", currency=None),
+        _staged_eod_dataset("hk_equity_fmp_eod", currency=None),
         _staged_eod_dataset("tw_etf_eod", currency="TWD"),
         _staged_eod_dataset("tw_futures_eod", currency="TWD"),
         _staged_quote_dataset("hk_equity_official_eod"),
@@ -945,6 +947,7 @@ async def seed_datasets(session: AsyncSession) -> None:
         existing.frequency = dataset["frequency"]
         if dataset["dataset_key"] not in {
             "hk_equity_eod",
+            "hk_equity_fmp_eod",
             "hk_equity_official_eod",
             "hk_index_constituents",
             "hk_index_changes",

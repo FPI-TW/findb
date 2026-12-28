@@ -31,6 +31,7 @@ _IMPLEMENTED_ADAPTERS = frozenset(
         ("hkex", "hk_index_constituents"),
         ("hkex", "hk_index_changes"),
         ("fmp", "hk_index_eod"),
+        ("fmp", "hk_equity_fmp_eod"),
         ("fmp", "us_index_eod"),
         ("fmp", "us_dollar_index_eod"),
         ("fmp", "us_equity_fmp_eod"),

@@ -96,6 +96,12 @@ async def apply_exchange_quote(
     )
     if row is None or row.source_priority == MANUAL_CORRECTION_PRIORITY:
         return None
+    from app.services.official_halts import HKEX_FROM
+
+    if trade_date < HKEX_FROM and quote.trading_status == "traded" and quote.source == "hkex":
+        from app.services.hk_equity import resolve_verified
+
+        await resolve_verified(db, instrument_id, trade_date, run_id)
     quoted = {field: getattr(quote, field) for field in QUOTED_FIELDS}
     quoted = {field: value for field, value in quoted.items() if value is not None}
     changed = {

@@ -315,6 +315,7 @@ class DeliveryOutcomeRequest(FullMarketModel):
         "no_data_exhausted",
         # The provider's published shared file has no row for the member.
         "no_source_row",
+        "hkex_pending",
         # Source refused the member's delivered row (DQ error or failed records).
         "normalization_failed",
     ]
@@ -339,6 +340,7 @@ class DeliveryOutcomeRequest(FullMarketModel):
             "empty_response",
             "no_data_exhausted",
             "no_source_row",
+            "hkex_pending",
             "normalization_failed",
         }:
             raise ValueError("blocked requires a failure reason")

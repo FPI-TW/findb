@@ -71,8 +71,6 @@ async def test_request_cohort_stays_frozen_and_partial_day_continues(
         end_date=date(2026, 10, 16),
         request_key="factset-current-cohort",
         created_by="owner",
-        # The whole frozen cohort: this test follows every member through each date.
-        member_scope="all",
     )
     request_id = request.request_id
     frozen = deepcopy(request.universe_snapshot)
@@ -156,7 +154,10 @@ async def test_request_cohort_stays_frozen_and_partial_day_continues(
         lease = await client.post("/api/v1/source/historical-backfills/claim", headers=work_headers)
         assert lease.status_code == 200, lease.text
         item = lease.json()
-        assert item["universe_snapshot"] == frozen
+        assert item["universe_snapshot"] == {
+            **{k: v for k, v in frozen.items() if k != "dates"},
+            "selection": "gaps",
+        }
         manifest = {
             "mode": "canonical",
             "contract": {"schema_id": "market_eod", "schema_version": 2},
@@ -380,8 +381,8 @@ async def test_a_current_cohort_date_fetches_only_its_gaps_by_default(test_sessi
     await setup(test_session, monkeypatch)
     dataset = await test_session.get(DatasetRegistry, "hk_equity_eod")
     first, second = date(2026, 10, 15), date(2026, 10, 16)
-    # FactSet wrote 00001 on the first date; only another provider wrote 00002.
-    for symbol, day, source in (("00001", first, "factset"), ("00002", first, "hkex")):
+    # FactSet wrote 00001 on the first date; the other member is missing.
+    for symbol, day, source in (("00001", first, "factset"),):
         instrument = await test_session.scalar(
             select(Instrument).where(
                 Instrument.market == dataset.market,
@@ -446,7 +447,7 @@ async def test_a_current_cohort_date_fetches_only_its_gaps_by_default(test_sessi
     assert [member["member_key"] for member in cohort["members"]] == ["00002"]
     assert cohort["selection"] == "gaps" and "dates" not in cohort
 
-    # A chosen code fetches whatever is stored; an unknown one is refused.
+    # A chosen code still skips stored data. An unknown code is refused.
     chosen, _ = await historical_backfill.create_request(
         test_session,
         provider="factset",
@@ -457,7 +458,7 @@ async def test_a_current_cohort_date_fetches_only_its_gaps_by_default(test_sessi
         created_by="owner",
         symbols=["00001"],
     )
-    assert chosen.universe_snapshot["dates"][first.isoformat()] == {"selected": ["00001"]}
+    assert chosen.universe_snapshot["dates"][first.isoformat()] == {"selected": []}
     with pytest.raises(historical_backfill.HistoricalBackfillError, match="09999"):
         await historical_backfill.create_request(
             test_session,

@@ -1,15 +1,11 @@
 # FactSet 港股日行情
 
-FactSet 負責港股 EOD 抓取，是港股個股日線的正式來源；Twelve Data 繼續負責美股。港股不自動 fallback。
-HKEX 每日報表以官方值逐欄修正 FactSet 的港股列（收盤、最高、最低、成交量、成交金額，開盤價保留 FactSet），
-FactSet 缺列時也引用 HKEX 的停牌或無成交證據；規則、報表行為與三方比對見 [HKEX 官方港股日線](hkex.md)。
-正式抓取需要 provider-work enforcement、已發布的 HKEX baseline，以及 Owner 啟動 Full control，
-與其他 provider 相同；沒有另外的 HK 專用閘門。
+港股每日抓取改由 [FMP 與 HKEX](hkex.md) 負責。FactSet 的 `hk_equity_eod` 保留歷史資料、原始證據與人工補缺，無每日排程或自動接手。恢復連線、權限及 listing mapping 後，先核對現有 published release 的有效範圍，再用歷史請求補缺。指定代號也跳過已存在的日線，不接受 `member_scope=all`。
 
 ## 清單與歷史範圍
 
 清單以[港交所股本證券](https://www.hkex.com.hk/market-data/securities-prices/equities?sc_lang=zh-hk)
-及官方 `ListOfSecurities.xlsx` 為主，每天由 FactSet maintenance work 更新一次。
+及官方 `ListOfSecurities.xlsx` 為主，使用 FactSet 另行發布的 listing 對應。
 只納入主板／GEM 普通股；分類不明、找不到 listing ID、幣別不符或 mapping 歧義均保留 gap，
 不得從 expected 成員中刪除。[TradingView 現行股票清單](https://tw.tradingview.com/markets/stocks-hong-kong/market-movers-all-stocks/)
 只作輔助核對。
@@ -20,26 +16,9 @@ member checksum 及完整成員 mapping，所有日期共用這份快照。清�
 不得標示為歷史全市場。Production 可回溯 10200 calendar days（catalog `historical_lookback_days`，#792），
 一筆 request 最多 366 天；local/staging 最長 31 天。
 
-首次 baseline 尚未發布時，使用已部署 FactSet image 的正常
-`findb-fetch-runtime --execution-profile full_market --provider factset --sync-universes`，並帶入該環境
-原有 config、Full checkpoint 與 shared account／provider-work mounts。維護使用 Source 的
-maintenance 授權（只依 Source credential 綁定），不必先啟動 daily control；不得以獨立無 owner 的 MySQL probe 代替。
-CLI 回傳 `queued` 只表示排隊，須追到 maintenance terminal、原始證據與 release 才算成功。
-工作 key 由 CLI 依 UTC 日期產生，同日重跑不另造 identity；HKEX 檔案日期則按香港日期驗證。
-Future-dated 失敗保留原 journal 與用量，待正常日期建立新工作，不改時鐘或重置預算。
+若現有 release 過期、缺少上市成員或對應無法驗證，先停止該範圍的補缺。不得借用 FMP 代號作為 FactSet listing ID。
 
-首份 release 由 Owner 呼叫 `POST /api/v1/admin/universes/{release_id}/publish`，提供
-`first_baseline_approved=true` 與可追溯的 `evidence_note`。發布前核對官方檔案日期／SHA-256、
-raw reference、成員總數／checksum、mapping gaps 與 maintenance 結算；gaps 不得刪除。
-每日刷新驗收須保存不同正常日期的 work／release 與原始證據，並核對既有 daily plan 的
-release ID、members、parts 及 checksum 未變。單日重跑或本機 fixture 通過不代表已驗證跨日更新。
-自動 maintenance 由 running cycle 在 refresh due 時入列，controls stopped 時不保證每日刷新；
-需明確執行上述維護入口。既有發布差異門檻與人工例外規則維持。
-
-Daily 排程為香港時間 20:00，與 HKEX 每日報表同一時段；FactSet 不另設抓取窗口，完成期限沿用全
-provider 共用的排程後 6 小時（隔天 02:00）。
-Daily plan 凍結完整 published cohort。`FACTSET_SKIP_NON_TRADING_DAYS=true` 是預設值；
-daily 與歷史回補（含 preview）都依這個開關略過休市日。缺少已發布日曆時沿用既有週一至週五規則。
+`FACTSET_SKIP_NON_TRADING_DAYS=true` 是預設值，歷史回補與 preview 依此開關略過休市日。
 
 ## MySQL 與價格映射
 
@@ -111,7 +90,7 @@ Monitor 依 dataset 的 `allowed_sources` 掃描；Twelve Data 不在 HK scope�
 結算與原始證據仍保留。其他 provider、不同上市識別碼、單純成功筆數或既有價格不能補足證據。
 任一 work 的 completed 結算仍只採認自己的 receipts，不能借用另一工作的寫入證據。
 
-### `no_source_row` 缺漏排查
+### 既有 Daily 工作的 `no_source_row` 缺漏排查
 
 先依環境、execution profile、資料集與交易日定位 daily plan 及 provider work，再核對
 `provider_work_attempt.proof.eod.members` 的逐成員 reason。`no_source_row` 表示該次成功
@@ -175,22 +154,9 @@ FactSet 來源庫有 loader 稽核表可用：`fds_FDS_COMMAND_HISTORY` 記每�
 與 09:00 各執行一次；平日 20:30 那批亞太價格約 24,700 列，週末為 0。稽核表沒有 listing 或交易日，
 只能推得批次時間，港股列實際落在哪一批須以逐次觀測確認。
 
-## 環境啟用
+## 人工補缺前驗收
 
-1. 更新 backend、執行 Alembic head 與 seed。HK registry 同時保留 v1、v2 acceptance，舊
-   prepared／raw rerun 按原 identity 路由。
-2. 安裝 FactSet image／credentials；所有 controls 預設 stopped。
-3. 依 [provider-work 維運](../architecture/provider_work.md) 完成單 host／shared inode／所有 consumers
-   停止及排空的 preflight attestation（`PROVIDER_WORK_REQUIRED` 一律為 true）。
-4. 使用 FactSet maintenance 同步 HKEX 清單，由 Admin 確認並發布第一份 baseline。
-   之後沿用既有差異門檻與人工例外核准規則。
-5. 確認 `full_market_dataset_state.first_start_date`：Owner start 會從首日補抓到今天。更早日期以
-   historical request 回補。
-6. 完成單日、異常歷史樣本、全市場 native acceptance 後，再由 Owner 啟動 control，
-   依既有 staging acceptance／production promotion 流程交付。
-
-不得在仍有 cohort、partial 或 v2 run 時 downgrade 支援 EOD v2 的 migration。Rollback 亦須保留
-支援 v2 acceptance、FactSet scopes 與現行 consumer inventory 的版本；不以刪除證據方式降版。
+保持每日抓取關閉。確認 Source 授權、TLS、唯讀查詢、清單及 HKEX 證據，先試一日缺口，核對 Raw R2、DQ、實際寫入與 FMP 缺漏摘要。未通過時保留缺漏與證據。
 
 ### 原生連線驗收證據
 
@@ -214,5 +180,4 @@ work 以 `failed / RETIRED_FEED_MANUAL_REVIEW` 結案，沒有 prepared bytes �
 `resolution.code=FEED_RETIRED` 結清，歷史紀錄上的 `PROVIDER_RETIRED` 不再新增。
 
 Fetcher 本機 checkpoint 的未完成 Twelve Data HK plans 是舊執行的保留證據，可能持續出現在 `--health` 的
-`unresolved`；不得清檔、改成 complete／no_data 或重設預算。這些成員不會再交付。港股缺漏一律以 FactSet
-historical request 回補。
+`unresolved`；不得清檔、改成 complete／no_data 或重設預算。這些成員不會再交付。港股缺漏優先以 FMP historical request 回補。

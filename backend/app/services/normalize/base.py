@@ -32,6 +32,7 @@ from app.services.normalize.exchange_overlay import (
     lock_quote_date,
 )
 from app.services.normalize.types import InstrumentResolvableRecord, MappedRecord
+from app.services.provider_metadata import acquisition_feed
 from app.services.split_checks import SPLIT_CHECKED_DATASETS, SplitChecker, strict_backfill
 from app.utils import utc_now, uuid7
 from app.utils.datetime_utils import ensure_utc, parse_datetime
@@ -409,6 +410,10 @@ class BaseNormalizer(ABC):
                 ),
                 else_=stmt.excluded.volume,
             )
+        wins = self._incoming_source_wins(t, stmt.excluded)
+        if record.market == "HK" and record.asset_class == "equity":
+            # Neither provider can silently replace the other's history.
+            wins = wins & (t.c.source == stmt.excluded.source)
         stmt = stmt.on_conflict_do_update(
             index_elements=["instrument_id", "trade_date"],
             set_={
@@ -429,7 +434,7 @@ class BaseNormalizer(ABC):
                 "run_id": stmt.excluded.run_id,
                 "updated_at": stmt.excluded.updated_at,
             },
-            where=self._incoming_source_wins(t, stmt.excluded),
+            where=wins,
         )
 
         returning_stmt = stmt.returning(MarketDataEOD.instrument_id)
@@ -793,6 +798,20 @@ class BaseNormalizer(ABC):
             seen_keys: set[tuple[str, str, datetime]] = set()
             processed_records = 0
             split_checker = await self._split_checker(run_id)
+            run = (
+                await self.db.get(IngestionRun, run_id)
+                if self.market == "HK" and self.asset_class == "equity"
+                else None
+            )
+            historical = run is not None and run.delivery_mode == "backfill"
+            hk_gate = run is not None and (
+                run.dataset_key == "hk_equity_fmp_eod"
+                or (
+                    run.dataset_key == "hk_equity_eod"
+                    and historical
+                    and acquisition_feed("factset", "hk_equity_eod") is None
+                )
+            )
 
             for record in mapped_records:
                 instrument: Instrument | None = None
@@ -895,7 +914,21 @@ class BaseNormalizer(ABC):
                         await lock_quote_date(
                             self.db, instrument.market, trade_day, exclusive=False
                         )
+                    unverified = False
+                    if hk_gate:
+                        from app.services.hk_equity import check_bar, mark_unverified
+
+                        issue_hk, unverified = await check_bar(
+                            self.db, record, instrument, historical=historical
+                        )
+                        if issue_hk:
+                            await self.record_dq_issue(issue_hk, run_id, instrument_id)
+                            result.dq_issues.append(issue_hk)
+                            result.failed_records += 1
+                            continue
                     applied = await self.upsert_eod(instrument_id, record, run_id)
+                    if applied and unverified:
+                        await mark_unverified(self.db, instrument_id, trade_day, run_id)
                     if applied:
                         result.success_records += 1
                         if split_checker is not None and split_outcome is not None:
@@ -912,6 +945,9 @@ class BaseNormalizer(ABC):
                 except (EODPartitionUnavailableError, SQLAlchemyError):
                     raise
                 except Exception as e:
+                    if hk_gate:
+                        # A failed official overlay must roll back the entire bar.
+                        raise
                     result.failed_records += 1
                     issue = self._build_processing_error_issue(record, e)
                     await self.record_dq_issue(

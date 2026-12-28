@@ -320,6 +320,28 @@ async def mutate(db: AsyncSession, work_id: UUID, body: FenceRequest, action: st
                 "checked_at": service.utc_now(),
                 "expires_at": expires_at,
             }
+        elif action == "official-status":
+            from app.services.official_halts import HK_FMP, hk_statuses
+
+            members = (work.manifest or {}).get("members")
+            if (
+                provider != "fmp"
+                or work.dataset_key != HK_FMP
+                or work.kind not in {"daily", "historical"}
+                or work.trade_date is None
+                or not members
+                or (work.manifest or {}).get("calendar_skip")
+                or (work.kind == "historical" and not (work.manifest or {}).get("contract"))
+            ):
+                raise service.ProviderWorkError("official status requires a frozen HK equity work")
+            return {
+                "statuses": await hk_statuses(
+                    db,
+                    work.trade_date,
+                    {row["key"] for row in members},
+                    historical=work.kind == "historical",
+                )
+            }
         elif action == "calendar-status":
             return await service.current_calendar_status(db, work)
         elif action == "close":
@@ -411,6 +433,25 @@ async def prepare(work_id: UUID, body: PrepareRequest, db: AsyncSession = Depend
 @router.post("/{work_id}/prepared", summary="Read prepared delivery bodies / 讀取已準備的交付內容")
 async def prepared(work_id: UUID, body: PreparedLookup, db: AsyncSession = Depends(get_db)) -> dict:
     return await mutate(db, work_id, body, "prepared")
+
+
+class OfficialStatusResponse(BaseModel):
+    statuses: dict[str, Literal["traded", "halted", "no_trade", "pending", "historical_unverified"]]
+
+
+@router.post(
+    "/{work_id}/official-status",
+    response_model=OfficialStatusResponse,
+    summary="Read official HK trading status for frozen members / 取得凍結成員的港股官方交易狀態",
+)
+async def official_status(
+    work_id: UUID, body: FenceRequest, db: AsyncSession = Depends(get_db)
+) -> dict:
+    """Read the exchange status of each member in the fenced work.
+
+    查詢目前持有工作所凍結的各成員之交易所狀態。
+    """
+    return await mutate(db, work_id, body, "official-status")
 
 
 @router.post("/{work_id}/close", summary="Close the current work round / 關閉目前的工作輪次")

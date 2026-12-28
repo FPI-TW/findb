@@ -1,7 +1,7 @@
 # Provider metadata
 
 `backend/configs/provider_catalog.v1.json` 定義八個 providers／二十五條 feeds：
-Twelve Data US EOD（`us_equity_eod`，只走回補：`acquisition=false`、沒有排程，補 FMP 美股日線沒有的標的）、FactSet HK EOD、HKEX 官方每日行情（`hk_equity_official_eod`，契約 `exchange_daily_quote.v1`）、同一個 HKEX runtime 讀取的 HSIL 恒指參考資料（`hk_index_constituents`、`hk_index_changes`，契約 `index_constituents.v1`、`index_constituent_changes.v1`，固定成員、只走 daily）、
+Twelve Data US EOD（`us_equity_eod`，只走回補：`acquisition=false`、沒有排程，補 FMP 美股日線沒有的標的）、FactSet HK EOD（只走人工回補）、FMP 港股個股日線（`hk_equity_fmp_eod`，`market_eod.v2`，`equity` 執行線）、HKEX 官方每日行情（`hk_equity_official_eod`，契約 `exchange_daily_quote.v1`）、同一個 HKEX runtime 讀取的 HSIL 恒指參考資料（`hk_index_constituents`、`hk_index_changes`，契約 `index_constituents.v1`、`index_constituent_changes.v1`，固定成員、只走 daily）、
 FMP 市場指數日線（`hk_index_eod`、`us_index_eod` 與 `us_dollar_index_eod`，契約 `market_eod.v2`，`asset_class` 為 `index`；
 同一市場可有多個指數 dataset，Serve 依市場與資產類別讀取，`/datasets` 以各 dataset 自己寫入的資料計算涵蓋範圍）、
 FMP 美股個股日線 `us_equity_fmp_eod`（契約 `market_eod.v2`，每日抓取、在 `equity` 執行線，見
@@ -56,7 +56,7 @@ Historical runner／planner 不讀 daily 排程 API，也不再依賴本機排�
 - `historical_cohort` 宣告 historical 日期如何凍結成員，historical feed 必填、其它 feed 為 null：
   `dated_release`（每個日期綁定當天適用的 Full release，早於第一份 release 的日期沿用最早那份，並補查之後
   清單多出的成員；Twelve Data、FinLab 日線與盤中、FMP 美股日線）、`current_release`
-  （整個 request 綁定建立時的現行 release；FactSet、HKEX、FMP 指數、TWSE、TPEx；FinLab 盤中的整月回補也綁定
+  （整個 request 綁定建立時的現行 release；FactSet、HKEX、FMP 港股及指數、TWSE、TPEx；FinLab 盤中的整月回補也綁定
   建立時的 release）、`daily_report`（成員來自當天報表，
   無凍結名單；TAIFEX）。Historical 沒有打包的靜態 universe。Backend 的
   cohort 綁定、成員驗證與 EOD completion 依此欄位，不再依 provider 名稱；`current_release` 的 frozen
@@ -71,7 +71,7 @@ Historical runner／planner 不讀 daily 排程 API，也不再依賴本機排�
   記在 snapshot 的 `dates.<日期>.selected`，`selection` 記模式；claim 時只交出選中的成員，成員證據也只核對
   它們。`daily_report` 的成員要抓到報表才知道，一律整份回補。
 - `historical_requests_per_date` 是 planner 估算每個日期的 provider 請求數：固定次數（共用報表或表格，例如 TAIFEX
-  五個商品；TMF 上市前的日期實際只有四個以下，估算偏高）、FinLab 日線五張表、FactSet 一次查詢），或 `per_member`（每個成員一次；Twelve Data、FinLab 盤中），historical feed 必填。
+  五個商品；TMF 上市前的日期實際只有四個以下，估算偏高）、FinLab 日線五張表、FactSet 一次查詢），或 `per_member`（每個成員一次，含 FMP 港股、Twelve Data、FinLab 盤中），historical feed 必填。
   `per_member` 只能用在 `dated_release`，因為要有成員清單才能計數。
 - `historical_lookback_days` 可延長該 feed 在 production 的回補窗口（367–10950 個 calendar days），`null`
   沿用預設的最近 366 天；只有 historical feed 可以設定，local／staging 一律維持 31 天。窗口是滾動的，

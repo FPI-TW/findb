@@ -11,10 +11,10 @@ from app.services.ingress_contracts import parse_dataset_contract_declaration
 from app.services.source_clients import PROVIDER_ACQUISITION_SCOPE
 from scripts.seed_data import DATASETS
 
-# The daily feeds of the first contract version. US equities are acquired from FMP's
+# Representative active daily feeds. US equities are acquired from FMP's
 # version 2 feed since #932, so Twelve Data's ``us_equity_eod`` is no longer one.
 RUNTIME_FEEDS = [
-    ("factset", "hk_equity_eod", "market_eod", "HK", "equity", "daily"),
+    ("fmp", "hk_equity_fmp_eod", "market_eod", "HK", "equity", "daily"),
     ("finlab", "tw_equity_eod", "market_eod", "TW", "equity", "daily"),
     ("finlab", "tw_etf_eod", "market_eod", "TW", "etf", "daily"),
     ("taifex", "tw_futures_eod", "futures_eod", "TW", "future", "daily"),
@@ -63,7 +63,7 @@ def test_runtime_descriptors_cover_exact_supported_provider_scope():
 
 @pytest.mark.parametrize("provider,key,schema,market,asset,frequency", RUNTIME_FEEDS)
 @pytest.mark.parametrize("enabled", [False, True])
-def test_runtime_v1_feed_declarations_are_accepted(
+def test_runtime_feed_declarations_are_accepted(
     provider, key, schema, market, asset, frequency, enabled
 ):
     dataset = runtime_dataset(key, enabled)
@@ -71,7 +71,7 @@ def test_runtime_v1_feed_declarations_are_accepted(
     assert declaration is not None
     assert (declaration.schema_id, declaration.accepted_schema_versions) == (
         schema,
-        [1, 2] if key == "hk_equity_eod" else [1],
+        [2] if key == "hk_equity_fmp_eod" else [1],
     )
     assert (dataset.market, dataset.asset_class, dataset.frequency) == (market, asset, frequency)
     opted_in, activated, errors, blockers = full_market_configuration(dataset, provider)

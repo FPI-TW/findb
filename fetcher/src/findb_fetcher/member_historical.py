@@ -272,6 +272,11 @@ class MemberHistoricalRunner:
         )
         if month:
             return self._run_month(owner, item, feed, members)
+        self._official = (
+            owner.request("official-status")["statuses"]
+            if item.dataset_key == "hk_equity_fmp_eod"
+            else {}
+        )
         cohort = [*members, *supplementary]
         # The shared native observation (FinLab bundle) a member failure may cite.
         self._shared_raw = None
@@ -886,6 +891,12 @@ class MemberHistoricalRunner:
         job_key: str,
     ) -> dict[str, Any] | _Accepted:
         _require_open_round(owner)
+        if item.dataset_key == "hk_equity_fmp_eod" and self._official.get(key) not in {
+            "traded",
+            "historical_unverified",
+        }:
+            # Backend resolves quiet members from its own evidence; pending quotes remain gaps.
+            return {"member_key": key, "outcome": "missing"}
         # A shared native table spends one date budget, never one per member.
         shared = self.adapter.pending_shared_fetch(item.dataset_key, item.trade_date)
         operation = (

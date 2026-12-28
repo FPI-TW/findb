@@ -73,6 +73,7 @@ def test_only_these_feeds_run_outside_the_default_lane():
         *((key, "intraday") for key in INTRADAY),
         # FMP's US equity round runs beside its index feeds, never ahead of them (#932).
         ("us_equity_fmp_eod", "equity"),
+        ("hk_equity_fmp_eod", "equity"),
     }
     lanes = {"finlab": ("default", "intraday"), "fmp": ("default", "equity")}
     for provider in catalog.providers:

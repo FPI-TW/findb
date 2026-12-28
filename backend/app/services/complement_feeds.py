@@ -75,6 +75,13 @@ COMPLEMENT_FEEDS: dict[tuple[str, str], Complement] = {
         lead=None,
     ),
 }
+# HK uses each provider's own current release, never symbol translation
+# (FactSet requires a frozen listing id). Only actual writes repair the other plan.
+HK_REPAIRS = {
+    ("fmp", "hk_equity_fmp_eod"): ("factset", "hk_equity_eod"),
+    ("factset", "hk_equity_eod"): ("fmp", "hk_equity_fmp_eod"),
+}
+
 _COMPLETED_RUNS = ("completed", "completed_with_errors")
 
 
@@ -85,6 +92,8 @@ def complement_of(provider: str, dataset_key: str) -> Complement | None:
 
 def complemented_feed(provider: str, dataset_key: str) -> tuple[str, str] | None:
     """The feed whose dates this feed fills, and may borrow a release from."""
+    if (provider, dataset_key) in HK_REPAIRS:
+        return HK_REPAIRS[provider, dataset_key]
     return next(
         (
             primary
@@ -122,7 +131,8 @@ async def complement_written(
     """
     complement = complement_of(provider, dataset_key)
     feed = catalog_feed(provider, dataset_key)
-    if complement is None or feed is None or not keys:
+    repair = complement.feed if complement else HK_REPAIRS.get((provider, dataset_key))
+    if repair is None or feed is None or not keys:
         return set()
     rows = await db.scalars(
         select(Instrument.symbol)
@@ -130,8 +140,8 @@ async def complement_written(
         .join(IngestionRun, IngestionRun.run_id == MarketDataEOD.run_id)
         .where(
             MarketDataEOD.trade_date == trade_date,
-            MarketDataEOD.source == complement.provider,
-            IngestionRun.dataset_key == complement.dataset_key,
+            MarketDataEOD.source == repair[0],
+            IngestionRun.dataset_key == repair[1],
             IngestionRun.status.in_(_COMPLETED_RUNS),
             Instrument.market == feed.market,
             Instrument.asset_class == feed.asset_class,

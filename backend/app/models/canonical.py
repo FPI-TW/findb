@@ -1054,7 +1054,9 @@ class MarketDataEODFlag(Base):
 
     __tablename__ = "market_data_eod_flag"
     __table_args__ = (
-        CheckConstraint("reason IN ('split_unverified', 'price_jump')", name="reason"),
+        CheckConstraint(
+            "reason IN ('split_unverified', 'price_jump', 'hkex_unverified')", name="reason"
+        ),
         CheckConstraint(
             "resolved_at IS NULL OR resolved_at >= created_at", name="resolved_after_created"
         ),

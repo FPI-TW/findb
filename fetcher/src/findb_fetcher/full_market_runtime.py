@@ -2378,6 +2378,8 @@ class FullMarketRuntime:
         acquisition_closed = False
         # A member-published provider's unpublished members, after the round's others.
         publication_pending: ProviderPublicationPendingError | None = None
+        hk = plan["dataset_key"] == "hk_equity_fmp_eod"
+        statuses = owner.request("official-status")["statuses"] if hk and not drain_only else {}
         for index, (part, member_key) in ordered:
             key = part["work_item_id"] + ":" + member_key
             if drain_keys is not None and key not in drain_keys:
@@ -2449,6 +2451,30 @@ class FullMarketRuntime:
                     self.state.finish(key, status="manual", reason="mapping_gap")
                     continue
                 prepared = self.state.prepared(key)
+                if hk and prepared is None:
+                    status = statuses.get(member_key, "pending")
+                    if status in {"halted", "no_trade"}:
+                        # Source cites its own HKEX evidence when classifying the plan.
+                        self.state.finish(key, status="complete", reason="official_no_trade")
+                        continue
+                    if status != "traded":
+                        delay = self._publication_retry_delay(owner, feed)
+                        if delay:
+                            self.state.defer_wait(
+                                key, now=time.time(), reason="target_not_ready", delay_seconds=delay
+                            )
+                            publication_pending = ProviderPublicationPendingError(
+                                "hkex_pending", retry_after_seconds=delay
+                            )
+                        else:
+                            self.source.outcome(
+                                plan["plan_id"],
+                                work_item_id=part["work_item_id"],
+                                member_key=member_key,
+                                reason="hkex_pending",
+                            )
+                            self.state.finish(key, status="manual", reason="hkex_pending")
+                        continue
                 if prepared is None:
                     shared = self.adapter.shared_response_prefix
                     if (
@@ -2706,6 +2732,13 @@ class FullMarketRuntime:
                         raise pending from None
                     if member_alone:
                         # Only this member was never published: it does not hold the plan.
+                        if hk:
+                            self.source.outcome(
+                                plan["plan_id"],
+                                work_item_id=part["work_item_id"],
+                                member_key=member_key,
+                                reason="no_source_row",
+                            )
                         self.state.finish(key, status="manual", reason="member_not_published")
                         continue
                     self.state.finish(

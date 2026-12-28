@@ -1,7 +1,7 @@
 # HKEX 官方港股日線
 
 `hkex / hk_equity_official_eod / exchange_daily_quote.v1` 每天抓 HKEX 的每日報表（主板與 GEM），寫入官方表
-`exchange_daily_quote`，並以官方值逐欄修正 FactSet 的港股日線。HKEX 是公開資料，沒有 provider credential，
+`exchange_daily_quote`，並以官方值逐欄修正 FMP 與既有 FactSet 港股日線。HKEX 是公開資料，沒有 provider credential，
 Fetcher 只持有 FinDB 簽發的 HKEX Source key（`fetcher-hkex`），使用 Twelve Data image。
 同一個 `hkex` runtime 也讀恒生指數公司的參考文件，見 [Full market](full_market.md#hsil-恒指參考資料)。
 
@@ -11,10 +11,9 @@ Fetcher 只持有 FinDB 簽發的 HKEX Source key（`fetcher-hkex`），使用 T
 
 ## 已定事項
 
-- **港股個股日線的正式來源是 FactSet**，`hk_equity_eod` 的 Source feed 維持 FactSet（Owner 2026-11-20）。
-  FMP 不承接港股個股；2026-11-19 曾決定改由 FMP 供應，依下方「三方比對」改回。
-- **HKEX 官方值優先**：HKEX 是獨立的 provider 與 dataset，收盤、最高、最低、成交量、成交金額以 HKEX 為準，
-  開盤價保留 FactSet。FactSet 沒有的港股標的只存在 HKEX 的表。
+- **FMP 負責每日港股個股日線**（#1012）。`hk_equity_fmp_eod` 使用 `market_eod.v2`。原有 `hk_equity_eod` 保留 FactSet 歷史與人工補缺能力。
+- **先核對，再發布**。開盤價取自 FMP。收盤、最高、最低、成交量、成交金額採用 HKEX 的非空欄位。
+
 - 停牌、暫停交易或當天沒有在報表出現的成員記為 plan 的 `no_data`，證據是報表的 Raw R2 位置、SHA-256 與原文那一行；
   不寫入官方表。
 - HKEX dataset 自己更新名單：下載 `ListOfSecurities`，篩選規則與 FactSet 相同，但不需要 FactSet 對應。
@@ -65,22 +64,23 @@ Fetcher 只持有 FinDB 簽發的 HKEX Source key（`fetcher-hkex`），使用 T
 整點前後一分鐘內才第一次取得；換網址參數並送 `Cache-Control: no-cache` 也一樣。21:00 前的 404 來自 HKEX 的網站伺服器
 （`Cache-Control: private`），不是 CDN 存下的回應，所以 `Last-Modified` 只代表檔案產生時間。
 
-因此排程為香港時間 21:05、完成期限隔天 03:05（排程加 6 小時）。FactSet 港股是 20:00、隔天 02:00；兩者的合併結果與寫入
-順序無關。
+HKEX 排程為香港時間 21:05，完成期限為次日 03:05。FMP 排程為 22:30，每 15 分鐘重試，次日 04:00 最後一輪，04:30 截止。
 
-## 合併方式
+## 港股發布與補缺
 
-- `market_data_eod` 一列只來自一個來源，HKEX 沒有開盤價，不能整列取代 FactSet，所以 HKEX 寫自己的表
-  `exchange_daily_quote`（鍵 `(instrument_id, trade_date)`），存報表的全部數值欄位與交易狀態。
-- **欄位層修正**：同一交易日兩邊都有資料時，Backend 以 HKEX 的收盤、最高、最低、成交量、成交金額覆寫 FactSet 的港股列。
-  - 不論誰先寫入結果都相同：HKEX 寫入時修正既有的 FactSet 列；FactSet 重抓或補抓時若已有同日 HKEX 值，寫入後再套用一次。
-    同交易日以 advisory lock 串行。
-  - 被取代的原值記在只增不改的 `eod_field_correction`；列上的 `field_sources` 註明哪些欄位來自 HKEX，Serve `/eod` 原樣
-    回傳，`source` 仍是 `factset`。HKEX 為 null 的欄位保留 FactSet 的值，人工修正過的列不動。
-  - 收盤價不同或成交量差超過 1% 另開 DQ warning，用來監控 FactSet 品質。
-- **HKEX 有、FactSet 沒有的標的**只存在官方表，不在 `market_data_eod` 新增開盤價為空的列。
-- **FactSet 引用 HKEX 證據**：FactSet 缺列的成員若 HKEX 同一天記為停牌或無成交，Backend 引用 HKEX 的證據算成
-  `no_data`（#593、#825），不算缺漏；回補的重新判定見 [Full market](full_market.md#以-historical-回補-full-缺漏twelve-datafinlab)。
+1. FMP 在 `equity` 執行線依香港交易日曆規劃。名單來自 HKEX `ListOfSecurities.xlsx`，主板與 GEM 各保留交易幣別。五位代號轉為最少四位的 FMP 代號，例如 `00700` 對應 `0700.HK`，`83000` 對應 `83000.HK`。回補凍結申請當時的 published release，無法代表已下市股票。
+2. 每輪先以工作憑證查詢 `POST /api/v1/source/provider-work/{work_id}/official-status`。Source 只回傳該工作已凍結的成員。停牌、兩份報表均無此代號或官方列為零成交量時，以官方證據結算 `no_data`。近期缺證據時等待，逾時記 `hkex_pending`。
+3. 有成交才逐檔讀 FMP `historical-price-eod/non-split-adjusted` 的 `adjOpen/adjHigh/adjLow/adjClose` 與 `volume`，原始回應留在 Raw R2。FMP 若回傳小數股數，契約成交量留空，由 HKEX 補上整股數。沒有官方值的歷史補缺會因缺量被拒收。空結果重試到期限，仍缺列記 `no_source_row`。**官方表單獨有資料時，Serve 日線維持缺漏**。
+4. Backend 在相同交易日的 advisory lock 下重查官方成交、代號及幣別。開盤超出官方高低區間且與最近邊界相差達 1.8 倍時拒收，缺高低時用官方收盤檢查。一般的小幅越界仍依港股規則記 warning。
+5. 同一 transaction 套用官方欄位並寫入交付證據。`source` 保留原供應商，`field_sources` 標示官方欄位，取代前後值記在 `eod_field_correction`。收盤不同或量差超過 1% 記 DQ warning。人工修正優先，兩個供應商不能互相覆寫既有日線。
+6. 早於 **2026-09-29** 的歷史回補，只有在當天無官方報表歸檔且該檔無官方證據時才可走獨立 DQ。要求價量為正、高低合理，檢查當日價格倍數及前後七日內最近無旗標收盤的跳價。通過者在 Serve 標記 `hkex_unverified`，後續官方成交列核對後解除。近期延遲、缺檔或部分匯入均不得放行。
+
+## 離線比對
+
+在 Backend 目錄執行 `uv run python scripts/compare_hk_equity.py --main MAIN --gem GEM --members equity_members.json --days 20`。
+每個板別目錄放 `hkex/YYYY-MM-DD.json` 及 `fmp_nonsplit.jsonl`。名單 JSON 的 `members` 含 `symbol` 和 `currency`。
+可加 `--factset DIR`（內含 `mapping.json` 及 `prices.jsonl`）比對開盤、`--bulk FILE.csv` 或 `--full FILE.json` 比較其他端點。
+結果採兩板共同日期，`missing` 只計官方有成交的缺列，`false_volume` 計官方無成交但 FMP 有量。開盤差是與 FactSet 的差距，HKEX 報表本身沒有開盤。只分享彙總數據。
 
 ## DQ
 

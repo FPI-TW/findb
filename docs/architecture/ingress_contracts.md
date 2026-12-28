@@ -108,7 +108,7 @@ Source precedence 仍適用，既有其他來源行情不能充當本次寫入�
 才決定寫哪個值，規則見[公司行動設計](../dev/corporate-actions.md#美股個股重新回補的分割處理)；
 其他 dataset 忽略這組欄位。
 
-HK seed 同時接受 v1／v2；FactSet 抓取輸出 v2。Serve 對 `market_eod` 明確支援版本 1／2，使用相同唯讀
+港股 FMP seed 只接受 v2，FactSet 歷史 seed 接受 v1／v2。Serve 對 `market_eod` 明確支援版本 1／2，使用相同唯讀
 canonical read model；不支援的版本仍 fail closed。
 
 EOD v2 daily／historical 可結算 `partial`：所有 accepted runs 必須 terminal，原 prepared 已交付
@@ -119,8 +119,8 @@ partial（#593）：mapping gap，以及 `current_release` 回補裡、交易日
 （`not_yet_trading`；判斷條件是同 provider／dataset 有生效日 ≤ 交易日的已發布名單，而這些名單都不含該成員；
 早於第一份名單的日期不判定）。只缺 unavailable 成員時，Fetcher 回報的 partial 由 Backend 改記
 completed，結算 proof 的 `unavailable` 列出成員與原因；Fetcher 原始回報保留在 `historical_completion`。
-FactSet 港股缺列成員若 HKEX 官方日線同一天記為停牌，同樣不算缺漏，列在 proof 的 `halted`。切換與修補方式見
-[FactSet 港股日行情](../operations/factset_hk.md)。
+FMP 或 FactSet 港股缺列成員若 HKEX 官方日線同一天記為停牌，同樣不算缺漏，列在 proof 的 `halted`。切換與修補方式見
+[港股發布與補缺](../operations/hkex.md#港股發布與補缺)。
 
 ## `market_minute.v1`
 
@@ -323,6 +323,8 @@ Normalizer 第一次遇到某份報表時，以 Worker 的 Raw reader 讀出 gzi
 舊的抓取不覆蓋新的，記 `SOURCE_PRECEDENCE_REJECTED`。
 
 ### 修正 `market_data_eod` 的港股列
+
+`hk_equity_fmp_eod` 在 canonical 寫入前要求同檔同日 HKEX 已確認成交。舊日期回補例外及 `hkex_unverified` 見[發布與補缺](../operations/hkex.md#港股發布與補缺)。FMP 與 FactSet 各自保留既有日線，跨來源補缺只計實際寫入。
 
 港股（`backend/app/services/normalize/exchange_overlay.py` 的 `EXCHANGE_QUOTE_MARKETS`）同一檔同一日
 兩邊都有資料時，以官方表的收盤、最高、最低、成交量、成交金額逐欄覆寫 `market_data_eod` 的列：

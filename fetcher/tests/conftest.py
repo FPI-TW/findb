@@ -57,7 +57,11 @@ TWELVE_DATA_DAILY_MODULES = {
 
 
 def install_twelve_data_daily(monkeypatch, tmp_path) -> None:
-    """Package descriptors in which Twelve Data still acquires ``us_equity_eod`` daily."""
+    install_legacy_daily(monkeypatch, tmp_path, "twelve_data", "us_equity_eod")
+
+
+def install_legacy_daily(monkeypatch, tmp_path, provider, key):
+    """Load pre-switch descriptors for retained daily runtime tests."""
     import hashlib
     import json
 
@@ -65,16 +69,16 @@ def install_twelve_data_daily(monkeypatch, tmp_path) -> None:
 
     value = json.loads(execution_metadata.METADATA_PATH.read_text())
     value.pop("projection_sha256")
-    (feed,) = [f for f in value["feeds"] if f["dataset_key"] == "us_equity_eod"]
+    (feed,) = [f for f in value["feeds"] if f["dataset_key"] == key]
     feed["capabilities"]["acquisition"] = True
     value["projection_sha256"] = hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
-    path = tmp_path / "twelve-data-daily-descriptors.json"
+    path = tmp_path / f"{provider}-daily-descriptors.json"
     path.write_text(json.dumps(value))
     monkeypatch.setattr(execution_metadata, "METADATA_PATH", path)
-    monkeypatch.setitem(full_market_cli._SCOPES, "twelve_data", {"us_equity_eod"})
-    monkeypatch.setitem(full_market_cli._LANES, "twelve_data", {"default": {"us_equity_eod"}})
+    monkeypatch.setitem(full_market_cli._SCOPES, provider, {key})
+    monkeypatch.setitem(full_market_cli._LANES, provider, {"default": {key}})
 
 
 @pytest.fixture
@@ -86,6 +90,14 @@ def twelve_data_daily(monkeypatch, tmp_path) -> None:
 def _twelve_data_daily_modules(request, monkeypatch, tmp_path) -> None:
     if request.path.name in TWELVE_DATA_DAILY_MODULES:
         install_twelve_data_daily(monkeypatch, tmp_path)
+    if request.path.name in {
+        "test_daily_calendar_guard.py",
+        "test_provider_adapter_golden.py",
+        "test_provider_adapters.py",
+        "test_provider_publication_wait.py",
+        "test_provider_universe_golden.py",
+    }:
+        install_legacy_daily(monkeypatch, tmp_path, "factset", "hk_equity_eod")
 
 
 @pytest.fixture(autouse=True)

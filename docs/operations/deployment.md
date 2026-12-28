@@ -1162,3 +1162,12 @@ Migration `93eebf193729` 新增 `eod_split_restoration`（還原寫入的證據�
 - **Fetcher 送出未調整值**（PR 6）：沒有 migration、secret 或 bundle 版號。Backend 的 run 狀態多了選填的
   `dq_error_types`，Fetcher 沒收到時照舊回報 `row_structure_invalid`，所以 FinDB 與 Fetcher 可以任意先後部署；要讓回補
   結果顯示 `split_unverified`／`price_jump`，兩邊都要部署。FMP 美股的歷史日期改為依序執行，一天結束才給下一天。
+
+
+## FMP 港股個股日線切換（#1012）
+
+1. 先備妥最近 20 個報表交易日的[比對證據](hkex.md#離線比對)。確認主板、GEM、併股、開盤精度、修訂時間、逐檔請求配額和共用 equity 執行線的餘裕。
+2. 排空 FactSet daily 和 FMP 在途工作，停止相關 controls。執行 catalog preflight，升級 Backend 至 `d5a1f7c38902`。此 migration 新增 HK dataset、scheduler 關聯及旗標，僅擴充原本完整標準範圍的 FMP key。另行核對縮限的 Source 授權、安裝版本及 ACK。
+3. 部署同版 Fetcher 與 Dashboard。確認 FactSet 無每日排程、HK 日曆已發布、FMP 名單已核對及 Owner 核准 baseline。Staging 每次只開一個 provider，先取得 HKEX 證據再跑 FMP，至少五個交易日驗收。覆核缺列、停牌、DQ、欄位來源、告警與其他 FMP feeds。
+4. 通過後才在 Production 依相同步驟部署並由 Owner 啟動，觀察首五日。核對 2026-12-10 以來的實際缺漏，先補 HKEX 再分批補 FMP。舊日期例外見 [HKEX 核對](hkex.md#港股發布與補缺)。
+5. 異常時停止新抓取並保留工作及官方證據。已使用新 dataset 後禁止直接 downgrade。未驗證恢復前保持 FactSet 每日抓取關閉。

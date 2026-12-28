@@ -1606,3 +1606,57 @@ def test_only_a_member_published_providers_unpublished_member_does_not_hold_the_
         assert runtime.state.has_blocking_manual("p")
     finally:
         runtime.close()
+
+
+@pytest.mark.parametrize("delay", [0, 900])
+def test_fmp_hk_requires_traded_before_acquisition(tmp_path, delay):
+    from findb_fetcher.provider_wait import ProviderPublicationPendingError
+    from findb_fetcher.providers.fmp import FMPRowNotPublishedError
+
+    runtime, source, _ = _runtime(tmp_path, provider="fmp", lane="equity")
+    runtime._acquisition_allowed = lambda: True
+    runtime._publication_retry_delay = lambda *args: delay
+    statuses = {
+        "00001": "halted",
+        "00002": "no_trade",
+        "00003": "pending",
+        "00004": "traded",
+        "00005": "traded",
+    }
+    plan = {**_plan(), "dataset_key": "hk_equity_fmp_eod"}
+    plan["parts"][0]["member_keys"] = list(statuses)
+    runtime.state.record_plan(plan, runtime.provider)
+    acquired = []
+
+    def acquire(member, *args):
+        acquired.append(member["member_key"])
+        if member["member_key"] == "00004":
+            raise FMPRowNotPublishedError("fmp_row_not_published")
+        return []
+
+    runtime._acquire = acquire
+    feed = {**runtime.feeds[0], "dataset_key": plan["dataset_key"], "market": "HK"}
+    try:
+        with owned_unit_work(runtime.provider, tmp_path) as owner:
+            request = owner.request
+            owner.request = lambda action, *args, **kwargs: (
+                {"statuses": statuses}
+                if action == "official-status"
+                else request(action, *args, **kwargs)
+            )
+            if delay:
+                with pytest.raises(ProviderPublicationPendingError):
+                    runtime._deliver_plan(plan, _members(*statuses), feed)
+            else:
+                assert runtime._deliver_plan(plan, _members(*statuses), feed)
+        assert acquired == ["00004", "00005"]
+        assert [r["reason"] for r in source.outcomes] == (
+            [] if delay else ["hkex_pending", "no_source_row"]
+        )
+        checkpoint = _statuses(runtime)
+        for symbol in ("00001", "00002", "00005"):
+            assert checkpoint[symbol][0] == "complete"
+        for symbol in ("00003", "00004"):
+            assert checkpoint[symbol][0] == ("pending" if delay else "manual")
+    finally:
+        runtime.close()

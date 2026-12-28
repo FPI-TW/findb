@@ -54,6 +54,7 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
     assert {(f.provider, f.dataset_key) for f in catalog.feeds} == {
         ("twelve_data", "us_equity_eod"),
         ("factset", "hk_equity_eod"),
+        ("fmp", "hk_equity_fmp_eod"),
         ("hkex", "hk_equity_official_eod"),
         ("hkex", "hk_index_constituents"),
         ("hkex", "hk_index_changes"),
@@ -121,7 +122,7 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         "us_equity_fmp_eod": ("America/New_York", "17:30", "America/New_York", "23:30", 0),
         # Calendars before the open, so a split's day knows the split before its prices.
         "us_corporate_action": ("America/New_York", "08:00", "America/New_York", "14:00", 0),
-        "hk_equity_eod": ("Asia/Hong_Kong", "20:00", "Asia/Hong_Kong", "02:00", 1),
+        "hk_equity_fmp_eod": ("Asia/Hong_Kong", "22:30", "Asia/Hong_Kong", "04:30", 1),
         # HKEX's report is downloadable around 21:00.
         "hk_equity_official_eod": ("Asia/Hong_Kong", "21:05", "Asia/Hong_Kong", "03:05", 1),
         "hk_index_constituents": ("Asia/Hong_Kong", "21:05", "Asia/Hong_Kong", "03:05", 1),
@@ -165,6 +166,7 @@ def test_supported_scopes_contracts_and_deadlines(declaration):
         "us_index_eod",
         "us_dollar_index_eod",
         "us_equity_fmp_eod",
+        "hk_equity_fmp_eod",
         "us_corporate_action",
         "tw_twse_index_eod",
         "tw_tpex_index_eod",
@@ -442,6 +444,7 @@ def test_only_these_feeds_leave_the_default_lane(declaration):
     } == {
         *(("finlab", key, "intraday") for key in FINLAB_INTRADAY),
         ("fmp", "us_equity_fmp_eod", "equity"),
+        ("fmp", "hk_equity_fmp_eod", "equity"),
     }
     assert provider_lanes("finlab") == ("default", "intraday")
     assert provider_lanes("fmp") == ("default", "equity")
@@ -632,6 +635,7 @@ def test_historical_cohorts_are_catalog_fields():
     }
     assert cohorts == {
         ("factset", "hk_equity_eod"): "current_release",
+        ("fmp", "hk_equity_fmp_eod"): "current_release",
         ("hkex", "hk_equity_official_eod"): "current_release",
         # The index lists are fixed: one list serves every date of a request.
         ("fmp", "hk_index_eod"): "current_release",
@@ -775,6 +779,7 @@ def test_historical_requests_per_date_rules(declaration):
         if feed.capabilities.historical != "unsupported"
     } == {
         ("factset", "hk_equity_eod"): 1,
+        ("fmp", "hk_equity_fmp_eod"): "per_member",
         # The Main Board and GEM reports.
         ("hkex", "hk_equity_official_eod"): 2,
         # One request per index.
@@ -809,7 +814,7 @@ def test_historical_requests_per_date_rules(declaration):
         ProviderCatalog.model_validate(declaration)
     # A per-member estimate needs a frozen member list to count.
     taifex["historical_requests_per_date"] = "per_member"
-    with pytest.raises(ValidationError, match="dated_release member list"):
+    with pytest.raises(ValidationError, match="frozen member list"):
         ProviderCatalog.model_validate(declaration)
 
 

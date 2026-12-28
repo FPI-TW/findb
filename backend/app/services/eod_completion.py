@@ -56,6 +56,13 @@ ROW_DQ_ERRORS = frozenset(
         "DELISTED_NO_TRADE_DATE",
         "DELISTED_NO_DATE",
         "DELISTED_AFTER_DATE",
+        "HK_IDENTITY_MISMATCH",
+        "HK_PRICE_INVALID",
+        "HKEX_NOT_TRADING",
+        "HKEX_PENDING",
+        "HK_OPEN_SCALE",
+        "HK_HISTORY_INVALID",
+        "HK_HISTORY_PRICE_JUMP",
         "QUOTE_HIGH_BELOW_LOW",
         "QUOTE_TURNOVER_WITHOUT_VOLUME",
         # The whole table broke a printed relation: its board member is invalid.

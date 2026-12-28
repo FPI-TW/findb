@@ -61,7 +61,7 @@ const backfillScopeReasonLabels: Record<string, string> = {
   symbols_unsupported: "這個資料集不能指定代號",
   symbols_required: "指定代號時請至少填入一個代號",
   gaps_unsupported: "這個資料集的成員來自當日報表，一律整份回補",
-  full_refetch_unsupported: "盤中資料集不能全部重抓",
+  full_refetch_unsupported: "此資料集不能全部重抓",
   month_unsupported: "只有盤中資料集可以整月回補",
   month_range_invalid: "整月回補必須從月初到月底",
   month_not_finished: "整月回補只能選已結束的月份",
@@ -527,7 +527,9 @@ export function HistoricalBackfillsPanel({
   const modes: BackfillMemberMode[] = [
     "gaps",
     ...(symbolSelecting ? (["symbols"] as const) : []),
-    ...(dailySelecting ? (["all"] as const) : []),
+    ...(dailySelecting && backfillDraft.provider !== "factset"
+      ? (["all"] as const)
+      : []),
   ]
   const mode: BackfillMemberMode =
     selecting && modes.includes(memberMode) ? memberMode : "gaps"
@@ -723,7 +725,8 @@ export function HistoricalBackfillsPanel({
               />
               {backfillDraft.provider === "factset" && (
                 <p className="m-0 text-sm text-muted">
-                  依申請時已發布的港交所現行清單回補；不包含申請時已下市且不在清單中的股票。
+                  FactSet
+                  僅供人工補缺。依申請時已發布的港交所現行清單回補，指定代號也會跳過已有日線的日期。
                   後續清單更新不會改變這次回補的成員。
                 </p>
               )}

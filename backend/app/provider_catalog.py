@@ -227,11 +227,11 @@ class FeedDefinition(CatalogModel):
             raise ValueError("historical feeds, and only they, declare requests per date")
         if self.historical_lookback_days is not None and caps.historical == "unsupported":
             raise ValueError("only historical feeds may extend the backfill window")
-        if (
-            self.historical_requests_per_date == "per_member"
-            and self.historical_cohort != "dated_release"
-        ):
-            raise ValueError("per-member estimates need a dated_release member list")
+        if self.historical_requests_per_date == "per_member" and self.historical_cohort not in {
+            "dated_release",
+            "current_release",
+        }:
+            raise ValueError("per-member estimates need a frozen member list")
         if self.unlisted_symbols == "deliver" and (
             self.contract.schema_id != "market_eod" or self.universe_mode != "refreshed"
         ):

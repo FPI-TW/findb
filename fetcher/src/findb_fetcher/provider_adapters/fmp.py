@@ -26,6 +26,7 @@ from findb_fetcher.full_market_errors import (
     retryable_http_status,
 )
 from findb_fetcher.full_market_universe import (
+    HKEX_URL,
     MEMBER_NAME_LENGTH,
     NASDAQ_HALTS_URL,
     NASDAQ_URLS,
@@ -34,6 +35,7 @@ from findb_fetcher.full_market_universe import (
     nasdaq_effective_date,
     nasdaq_halt_evidence,
     nasdaq_security_names,
+    parse_hkex,
     parse_nasdaq,
 )
 from findb_fetcher.provider_adapters.base import (
@@ -70,6 +72,7 @@ from findb_fetcher.providers.fmp import (
     bulk_rows,
     contract_row,
     equity_contract_row,
+    hk_equity_row,
     index_list,
     symbol_changes,
     target_row,
@@ -167,6 +170,7 @@ INDEX_UNIVERSES: dict[str, dict[str, str]] = {
 # US listings from FMP's whole-market file: Twelve Data's gaps (#852), and the whole
 # list once FMP is the daily source (#932).
 EQUITY_DATASET = "us_equity_fmp_eod"
+HK_EQUITY_DATASET = "hk_equity_fmp_eod"
 # A cohort this large is a whole market, and a date this recent may still be being
 # written: only then is the file held to ``BULK_MINIMUM_SHARE`` of the cohort. A gap
 # backfill asks for the few listings other sources lack, and an old date's file is
@@ -217,7 +221,7 @@ class FMPAdapter(ProviderAdapter):
     def waits_for_same_day_universe(self, dataset_key: str) -> bool:
         # A listing new today is in the day's Nasdaq directories, not yesterday's
         # release; an index list is the same on every date.
-        return dataset_key == EQUITY_DATASET
+        return dataset_key in {EQUITY_DATASET, HK_EQUITY_DATASET}
 
     def pending_shared_fetch(self, dataset_key: str, trade_date: date) -> bool:
         return dataset_key == EQUITY_DATASET and (
@@ -254,10 +258,20 @@ class FMPAdapter(ProviderAdapter):
         The equity list comes from the official directories alone.
         """
         datasets = [feed["dataset_key"] for feed in feeds]
-        known = {*INDEX_UNIVERSES, EQUITY_DATASET, CORPORATE_ACTION_DATASET}
+        known = {*INDEX_UNIVERSES, EQUITY_DATASET, HK_EQUITY_DATASET, CORPORATE_ACTION_DATASET}
         if unknown := sorted(set(datasets) - known):
             raise ReadinessBlockedError(f"FMP has no index list for {unknown}")
         groups = {}
+        if HK_EQUITY_DATASET in datasets:
+            raw = context.snapshot(HKEX_URL)
+            observed = context.observed_at.astimezone(context.zones[HK_EQUITY_DATASET]).date()
+            effective, members = parse_hkex(raw, observed_date=observed)
+            for member in members:
+                if member["classification"] != "classification_gap":
+                    member.update(
+                        provider_symbol=f"{int(member['symbol']):04d}.HK", mapping_status="mapped"
+                    )
+            groups[HK_EQUITY_DATASET] = UniverseSnapshot(effective, members, {HKEX_URL: raw})
         if EQUITY_DATASET in datasets:
             groups[EQUITY_DATASET] = self._equity_universe(context)
         if CORPORATE_ACTION_DATASET in datasets:
@@ -670,6 +684,31 @@ class FMPAdapter(ProviderAdapter):
         return AcquisitionResult.data(request, manifest)
 
     def acquire(self, member: Mapping[str, Any], context: AcquisitionContext) -> AcquisitionResult:
+        if context.dataset_key == HK_EQUITY_DATASET:
+            ticker = member["provider_symbol"]
+            if ticker != f"{int(member['symbol']):04d}.HK":
+                raise MemberUnavailableError("fmp_hk_mapping_invalid")
+            raw = self._native(
+                context.observe_response,
+                lambda: self.client(context.http).non_split_adjusted(
+                    ticker,
+                    context.trade_date,
+                    max_response_bytes=context.max_response_bytes,
+                    on_http_rate_limited=context.rate_limited,
+                    on_observed_bytes=context.observe_response,
+                ),
+            )
+            stored = context.persist(raw, ticker)
+            try:
+                row = hk_equity_row(
+                    raw,
+                    symbol=member["symbol"],
+                    day=context.trade_date,
+                    currency=member["currency"],
+                )
+            except FMPRowError as exc:
+                raise MemberUnavailableError(exc.code.lower()) from None
+            return AcquisitionResult.data(self._request(context, row), stored)
         if context.dataset_key == EQUITY_DATASET:
             return self._acquire_equity(member, context)
         if context.dataset_key == CORPORATE_ACTION_DATASET:

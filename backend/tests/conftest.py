@@ -269,7 +269,11 @@ TWELVE_DATA_DAILY_MODULES = {
 
 
 def install_twelve_data_daily(monkeypatch, tmp_path) -> None:
-    """Load a catalog in which Twelve Data still acquires ``us_equity_eod`` daily."""
+    install_legacy_daily(monkeypatch, tmp_path, "twelve_data", "us_equity_eod")
+
+
+def install_legacy_daily(monkeypatch, tmp_path, provider, key):
+    """Exercise retained daily plans under the provider’s pre-switch schedule."""
     import hashlib
     import json
     from types import MappingProxyType
@@ -279,7 +283,7 @@ def install_twelve_data_daily(monkeypatch, tmp_path) -> None:
 
     raw = json.loads(provider_metadata.METADATA_PATH.read_text())
     del raw["source_sha256"], raw["source_scopes"]
-    (feed,) = [f for f in raw["feeds"] if f["dataset_key"] == "us_equity_eod"]
+    (feed,) = [f for f in raw["feeds"] if f["dataset_key"] == key]
     feed["capabilities"]["acquisition"] = True
     feed["schedule"] = {
         "timezone": "America/New_York",
@@ -295,18 +299,22 @@ def install_twelve_data_daily(monkeypatch, tmp_path) -> None:
         "enabled": True,
         "deadline": {"timezone": "Asia/Taipei", "local_time": "09:15", "trade_date_day_offset": 1},
     }
+    if provider == "factset":
+        feed["schedule"].update(timezone="Asia/Hong_Kong", local_time="20:00")
+        feed["completion_deadline"].update(
+            timezone="Asia/Hong_Kong", local_time="02:00", trade_date_day_offset=1
+        )
+        feed["bounded_monitor"] = {"enabled": False, "deadline": None}
     catalog = ProviderCatalog.model_validate(raw)
     raw["source_sha256"] = catalog.digest()
     raw["source_scopes"] = provider_metadata.source_scopes(catalog)
-    path = tmp_path / "twelve-data-daily-metadata.json"
+    path = tmp_path / f"{provider}-daily-metadata.json"
     path.write_text(json.dumps(raw))
     monkeypatch.setattr(provider_metadata, "METADATA_PATH", path)
     provider_metadata.provider_catalog.cache_clear()
-    monkeypatch.setitem(
-        source_clients.PROVIDER_ACQUISITION_SCOPE, "twelve_data", ("us_equity_eod",)
-    )
+    monkeypatch.setitem(source_clients.PROVIDER_ACQUISITION_SCOPE, provider, (key,))
     descriptors = dict(full_market_governance.FULL_MARKET_FEEDS)
-    descriptors["us_equity_eod"] = full_market_governance.FullMarketFeedDescriptor(
+    descriptors[key] = full_market_governance.FullMarketFeedDescriptor(
         feed["contract"]["schema_id"],
         feed["contract"]["current_version"],
         feed["market"],
@@ -321,12 +329,12 @@ def install_twelve_data_daily(monkeypatch, tmp_path) -> None:
         return
     packaged = json.loads(execution_metadata.METADATA_PATH.read_text())
     del packaged["projection_sha256"]
-    (installed,) = [f for f in packaged["feeds"] if f["dataset_key"] == "us_equity_eod"]
+    (installed,) = [f for f in packaged["feeds"] if f["dataset_key"] == key]
     installed["capabilities"]["acquisition"] = True
     packaged["projection_sha256"] = hashlib.sha256(
         json.dumps(packaged, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
-    installed_path = tmp_path / "twelve-data-daily-descriptors.json"
+    installed_path = tmp_path / f"{provider}-daily-descriptors.json"
     installed_path.write_text(json.dumps(packaged))
     monkeypatch.setattr(execution_metadata, "METADATA_PATH", installed_path)
 
@@ -345,10 +353,27 @@ def twelve_data_daily(monkeypatch, tmp_path):
 def _twelve_data_daily_modules(request, monkeypatch, tmp_path):
     from app.services import provider_metadata
 
-    if request.path.name not in TWELVE_DATA_DAILY_MODULES:
+    factset_modules = {
+        "test_official_halts.py",
+        "test_factset_runtime.py",
+        "test_factset_historical.py",
+        "test_factset_missing_monitor.py",
+        "test_full_market_time_gate.py",
+        "test_native_feed_evidence.py",
+        "test_effective_calendar.py",
+        "test_execution_profiles.py",
+        "test_unlisted_symbols.py",
+        "test_retired_feed_runtime.py",
+        "test_universe_manual_refresh.py",
+        "test_full_market.py",
+    }
+    if request.path.name not in TWELVE_DATA_DAILY_MODULES | factset_modules:
         yield
         return
-    install_twelve_data_daily(monkeypatch, tmp_path)
+    if request.path.name in TWELVE_DATA_DAILY_MODULES:
+        install_twelve_data_daily(monkeypatch, tmp_path)
+    if request.path.name in factset_modules:
+        install_legacy_daily(monkeypatch, tmp_path, "factset", "hk_equity_eod")
     yield
     monkeypatch.undo()
     provider_metadata.provider_catalog.cache_clear()
