@@ -6,11 +6,14 @@ Every bar from ``start`` is read in date order per instrument:
 - ``split_unverified``: an effective split took effect after the bar's date and no
   later than when its values were fetched, and no verified restoration wrote it.
   Such a bar may be adjusted for that split (FMP's later files, or Twelve Data's
-  re-served values under #926). A bar restored without an anchor whose volume is the
-  endpoint's, unverified, keeps this flag with ``volume_unverified`` in its evidence:
-  its prices are verified (and anchor the jump check), its volume is not.
+  re-served values under #926), or FMP's file written because its unadjusted values
+  did not come.
 - ``price_jump``: the close is ``JUMP_THRESHOLD`` times or more away from the
   previous trusted bar with no effective split between them.
+
+A bar written from FMP's unadjusted values (a restoration row) is on its trade date's
+basis and trusted: FinDB takes FMP's and Twelve Data's values as delivered (Owner,
+2026-12-28).
 
 With ``apply`` the findings become open ``market_data_eod_flag`` rows (evidence
 refreshed on rerun) and open flags in range that no longer hold are resolved; a
@@ -44,8 +47,6 @@ from app.services.split_checks import (
     explained,
     fetched_day,
     merge_splits,
-    volume_flag_evidence,
-    volume_unverified,
 )
 from app.utils import utc_now
 
@@ -92,20 +93,6 @@ def audit_instrument(
         fetched = fetched_day(bar.source_fetched_at or bar.updated_at)
         restoration = restored.get((bar.trade_date, bar.run_id))
         trusted = restoration is not None or not explained(splits, bar.trade_date, fetched)
-        if restoration is not None and volume_unverified(restoration):
-            findings.append(
-                Finding(
-                    instrument_id,
-                    symbol,
-                    bar.trade_date,
-                    "split_unverified",
-                    {
-                        "close": str(bar.close),
-                        "fetched": fetched.isoformat(),
-                        **volume_flag_evidence(restoration, bar.volume, bar.run_id, bar.source),
-                    },
-                )
-            )
         if not trusted:
             findings.append(
                 Finding(

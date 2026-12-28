@@ -33,7 +33,7 @@ from app.services.normalize.exchange_overlay import (
 )
 from app.services.normalize.types import InstrumentResolvableRecord, MappedRecord
 from app.services.provider_metadata import acquisition_feed
-from app.services.split_checks import SPLIT_CHECKED_DATASETS, SplitChecker, strict_backfill
+from app.services.split_checks import SPLIT_CHECKED_DATASETS, SplitChecker
 from app.utils import utc_now, uuid7
 from app.utils.datetime_utils import ensure_utc, parse_datetime
 from app.vocabulary import normalize_asset_class, normalize_market
@@ -765,12 +765,7 @@ class BaseNormalizer(ABC):
         if check is None:
             return None
         _, fetched_at = self._source_control_values(None)
-        return SplitChecker(
-            self.db,
-            check,
-            strict=await strict_backfill(self.db, run),
-            fetched_at=fetched_at,
-        )
+        return SplitChecker(self.db, check, fetched_at=fetched_at)
 
     async def process(
         self, raw_payload: dict, run_id: UUID, *, commit: bool = True

@@ -1156,7 +1156,7 @@ Migration `b4e7c2a9d1f6` 新增 `universe_member_name`（名單成員的證券�
 
 Migration `93eebf193729` 新增 `eod_split_restoration`（還原寫入的證據）、`market_data_eod_flag`（保留但標記的日線）與
 `dq_issue` 的 partial index `idx_dq_price_jump_created`（#606，規則見
-[公司行動設計](../dev/corporate-actions.md#pr-5-的實作)）。
+[公司行動設計](../dev/corporate-actions.md#現行規則2026-12-28-起)）。
 
 - 只改 Backend：契約 `market_eod.v2` 多了選填的 `unadjusted_*` 欄位，舊 Fetcher 不送也照常接受；沒有新的 dataset、
   consumer 或 secret。
@@ -1166,7 +1166,10 @@ Migration `93eebf193729` 新增 `eod_split_restoration`（還原寫入的證據�
 - **Downgrade**：任一張新表有資料時拒絕；回退到舊 Backend image 前先 downgrade 到 `7062738ebc37`。
 - **Fetcher 送出未調整值**（PR 6）：沒有 migration、secret 或 bundle 版號。Backend 的 run 狀態多了選填的
   `dq_error_types`，Fetcher 沒收到時照舊回報 `row_structure_invalid`，所以 FinDB 與 Fetcher 可以任意先後部署；要讓回補
-  結果顯示 `split_unverified`／`price_jump`，兩邊都要部署。FMP 美股的歷史日期改為依序執行，一天結束才給下一天。
+  結果顯示 `split_unverified`／`price_jump`，兩邊都要部署。
+- **簡化（2026-12-28）**：只改 Backend，沒有 migration、secret 或 bundle 版號。寫入規則改為照 FMP 未調整價寫入、
+  異常只記 warning；不再有 `SPLIT_UNVERIFIED`／`PRICE_JUMP_WITHOUT_SPLIT` 的 error，回補日期也不再強制依序。
+  回退到前一版 Backend 會恢復擋下與依序執行，已寫入的列不受影響。
 
 
 ## FMP 港股個股日線切換（#1012）

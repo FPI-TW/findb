@@ -104,8 +104,8 @@ Source precedence 仍適用，既有其他來源行情不能充當本次寫入�
 
 選填的 `unadjusted_open`、`unadjusted_high`、`unadjusted_low`、`unadjusted_close`、`unadjusted_volume`
 是 provider 同一天未依分割調整的值，只在列本身可能已被之後的分割調整時送；送任何一欄就必須有
-`unadjusted_close`。美股個股（`us_equity_fmp_eod`）的 normalizer 以有效分割、這組值與錨點核對後
-才決定寫哪個值，規則見[公司行動設計](../dev/corporate-actions.md#美股個股重新回補的分割處理)；
+`unadjusted_close`。美股個股（`us_equity_fmp_eod`）的 normalizer 收到這組值就照寫（交易當時的價），
+與「列 × 有效分割比例」不符時只記 warning，規則見[公司行動設計](../dev/corporate-actions.md#現行規則2026-12-28-起)；
 其他 dataset 忽略這組欄位。
 
 港股 FMP seed 只接受 v2，FactSet 歷史 seed 接受 v1／v2。Serve 對 `market_eod` 明確支援版本 1／2，使用相同唯讀

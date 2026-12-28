@@ -275,9 +275,9 @@ Serve只讀canonical tables，且只公開active registry可解析的EOD／minut
   `{"close": "hkex", "volume": "hkex", ...}`、Admin 修正後為 `{"close": "manual"}`；所有欄位都是
   `source` 自己的值時為 null。
   `flags` 是這根日線尚未解除的品質標記（目前只有美股個股），沒有時為 null：`split_unverified` 表示這天
-  之後有分割生效，而存的值是在分割後才抓且未經核對，可能已依該分割調整；價格已由 FMP 兩份讀數核對、
-  但成交量無法核對的列也會標記，此時只有 `volume` 可能有誤；`price_jump` 表示收盤相對前一根
-  變動達 1.8 倍以上卻沒有分割可以解釋。日線照原值保留，之後核對通過的寫入會解除標記（#606）。
+  之後有分割生效，而存的值是在分割後才抓、且不是 FMP 的未調整值，可能已依該分割調整；`price_jump` 表示收盤
+  相對前一根變動達 1.8 倍以上卻沒有分割可以解釋。美股個股日線一律存交易當時的價格，照 FMP（或補缺的
+  Twelve Data）提供的值保留，之後不再有此狀況的寫入會解除標記；分割與股息請以 `/corporate-actions` 查詢（#606）。
   指數 `US:^NYA`、`US:^RUT`、`US:^RUA`、`US:^RLG`、`US:^RLV`、`US:^SPXEW`、`US:^PSE`、`US:^XAX` 只有 `close`
   可信：它們沒有可靠的官方開盤價，開高低是資料商的補值，每列都有 DQ 警告 `INDEX_OHL_UNRELIABLE`。
   台股指數 `TW:^TWII`、`TW:^TWOII` 的 `volume`（股）、`turnover`（元）與 `total_ticks`（筆數）是交易所整個市場
