@@ -1,0 +1,30 @@
+# Only the FinDB host has the worker, broker and local DB client.
+dir=/usr/local/lib/findb-monitoring
+printf '%s' '${sampler}' | base64 -d | gzip -d > "$dir/normalization_metrics.py.tmp"
+chown root:root "$dir/normalization_metrics.py.tmp"
+chmod 0755 "$dir/normalization_metrics.py.tmp"
+mv -f "$dir/normalization_metrics.py.tmp" "$dir/normalization_metrics.py"
+cat > /etc/systemd/system/findb-normalization-metrics.service <<'SERVICE'
+[Unit]
+Description=Sample FinDB normalization queue and worker timings
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=59s
+ExecStart=/usr/bin/python3 /usr/local/lib/findb-monitoring/normalization_metrics.py --region ${region} --namespace ${namespace}
+SERVICE
+cat > /etc/systemd/system/findb-normalization-metrics.timer <<'TIMER'
+[Unit]
+Description=Collect FinDB normalization metrics every UTC minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00 UTC
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
+TIMER
+systemctl daemon-reload
+systemctl enable --now findb-normalization-metrics.timer
+systemctl is-active --quiet findb-normalization-metrics.timer

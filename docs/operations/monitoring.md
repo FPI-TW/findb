@@ -24,6 +24,55 @@ live records described in [Evidence levels](#evidence-levels). Keep the safety
 distinction explicit: **IaC declarations, not live-apply or delivery evidence**,
 are all that repository source alone can prove.
 
+## Normalization sampling
+
+The FinDB host in both environments has a separate sampler declared in the metric
+publisher association. It installs `infra/monitoring/normalization_metrics.py` and
+`findb-normalization-metrics.timer`. The timer starts a bounded oneshot at each UTC minute.
+The existing five-minute publisher, its alarms and the provider schedules keep their cadence.
+No notification action is attached to the new metrics.
+
+Use `FinDB/Staging` or `FinDB/Production` with `DeploymentUnit=findb` and the exact
+`Resource` below. One PutMetricData call batches the minute's samples with their own
+timestamps. The worker and broker are sampled at seconds 0, 15, 30 and 45, sequentially
+within each sample. The remaining probes run once per minute.
+
+| Resource | Metrics | Interpretation |
+| --- | --- | --- |
+| `findb-worker` | `WorkerCPUPercent`, `WorkerMemoryBytes` | Docker stats. One logical CPU is 100%. Memory is Docker's displayed usage converted to bytes |
+| `findb-rabbitmq` | `NormalizationReady`, `NormalizationUnacked`, `NormalizationDLQDepth` | Passive management API counts for the normalization queue and its DLQ. Use Maximum for peaks |
+| `normalization-outbox` | `NormalizationUnpublished`, `NormalizationOldestWaitSeconds` | Pending or publishing, including delayed deliveries. The existing outbox alarm still uses the Admin health response |
+| `normalization-daily`, `normalization-historical`, `normalization-other` | `NormalizationWaiting`, `NormalizationOldestWaitSeconds` | Queued and retrying jobs since creation, including backoff. Kind comes from the work receipt. Maintenance, reruns and missing receipts group under other |
+| Same three work groups | `NormalizationFirstStarts`, `NormalizationWaitP95`, `NormalizationWaitMax` | First starts only. Milliseconds from job creation until first processing, including publication and lock acquisition |
+| `findb-worker` | `NormalizationConnectP95`, `NormalizationLockP95`, `NormalizationLockDeferrals` | Entry through engine creation and connection, then the advisory lock operation including transaction overhead, in ms. Lock samples include actual deferrals. A stale duplicate adds no deferral |
+| `findb-nginx` | `ServeRequests`, `ServeRequestP95` | Request count and nginx total request time in ms for the /api/v1/serve/ prefix across HTTP statuses |
+| `host` | `NormalizationSamplerSuccess` | 1 when probes succeeded, 0 on partial failure. Missing samples can indicate a stopped timer or failed publication |
+
+The DB probe runs read-only with a two-second statement timeout. Broker credentials stay
+in the dispatcher container. The host reads a bounded window of local worker and nginx logs.
+Only numeric aggregates and fixed dimensions go to CloudWatch. Each log window covers the
+previous completed UTC minute, timestamped at its start. Above 10,000 lines the probe
+reports failure instead of publishing a partial percentile. No matching events give no
+latency datum. Minute p95 uses nearest rank. Recompute longer intervals from individual
+events, since an average of minute percentiles is misleading.
+
+For a slow first start, compare outbox age, broker ready, unacked, connection and lock
+times. DB waiting overlaps the first three stages. Do not add those counts. Correlate
+the worker's `Normalization started` and `Normalization settled` lines by delivery_id.
+Use `entered_at` with the matching outbox publication for the pre-worker interval,
+`before_lock_ms` from entry through pre-lock checks (including connect), `lock_ms`
+for acquisition, and `normalize_ms`, `settle_ms`, `cleanup_ms` for completion.
+Compare host CPU, RDS connections and CPU credits for the same window.
+
+After reviewed IaC apply, check `systemctl is-active findb-normalization-metrics.timer`
+and `journalctl -u findb-normalization-metrics.service --since "10 minutes ago"`.
+Verify four samples per full minute, sampler success, and zero or positive DB counts.
+After the updated worker rolls out, verify timing data against actual starts and an
+idle window. An older worker supplies no start timing. Check staging with a single
+provider before production. To withdraw sampling, remove the installation from the
+association and disable the timer on the host. Reverting installation alone leaves
+the local timer running.
+
 ## Active-feed coverage
 
 Active ingestion failure metrics cover every `active` feed of the provider catalog,

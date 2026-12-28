@@ -262,7 +262,12 @@ resource "aws_ssm_association" "metric_publisher" {
     commands = join("\n", [
       "set -eu",
       "install -d -o root -g root -m 0755 /usr/local/lib/findb-monitoring",
-      "printf '%s' '${filebase64("${path.module}/../../monitoring/publish_staging_metrics.py")}' | base64 -d > /usr/local/lib/findb-monitoring/publish_metrics.py.tmp",
+      each.key == "findb" ? templatefile("${path.module}/../normalization_metrics.sh.tftpl", {
+        sampler   = base64gzip(file("${path.module}/../../monitoring/normalization_metrics.py"))
+        namespace = "FinDB/Production"
+        region    = var.aws_region
+      }) : "",
+      "printf '%s' '${base64gzip(file("${path.module}/../../monitoring/publish_staging_metrics.py"))}' | base64 -d | gzip -d > /usr/local/lib/findb-monitoring/publish_metrics.py.tmp",
       "chown root:root /usr/local/lib/findb-monitoring/publish_metrics.py.tmp",
       "chmod 0755 /usr/local/lib/findb-monitoring/publish_metrics.py.tmp",
       "mv -f /usr/local/lib/findb-monitoring/publish_metrics.py.tmp /usr/local/lib/findb-monitoring/publish_metrics.py",
