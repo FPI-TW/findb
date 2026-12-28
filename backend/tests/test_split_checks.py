@@ -1,7 +1,7 @@
 """US equity split checks: FMP's unadjusted values, the jump check, flags, audit and Serve.
 
 Owner decision 2026-12-28 (#606): every bar is stored at its trade-date price as FMP
-or Twelve Data delivered it, and a stored bar fetched before the later split is kept;
+or Twelve Data delivered it, and a stored FMP bar fetched before the later split is kept;
 what does not add up is noted, never blocked."""
 
 from __future__ import annotations
@@ -364,7 +364,7 @@ async def test_what_does_not_add_up_is_written_as_fmp_sent_it_and_noted(
 async def test_a_bar_stored_before_the_later_split_is_kept(test_session, datasets, raw, noted):
     aaa = await instrument(test_session)
     await split(test_session, aaa, SPLIT_LISTED, "2")
-    await stored(test_session, aaa, FRI, "100", volume=1000)
+    await stored(test_session, aaa, FRI, "100", volume=1000, source="fmp")
     run_id, result = await ingest(
         test_session,
         datasets,
@@ -378,8 +378,26 @@ async def test_a_bar_stored_before_the_later_split_is_kept(test_session, dataset
         {SPLIT_UNADJUSTED_MISMATCH: "warning"} if noted else {}
     )
     row = await test_session.get(MarketDataEOD, (aaa, FRI), populate_existing=True)
-    assert (row.close, row.volume, row.source) == (Decimal(100), 1000, "twelve_data")
+    assert (row.close, row.volume, row.source) == (Decimal(100), 1000, "fmp")
     assert (await test_session.scalars(select(EODSplitRestoration))).all() == []
+
+
+async def test_a_twelve_data_bar_stored_before_the_later_split_is_replaced(test_session, datasets):
+    """Twelve Data's first fetch is often preliminary (volume about a tenth): FMP replaces it."""
+    aaa = await instrument(test_session)
+    await split(test_session, aaa, SPLIT_LISTED, "2")
+    await stored(test_session, aaa, FRI, "100", volume=100)
+    run_id, result = await ingest(
+        test_session,
+        datasets,
+        bar(FRI, "50", volume=1000, raw=unadjusted("100.5", 2000)),
+        fetched=LATER,
+        mode="backfill",
+        created_by="operator",
+    )
+    assert result.success_records == 1 and await issues(test_session, run_id) == {}
+    row = await test_session.get(MarketDataEOD, (aaa, FRI), populate_existing=True)
+    assert (row.close, row.volume, row.source) == (Decimal("100.5"), 2000, "fmp")
 
 
 async def test_a_bar_stored_on_the_split_day_is_replaced(test_session, datasets):

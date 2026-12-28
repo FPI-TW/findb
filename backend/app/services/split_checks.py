@@ -118,7 +118,7 @@ class SplitOutcome:
     # The written values are on the trade date's own basis: no later effective
     # split up to the fetch, or FMP's unadjusted values.
     settled: bool = False
-    # The stored bar of the day was fetched before the later split, so it is the
+    # The stored FMP bar of the day was fetched before the later split, so it is the
     # trade-time value: kept, nothing written.
     kept: bool = False
 
@@ -384,11 +384,12 @@ class SplitChecker:
     ) -> None:
         """Write FMP's unadjusted values when they came; note what does not add up.
 
-        A split after the date keeps a stored bar of the day fetched before that split:
-        it is the trade-time value, and FMP's readings of a recent split are often wrong
+        A split after the date keeps a stored FMP bar of the day fetched before that
+        split: it is the trade-time value, and FMP's readings of a recent split are often wrong
         (staging 2026-12-28, 12-21 refetched: 8 of 11 such listings got the true value
         times the ratio, a split listed twice or not yet in the file). Owner decision
-        2026-12-28.
+        2026-12-28. Twelve Data's stored bars are often its preliminary first fetch
+        (volume about a tenth), so FMP's value replaces them (Owner, same day).
         """
         record = outcome.record
         day = _day(record.trade_date)
@@ -406,6 +407,7 @@ class SplitChecker:
         if (
             follows
             and same is not None
+            and same.source == "fmp"
             and same.close is not None
             and same.close > 0
             and not explained(splits, same.trade_date, same.fetched)
