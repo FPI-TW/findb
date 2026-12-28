@@ -1,7 +1,8 @@
 """US equity split checks: FMP's unadjusted values, the jump check, flags, audit and Serve.
 
 Owner decision 2026-12-28 (#606): every bar is stored at its trade-date price as FMP
-or Twelve Data delivered it; what does not add up is noted, never blocked."""
+or Twelve Data delivered it, and a stored bar fetched before the later split is kept;
+what does not add up is noted, never blocked."""
 
 from __future__ import annotations
 
@@ -339,13 +340,63 @@ async def test_what_does_not_add_up_is_written_as_fmp_sent_it_and_noted(
 ):
     aaa = await instrument(test_session)
     await split(test_session, aaa, SPLIT_LISTED, "2")
-    await stored(test_session, aaa, FRI, "100")
+    # Stored after the split (possibly adjusted), so it does not hold the write.
+    await stored(test_session, aaa, FRI, "50", fetched=LATER)
     run_id, result = await ingest(
         test_session, datasets, row, fetched=LATER, mode="backfill", created_by="operator"
     )
     assert (result.success_records, result.failed_records) == (1, 0)
     assert await issues(test_session, run_id) == {issue_type: "warning"}
     assert await close_of(test_session, aaa, FRI) == Decimal(written)
+
+
+@pytest.mark.parametrize(
+    ("raw", "noted"),
+    [
+        (unadjusted("100.5", 2000), False),
+        # FMP's value is the true one times the ratio (TDTH 2026-12-21, a split listed
+        # twice): the kept bar stays and the difference is noted.
+        (unadjusted("50", 500), True),
+        # The endpoint sent nothing: the adjusted file is not compared.
+        (None, False),
+    ],
+)
+async def test_a_bar_stored_before_the_later_split_is_kept(test_session, datasets, raw, noted):
+    aaa = await instrument(test_session)
+    await split(test_session, aaa, SPLIT_LISTED, "2")
+    await stored(test_session, aaa, FRI, "100", volume=1000)
+    run_id, result = await ingest(
+        test_session,
+        datasets,
+        bar(FRI, "50", volume=1000, raw=raw),
+        fetched=LATER,
+        mode="backfill",
+        created_by="operator",
+    )
+    assert (result.success_records, result.failed_records) == (1, 0)
+    assert await issues(test_session, run_id) == (
+        {SPLIT_UNADJUSTED_MISMATCH: "warning"} if noted else {}
+    )
+    row = await test_session.get(MarketDataEOD, (aaa, FRI), populate_existing=True)
+    assert (row.close, row.volume, row.source) == (Decimal(100), 1000, "twelve_data")
+    assert (await test_session.scalars(select(EODSplitRestoration))).all() == []
+
+
+async def test_a_bar_stored_on_the_split_day_is_replaced(test_session, datasets):
+    """ZBAO 2026-12-21, fetched 12-22 when its 12-22 split was already in FMP's file."""
+    aaa = await instrument(test_session)
+    await split(test_session, aaa, SPLIT_LISTED, "2")  # effective NEXT_MON
+    await stored(test_session, aaa, FRI, "50", fetched=at_close(NEXT_MON) - timedelta(hours=12))
+    run_id, result = await ingest(
+        test_session,
+        datasets,
+        bar(FRI, "50", raw=unadjusted("100", 1000)),
+        fetched=LATER,
+        mode="backfill",
+        created_by="operator",
+    )
+    assert result.success_records == 1 and await issues(test_session, run_id) == {}
+    assert await close_of(test_session, aaa, FRI) == Decimal(100)
 
 
 async def test_a_bar_written_from_the_file_after_a_split_is_flagged_by_the_audit(

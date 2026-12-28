@@ -118,6 +118,9 @@ class SplitOutcome:
     # The written values are on the trade date's own basis: no later effective
     # split up to the fetch, or FMP's unadjusted values.
     settled: bool = False
+    # The stored bar of the day was fetched before the later split, so it is the
+    # trade-time value: kept, nothing written.
+    kept: bool = False
 
     @property
     def blocked(self) -> bool:
@@ -251,8 +254,14 @@ class SplitChecker:
         self.check = check
         self.fetched = fetched_day(fetched_at)
 
-    async def _bars(self, instrument_id: UUID, day: date) -> _Bar | None:
-        """The latest stored bar before the day."""
+    async def _bars(self, instrument_id: UUID, day: date) -> tuple[_Bar | None, _Bar | None]:
+        """The stored bar of the day and the latest one before it."""
+        same = await self.db.scalar(
+            select(MarketDataEOD).where(
+                MarketDataEOD.instrument_id == instrument_id,
+                MarketDataEOD.trade_date == day,
+            )
+        )
         previous = await self.db.scalar(
             select(MarketDataEOD)
             .where(
@@ -262,27 +271,31 @@ class SplitChecker:
             .order_by(MarketDataEOD.trade_date.desc())
             .limit(1)
         )
-        if previous is None:
-            return None
-        restored = await self.db.scalar(
-            select(EODSplitRestoration.restoration_id).where(
-                EODSplitRestoration.instrument_id == instrument_id,
-                EODSplitRestoration.trade_date == previous.trade_date,
-                EODSplitRestoration.run_id == previous.run_id,
+
+        async def bar(row: MarketDataEOD | None) -> _Bar | None:
+            if row is None:
+                return None
+            restored = await self.db.scalar(
+                select(EODSplitRestoration.restoration_id).where(
+                    EODSplitRestoration.instrument_id == instrument_id,
+                    EODSplitRestoration.trade_date == row.trade_date,
+                    EODSplitRestoration.run_id == row.run_id,
+                )
             )
-        )
-        return _Bar(
-            trade_date=previous.trade_date,
-            open=previous.open,
-            high=previous.high,
-            low=previous.low,
-            close=previous.close,
-            volume=previous.volume,
-            run_id=previous.run_id,
-            source=previous.source,
-            fetched=fetched_day(previous.source_fetched_at or previous.updated_at),
-            restored=restored is not None,
-        )
+            return _Bar(
+                trade_date=row.trade_date,
+                open=row.open,
+                high=row.high,
+                low=row.low,
+                close=row.close,
+                volume=row.volume,
+                run_id=row.run_id,
+                source=row.source,
+                fetched=fetched_day(row.source_fetched_at or row.updated_at),
+                restored=restored is not None,
+            )
+
+        return await bar(same), await bar(previous)
 
     async def _splits(self, instrument_id: UUID, low: date, high: date) -> list[EffectiveSplit]:
         actions = list(
@@ -341,12 +354,14 @@ class SplitChecker:
         if record.close is None or record.close <= 0:
             return outcome
         day = _day(record.trade_date)
-        previous = await self._bars(instrument_id, day)
+        same, previous = await self._bars(instrument_id, day)
         low = min(day, previous.trade_date if previous else day)
         high = max(self.fetched, day, previous.fetched if previous else day)
         splits = await self._splits(instrument_id, low, high)
         if self.check.restore:
-            self._restore(outcome, splits)
+            self._restore(outcome, splits, same)
+            if outcome.kept:
+                return outcome
         else:
             outcome.settled = not explained(splits, day, self.fetched)
         self._jump(outcome, splits, previous)
@@ -364,8 +379,17 @@ class SplitChecker:
             )
         )
 
-    def _restore(self, outcome: SplitOutcome, splits: list[EffectiveSplit]) -> None:
-        """Write FMP's unadjusted values when they came; note what does not add up."""
+    def _restore(
+        self, outcome: SplitOutcome, splits: list[EffectiveSplit], same: _Bar | None
+    ) -> None:
+        """Write FMP's unadjusted values when they came; note what does not add up.
+
+        A split after the date keeps a stored bar of the day fetched before that split:
+        it is the trade-time value, and FMP's readings of a recent split are often wrong
+        (staging 2026-12-28, 12-21 refetched: 8 of 11 such listings got the true value
+        times the ratio, a split listed twice or not yet in the file). Owner decision
+        2026-12-28.
+        """
         record = outcome.record
         day = _day(record.trade_date)
         found = self._candidates(splits, day)
@@ -379,6 +403,31 @@ class SplitChecker:
                 for name in PRICE_FIELDS
             )
         )
+        if (
+            follows
+            and same is not None
+            and same.close is not None
+            and same.close > 0
+            and not explained(splits, same.trade_date, same.fetched)
+        ):
+            outcome.kept = outcome.settled = True
+            # The file is expected to differ (adjusted); only FMP's unadjusted value is
+            # compared with the kept one.
+            if delivered and not _agrees(same.close, unadjusted["close"], Decimal(1)):
+                self._issue(
+                    outcome,
+                    SPLIT_UNADJUSTED_MISMATCH,
+                    {
+                        "message": (
+                            "The stored bar was fetched before the later split and is kept; "
+                            "FMP's value of the date differs from it"
+                        ),
+                        "kept": same.anchor("same_day"),
+                        "fetched": self.fetched.isoformat(),
+                        "unadjusted": {k: _text(v) for k, v in unadjusted.items()},
+                    },
+                )
+            return
         if not delivered:
             outcome.settled = not follows
             if follows:
