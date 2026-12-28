@@ -358,7 +358,9 @@ Owner 於 2026-12-21 決定以 FMP 重新回補美股個股 2026-05-13～12-17�
 - **回補**：直接存 FMP，FMP 沒有的成員由 Twelve Data 補。
   - Fetcher：D 之後到抓取日（含往後 7 天）在 FMP 分割清單有事件的標的，另外呼叫 `non-split-adjusted` 取當天的列，
     連同全市場檔的列一起交付（未調整價欄位 `unadjusted_*`）。
-  - Backend（`split_checks`）：有未調整價就照寫（成交量用端點的，端點沒給量才用全市場檔的），並在
+  - Backend（`split_checks`）：同一天已存的列若在之後那次分割生效前抓到（交易當時的值），保留不覆蓋；FMP 未調整價與它
+    相差超過 1% 時記 `SPLIT_UNADJUSTED_MISMATCH`（warning）。分割當天或之後才抓的列、或沒有已存的列，才照下面寫入。
+  - 有未調整價就照寫（成交量用端點的，端點沒給量才用全市場檔的），並在
     `eod_split_restoration` 記下 R、事件與收到的全市場檔值（`anchor.kind = endpoint`）。沒有任何有效分割比例能讓
     未調整價與「全市場檔 × R」相差 1% 以內時，記 `SPLIT_UNADJUSTED_MISMATCH`（warning）。
   - D 之後有有效分割、卻沒收到未調整價時，照寫全市場檔並記 `SPLIT_UNVERIFIED`（warning），稽核會標 `split_unverified`。
@@ -381,6 +383,10 @@ Owner 於 2026-12-21 決定以 FMP 重新回補美股個股 2026-05-13～12-17�
 - 規則越疊越多（錨點、無錨點補判、成交量判斷、未驗證錨點），稽核無法明確說出哪些值可信。
 
 Owner 決定以 FMP（與補缺的 Twelve Data）為準：照寫並備註，下游需要時以 `/corporate-actions` 自行調整。
+
+staging 12-28 以新規則重抓 12-21（全部成員）：5,618 檔與原值完全相同；12-21 之後有分割的 11 檔改寫端點值，3 檔改對
+（原值在分割當天才抓、已被調整：ZBAO、IMTE、FRGT），8 檔變成「真值 × 比例」（TDTH、TCRX、VTGN、FLD、XXII 的分割連列兩天，
+ENLV 在抓取當天生效，JZ 清單有未來的同比例分割，BOLD）。Owner 同日決定：已存的列在分割生效前抓到就不覆蓋。
 
 ## PR 切分
 
@@ -432,6 +438,7 @@ Owner 於 2026-12-28 決定（取代 12-22～12-27 的錨點核對、無錨點�
 - **分割、股息等事件另存**，以 Serve `/corporate-actions` 查詢；價格不做調整。
 - **跟 FMP 或 Twelve Data 一致就是正常**；大幅跳動或讀數不符只備註（warning、稽核旗標），不擋寫入。
 - **每日流程**：FMP 首抓 → 同日覆蓋一次 → Twelve Data 補缺；不加隔日 FMP 再確認。回補直接存 FMP，Twelve Data 補缺。
+- **已存交易當時的值就不覆蓋**（同日 staging 驗收後補充）：同一天已存的列在之後那次分割生效前抓到，回補保留它。
 
 ### 消失的事件
 

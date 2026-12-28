@@ -1170,6 +1170,8 @@ Migration `93eebf193729` 新增 `eod_split_restoration`（還原寫入的證據�
 - **簡化（2026-12-28）**：只改 Backend，沒有 migration、secret 或 bundle 版號。寫入規則改為照 FMP 未調整價寫入、
   異常只記 warning；不再有 `SPLIT_UNVERIFIED`／`PRICE_JUMP_WITHOUT_SPLIT` 的 error，回補日期也不再強制依序。
   回退到前一版 Backend 會恢復擋下與依序執行，已寫入的列不受影響。
+- **保留交易當時的值（2026-12-28）**：只改 Backend。回補遇到同一天已存、且在之後那次分割生效前抓到的列時保留不寫，
+  成員照常以 data 結算；沒有 migration。
 
 
 ## FMP 港股個股日線切換（#1012）

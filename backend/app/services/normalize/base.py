@@ -864,6 +864,17 @@ class BaseNormalizer(ABC):
                             instrument.instrument_id, record
                         )
                         issues.extend(split_outcome.issues)
+                        if split_outcome.kept:
+                            # The stored trade-time bar stays: the member has its data.
+                            for issue in issues:
+                                await self.record_dq_issue(
+                                    issue,
+                                    run_id,
+                                    instrument.instrument_id,
+                                )
+                                result.dq_issues.append(issue)
+                            result.success_records += 1
+                            continue
                         if split_outcome.blocked:
                             for issue in issues:
                                 await self.record_dq_issue(
