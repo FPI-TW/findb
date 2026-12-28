@@ -1789,6 +1789,23 @@ async def deployment_work_pending(db: AsyncSession, provider: str) -> bool:
         .correlate(ProviderWork)
         .exists()
     )
+    # settle() carries drain_only into the next round when acquisition stops.
+    # Once delivery is drained, claim() leaves that daily retry suspended until
+    # Owner start. Keep the flag intact and check outstanding delivery below.
+    previous = aliased(ProviderWorkAttempt)
+    daily_retry = (
+        (ProviderWork.kind == "daily")
+        & (ProviderWork.state == "queued")
+        & (ProviderWorkAttempt.attempt_number > 1)
+        & exists(
+            select(previous.attempt_id).where(
+                previous.work_id == ProviderWork.work_id,
+                previous.attempt_number == ProviderWorkAttempt.attempt_number - 1,
+                previous.state == "settled",
+                previous.outcome == "retry",
+            )
+        )
+    )
     pending = (
         select(ProviderWork.work_id)
         .join(ProviderWorkAttempt)
@@ -1799,7 +1816,7 @@ async def deployment_work_pending(db: AsyncSession, provider: str) -> bool:
             ProviderWork.state != "calendar_closed",
             (ProviderWork.kind == "historical")
             | (ProviderWorkAttempt.state != "queued")
-            | ProviderWorkAttempt.drain_only
+            | (ProviderWorkAttempt.drain_only & ~daily_retry)
             | pending_body
             | pending_run
             | ProviderWorkAttempt.proof["source_error_pending"].as_boolean().is_(True),

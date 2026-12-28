@@ -207,6 +207,93 @@ async def test_deployment_readiness_requires_fresh_stopped_lanes_and_no_owner(cl
     assert row.last_heartbeat_at == now
 
 
+@pytest.mark.asyncio
+async def test_deployment_readiness_waits_for_delivery_but_not_suspended_daily_retry(
+    client, test_session
+):
+    from app.models.provider_work import (
+        ProviderWork,
+        ProviderWorkAttempt,
+        ProviderWorkPrepared,
+        ProviderWorkReceipt,
+    )
+    from app.models.registry import IngestionRun
+
+    dataset = "hk_equity_official_eod"
+    control = await _add_scheduler(
+        test_session, scheduler_key="full_market_hkex_v1", provider="hkex", dataset_keys=[dataset]
+    )
+    _, key = await create_source_client(
+        test_session,
+        name="hkex-deployment-probe",
+        owner="tests",
+        source_name="hkex",
+        allowed_datasets=[dataset],
+        rate_limit_requests=100,
+        rate_limit_window=60,
+        commit=False,
+    )
+    path = f"/api/v1/source/scheduler-controls/{control.scheduler_key}/deployment-readiness"
+
+    async def ready():
+        await test_session.flush()
+        response = await client.get(path, headers={"X-API-Key": key})
+        assert response.status_code == 200
+        return response.json()["ready"]
+
+    now = utc_now()
+    control.last_heartbeat_at = now
+    work = ProviderWork(
+        environment=get_settings().APP_ENVIRONMENT,
+        provider="hkex",
+        stable_key="hkex-stopped-daily",
+        kind="daily",
+        execution_profile="full_market",
+        dataset_key=dataset,
+        trade_date=now.date(),
+    )
+    test_session.add(work)
+    await test_session.flush()
+    first = ProviderWorkAttempt(
+        work_id=work.work_id, state="settled", outcome="retry", settled_at=now
+    )
+    retry = ProviderWorkAttempt(work_id=work.work_id, attempt_number=2, drain_only=True, proof={})
+    prepared = ProviderWorkPrepared(
+        work_id=work.work_id, delivery_key="member", descriptor={}, body="retained"
+    )
+    test_session.add_all([first, retry, prepared])
+    assert not await ready()
+    run = IngestionRun(dataset_key=dataset, source="hkex", status="processing")
+    test_session.add(run)
+    await test_session.flush()
+    test_session.add(
+        ProviderWorkReceipt(
+            run_id=run.run_id,
+            work_id=work.work_id,
+            attempt_id=first.attempt_id,
+            member_key=prepared.delivery_key,
+            payload_sha256="a" * 64,
+        )
+    )
+    assert not await ready()
+    run.status = "completed"
+    retry.proof = {"source_error_pending": True}
+    assert not await ready()
+    retry.proof = {}
+    first.outcome = "failed"
+    assert not await ready()
+    first.outcome = "retry"
+    work.kind = "historical"
+    assert not await ready()
+    work.kind = "daily"
+    assert await ready()
+    await test_session.refresh(retry)
+    assert retry.state == "queued" and retry.drain_only
+    assert await ready()
+    retry.state = "open"
+    assert not await ready()
+
+
 def test_scheduler_dataset_keys_uses_loaded_association_only() -> None:
     row = SchedulerControl(
         scheduler_key=SCHEDULER_KEY,

@@ -535,6 +535,7 @@ async def test_daily_historical_handoff_with_real_fenced_source_and_proofs(
         )
         pending_attempt.not_before = utc_now() - timedelta(seconds=1)
         await test_session.commit()
+        assert not await provider_work.deployment_work_pending(test_session, "finlab")
         following = await provider_work.enqueue(
             test_session,
             provider="finlab",

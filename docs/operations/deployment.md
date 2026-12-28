@@ -450,6 +450,11 @@ quota debt、unknown liability、cooldown 與 prepared delivery。不同環境�
 回應過期、身分不符或任何一組未排空，均在登記或替換前拒絕。無既有 Full runtime 的全新安裝無心跳可查，
 仍須通過逐一的停止及 checkpoint 檢查。
 
+停止抓取時，daily 工作本輪結算為 `retry` 後，下一輪可能帶有 `drain_only` 標記。
+若工作與下一輪都在排隊、所有已準備的交付都有收據、相關 run 均已結束，且沒有待回報的
+Source 錯誤，這筆重試不阻擋部署。預檢保留原佇列與標記，等下次 Owner start 再續抓。
+若仍有待交付內容或未結算的 owner，應先查明排空進度，切勿為通過預檢而刪除工作。
+
 兩環境共用同一 bundle 腳本。先登記全部原容器，完整安裝每批最多兩個 provider。
 同一 provider 的 Full、historical 與各 lane 依序更新，共用目錄與 raw marker 的設定持鎖。
 每個 consumer 仍使用原映像執行獨立 `--check`。Full 停止後保留 `--require-stopped` 與 checkpoint
