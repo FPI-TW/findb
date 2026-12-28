@@ -19,6 +19,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.canonical import ExchangeDailyQuote, ExchangeReportArchive, Instrument
 from app.models.registry import (
     DailyDeliveryMember,
     DailyDeliveryPlan,
@@ -26,8 +27,53 @@ from app.models.registry import (
     HistoricalBackfillRequest,
 )
 
+HK_FMP = "hk_equity_fmp_eod"
+# First retained official report. Never infer this from a missing or delayed import.
+HKEX_FROM = date(2026, 9, 29)
+
+
+async def unverified_history_allowed(db: AsyncSession, day: date) -> bool:
+    """A retained report rules out bypassing an incomplete import, even before coverage."""
+    return day < HKEX_FROM and not await db.scalar(
+        select(
+            select(ExchangeReportArchive.archive_id)
+            .where(ExchangeReportArchive.source == "hkex", ExchangeReportArchive.trade_date == day)
+            .exists()
+        )
+    )
+
+
+async def hk_statuses(
+    db: AsyncSession, day: date, keys: set[str], *, historical: bool
+) -> dict[str, str]:
+    quiet = await official_halts(db, provider="fmp", dataset_key=HK_FMP, trade_date=day, keys=keys)
+    fallback = (
+        "historical_unverified"
+        if historical and await unverified_history_allowed(db, day)
+        else "pending"
+    )
+    statuses = dict.fromkeys(keys, fallback)
+    traded = await db.scalars(
+        select(Instrument.symbol)
+        .join(ExchangeDailyQuote)
+        .where(
+            Instrument.market == "HK",
+            Instrument.asset_class == "equity",
+            Instrument.symbol.in_(keys),
+            ExchangeDailyQuote.trade_date == day,
+            ExchangeDailyQuote.source == "hkex",
+            ExchangeDailyQuote.trading_status == "traded",
+            ExchangeDailyQuote.volume > 0,
+        )
+    )
+    statuses.update(dict.fromkeys(traded, "traded"))
+    statuses.update({k: v["source_status"] for k, v in quiet.items()})
+    return statuses
+
+
 # A provider feed and the exchange feed of its market whose halt records it may cite.
 OFFICIAL_HALT_FEEDS: dict[tuple[str, str], tuple[str, str]] = {
+    ("fmp", HK_FMP): ("hkex", "hk_equity_official_eod"),
     ("factset", "hk_equity_eod"): ("hkex", "hk_equity_official_eod"),
 }
 
@@ -82,6 +128,30 @@ async def official_halts(
         if evidence.get("source_symbol") == key
         and evidence.get("trade_date") == trade_date.isoformat()
     }
+    if dataset_key == HK_FMP:
+        # Unlike a halt, a printed line with zero volume has its own exchange quote.
+        quotes = await db.execute(
+            select(Instrument.symbol, ExchangeDailyQuote.archive_id)
+            .join(ExchangeDailyQuote)
+            .where(
+                Instrument.market == "HK",
+                Instrument.asset_class == "equity",
+                Instrument.symbol.in_(keys),
+                ExchangeDailyQuote.trade_date == trade_date,
+                ExchangeDailyQuote.source == "hkex",
+                ExchangeDailyQuote.trading_status == "no_trade",
+            )
+        )
+        for symbol, archive in quotes:
+            found.setdefault(
+                symbol,
+                {
+                    "dataset_key": official_dataset,
+                    "source_status": "no_trade",
+                    "trade_date": trade_date.isoformat(),
+                    "archive_id": str(archive),
+                },
+            )
     remaining = keys - set(found)
     if not remaining:
         return found

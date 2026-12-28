@@ -63,6 +63,7 @@ _MAX_RESPONSE_BYTES_HARD = 16 * 1024 * 1024
 # with a venue suffix (``512.HK``, ``DX-Y.NYB``). A bare ticker is a listing.
 INDEX_SYMBOL = re.compile(r"^(?:\^[A-Z0-9][A-Z0-9.-]{0,19}|[A-Z0-9][A-Z0-9-]{0,14}\.[A-Z]{1,4})$")
 # FMP's spelling of a US listing: a class share takes a hyphen (``BRK-B``).
+HK_EQUITY_SYMBOL = re.compile(r"^[0-9]{4,5}\.HK$")
 LISTING_SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9-]{0,19}$")
 # Index levels above this do not fit the canonical NUMERIC(20, 8) column.
 _MAX_LEVEL = Decimal("1000000000000")
@@ -392,6 +393,35 @@ def contract_row(native: dict[str, Any], *, symbol: str, currency: str) -> dict[
     }
 
 
+def hk_equity_row(raw: bytes, *, symbol: str, day: date, currency: str) -> dict[str, Any]:
+    """Map the non-split-adjusted endpoint. Its adj* fields are as traded."""
+    ticker = f"{int(symbol):04d}.HK"
+    rows = [
+        row
+        for row in daily_rows(raw)
+        if row.get("symbol") == ticker and row.get("date") == day.isoformat()
+    ]
+    if not rows:
+        raise FMPRowNotPublishedError("fmp_row_not_published")
+    if len(rows) != 1 or rows[0].get("currency", currency) != currency:
+        raise FMPRowError("FMP_HK_IDENTITY_INVALID")
+    native = rows[0]
+    # HKEX counts whole shares. Keep FMP's fractional print only in raw:
+    # a verified bar gets the exchange volume, unverified history fails DQ.
+    volume = native.get("volume")
+    if isinstance(volume, float) and isfinite(volume) and volume > 0 and not volume.is_integer():
+        volume = None
+    return contract_row(
+        {
+            **native,
+            "volume": volume,
+            **{name: native.get("adj" + name.title()) for name in ("open", "high", "low", "close")},
+        },
+        symbol=symbol,
+        currency=currency,
+    )
+
+
 def bulk_rows(
     raw: bytes, *, day: date, expected: Collection[str] | None = None
 ) -> dict[str, dict[str, str]]:
@@ -653,7 +683,7 @@ class FMPClient:
         on_observed_bytes: Callable[[int], None] | None = None,
     ) -> bytes:
         """The exact response bytes of one listing's unadjusted bar for one date."""
-        if not LISTING_SYMBOL.fullmatch(symbol):
+        if not (LISTING_SYMBOL.fullmatch(symbol) or HK_EQUITY_SYMBOL.fullmatch(symbol)):
             raise ValueError("FMP listing symbol is invalid")
         return self._get(
             FMP_NON_SPLIT_ADJUSTED_PATH,

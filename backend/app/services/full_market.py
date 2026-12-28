@@ -1190,7 +1190,7 @@ async def classify_plan(
             canonical_keys.update(await _historical_repairs(db, plan, unproven, scoped=scoped))
             proven_no_data = await _historical_no_data(db, plan, unproven)
         proven_no_data |= await _corroborated_empty_responses(db, plan, members, canonical_keys)
-    from app.services.complement_feeds import complement_of, complement_written
+    from app.services.complement_feeds import HK_REPAIRS, complement_of, complement_written
 
     complement = complement_of(plan.provider, plan.dataset_key)
     # Members the complement feed may have been asked for: it fetches a date's gaps.
@@ -1228,7 +1228,13 @@ async def classify_plan(
         keys={
             member.member_key
             for member in members
-            if member.outcome is None
+            if (
+                member.outcome is None
+                or (
+                    plan.dataset_key == "hk_equity_fmp_eod"
+                    and member.outcome_reason in {"hkex_pending", "no_source_row"}
+                )
+            )
             and member.mapping_status == "mapped"
             and member.member_key not in canonical_keys
             and member.member_key not in proven_no_data
@@ -1264,8 +1270,12 @@ async def classify_plan(
         elif member.member_key in halted:
             state, reason = "no_data", halted[member.member_key]["source_status"]
         elif member.member_key in complemented:
-            assert complement is not None
-            state, reason = "data", complement.reason
+            state = "data"
+            reason = (
+                complement.reason
+                if complement
+                else HK_REPAIRS[(plan.provider, plan.dataset_key)][0] + "_complement"
+            )
         elif mapping_gap or (member.outcome == "blocked" and reason == "mapping_gap"):
             # The provider cannot serve a member it has no symbol for: a known case,
             # counted apart from blocked members and not holding the plan open.

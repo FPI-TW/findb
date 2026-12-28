@@ -108,6 +108,8 @@ def official_snapshot_dataset(url: str, datasets: Collection[str] = ()) -> str:
     if url in NASDAQ_URLS or url in {NASDAQ_HALTS_URL, TWELVE_DATA_NASDAQ_LISTINGS_URL}:
         return "us_equity_fmp_eod" if "us_equity_fmp_eod" in datasets else "us_equity_eod"
     if url == HKEX_URL:
+        if "hk_equity_fmp_eod" in datasets:
+            return "hk_equity_fmp_eod"
         return "hk_equity_official_eod" if "hk_equity_official_eod" in datasets else "hk_equity_eod"
     if url == TAIFEX_URL:
         return "tw_futures_eod"

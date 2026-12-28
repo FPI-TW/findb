@@ -638,3 +638,138 @@ def test_every_listed_index_is_requested_as_fmp_spells_it() -> None:
     for symbol in symbols:
         assert client.index_daily(symbol, FRIDAY) == b"[]"
     assert [request.url.params["symbol"] for request in server.requests] == symbols
+
+
+@pytest.mark.parametrize(
+    "symbol,ticker",
+    [("00700", "0700.HK"), ("00005", "0005.HK"), ("08123", "8123.HK"), ("80700", "80700.HK")],
+)
+@pytest.mark.parametrize("volume,expected", [(321, 321), (321.25, None)])
+def test_hk_equity_uses_unadjusted_endpoint_and_preserves_identity(
+    contracts_dir, symbol, ticker, volume, expected
+):
+    native = {
+        "symbol": ticker,
+        "date": FRIDAY.isoformat(),
+        "adjOpen": 1.265,
+        "adjHigh": 1.27,
+        "adjLow": 1.25,
+        "adjClose": 1.26,
+        "volume": volume,
+    }
+    server = _FMP(non_split_adjusted=[_json([native])])
+    context, raw, _ = _context(server, dataset_key="hk_equity_fmp_eod")
+    member = {**_member(symbol, "HKD"), "provider_symbol": ticker, "asset_class": "equity"}
+    result = FMPAdapter().acquire(member, context)
+    request = _validated(result.request, result.raw_object, contracts_dir)
+    row = request["payload"]["data"][0]
+    assert (row["symbol"], row["source_symbol"], row["open"], row["volume"]) == (
+        symbol,
+        ticker,
+        "1.265",
+        expected,
+    )
+    assert json.loads(raw.calls[0][0]) == [native]
+    assert server.requests[0].url.params["symbol"] == ticker
+
+
+def test_hk_missing_is_retained_and_waits_for_publication():
+    context, raw, _ = _context(
+        _FMP(non_split_adjusted=[_json([])]), dataset_key="hk_equity_fmp_eod"
+    )
+    adapter = FMPAdapter()
+    with pytest.raises(FMPRowNotPublishedError) as error:
+        adapter.acquire({**_member("00700", "HKD"), "provider_symbol": "0700.HK"}, context)
+    assert adapter.classify(error.value, "member").wait == "publication"
+    assert json.loads(raw.calls[0][0]) == []
+
+
+def test_hk_equity_universe_uses_the_official_list_without_a_factset_catalogue():
+    from dataclasses import replace
+
+    from findb_fetcher.full_market_universe import HKEX_URL
+    from test_full_market import _hk_workbook
+
+    key = "hk_equity_fmp_eod"
+    raw = _hk_workbook("01/10/2026")
+    context = replace(
+        _universe_context(_FMP()),
+        dataset_keys=[key],
+        zones={key: ZoneInfo("Asia/Hong_Kong")},
+        snapshot=lambda url: raw,
+    )
+    group = FMPAdapter().build_universe([{"dataset_key": key}], context)[key]
+    assert group.effective_date == date(2026, 10, 1)
+    assert group.evidence == {HKEX_URL: raw}
+    assert [
+        (m["symbol"], m["provider_symbol"], m["currency"], m["mapping_status"])
+        for m in group.members
+    ] == [("00700", "0700.HK", "HKD", "mapped"), ("83000", "83000.HK", "CNY", "mapped")]
+
+
+def test_hk_history_uses_the_frozen_cohort_and_skips_unconfirmed_members(monkeypatch, tmp_path):
+    from findb_fetcher import member_historical
+    from findb_fetcher.member_historical import CURRENT_RELEASE_COHORT, MemberHistoricalRunner
+    from findb_fetcher.raw_storage import R2RawPayloadStore, RawStorageConfig
+    from test_member_historical import _S3, _Delivery, _item, _Owner
+    from test_member_historical import _member as listing
+
+    status = {
+        "00001": "historical_unverified",
+        "00002": "halted",
+        "00003": "pending",
+        "00004": "no_trade",
+    }
+    item = _item("fmp", "hk_equity_fmp_eod", [listing(k, "HKD", k[1:] + ".HK") for k in status])
+    item = replace(
+        item,
+        market="HK",
+        trade_date=date(2021, 3, 5),
+        universe_snapshot={**item.universe_snapshot, "cohort": CURRENT_RELEASE_COHORT},
+    )
+    owner = _Owner(tmp_path, item)
+
+    def request(action):
+        assert action == "official-status" and owner.frozen
+        return {"statuses": status}
+
+    owner.request = request
+    monkeypatch.setattr(member_historical, "active", lambda: owner)
+    raw = {
+        "symbol": "0001.HK",
+        "date": "2021-03-05",
+        "adjOpen": 15,
+        "adjHigh": 16,
+        "adjLow": 14,
+        "adjClose": 15,
+        "volume": 1000,
+    }
+    server = _FMP(non_split_adjusted=[_json([raw])])
+    delivery = _Delivery()
+    runner = MemberHistoricalRunner(
+        "fmp",
+        delivery=delivery,
+        raw_store=R2RawPayloadStore(
+            RawStorageConfig(
+                account_id="a" * 32,
+                bucket="findb-raw-test",
+                access_key_id="k",
+                secret_access_key="s",
+            ),
+            client=_S3(),
+        ),
+        http=httpx.Client(transport=httpx.MockTransport(server)),
+        adapter=FMPAdapter(),
+    )
+    try:
+        result = runner.run(item)
+    finally:
+        runner.close()
+    assert [r.url.params["symbol"] for r in server.requests] == ["0001.HK"]
+    assert delivery.prepared[0]["payload"]["batch"]["delivery_mode"] == "backfill"
+    assert {r["member_key"]: r["outcome"] for r in result.result_evidence["members"]} == {
+        "00001": "data",
+        "00002": "missing",
+        "00003": "missing",
+        "00004": "missing",
+    }

@@ -32,7 +32,7 @@ async def credential(db, provider="finlab", datasets=None):
 @pytest.mark.parametrize(
     "provider,count",
     # FMP publishes its three index feeds and, since #932, the US equity feed.
-    [("finlab", 8), ("factset", 1), ("taifex", 1), ("fmp", 5)],
+    [("finlab", 8), ("taifex", 1), ("fmp", 6)],
 )
 async def test_publication_is_credential_scoped_and_independent_of_running(
     client, test_session, monkeypatch, provider, count
@@ -196,7 +196,7 @@ def test_completion_and_bounded_deadlines_are_independent():
     for provider, key, expected in [
         ("finlab", "tw_equity_eod", "2026-11-09T17:30:00+00:00"),
         ("finlab", "tw_equity_bar_1m", "2026-11-09T17:35:00+00:00"),
-        ("factset", "hk_equity_eod", "2026-11-09T18:00:00+00:00"),
+        ("fmp", "hk_equity_fmp_eod", "2026-11-09T20:30:00+00:00"),
         ("taifex", "tw_futures_eod", "2026-11-09T15:00:00+00:00"),
     ]:
         view = feed_schedule_view(provider, key, datetime.now(timezone.utc))
@@ -240,6 +240,9 @@ async def test_admin_feed_projection_uses_same_resolver(client, admin_headers, t
     rows = response.json()["data"]
     for provider in (row.provider for row in provider_metadata.provider_catalog().providers):
         row = next(r for r in rows if r["scheduler_key"] == f"full_market_{provider}_v1")
+        if provider == "factset":
+            assert (row["dataset_keys"], row["feed_schedules"]) == (["hk_equity_eod"], [])
+            continue
         if provider == "twelve_data":
             # Its control stays for gap backfills; none of its feeds is scheduled (#932).
             assert (row["dataset_keys"], row["feed_schedules"]) == (["us_equity_eod"], [])
@@ -303,7 +306,7 @@ def test_catalog_trigger_boundary_and_dst(clock, expected):
     ("provider", "dataset", "calendar", "expected"),
     [
         # Later of the 16:00 close and the 20:00 FactSet start.
-        ("factset", "hk_equity_eod", ("16:00:00", "Asia/Hong_Kong"), "2026-11-20T12:00:00+00:00"),
+        ("fmp", "hk_equity_fmp_eod", ("16:00:00", "Asia/Hong_Kong"), "2026-11-20T14:30:00+00:00"),
         # TAIFEX waits for its 17:00 start, not the 13:45 close.
         ("taifex", "tw_futures_eod", ("13:45:00", "Asia/Taipei"), "2026-11-20T09:00:00+00:00"),
         ("finlab", "tw_equity_eod", ("13:30:00", "Asia/Taipei"), "2026-11-20T11:30:00+00:00"),

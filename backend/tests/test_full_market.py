@@ -111,7 +111,7 @@ def _universe(key="tw_futures_eod", count=2, effective_date=DAY):
         else tw_index
         if tw_index
         else "fmp"
-        if index
+        if index or key == "hk_equity_fmp_eod"
         else "hkex"
         if key == "hk_equity_official_eod"
         else "factset"
@@ -166,7 +166,11 @@ def _universe(key="tw_futures_eod", count=2, effective_date=DAY):
         else [
             {
                 "symbol": f"{i + 1:05d}" if hong_kong else f"{i + 1:04d}",
-                "provider_symbol": f"{i + 1:05d}" if hong_kong else f"{i + 1:04d}",
+                "provider_symbol": f"{i + 1:04d}.HK"
+                if key == "hk_equity_fmp_eod"
+                else f"{i + 1:05d}"
+                if hong_kong
+                else f"{i + 1:04d}",
                 "exchange": "XHKG" if hong_kong else "NASDAQ" if key == "us_equity_eod" else "TWSE",
                 "currency": "HKD" if hong_kong else "USD" if key == "us_equity_eod" else "TWD",
                 "asset_class": "etf" if key in {"tw_etf_eod", "tw_etf_minute"} else "equity",

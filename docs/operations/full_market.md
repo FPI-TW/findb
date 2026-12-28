@@ -81,7 +81,7 @@ Scheduler 的 `dataset_keys` 是控制／Source 認證的相容範圍，不代�
 | 範圍 | 權威來源 | 用途 |
 | --- | --- | --- |
 | 相容 scope | `scheduler_dataset`／scheduler `dataset_keys` | 驗證 control identity 與 Source credential；Twelve Data 僅 US，HK 已永久退役 |
-| 安裝 feeds | `backend/configs/provider_catalog.v1.json` 及其生成的 Fetcher config | 八個 providers、二十五條 feeds；其中 `us_equity_eod`（Twelve Data）為 `acquisition=false`，只走回補，不在每日排程範圍（#932）。FinLab 四條盤中 feed 在 `intraday` 執行線、FMP 美股日線在 `equity` 執行線，其餘在 `default`；HK EOD 配置給 FactSet |
+| 安裝 feeds | `backend/configs/provider_catalog.v1.json` 及其生成的 Fetcher config | 八個 providers、二十六條 feeds。其中 `us_equity_eod`（Twelve Data）及 `hk_equity_eod`（FactSet）為 `acquisition=false`，只走回補，不在每日排程範圍（#932）。FinLab 四條盤中 feed 在 `intraday` 執行線、FMP 美股及港股個股日線在 `equity` 執行線，其餘在 `default` |
 | 凍結 admission | `admitted_dataset_keys`／`admission_id` | Owner 最近一次啟動時凍結的可用 datasets；停止後投影仍可能保留 |
 | 即時抓取授權 | Source `full-market/authorization?consumer=full_market\|maintenance` 的 `acquisition_allowed`／`acquisition_blockers` | 驗證 control、Source credential 綁定、published baseline 與每日窗口 |
 
@@ -587,7 +587,7 @@ mapping gap，抽查 Twelve Data 日線的型別、交易所與價格皆正確�
 基金與信託。其餘無法對應的成員（目錄無此商品、公司名稱不符）維持 mapping gap；同代號在 OTC 或目錄
 留著的舊公司不會用代號直接請求，避免把另一家公司的資料寫成官方成員的資料。
 Twelve Data universe refresh 只抓取 Source 當次授權的美國 country catalogue，不下載全球
-`/stocks` 目錄，也不再抓取香港 catalogue 或 HKEX 名單（港股屬 FactSet）。每個市場各自經過
+`/stocks` 目錄，也不再抓取香港 catalogue 或 HKEX 名單（港股屬 FMP）。每個市場各自經過
 dataset-bound fresh authorization 與 account governor；回應大小上限維持不變，Raw 與 evidence URL
 按市場分開。API key 只以 `Authorization: apikey …` header 傳送，不出現在 request URL、evidence URL
 或例外訊息。
@@ -735,7 +735,7 @@ docker exec findb-ingest python scripts/reconcile_taifex_rollover.py \
 
 | Provider | Dataset | Calendar market |
 | --- | --- | --- |
-| FactSet | `hk_equity_eod` | HK |
+| FMP | `hk_equity_fmp_eod` | HK |
 | FinLab | `tw_equity_eod`、`tw_etf_eod` | TW |
 | FinLab（盤中） | `tw_equity_bar_1m`、`tw_etf_bar_1m`、`tw_equity_tick`、`tw_etf_tick` | TW |
 | TAIFEX | `tw_futures_eod` | TAIFEX |
@@ -979,13 +979,13 @@ mapped 成員時拒絕建立。
   有缺口的日期仍下載整表、只送選中的成員；選取範圍的日期不送名單外代號（見下方補查段落）。
 - 缺口以建立當下為準；建立後才補上的成員仍會再抓一次。同一個 `request_key` 帶不同範圍回 409。
 
-FactSet `hk_equity_eod`、HKEX `hk_equity_official_eod`、FMP 三條指數、FMP 公司行動行事曆（`us_corporate_action`）
+FMP `hk_equity_fmp_eod`、FactSet `hk_equity_eod`、HKEX `hk_equity_official_eod`、FMP 三條指數、FMP 公司行動行事曆（`us_corporate_action`）
 與 TWSE／TPEx 的指數、三大法人表（`current_release`）適用同一套範圍：缺口以建立時的現行名單逐日計算，只選已對上
 （mapped）的成員；三大法人表的「已有資料」是該日已有同一 provider 的發布紀錄，公司行動是該日該表已存的抓取紀錄
 （`corporate_action_publication`）。整天沒有缺口的日期直接 `skipped_no_members`；有缺口的日期照常下載整表或報表，
 但只送缺口成員。TWSE／TPEx 每個日期只有一個成員、公司行動的成員是兩張表，都不接受代號清單。FMP 前一交易日重抓（#680）
 固定全部重抓以更新成交量。TAIFEX 期貨（`daily_report`）的成員來自當日報表，一律整份回補。
-FactSet 的缺口另外排除 HKEX 已證明當天停牌或無成交的成員：也就是 FactSet 結算時會引用的同一份 HKEX 證據
+FMP 及 FactSet 港股的缺口另外排除 HKEX 已證明當天停牌或無成交的成員：也就是 FactSet 結算時會引用的同一份 HKEX 證據
 （daily plan 的 `no_data/halted`、`no_data/no_trade`，或 HKEX 回補日期引用日報的 `no_data`，#849）。
 兩者誰先跑都可以：FactSet 日期結算時引用當下已有的 HKEX 證據；HKEX 之後才寫入同日的停牌或無成交紀錄時
 （HKEX 回補完成或 daily 回報），會重新判定 FactSet 同日以 `partial` 結束的回補日期，剩下的缺口若都已被
@@ -1096,7 +1096,7 @@ Part 計數為 NULL（既有 plan）或 `parts_synced_at` 不等於 `updated_at`
 的新 run 不會改變計數，只以單調條件更新 latest run metadata，不取 plan lock、不重算；完整
 重算寫回時也只在其 latest run 不舊於已記錄者時覆寫 metadata。Processing 狀態不刷新摘要；
 queue worker 只在 terminal commit 前刷新一次，直接呼叫 normalizer 時由 terminal 狀態更新
-負責。Missing-delivery 掃描以已存摘要判斷逾期 plan 是否完整，不重新分類（#683）；只有 FactSet
+負責。Missing-delivery 掃描以已存摘要判斷逾期 plan 是否完整，不重新分類（#683）；只有 FactSet 及 FMP 港股
 `market_eod` 的未完成 plan 會完整分類，因為長期缺口要逐成員的缺口。摘要的核對改由掃描結尾的輪替稽核
 負責：每次依 `plan_id` 順序完整分類 `DELIVERY_MONITOR_AUDIT_PLANS`（預設 10）個已過截止時間的 plan，
 上次的位置記在 dispatcher process 內，到最後一個 plan 後從頭開始，重啟也從頭開始。稽核期間摘要未被寫入
@@ -1396,12 +1396,12 @@ controls，也不回報假 provider failure／no_data。Retryable round 排空�
 [provider work](../architecture/provider_work.md)。交付監控頁會顯示共用 provider queue、active work、順位、
 wait reason、retry／heartbeat；GET projection 不更動 controls、lease 或 audit。
 
-## FactSet 港股 EOD
+## 港股個股日線
 
-HK 新抓取使用 FactSet 與 `market_eod.v2`；Twelve Data 只負責 US，HK 已永久退役。每日 HKEX 清單、申請時現行 cohort 回補、partial 結算、五日長缺漏與明確 provider
-切換規則見 [FactSet 港股日行情](factset_hk.md)。安裝新版 image 不會自動啟動 controls 或切換來源。
+FMP 從 HKEX 名單逐檔抓取，按官方交易狀態決定是否發布。詳見 [HKEX 核對與補缺](hkex.md#港股發布與補缺)。
+[FactSet](factset_hk.md) 僅留歷史工作及人工補缺。下文 FactSet daily 的重試與證據規則只適用既有工作。
 
-### Catalog 排程與 frozen deadline
+## Catalog 排程與 frozen deadline
 
 新 plan deadline 與沒有 plan 的 missing-delivery 判定共用 Backend `feed_schedule` resolver。
 所有 feed 同一條規則：排程開始後 6 小時，以排程的時區計算（catalog 載入時檢查，不符即失敗）。
@@ -1414,7 +1414,8 @@ HK 新抓取使用 FactSet 與 `market_eod.v2`；Twelve Data 只負責 US，HK �
 | FinLab 四條盤中 | 台北 19:35 | 01:35 |
 | FinLab `tw_market_panel_early` | 台北 20:00 | 02:00 |
 | FinLab `tw_market_panel_late` | 台北 22:00 | 04:00 |
-| FactSet `hk_equity_eod`、FMP `hk_index_eod` | 香港 20:00 | 02:00 |
+| FMP `hk_equity_fmp_eod` | 香港 22:30 | 04:30 |
+| FMP `hk_index_eod` | 香港 20:00 | 02:00 |
 | HKEX `hk_equity_official_eod`、`hk_index_constituents`、`hk_index_changes` | 香港 21:05 | 03:05 |
 | FMP `us_equity_fmp_eod` | 紐約 17:30（台北次日冬令 06:30、夏令 05:30） | 12:30（美國夏令時間 11:30） |
 | FMP `us_index_eod` | 紐約 19:15（台北次日冬令 08:15、夏令 07:15） | 冬令 14:15、夏令 13:15 |

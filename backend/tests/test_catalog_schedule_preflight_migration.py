@@ -17,7 +17,8 @@ from tests.migration_database import get_active_migration_database_factory, run_
 
 def test_the_preflight_inspects_the_latest_schedule_revision():
     module = migration_module()
-    assert module.revision == "7062738ebc37"
+    assert module.revision == "d5a1f7c38902"
+    assert module.FEEDS["hk_equity_fmp_eod"] == ("fmp", "Asia/Hong_Kong", "22:30:00", (), None, 0)
     # FMP's corporate action calendars joined (#606): 08:00 New York, no monitor clock;
     # FMP's control keeps its earliest feed's clock, and no other target moved.
     assert module.FEEDS["us_corporate_action"] == (
@@ -30,9 +31,11 @@ def test_the_preflight_inspects_the_latest_schedule_revision():
     )
     institutional = import_module("migrations.versions.567a2df20b6e_tw_institutional_schedule")
     assert module.CONTROLS == institutional.CONTROLS
-    assert {k: v for k, v in module.FEEDS.items() if k != "us_corporate_action"} == (
-        institutional.FEEDS
-    )
+    assert {
+        k: v
+        for k, v in module.FEEDS.items()
+        if k not in {"us_corporate_action", "hk_equity_fmp_eod"}
+    } == (institutional.FEEDS)
     # FMP's US equity feed joined the daily feeds (#932): 17:30 New York, no monitor clock.
     assert module.FEEDS["us_equity_fmp_eod"] == (
         "fmp",

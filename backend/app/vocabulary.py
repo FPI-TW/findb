@@ -25,7 +25,8 @@ KNOWN_MARKETS = (
 
 # Shared by the registry and the Dashboard, including retired datasets with history.
 DATASET_NAMES = {
-    "hk_equity_eod": "港股日K",
+    "hk_equity_eod": "港股日K（FactSet）",
+    "hk_equity_fmp_eod": "港股日K（FMP）",
     "hk_equity_official_eod": "港股交易所日行情",
     "hk_index_changes": "恒指成分股變動",
     "hk_index_constituents": "恒指成分股名單",

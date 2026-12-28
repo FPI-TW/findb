@@ -61,11 +61,11 @@ SYMBOLS_DESCRIPTION = (
     "Feeds that take a symbol list only (intraday feeds and the daily feeds of "
     "Twelve Data, FinLab, FactSet, HKEX and FMP; TWSE and TPEx feeds have one "
     "member per date and take none): fetch just these symbols on each date that "
-    "lists them, whether or not the date already has them. An index symbol may "
+    "lists them. FactSet skips existing bars even for named symbols. Other feeds fetch them again. An index symbol may "
     "start with `^`. Implies `member_scope=symbols`.\n\n"
     "僅限接受代號清單的 feed（盤中 feed，以及 Twelve Data、FinLab、FactSet、HKEX、FMP 的日線；"
     "TWSE 與 TPEx 每個日期只有一個成員，不接受）：每個日期只抓名單中有的這些代號，"
-    "不論該日是否已有資料。指數代號可以 `^` 開頭。指定時範圍即為 `symbols`。"
+    "FactSet 會跳過已存在的日線，其他來源會重新抓取。指數代號可以 `^` 開頭。指定時範圍即為 `symbols`。"
 )
 MEMBER_SCOPE_DESCRIPTION = (
     "Which members each date fetches, for feeds that select members (every feed but "
@@ -73,12 +73,12 @@ MEMBER_SCOPE_DESCRIPTION = (
     "default) fetches members the date has no result for: no row written by this "
     "provider, no no-data proof, not known unavailable. `symbols` fetches the given "
     "`symbols`. `all` fetches every member to replace stored values, such as a "
-    "provider's preliminary daily values; daily feeds only. TAIFEX always fetches "
+    "provider's preliminary daily values. Only daily feeds except FactSet support it. TAIFEX always fetches "
     "every member and accepts only `all` or no value.\n\n"
     "可選成員的 feed（TAIFEX 期貨以外的 feed；期貨的成員來自當日報表）每個日期要抓哪些成員。"
     "`gaps`（預設）只抓該日還沒有結果的成員：沒有這個 provider 寫入的資料、沒有無資料證據、"
     "也不是已知取不到。`symbols` 只抓指定的 `symbols`。`all` 抓全部成員以取代已存的值，"
-    "例如 provider 的每日初值；僅限日線 feed。TAIFEX 一律抓全部成員，只接受 `all` 或不指定。"
+    "例如 provider 的每日初值。僅限 FactSet 以外的日線 feed。TAIFEX 一律抓全部成員，只接受 `all` 或不指定。"
 )
 
 

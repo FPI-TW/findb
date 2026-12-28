@@ -139,7 +139,7 @@ def test_native_coordinator_scopes_readonly_probes(
         (provider if lane == "default" else f"{lane}-{provider}").replace("_", "-"): set(datasets)
         for (provider, lane), datasets in module.sampled_consumers().items()
     }
-    assert lanes["equity-fmp"] == {"us_equity_fmp_eod"}
+    assert lanes["equity-fmp"] == {"us_equity_fmp_eod", "hk_equity_fmp_eod"}
     assert lanes["intraday-finlab"] == {
         "tw_equity_bar_1m",
         "tw_equity_tick",
@@ -168,13 +168,14 @@ def test_native_coordinator_scopes_readonly_probes(
         ],
     )
     assert collector.main() == 0
-    # The Backend, then each sampled consumer: FactSet, FinLab and its intraday lane,
-    # TAIFEX, FMP and its equity lane, TWSE and TPEx. Twelve Data acquires nothing
-    # daily (#932).
-    assert len(calls) == 9
+    # The Backend, then each sampled consumer: FinLab and its intraday lane,
+    # TAIFEX, FMP and its equity lane, TWSE and TPEx. FactSet and Twelve Data
+    # are historical only.
+    assert len(calls) == 8
     containers = [call["container"] for call in calls]
     assert containers.count("findb-full-market-equity-fmp") == 1
     assert containers.count("findb-full-market-intraday-finlab") == 1
+    assert "factset" not in lanes
     assert not any("twelve-data" in call["container"] for call in calls)
     assert os.stat(output).st_mode & 0o777 == 0o600
     assert json.loads(output.read_text())["assessment"]["passed"]
@@ -182,7 +183,7 @@ def test_native_coordinator_scopes_readonly_probes(
     with pytest.raises(ValueError, match="account"):
         collector.main()
     # A wrong account is refused before any further probe.
-    assert len(calls) == 9
+    assert len(calls) == 8
 
 
 @pytest.mark.parametrize(

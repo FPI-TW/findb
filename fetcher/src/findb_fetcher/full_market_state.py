@@ -55,6 +55,7 @@ _FAILURE_REASONS = (
     "mapping_gap",
     "member_unavailable",
     "member_not_published",
+    "hkex_pending",
     "retry_exhausted",
     "empty_response",
     "unknown_dispatch",
@@ -950,6 +951,7 @@ class FullMarketState:
             "no_data_exhausted",
             "member_unavailable",
             "member_not_published",
+            "hkex_pending",
             *member_scoped,
         )
         with self.connection() as db:

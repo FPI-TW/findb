@@ -163,6 +163,7 @@ class ExchangeDailyQuoteNormalizer(BaseNormalizer):
         if corrects:
             # Every row is of the batch's data date (quote.single_trading_day).
             await lock_quote_date(self.db, market, payload.batch.data_date, exclusive=True)
+        quiet = set()
         for row, raw in zip(payload.data, raw_payload["data"], strict=True):
             issues = quote_issues(row, raw)
             if any(issue.severity == "error" for issue in issues):
@@ -174,6 +175,8 @@ class ExchangeDailyQuoteNormalizer(BaseNormalizer):
             instrument_id, applied = await self._store_row(
                 row, archive=archive, run=run, source=source, fetched_at=fetched_at
             )
+            if applied and corrects and row.trading_status == "no_trade":
+                quiet.add(row.symbol)
             if applied and corrects:
                 issues.extend(
                     await self.correct_from_exchange_quote(
@@ -187,6 +190,25 @@ class ExchangeDailyQuoteNormalizer(BaseNormalizer):
                 result.success_records += 1
             else:
                 result.precedence_rejected_records += 1
+
+        if quiet:
+            from app.services.delivery_plan_summary import refresh_summaries_for_historical_members
+            from app.services.historical_backfill import recheck_citing_dates
+            from app.services.official_halts import HK_FMP
+
+            await refresh_summaries_for_historical_members(
+                self.db,
+                provider="fmp",
+                dataset_key=HK_FMP,
+                trade_date=payload.batch.data_date,
+                member_keys=quiet,
+            )
+            await recheck_citing_dates(
+                self.db,
+                provider=source,
+                dataset_key=run.dataset_key,
+                trade_date=payload.batch.data_date,
+            )
 
     async def process(
         self, raw_payload: dict, run_id: UUID, *, commit: bool = True

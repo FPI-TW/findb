@@ -73,6 +73,7 @@ describe("admin governance wire contracts", () => {
         "hk_index_constituents",
       ],
       fmp: [
+        "hk_equity_fmp_eod",
         "hk_index_eod",
         "us_corporate_action",
         "us_dollar_index_eod",

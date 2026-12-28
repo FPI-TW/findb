@@ -567,7 +567,9 @@ async def _scan_full_market_feed(
         .returning(MissingDeliveryAlert.alert_id)
     )
     resolved = retired_resolved + len(policy_resolved.scalars().all())
-    long_gap_feed = source == "factset" and schema_id == "market_eod"
+    long_gap_feed = (
+        source == "factset" or dataset.dataset_key == "hk_equity_fmp_eod"
+    ) and schema_id == "market_eod"
     gap_streaks: dict[str, int] = {}
     unplanned_streak = 0
     for trade_date in dates:

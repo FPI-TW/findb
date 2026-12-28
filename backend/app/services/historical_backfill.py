@@ -352,9 +352,15 @@ def resolve_member_scope(
                 "gaps_unsupported", "this feed fetches its whole cohort on every date"
             )
         return None
-    if member_scope == "all" and not full_refetch_feed(provider, dataset_key):
+    if member_scope == "all" and (
+        (provider == "factset" and acquisition_feed(provider, dataset_key) is None)
+        or not full_refetch_feed(provider, dataset_key)
+    ):
         raise HistoricalBackfillScopeError(
-            "full_refetch_unsupported", "an intraday feed fetches only gaps or chosen symbols"
+            "full_refetch_unsupported",
+            "FactSet only fills gaps"
+            if provider == "factset"
+            else "an intraday feed fetches only gaps or chosen symbols",
         )
     return "all" if member_scope == "all" else "gaps"
 
@@ -482,7 +488,11 @@ async def _written_symbols(
             .join(table, table.instrument_id == Instrument.instrument_id)
             .where(
                 table.trade_date.in_(sorted(set(days))),
-                table.source == provider,
+                *(
+                    ()
+                    if dataset_key in {"hk_equity_fmp_eod", "hk_equity_eod"}
+                    else (table.source == provider,)
+                ),
                 Instrument.market == dataset.market,
                 Instrument.asset_class == dataset.asset_class,
                 Instrument.symbol.in_(sorted(symbols)),
@@ -749,10 +759,10 @@ async def _select_members(
     """
     if symbols is not None:
         chosen = set(symbols)
-        # A member key is its symbol in a feed that selects members.
-        return sorted(
-            member["member_key"] for member in candidates if member["member_key"] in chosen
-        )
+        # FactSet is a manual gap filler even when symbols are named explicitly.
+        candidates = [member for member in candidates if member["member_key"] in chosen]
+        if (provider, dataset_key) != ("factset", "hk_equity_eod"):
+            return sorted(member["member_key"] for member in candidates)
     if primary is not None:
         resolved = await _complement_resolved(
             db, primary=primary, day=day, plan=plan, candidates=candidates
@@ -2105,6 +2115,9 @@ async def create_request(
             for binding in universe_snapshot.get("dates", {}).values()
             for key in binding["selected"]
         }
+        if provider == "factset":
+            # Already filled symbols are known, even when all dates skip them.
+            listed = {member["member_key"] for member in universe_snapshot["members"]}
         unknown = sorted(set(symbols) - listed)
         if unknown:
             raise HistoricalBackfillError(

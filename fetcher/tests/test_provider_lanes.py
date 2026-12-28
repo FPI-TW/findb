@@ -50,9 +50,16 @@ def test_packaged_descriptors_run_only_these_feeds_outside_the_default_lane():
         (feed["provider"], feed["dataset_key"])
         for feed in metadata.provider_feeds()
         if feed["lane"] != "default"
-    } == {*(("finlab", key) for key in INTRADAY), ("fmp", "us_equity_fmp_eod")}
+    } == {
+        *(("finlab", key) for key in INTRADAY),
+        ("fmp", "us_equity_fmp_eod"),
+        ("fmp", "hk_equity_fmp_eod"),
+    }
     # FMP's US equity round runs alone, so its index feeds never wait behind it (#932).
-    assert [f["dataset_key"] for f in metadata.lane_feeds("fmp", "equity")] == ["us_equity_fmp_eod"]
+    assert [f["dataset_key"] for f in metadata.lane_feeds("fmp", "equity")] == [
+        "hk_equity_fmp_eod",
+        "us_equity_fmp_eod",
+    ]
     # Twelve Data acquires nothing daily: only the default lane, with no feed in it.
     assert metadata.provider_lanes("twelve_data") == ("default",)
     assert metadata.lane_feeds("twelve_data") == ()
