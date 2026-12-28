@@ -9,6 +9,7 @@ import { SOURCE_PROVIDERS } from "../../lib/admin-governance-api"
 import { QueryStatus } from "../../components/AsyncState"
 import type { providerWorkSchema } from "../../lib/admin-api"
 import { useDeliveryResource } from "./delivery.queries"
+import { formatLocalDateTime, formatRelativeDate } from "./operations.shared"
 
 const waitLabels: Record<string, string> = {
   recovery_required: "等待確認舊程序已停止並復原原工作",
@@ -102,7 +103,12 @@ const providerWorkColumns: ColumnDef<ProviderWork, unknown>[] = [
           {/* Queue attempts, not no-data retry rounds: a stop,
               Source error or batch yield also starts one. */}
           第 {work.attempt_number} 次執行
-          <div className="text-muted">{work.not_before}</div>
+          <div className="text-muted">
+            最早：
+            <time dateTime={work.not_before}>
+              {formatLocalDateTime(work.not_before)}
+            </time>
+          </div>
           {work.last_batch?.processed !== undefined && (
             <div>
               最近批次：{work.last_batch.processed} 個成員 ·{" "}
@@ -118,7 +124,12 @@ const providerWorkColumns: ColumnDef<ProviderWork, unknown>[] = [
             </div>
           )}
           {work.daily_runtime_window?.next_open_at && (
-            <div>下次開窗：{work.daily_runtime_window.next_open_at}</div>
+            <div>
+              下次開窗：
+              <time dateTime={work.daily_runtime_window.next_open_at}>
+                {formatLocalDateTime(work.daily_runtime_window.next_open_at)}
+              </time>
+            </div>
           )}
           {work.last_failure_code && (
             <div>
@@ -135,7 +146,17 @@ const providerWorkColumns: ColumnDef<ProviderWork, unknown>[] = [
     accessorKey: "heartbeat_at",
     header: "心跳",
     meta: { minWidth: 180 },
-    cell: context => context.getValue<string | null>() ?? "—",
+    cell: context => {
+      const heartbeat = context.getValue<string | null>()
+      return heartbeat ? (
+        <>
+          <time dateTime={heartbeat}>{formatLocalDateTime(heartbeat)}</time>
+          <div className="text-muted">{formatRelativeDate(heartbeat)}</div>
+        </>
+      ) : (
+        "—"
+      )
+    },
   },
 ]
 

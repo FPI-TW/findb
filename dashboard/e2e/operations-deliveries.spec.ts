@@ -95,11 +95,12 @@ test("authenticated provider queue shows active daily work and historical FIFO w
   await expect(queue.getByText("等待市場收盤或重試時間")).toBeVisible()
   await expect(queue.getByText("等待同供應商目前工作完成")).toBeVisible()
   await expect(queue.getByText("僅排空原交付")).toBeVisible()
-  await expect(queue.getByText("2099-10-19T01:00:00Z")).toBeVisible()
+  // Times read in the browser's zone (UTC here) with the zone named.
+  await expect(queue.getByText("2099/10/19 01:00:00 [UTC]")).toBeVisible()
   await expect(queue.getByText("第 2 次執行", { exact: false })).toBeVisible()
-  await expect(
-    queue.getByText("2026-10-07T01:00:00Z", { exact: true })
-  ).toHaveCount(3)
+  const fixtureTimes = queue.locator('time[datetime="2026-10-07T01:00:00Z"]')
+  await expect(fixtureTimes).toHaveCount(3)
+  await expect(fixtureTimes.first()).toHaveText("2026/10/07 01:00:00 [UTC]")
   await expect(queue.getByRole("alert")).toHaveCount(0)
   await queue.getByRole("tab", { name: "finlab (3)" }).press("ArrowRight")
   await expect(queue.getByRole("tab", { name: "fmp (0)" })).toHaveAttribute(
@@ -556,4 +557,18 @@ test("owner refreshes a universe by hand after reading the approval; a viewer ca
   await expect(page.getByRole("button", { name: /手動更新/ })).toHaveCount(0)
   state = await (await request.get(`${backend}/fixture/state`)).json()
   expect(state.mutations).toEqual([])
+})
+
+test.describe("in another browser zone", () => {
+  test.use({ timezoneId: "Asia/Taipei" })
+
+  test("provider queue times follow the browser zone", async ({ page }) => {
+    await login(page)
+    const queue = page.getByRole("region", { name: "供應商工作佇列" })
+    await queue.getByRole("tab", { name: "finlab (3)" }).click()
+    await expect(
+      queue.locator('time[datetime="2026-10-07T01:00:00Z"]').first()
+    ).toHaveText("2026/10/07 09:00:00 [GMT+8]")
+    await expect(queue.getByText("2099/10/19 09:00:00 [GMT+8]")).toBeVisible()
+  })
 })

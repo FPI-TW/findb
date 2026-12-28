@@ -60,6 +60,24 @@ export function formatDate(value: string | null | undefined) {
   }).format(new Date(value))
 }
 
+/**
+ * Date and time in the browser's own time zone, to the second, with the zone named.
+ * Render it only from client-fetched data: the server's zone differs.
+ */
+export function formatLocalDateTime(value: string | null | undefined) {
+  if (!value) return "—"
+  return new Intl.DateTimeFormat("zh-TW", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+    timeZoneName: "short",
+  }).format(new Date(value))
+}
+
 export function formatRelativeDate(value: string | null | undefined) {
   if (!value) return ""
   const differenceSeconds = (new Date(value).getTime() - Date.now()) / 1000
