@@ -74,6 +74,7 @@ it("isolates provider lists and preserves selection and FIFO order on refresh", 
               position: null,
               attempt_number: 2,
               not_before: "2026-10-19T01:00:00Z",
+              started_at: "2026-10-19T00:30:00Z",
               heartbeat_at: "2026-10-19T00:59:00Z",
               wait_reason: "recovery_required",
             },
@@ -155,7 +156,12 @@ it("isolates provider lists and preserves selection and FIFO order on refresh", 
   expect(screen.getByText("等待市場收盤或重試時間")).toBeInTheDocument()
   expect(
     screen.getByText("2099/10/19 01:00:00 [UTC]").parentElement
-  ).toHaveTextContent("最早：2099/10/19 01:00:00 [UTC]")
+  ).toHaveTextContent("最早可執行：2099/10/19 01:00:00 [UTC]")
+  // A claimed attempt shows when it began; a queued one shows none.
+  expect(
+    screen.getByText("2026/10/19 00:30:00 [UTC]").parentElement
+  ).toHaveTextContent("開始執行：2026/10/19 00:30:00 [UTC]")
+  expect(screen.getAllByText(/^開始執行：/)).toHaveLength(1)
 
   mocks.query.mockReturnValue({ ...queryResult, isFetching: true })
   rerender(<ProviderWorkPanel />)
@@ -262,7 +268,7 @@ it("distinguishes daily window, rotation progress and actual failure", () => {
     // Collapse whitespace the way the text matcher does.
     .map(time => time.parentElement?.textContent?.replace(/\s+/g, " "))
   expect(labels).toContain("下次開窗：2026/10/29 10:00:00 [UTC]")
-  expect(labels).toContain("最早：2026/10/29 10:00:00 [UTC]")
+  expect(labels).toContain("最早可執行：2026/10/29 10:00:00 [UTC]")
   expect(screen.getByText("最近實際失敗：retry_exhausted")).toBeVisible()
   // A deferred historical date names its wait and the provider's class and status.
   expect(

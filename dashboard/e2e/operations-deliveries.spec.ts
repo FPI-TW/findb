@@ -101,6 +101,9 @@ test("authenticated provider queue shows active daily work and historical FIFO w
   const fixtureTimes = queue.locator('time[datetime="2026-10-07T01:00:00Z"]')
   await expect(fixtureTimes).toHaveCount(3)
   await expect(fixtureTimes.first()).toHaveText("2026/10/07 01:00:00 [UTC]")
+  await expect(queue.getByText("開始執行：", { exact: false })).toHaveText(
+    "開始執行：2026/10/07 01:05:00 [UTC]"
+  )
   await expect(queue.getByRole("alert")).toHaveCount(0)
   await queue.getByRole("tab", { name: "finlab (3)" }).press("ArrowRight")
   await expect(queue.getByRole("tab", { name: "fmp (0)" })).toHaveAttribute(

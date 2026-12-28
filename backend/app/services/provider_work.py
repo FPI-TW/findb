@@ -1878,6 +1878,7 @@ async def projection(db: AsyncSession, *, provider: str | None = None) -> list[d
             ProviderWorkAttempt.attempt_number,
             ProviderWorkAttempt.drain_only,
             ProviderWorkAttempt.not_before,
+            ProviderWorkAttempt.started_at,
             ProviderWorkAttempt.proof["source_error_pending"].label("source_error_pending"),
             select(literal(1))
             .where(prepared.work_id == ProviderWork.work_id)
@@ -2003,7 +2004,10 @@ async def projection(db: AsyncSession, *, provider: str | None = None) -> list[d
                 "active": active,
                 "attempt_number": work.attempt_number,
                 "drain_only": drain_only,
+                # This attempt's eligibility floor and, once claimed, when it began;
+                # a queued attempt has not started.
                 "not_before": work.not_before,
+                "started_at": work.started_at,
                 "heartbeat_at": owner.heartbeat_at if active and owner else None,
                 "daily_runtime_window": runtime_window,
                 "last_batch": last_batch,

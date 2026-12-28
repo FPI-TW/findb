@@ -879,6 +879,7 @@ export const providerWorkSchema = z.object({
       drain_only: z.boolean(),
       attempt_number: z.number(),
       not_before: isoDateTime,
+      started_at: isoDateTime.nullable().optional(),
       heartbeat_at: isoDateTime.nullable(),
       wait_reason: z.string().nullable(),
       daily_runtime_window: z
