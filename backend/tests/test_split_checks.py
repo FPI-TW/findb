@@ -1,8 +1,10 @@
-"""US equity split checks: restoration, the jump check, flags, audit and Serve (#606)."""
+"""US equity split checks: FMP's unadjusted values, the jump check, flags, audit and Serve.
+
+Owner decision 2026-12-28 (#606): every bar is stored at its trade-date price as FMP
+or Twelve Data delivered it; what does not add up is noted, never blocked."""
 
 from __future__ import annotations
 
-import math
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -34,18 +36,10 @@ from app.services.split_checks import (
     PRICE_JUMP_WITHOUT_SPLIT,
     SPLIT_UNADJUSTED_MISMATCH,
     SPLIT_UNVERIFIED,
-    SPLIT_VOLUME_UNVERIFIED,
-    VOLUME_PREVIOUS_DAY,
-    VOLUME_SAME_DAY,
-    VOLUME_SHARE_PREVIOUS_DAY,
-    VOLUME_SHARE_SAME_DAY,
-    Candidate,
     EffectiveSplit,
     candidates,
-    decide_volume,
     explained,
     merge_splits,
-    tolerance,
 )
 from app.utils import uuid7
 
@@ -244,51 +238,6 @@ def test_effective_splits_take_the_next_trading_day_and_merge_repeated_listings(
     assert not explained(splits, MON, FRI)
 
 
-SAME_DAY = math.log(VOLUME_SAME_DAY), VOLUME_SHARE_SAME_DAY
-PREVIOUS_DAY = math.log(VOLUME_PREVIOUS_DAY), VOLUME_SHARE_PREVIOUS_DAY
-
-
-@pytest.mark.parametrize(
-    ("bulk", "raw", "reference", "rule", "decided"),
-    [
-        (1000, 1000, None, SAME_DAY, (1000, "agree")),
-        # The file kept the volume and the endpoint divided it by a 1-for-50 ratio (AZI).
-        (1000, 50000, 1010, SAME_DAY, (1000, "bulk")),
-        # The file divided it by a 1-for-10 ratio and the endpoint kept it (BGL): the
-        # same relation between the two, so only the anchor tells them apart.
-        (100, 1000, 980, SAME_DAY, (1000, "unadjusted")),
-        (1000, 50000, None, SAME_DAY, None),
-        # A same-day anchor near neither (a preliminary volume).
-        (1000, 2000, 300, SAME_DAY, None),
-        # The previous day's volume may be further off, but must sit clearly nearer one.
-        (1000, 50000, 2500, PREVIOUS_DAY, (1000, "bulk")),
-        (1000, 2000, 5000, PREVIOUS_DAY, None),
-        # ZNB 2026-12-17 (1-for-8): the volume fell 3.16x from the anchor's day, which
-        # sat between the file's 4.67M and the endpoint's 37.4M; the endpoint is wrong.
-        (4672044, 37376352, 14763562, PREVIOUS_DAY, None),
-        # The same day's anchor that near the endpoint would decide it.
-        (4672044, 37376352, 30000000, SAME_DAY, (37376352, "unadjusted")),
-        # Previous-day cases of the 2026-12-08..17 staging backfill that stay decided
-        # (AZI, COOT 2026-12-17).
-        (34231, 1711550, 3249900, PREVIOUS_DAY, (1711550, "unadjusted")),
-        (1155632, 92450560, 107911600, PREVIOUS_DAY, (92450560, "unadjusted")),
-        (None, 1000, 1000, SAME_DAY, None),
-        (None, None, 1000, SAME_DAY, (None, "none")),
-    ],
-)
-def test_the_volume_of_a_restored_bar(bulk, raw, reference, rule, decided):
-    assert decide_volume(bulk, raw, reference, *rule) == decided
-
-
-def test_a_candidate_must_be_nearer_the_anchor_than_any_other_reading():
-    one, small, reverse = (Candidate(Decimal(r), ()) for r in ("1", "1.25", "0.02"))
-    # Half the distance to the other candidate, and to the bar itself (ratio 1).
-    assert tolerance(math.log(1.8), one, [one, small]) == pytest.approx(math.log(1.25) / 2)
-    assert tolerance(math.log(1.8), small, [small]) == pytest.approx(math.log(1.25) / 2)
-    assert tolerance(math.log(1.8), reverse, [reverse]) == pytest.approx(math.log(1.8))
-    assert tolerance(math.log(1.05), one, [one]) == pytest.approx(math.log(1.05))
-
-
 def test_unadjusted_values_need_their_close():
     MarketEODRowV2.model_validate(bar(FRI, "50", raw=unadjusted("100", 1000)))
     with pytest.raises(ValueError, match="unadjusted_close"):
@@ -307,11 +256,11 @@ async def test_a_bar_with_no_later_split_is_written_as_delivered(test_session, d
     assert (await test_session.scalars(select(EODSplitRestoration))).all() == []
 
 
-async def test_unadjusted_values_contradicting_a_bar_with_no_later_split_only_warn(
+async def test_unadjusted_values_contradicting_a_bar_with_no_later_split_are_written_and_noted(
     test_session, datasets
 ):
     aaa = await instrument(test_session)
-    await stored(test_session, aaa, THU, "100")
+    await stored(test_session, aaa, THU, "50")
     run_id, result = await ingest(
         test_session,
         datasets,
@@ -322,17 +271,19 @@ async def test_unadjusted_values_contradicting_a_bar_with_no_later_split_only_wa
     )
     assert result.success_records == 1
     assert await issues(test_session, run_id) == {SPLIT_UNADJUSTED_MISMATCH: "warning"}
-    assert await close_of(test_session, aaa, FRI) == Decimal(101)
+    assert await close_of(test_session, aaa, FRI) == Decimal("50.5")
+    restoration = (await test_session.scalars(select(EODSplitRestoration))).one()
+    assert restoration.anchor == {"kind": "endpoint", "agrees": False}
+    assert restoration.ratio == Decimal("0.5") and restoration.action_ids == []
 
 
-async def test_a_bar_adjusted_for_a_later_split_is_restored_against_the_same_day(
+async def test_a_bar_adjusted_for_a_later_split_takes_fmps_unadjusted_values(
     test_session, datasets
 ):
     aaa = await instrument(test_session)
     action_id = await split(test_session, aaa, SPLIT_LISTED, "2")
-    # Stored on the trade date, before the split: the anchor.
-    await stored(test_session, aaa, FRI, "100", volume=1000)
     # FMP's later file halves the price but keeps the volume; the endpoint doubles it.
+    # No stored bar is needed: the endpoint's values are written as delivered.
     run_id, result = await ingest(
         test_session,
         datasets,
@@ -343,73 +294,89 @@ async def test_a_bar_adjusted_for_a_later_split_is_restored_against_the_same_day
     )
     assert result.success_records == 1 and await issues(test_session, run_id) == {}
     row = await test_session.get(MarketDataEOD, (aaa, FRI), populate_existing=True)
-    assert (row.close, row.volume, row.source) == (Decimal("100.5"), 1000, "fmp")
+    assert (row.close, row.volume, row.source) == (Decimal("100.5"), 2000, "fmp")
     restoration = (await test_session.scalars(select(EODSplitRestoration))).one()
     assert restoration.run_id == run_id and restoration.ratio == 2
     assert restoration.action_ids == [str(action_id)]
-    assert restoration.anchor["kind"] == "same_day"
-    assert restoration.volume_basis == "bulk"
+    assert restoration.anchor == {"kind": "endpoint", "agrees": True}
+    assert restoration.volume_basis == "unadjusted"
     assert restoration.adjusted["close"] == "50"
 
 
-async def test_a_restored_bar_anchors_the_next_day(test_session, datasets):
+async def test_the_endpoints_prices_without_its_volume_keep_the_files_volume(
+    test_session, datasets
+):
     aaa = await instrument(test_session)
     await split(test_session, aaa, SPLIT_LISTED, "2")
-    await stored(test_session, aaa, WED, "100")
-    for day, adjusted, raw in ((THU, "51", "102"), (FRI, "52", "104")):
-        # No stored bar of the day: the previous trading day, written restored, anchors.
-        run_id, result = await ingest(
-            test_session,
-            datasets,
-            bar(day, adjusted, raw=unadjusted(raw, 1000)),
-            fetched=LATER,
-            mode="backfill",
-            created_by="operator",
-        )
-        assert result.success_records == 1, await issues(test_session, run_id)
-        assert await close_of(test_session, aaa, day) == Decimal(raw)
-    anchors = [r.anchor["kind"] for r in await test_session.scalars(select(EODSplitRestoration))]
-    assert anchors == ["previous_day", "previous_day"]
+    run_id, result = await ingest(
+        test_session,
+        datasets,
+        bar(FRI, "50", volume=1000, raw=unadjusted("100")),
+        fetched=LATER,
+        mode="backfill",
+        created_by="operator",
+    )
+    assert result.success_records == 1
+    row = await test_session.get(MarketDataEOD, (aaa, FRI), populate_existing=True)
+    assert (row.close, row.volume) == (Decimal(100), 1000)
+    restoration = (await test_session.scalars(select(EODSplitRestoration))).one()
+    assert restoration.volume_basis == "bulk"
 
 
 @pytest.mark.parametrize(
-    ("row", "message"),
+    ("row", "issue_type", "written"),
     [
-        (bar(FRI, "50"), "no unadjusted values"),
-        # The endpoint applied the split twice.
-        (bar(FRI, "50", raw=unadjusted("200", 1000)), "agree with neither"),
-        # The adjusted bar was not adjusted after all, and the endpoint agrees with it.
-        (bar(FRI, "100", raw=unadjusted("100", 1000)), "agree with neither"),
+        # The endpoint did not send the date's bar: the file's (maybe adjusted) value.
+        (bar(FRI, "50"), SPLIT_UNVERIFIED, "50"),
+        # The endpoint applied the split twice (WFF 2026-12, a split listed twice).
+        (bar(FRI, "50", raw=unadjusted("200", 1000)), SPLIT_UNADJUSTED_MISMATCH, "200"),
+        # The file was not adjusted yet and the endpoint repeats it (JZ 2026-12).
+        (bar(FRI, "100", raw=unadjusted("100", 1000)), SPLIT_UNADJUSTED_MISMATCH, "100"),
     ],
 )
-async def test_an_unverifiable_bar_is_not_written(test_session, datasets, row, message):
+async def test_what_does_not_add_up_is_written_as_fmp_sent_it_and_noted(
+    test_session, datasets, row, issue_type, written
+):
     aaa = await instrument(test_session)
     await split(test_session, aaa, SPLIT_LISTED, "2")
     await stored(test_session, aaa, FRI, "100")
     run_id, result = await ingest(
-        test_session, datasets, row, fetched=LATER, mode="backfill", created_by="system:x"
+        test_session, datasets, row, fetched=LATER, mode="backfill", created_by="operator"
     )
-    assert (result.success_records, result.failed_records) == (0, 1)
-    issue = (await test_session.scalars(select(DQIssue).where(DQIssue.run_id == run_id))).one()
-    assert (issue.issue_type, issue.severity) == (SPLIT_UNVERIFIED, "error")
-    assert message in issue.description
-    assert issue.raw_data["symbol"] == "AAA"
-    # The stored bar stays.
+    assert (result.success_records, result.failed_records) == (1, 0)
+    assert await issues(test_session, run_id) == {issue_type: "warning"}
+    assert await close_of(test_session, aaa, FRI) == Decimal(written)
+
+
+async def test_a_bar_written_from_the_file_after_a_split_is_flagged_by_the_audit(
+    test_session, datasets
+):
+    aaa = await instrument(test_session)
+    await split(test_session, aaa, SPLIT_LISTED, "2")
+    await ingest(
+        test_session, datasets, bar(FRI, "50"), fetched=LATER, mode="backfill", created_by="x"
+    )
+    applied = await audit_us_equity_splits(test_session, start=MON, end=FRI, apply=True)
+    assert applied["findings"] == {"split_unverified": 1}
+    # FMP's unadjusted values arriving later settle it.
+    await ingest(
+        test_session,
+        datasets,
+        bar(FRI, "50", raw=unadjusted("100", 1000)),
+        fetched=LATER + timedelta(days=1),
+        mode="backfill",
+        created_by="x",
+    )
+    assert await _open_flags(test_session) == {}
     assert await close_of(test_session, aaa, FRI) == Decimal(100)
-    # The Fetcher reads the error type from the run's status to settle the member.
-    from app.api.v1.source import get_run_status
-
-    status = await get_run_status(run_id, _api_key="test", db=test_session)
-    assert status.dq_error_types == [SPLIT_UNVERIFIED]
 
 
-@pytest.mark.parametrize(("adjusted", "ratio"), [("50", 2), ("100", 1)])
+@pytest.mark.parametrize(("adjusted", "restored"), [("50", True), ("100", False)])
 async def test_a_split_on_the_fetch_day_may_not_be_applied_yet(
-    test_session, datasets, adjusted, ratio
+    test_session, datasets, adjusted, restored
 ):
     aaa = await instrument(test_session)
     await split(test_session, aaa, SPLIT_LISTED, "2")  # effective NEXT_MON
-    await stored(test_session, aaa, FRI, "100")
     run_id, result = await ingest(
         test_session,
         datasets,
@@ -418,40 +385,11 @@ async def test_a_split_on_the_fetch_day_may_not_be_applied_yet(
         mode="backfill",
         created_by="operator",
     )
-    assert result.success_records == 1, await issues(test_session, run_id)
+    assert result.success_records == 1 and await issues(test_session, run_id) == {}
     assert await close_of(test_session, aaa, FRI) == Decimal(100)
-    restoration = (await test_session.scalars(select(EODSplitRestoration))).one()
-    assert restoration.ratio == ratio
-
-
-@pytest.mark.parametrize(
-    ("raw", "message"),
-    [
-        # The endpoint repeats the file's adjusted values: they agree only at ratio 1.
-        (unadjusted("50", 1000), "do not single out one split ratio"),
-        # The endpoint applied the split twice.
-        (unadjusted("200", 1000), "do not single out one split ratio"),
-    ],
-)
-async def test_a_bar_with_no_trusted_anchor_needs_both_readings_to_agree(
-    test_session, datasets, raw, message
-):
-    aaa = await instrument(test_session)
-    await split(test_session, aaa, SPLIT_LISTED, "2")
-    # The previous day was itself stored after the split, so it may be adjusted.
-    await stored(test_session, aaa, THU, "50", fetched=LATER)
-    run_id, result = await ingest(
-        test_session,
-        datasets,
-        bar(FRI, "50", raw=raw),
-        fetched=LATER,
-        mode="backfill",
-        created_by="operator",
-    )
-    assert result.failed_records == 1
-    issue = (await test_session.scalars(select(DQIssue).where(DQIssue.run_id == run_id))).one()
-    assert (issue.issue_type, issue.severity) == (SPLIT_UNVERIFIED, "error")
-    assert message in issue.description
+    # The endpoint repeating a bar not yet adjusted restores nothing.
+    restorations = (await test_session.scalars(select(EODSplitRestoration))).all()
+    assert [r.ratio for r in restorations] == ([2] if restored else [])
 
 
 async def _open_flags(test_session) -> dict[tuple[date, str], dict]:
@@ -461,222 +399,6 @@ async def _open_flags(test_session) -> dict[tuple[date, str], dict]:
             select(MarketDataEODFlag).where(MarketDataEODFlag.resolved_at.is_(None))
         )
     }
-
-
-async def test_with_no_anchor_both_readings_restore_the_prices(test_session, datasets):
-    """Production 2026-12-26: 05-12 is not stored and the stored bars before each split
-    were fetched after it, so no bar anchors them (#606)."""
-    aaa = await instrument(test_session)
-    action_id = await split(test_session, aaa, SPLIT_LISTED, "2")
-    await stored(test_session, aaa, THU, "50", fetched=LATER)
-    run_id, result = await ingest(
-        test_session,
-        datasets,
-        bar(FRI, "50", volume=1000, raw=unadjusted("100.5", 1000)),
-        fetched=LATER,
-        mode="backfill",
-        created_by="operator",
-    )
-    assert result.success_records == 1 and await issues(test_session, run_id) == {}
-    row = await test_session.get(MarketDataEOD, (aaa, FRI), populate_existing=True)
-    assert (row.close, row.volume, row.source) == (Decimal("100.5"), 1000, "fmp")
-    restoration = (await test_session.scalars(select(EODSplitRestoration))).one()
-    assert (restoration.ratio, restoration.action_ids) == (2, [str(action_id)])
-    assert restoration.anchor == {"kind": "none"} and restoration.volume_basis == "agree"
-    assert await _open_flags(test_session) == {}
-
-
-async def test_with_no_anchor_a_stored_day_on_the_trade_basis_decides_the_volume(
-    test_session, datasets
-):
-    aaa = await instrument(test_session)
-    await split(test_session, aaa, SPLIT_LISTED, "2")
-    # Fetched after the split, so not an anchor, but its prices are on the trade basis:
-    # an independent reading of the volume.
-    await stored(test_session, aaa, FRI, "99", fetched=LATER, volume=1010)
-    run_id, result = await ingest(
-        test_session,
-        datasets,
-        bar(FRI, "50", volume=1000, raw=unadjusted("100", 2000)),
-        fetched=LATER,
-        mode="backfill",
-        created_by="operator",
-    )
-    assert result.success_records == 1 and await issues(test_session, run_id) == {}
-    row = await test_session.get(MarketDataEOD, (aaa, FRI), populate_existing=True)
-    assert (row.close, row.volume) == (Decimal(100), 1000)
-    restoration = (await test_session.scalars(select(EODSplitRestoration))).one()
-    assert restoration.volume_basis == "bulk"
-    assert restoration.anchor["kind"] == "none"
-    assert restoration.anchor["volume_reference"]["kind"] == "same_day_untrusted"
-
-
-async def test_with_no_anchor_an_undecided_volume_is_the_endpoints_and_marked(
-    test_session, datasets
-):
-    aaa = await instrument(test_session)
-    await split(test_session, aaa, SPLIT_LISTED, "2")
-    # Stored after the split and adjusted: neither an anchor nor a volume reference.
-    await stored(test_session, aaa, FRI, "50", fetched=LATER, volume=1000)
-    applied = await audit_us_equity_splits(test_session, start=MON, end=FRI, apply=True)
-    assert applied["findings"] == {"split_unverified": 1}
-    run_id, result = await ingest(
-        test_session,
-        datasets,
-        bar(FRI, "50", volume=1000, raw=unadjusted("100", 2000)),
-        fetched=LATER,
-        mode="backfill",
-        created_by="operator",
-    )
-    assert result.success_records == 1
-    assert await issues(test_session, run_id) == {SPLIT_VOLUME_UNVERIFIED: "warning"}
-    row = await test_session.get(MarketDataEOD, (aaa, FRI), populate_existing=True)
-    assert (row.close, row.volume) == (Decimal(100), 2000)
-    restoration = (await test_session.scalars(select(EODSplitRestoration))).one()
-    assert restoration.volume_basis == "unadjusted"
-    assert restoration.anchor == {"kind": "none", "volume_unverified": True}
-    # The prices are verified, the volume is not: the flag stays, with the readings.
-    flags = await _open_flags(test_session)
-    assert list(flags) == [(FRI, "split_unverified")]
-    evidence = flags[(FRI, "split_unverified")]
-    assert evidence["volume_unverified"] is True
-    assert (evidence["file_volume"], evidence["written_volume"]) == (1000, 2000)
-    # The audit keeps it open, and a later write it verifies clears it.
-    rerun = await audit_us_equity_splits(test_session, start=MON, end=FRI, apply=True)
-    assert rerun["findings"] == {"split_unverified": 1} and rerun["resolved"] == 0
-    assert (await _open_flags(test_session))[(FRI, "split_unverified")]["volume_unverified"]
-    await stored(test_session, aaa, THU, "100")
-    run_id, result = await ingest(
-        test_session,
-        datasets,
-        bar(FRI, "50", volume=1000, raw=unadjusted("100", 1000)),
-        fetched=LATER,
-        mode="backfill",
-        created_by="operator",
-    )
-    assert result.success_records == 1, await issues(test_session, run_id)
-    assert await _open_flags(test_session) == {}
-    final = await audit_us_equity_splits(test_session, start=MON, end=FRI, apply=True)
-    assert final["findings"] == {}
-
-
-async def test_an_unverified_volume_does_not_verify_the_next_days(test_session, datasets):
-    aaa = await instrument(test_session)
-    await split(test_session, aaa, SPLIT_LISTED, "2")
-    for day, adjusted, raw, volumes in (
-        # Nothing stored: no anchor, and the readings' volumes differ.
-        (THU, "50", "100", (1000, 2000)),
-        # Thursday's restored prices anchor Friday; its volume can only pass the mark on.
-        (FRI, "51", "102", (900, 1800)),
-    ):
-        run_id, result = await ingest(
-            test_session,
-            datasets,
-            bar(day, adjusted, volume=volumes[0], raw=unadjusted(raw, volumes[1])),
-            fetched=LATER,
-            mode="backfill",
-            created_by="operator",
-        )
-        assert result.success_records == 1
-        assert await issues(test_session, run_id) == {SPLIT_VOLUME_UNVERIFIED: "warning"}
-    anchors = [
-        (r.trade_date, r.anchor["kind"], r.anchor["volume_unverified"])
-        for r in await test_session.scalars(
-            select(EODSplitRestoration).order_by(EODSplitRestoration.trade_date)
-        )
-    ]
-    assert anchors == [(THU, "none", True), (FRI, "previous_day", True)]
-    assert await close_of(test_session, aaa, FRI) == Decimal(102)
-    assert set(await _open_flags(test_session)) == {
-        (THU, "split_unverified"),
-        (FRI, "split_unverified"),
-    }
-
-
-async def test_an_undecidable_volume_against_the_same_day_is_the_endpoints_and_marked(
-    test_session, datasets
-):
-    aaa = await instrument(test_session)
-    await split(test_session, aaa, SPLIT_LISTED, "2")
-    await stored(test_session, aaa, FRI, "100", volume=1000)
-    run_id, result = await ingest(
-        test_session,
-        datasets,
-        # The stored day's volume is near neither value.
-        bar(FRI, "50", volume=5000, raw=unadjusted("100", 10000)),
-        fetched=LATER,
-        mode="backfill",
-        created_by="operator",
-    )
-    assert result.success_records == 1
-    assert await issues(test_session, run_id) == {SPLIT_VOLUME_UNVERIFIED: "warning"}
-    row = await test_session.get(MarketDataEOD, (aaa, FRI), populate_existing=True)
-    assert (row.close, row.volume) == (Decimal(100), 10000)
-    restoration = (await test_session.scalars(select(EODSplitRestoration))).one()
-    assert (restoration.anchor["kind"], restoration.anchor["volume_unverified"]) == (
-        "same_day",
-        True,
-    )
-    assert restoration.volume_basis == "unadjusted"
-    assert list(await _open_flags(test_session)) == [(FRI, "split_unverified")]
-
-
-async def test_a_previous_day_that_cannot_decide_the_volume_leaves_it_to_the_stored_day(
-    test_session, datasets
-):
-    """Production 2026-12-27: a day's volume often differs from the day before's by more
-    than the previous-day rule allows (35 bars on 10-05, #606)."""
-    aaa = await instrument(test_session)
-    await split(test_session, aaa, SPLIT_LISTED, "2")
-    # Thursday is a trusted anchor, but its volume is midway between the two readings.
-    await stored(test_session, aaa, THU, "100", volume=1414)
-    # Friday was stored after the split, on the trade basis: it decides the volume.
-    await stored(test_session, aaa, FRI, "99", fetched=LATER, volume=2010)
-    run_id, result = await ingest(
-        test_session,
-        datasets,
-        bar(FRI, "50", volume=1000, raw=unadjusted("100", 2000)),
-        fetched=LATER,
-        mode="backfill",
-        created_by="operator",
-    )
-    assert result.success_records == 1 and await issues(test_session, run_id) == {}
-    row = await test_session.get(MarketDataEOD, (aaa, FRI), populate_existing=True)
-    assert (row.close, row.volume) == (Decimal(100), 2000)
-    restoration = (await test_session.scalars(select(EODSplitRestoration))).one()
-    assert restoration.anchor["kind"] == "previous_day"
-    assert restoration.anchor["volume_reference"]["kind"] == "same_day_untrusted"
-    assert "volume_unverified" not in restoration.anchor
-    assert restoration.volume_basis == "unadjusted"
-    assert await _open_flags(test_session) == {}
-
-
-async def test_a_previous_day_that_cannot_decide_the_volume_alone_marks_it(test_session, datasets):
-    aaa = await instrument(test_session)
-    await split(test_session, aaa, SPLIT_LISTED, "2")
-    await stored(test_session, aaa, THU, "100", volume=1414)
-    run_id, result = await ingest(
-        test_session,
-        datasets,
-        bar(FRI, "50", volume=1000, raw=unadjusted("100", 2000)),
-        fetched=LATER,
-        mode="backfill",
-        created_by="operator",
-    )
-    assert result.success_records == 1
-    assert await issues(test_session, run_id) == {SPLIT_VOLUME_UNVERIFIED: "warning"}
-    assert await close_of(test_session, aaa, FRI) == Decimal(100)
-    restoration = (await test_session.scalars(select(EODSplitRestoration))).one()
-    assert restoration.anchor["kind"] == "previous_day"
-    assert restoration.anchor["volume_unverified"] is True
-    assert (
-        restoration.volume_basis,
-        (await test_session.get(MarketDataEOD, (aaa, FRI))).volume,
-    ) == (
-        "unadjusted",
-        2000,
-    )
-    assert list(await _open_flags(test_session)) == [(FRI, "split_unverified")]
 
 
 async def test_twelve_data_bars_take_no_restoration(test_session, datasets):
@@ -717,14 +439,9 @@ async def test_a_jump_under_the_threshold_or_on_a_split_day_is_fine(test_session
     assert await issues(test_session, run_id) == {}
 
 
-async def test_an_operators_backfill_blocks_a_jump_unless_the_stored_day_agrees(
-    test_session, datasets
-):
+async def test_an_operators_backfill_writes_a_jump_and_notes_it(test_session, datasets):
     aaa = await instrument(test_session)
-    bbb = await instrument(test_session, "BBB")
-    for instrument_id in (aaa, bbb):
-        await stored(test_session, instrument_id, THU, "10")
-    await stored(test_session, bbb, FRI, "20.2")
+    await stored(test_session, aaa, THU, "10")
     run_id, result = await ingest(
         test_session,
         datasets,
@@ -733,23 +450,12 @@ async def test_an_operators_backfill_blocks_a_jump_unless_the_stored_day_agrees(
         mode="backfill",
         created_by="operator",
     )
-    assert result.failed_records == 1
-    assert await issues(test_session, run_id) == {PRICE_JUMP_WITHOUT_SPLIT: "error"}
-    assert await close_of(test_session, aaa, FRI) is None
-    # Another source already saw the same jump that day.
-    run_id, result = await ingest(
-        test_session,
-        datasets,
-        bar(FRI, "20", symbol="BBB"),
-        fetched=LATER,
-        mode="backfill",
-        created_by="operator",
-    )
     assert result.success_records == 1
     assert await issues(test_session, run_id) == {PRICE_JUMP_WITHOUT_SPLIT: "warning"}
+    assert await close_of(test_session, aaa, FRI) == Decimal(20)
 
 
-async def test_automatic_historical_work_keeps_the_daily_rule(test_session, datasets):
+async def test_automatic_historical_work_notes_a_jump_the_same_way(test_session, datasets):
     aaa = await instrument(test_session)
     await stored(test_session, aaa, THU, "10")
     run_id, result = await ingest(

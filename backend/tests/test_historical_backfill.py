@@ -720,23 +720,13 @@ async def _work_lanes(session, request) -> set[str]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("split_checked", [False, True])
-async def test_a_split_checked_date_waits_for_every_earlier_date_of_its_request(
-    test_session, monkeypatch, split_checked
+async def test_a_delayed_retry_does_not_hold_later_dates_of_its_request(
+    test_session, monkeypatch
 ) -> None:
-    """A US equity date anchors on the previous date's verified bars (#606)."""
+    """No feed waits on its earlier dates: US equity bars no longer anchor on the
+    previous date (Owner, 2026-12-28, #606)."""
     from app.models.provider_work import ProviderWork, ProviderWorkAttempt
-    from app.services import split_checks
 
-    if split_checked:
-        monkeypatch.setattr(
-            split_checks,
-            "SPLIT_CHECKED_DATASETS",
-            {
-                **split_checks.SPLIT_CHECKED_DATASETS,
-                "tw_equity_eod": split_checks.SplitCheck(restore=True),
-            },
-        )
     now = datetime(2026, 9, 1, 0, tzinfo=timezone.utc)
     monkeypatch.setattr(historical_backfill, "utc_now", lambda: now)
     today = date(2026, 9, 1)
@@ -766,19 +756,7 @@ async def test_a_split_checked_date_waits_for_every_earlier_date_of_its_request(
     item = await claim_next_item(
         test_session, provider="finlab", allowed_datasets=["tw_equity_eod"], now=now
     )
-    if split_checked:
-        assert item is None
-    else:
-        assert item is not None and item.trade_date == today - timedelta(days=1)
-
-    # Once the oldest date has settled, the next one runs.
-    first.status = "completed"
-    await test_session.flush()
-    if split_checked:
-        item = await claim_next_item(
-            test_session, provider="finlab", allowed_datasets=["tw_equity_eod"], now=now
-        )
-        assert item is not None and item.trade_date == today - timedelta(days=1)
+    assert item is not None and item.trade_date == today - timedelta(days=1)
 
 
 @pytest.mark.asyncio

@@ -2622,10 +2622,7 @@ async def claim_next_item(
     """Project the fenced FIFO owner's historical date into its item lease.
 
     Dates initially enqueue in order, but a delayed tail retry does not block
-    later runnable dates, except in a feed whose bars are restored for splits
-    (FMP US equities), whose dates run strictly oldest first
-    (``provider_work.claim``). This projection never selects
-    an independent lease.
+    later runnable dates. This projection never selects an independent lease.
     """
     now = now or utc_now()
 
