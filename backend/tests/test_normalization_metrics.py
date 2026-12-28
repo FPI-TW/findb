@@ -11,6 +11,7 @@ from sqlalchemy import select, text
 
 from app.models.registry import NormalizationJob, NormalizationOutbox
 from app.services.normalization_queue import execute_normalization
+from tests.script_env import script_env
 from tests.test_canonical_ingest_api import _canonical_request, _seed_dataset
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -200,6 +201,6 @@ def test_installation_and_plan_gate(sampler):
     template = (ROOT / "infra/tofu/normalization_metrics.sh.tftpl").read_text()
     assert "OnCalendar=*-*-* *:*:00 UTC" in template
     assert "systemctl enable --now findb-normalization-metrics.timer" in template
-    subprocess.run(["sh", "-n"], input=template, text=True, check=True)
+    subprocess.run(["sh", "-n"], input=template, text=True, check=True, env=script_env())
     for probe in (sampler.BROKER_PROBE, sampler.DB_PROBE):
         compile(probe, "<probe>", "exec")
