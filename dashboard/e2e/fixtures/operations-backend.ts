@@ -548,6 +548,7 @@ createServer(async (request, response) => {
             active: true,
             attempt_number: 1,
             not_before: timestamp,
+            started_at: "2026-10-07T01:05:00Z",
             heartbeat_at: timestamp,
             wait_reason: null,
           },

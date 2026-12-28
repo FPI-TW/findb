@@ -565,3 +565,22 @@ async def test_admin_queue_remains_viewer_authenticated_and_hides_bodies(client,
     assert response.status_code == 200
     assert response.json()["data"][0]["work_id"] == str(work.work_id)
     assert "private-retained-body" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_projection_reports_when_the_current_attempt_started(test_session):
+    db = test_session
+    queued, queued_attempt = await seed_work(db)
+    started, started_attempt = await seed_work(db, provider="taifex")
+    began = utc_now() - timedelta(minutes=7)
+    started_attempt.state, started_attempt.started_at = "open", began
+    started.state = "running"
+    await db.flush()
+
+    rows = {row["work_id"]: row for row in await queue.projection(db)}
+
+    # The floor is shown for both; only a claimed attempt has a start.
+    assert rows[str(queued.work_id)]["not_before"] == queued_attempt.not_before
+    assert rows[str(queued.work_id)]["started_at"] is None
+    assert rows[str(started.work_id)]["not_before"] == started_attempt.not_before
+    assert rows[str(started.work_id)]["started_at"] == began

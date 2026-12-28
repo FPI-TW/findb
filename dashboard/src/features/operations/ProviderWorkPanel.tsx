@@ -94,7 +94,7 @@ const providerWorkColumns: ColumnDef<ProviderWork, unknown>[] = [
   },
   {
     id: "attempts",
-    header: "執行次數 / 最早時間",
+    header: "執行次數 / 時間",
     meta: { minWidth: 260, wrap: true },
     cell: ({ row }) => {
       const work = row.original
@@ -103,12 +103,22 @@ const providerWorkColumns: ColumnDef<ProviderWork, unknown>[] = [
           {/* Queue attempts, not no-data retry rounds: a stop,
               Source error or batch yield also starts one. */}
           第 {work.attempt_number} 次執行
+          {/* This attempt's floor: the date's data-ready time on the first,
+              the retry time afterwards. Queue order decides when it runs. */}
           <div className="text-muted">
-            最早：
+            最早可執行：
             <time dateTime={work.not_before}>
               {formatLocalDateTime(work.not_before)}
             </time>
           </div>
+          {work.started_at && (
+            <div>
+              開始執行：
+              <time dateTime={work.started_at}>
+                {formatLocalDateTime(work.started_at)}
+              </time>
+            </div>
+          )}
           {work.last_batch?.processed !== undefined && (
             <div>
               最近批次：{work.last_batch.processed} 個成員 ·{" "}

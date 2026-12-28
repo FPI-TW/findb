@@ -196,7 +196,7 @@ FactSet 的排程卡片、批次啟動跳過提示與確認視窗把 `full_marke
 人工回補的 skipped_calendar 顯示「依設定略過」，不算成功 Source run。
 
 交付監控頁的「供應商工作佇列」顯示跨每日抓取／historical／maintenance／rerun 的 provider owner、
-FIFO 位置、等待原因、round、not_before 與 heartbeat。依供應商分頁，各頁標示工作數並只列出該供應商的工作，
+FIFO 位置、等待原因、round、not_before、started_at 與 heartbeat。依供應商分頁，各頁標示工作數並只列出該供應商的工作，
 保留原 FIFO 順序；固定分頁來自生成 catalog 的 Source providers（`SOURCE_PROVIDERS`，目前八個現役供應商），
 即使 API 沒有回傳該供應商的未結算工作，仍顯示 `(0)` 與空清單提示。預設選取 `twelve_data`。
 API 回傳的其他供應商仍可動態補入；同一清單也供 Source 憑證表單使用（各供應商的 dataset 來自
@@ -211,8 +211,11 @@ API 回傳的其他供應商仍可動態補入；同一清單也供 Source 憑�
 都會開始新的一次；它不是成員失敗重試，也不是 no-data 重試輪數（後者含首輪最多 5 輪，記在 Fetcher）。
 「每日抓取窗口外」與「等待共用帳號配額或冷卻」是等待狀態。
 批次統計是 Fetcher checkpoint 的執行證據，最終資料完整性以交付計畫 canonical evidence 為準。
-最早時間（`not_before`）、下次開窗與心跳都以瀏覽器所在時區顯示到秒，並附時區名稱（例如 `2026/12/03 06:30:00 [GMT+8]`），
-心跳另附相對時間；API 原值保留在 `<time dateTime>`。歷史回補的最早時間是該交易日的收盤時間，常早於心跳數週。
+「最早可執行」是目前這一次執行的 `not_before`：第 1 次是建立工作時算出的資料可取得時間（交易日收盤與 catalog 排定時間取較晚者，
+每日抓取另取 Fetcher 要求的時間），之後每次是該輪的重試時間。它只是可領取的下限，實際何時執行由 FIFO 決定，
+所以歷史回補的最早可執行常是數週前的收盤時間。已領取的這一次另顯示「開始執行」（`started_at`），排隊中的沒有這一行。
+最早可執行、開始執行、下次開窗與心跳都以瀏覽器所在時區顯示到秒，並附時區名稱（例如 `2026/12/03 06:30:00 [GMT+8]`），
+心跳另附相對時間；API 原值保留在 `<time dateTime>`。
 這些時間只在瀏覽器取得資料後渲染，不經 SSR，所以不會因伺服器時區不同而不一致。
 
 ### 市場排程顯示
