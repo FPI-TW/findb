@@ -16,7 +16,7 @@ const columns: ColumnDef<MissingDelivery, unknown>[] = [
   {
     accessorKey: "dataset_key",
     header: "資料集",
-    meta: { minWidth: 180, pin: "left" },
+    meta: { width: 235, wrap: true, mobileWide: true, pin: "left" },
     cell: context => <DatasetLabel datasetKey={context.getValue<string>()} />,
   },
   {
@@ -32,7 +32,7 @@ const columns: ColumnDef<MissingDelivery, unknown>[] = [
   {
     id: "issue",
     header: "問題",
-    meta: { minWidth: 190 },
+    meta: { minWidth: 190, mobileWide: true },
     cell: ({ row }) =>
       row.original.details?.code === "DATED_UNIVERSE_PENDING" ? (
         <span>
@@ -93,8 +93,8 @@ export function DeliveryAlertsPanel({
             ...columns,
             {
               id: "backfill",
-              header: "回補",
-              meta: { width: 120 },
+              header: "處理方式",
+              meta: { width: 120, pin: "right" },
               cell: ({ row }) =>
                 row.original.details?.code === "DATED_UNIVERSE_PENDING" ? (
                   <span className="text-xs text-muted">請先審核候選</span>
@@ -123,14 +123,9 @@ export function DeliveryAlertsPanel({
   return (
     <Panel
       title="未解決的交付缺漏"
-      eyebrow="Open alerts"
       icon={<Clock3 size={19} />}
       result={{ ok: true, data: null }}
     >
-      <p className="mb-3 text-sm text-muted">
-        只顯示所選模式的資料集／日期交付告警；dated universe
-        超過完成窗口仍未發布時會顯示專用提示，可前往「Universe 名單」查看差異。
-      </p>
       <QueryStatus
         hasData={query.data !== undefined}
         pending={query.isFetching}
@@ -140,6 +135,7 @@ export function DeliveryAlertsPanel({
         label="缺漏告警"
       />
       <DataTable
+        stackOnMobile
         ariaLabel="未解決的交付缺漏"
         columns={tableColumns}
         data={result?.data ?? []}

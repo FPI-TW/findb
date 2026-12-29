@@ -133,9 +133,9 @@ test("gap details load only when asked, filter by status, and carry a backfill d
   await expect(details).toContainText("共 1 筆")
   await expect(details.getByText("TX", { exact: true })).toHaveCount(0)
   await details.getByRole("link", { name: "帶入回補" }).click()
-  await expect(page.getByRole("tab", { name: "歷史回補" })).toHaveAttribute(
-    "aria-selected",
-    "true"
+  await expect(page.getByRole("link", { name: "歷史回補" })).toHaveAttribute(
+    "aria-current",
+    "page"
   )
   await expect(page.getByLabel("回補起始日期")).toHaveValue("2026-09-30")
   await expect(page.getByLabel("回補結束日期")).toHaveValue("2026-09-30")

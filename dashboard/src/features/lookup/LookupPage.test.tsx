@@ -248,7 +248,7 @@ describe("LookupPage", () => {
     )
 
     await screen.findByText("台積電")
-    fireEvent.click(screen.getByRole("button", { name: /依Name排序/ }))
+    fireEvent.click(screen.getByRole("button", { name: /依名稱排序/ }))
     expect(updateSearch).toHaveBeenCalledWith({
       ...INSTRUMENT_SEARCH,
       sb: "name",

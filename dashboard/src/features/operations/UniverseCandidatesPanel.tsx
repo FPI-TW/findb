@@ -235,7 +235,6 @@ export function UniverseCandidatesPanel({
   return (
     <Panel
       title="待發布 Universe 候選"
-      eyebrow="Governance"
       icon={<GitCompareArrows size={19} />}
       result={{ ok: true, data: null }}
     >

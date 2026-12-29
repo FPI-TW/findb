@@ -1,5 +1,10 @@
 // This loopback-only backend is launched exclusively by Playwright. The app
 // still uses its normal login, session validation, server functions and CAS.
+import {
+  DATASET_MARKETS,
+  SOURCE_PROVIDER_DATASETS,
+  SOURCE_PROVIDERS,
+} from "../../src/lib/generated/provider-catalog.ts"
 import { createServer } from "node:http"
 import {
   historicalBackfillSchema,
@@ -233,6 +238,19 @@ createServer(async (request, response) => {
         start_blockers: ["full_market_baseline_missing"],
       },
     ]
+    if (data.fullCatalog)
+      rows = SOURCE_PROVIDERS.map(provider => ({
+        ...scheduler(
+          `full_market_${provider}_v1`,
+          provider,
+          provider !== "taifex"
+        ),
+        dataset_keys: [...SOURCE_PROVIDER_DATASETS[provider]],
+        acquisition_allowed: provider !== "twelve_data",
+        acquisition_blockers:
+          provider === "twelve_data" ? ["full_market_baseline_missing"] : [],
+        last_cycle_completed_at: provider === "finlab" ? null : timestamp,
+      }))
     if (data.allBlocked)
       rows = rows.map(row => ({
         ...row,
@@ -527,7 +545,58 @@ createServer(async (request, response) => {
       ),
     })
   if (path === "/api/v1/admin/market-freshness")
-    return send(marketFreshnessSchema.parse({ success: true, data: [] }))
+    return send(
+      marketFreshnessSchema.parse({
+        success: true,
+        data: rows.map(row => {
+          const date = "2026-10-06"
+          const feeds = row.dataset_keys.map(dataset_key => {
+            const late = dataset_key === "hk_equity_official_eod"
+            return {
+              dataset_key,
+              source: row.provider,
+              schema_id: null,
+              schema_version: null,
+              expected_data_date: date,
+              latest_successful_data_date: date,
+              last_fetched_at: timestamp,
+              last_completed_at: timestamp,
+              last_run_id: null,
+              total_records: 100,
+              success_records: late ? 95 : 100,
+              failed_records: 0,
+              policy_outcome: null,
+              open_missing_delivery_alert: late,
+              last_failure_code: null,
+              configuration_error: null,
+              status: late ? "late" : "fresh",
+            }
+          })
+          const late = feeds.filter(
+            feed => feed.open_missing_delivery_alert
+          ).length
+          return {
+            ...row,
+            market: DATASET_MARKETS[row.dataset_keys[0]!] ?? "TW",
+            configuration_status: "ready",
+            configuration_errors: [],
+            monitor_kind: "full_market",
+            activation_state: "activated",
+            status: late ? "late" : "fresh",
+            expected_data_date: date,
+            coverage_data_date: date,
+            last_fetched_at: timestamp,
+            last_successful_update_at: timestamp,
+            last_complete_at: timestamp,
+            next_scheduled_at: null,
+            feed_count: feeds.length,
+            fresh_feed_count: feeds.length - late,
+            late_feed_count: late,
+            feeds,
+          }
+        }),
+      })
+    )
   if (path === "/api/v1/admin/queue/health") return send(queue)
   if (path === "/api/v1/admin/provider-work" && request.method === "GET")
     return send(

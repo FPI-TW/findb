@@ -185,7 +185,6 @@ export function RawPayloadsPage({
   return (
     <>
       <PageIntro
-        eyebrow="Raw payload retrieval"
         title="原始資料稽核"
         description="依資料集、run 與日期範圍查詢保留中的 raw payload。"
       />

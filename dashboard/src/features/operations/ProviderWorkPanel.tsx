@@ -189,11 +189,8 @@ export function ProviderWorkPanel({ active = true }: { active?: boolean }) {
     ? selectedProvider
     : "twelve_data"
   return (
-    <section
-      className="mb-6 rounded-xl border border-line bg-surface p-4"
-      aria-label="供應商工作佇列"
-    >
-      <h2 className="m-0 text-base font-bold text-ink">供應商工作佇列</h2>
+    <section className="min-w-0" aria-label="供應商工作佇列">
+      <h1 className="text-2xl font-semibold tracking-tight">供應商工作佇列</h1>
       <p className="mt-1 text-xs text-muted">
         每日抓取、歷史回補與維護共用同供應商 FIFO；不同供應商可同時執行。
       </p>

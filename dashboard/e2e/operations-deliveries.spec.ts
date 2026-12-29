@@ -16,18 +16,18 @@ async function login(page: Page, role = "owner") {
   await page.getByLabel("帳號", { exact: true }).fill(role)
   await page.getByLabel("密碼", { exact: true }).fill("fixture-password")
   await page.getByRole("button", { name: "登入", exact: true }).click()
-  await page.getByRole("link", { name: "交付監控", exact: true }).click()
+  await page.getByRole("link", { name: "缺漏告警", exact: true }).click()
   await expect(
     page.getByRole("table", { name: "未解決的交付缺漏" })
   ).toContainText("tw_equity_eod")
 }
-// Hold the real tab module so SSR is observable before any tab handlers attach.
-async function withDelayedTabs(
+// Verify active navigation before and after hydration.
+async function withDelayedNavigation(
   page: Page,
   navigate: () => Promise<unknown>,
   checkServerContent: () => Promise<void>
 ) {
-  const modulePath = "**/src/components/OperationsTabs.tsx*"
+  const modulePath = "**/src/features/operations/operations.shared.tsx*"
   let release!: () => void
   let requested!: () => void
   const gate = new Promise<void>(resolve => {
@@ -53,17 +53,15 @@ async function withDelayedTabs(
     await navigate()
     await moduleRequested
     await checkServerContent()
-    const tabs = page.getByRole("tab")
-    for (const tab of await tabs.all()) {
-      await expect(tab).toBeDisabled()
-      await expect(tab).toHaveAttribute("tabindex", "-1")
-    }
+    await expect(
+      page
+        .getByRole("navigation", { name: "營運資料分類" })
+        .locator('[aria-current="page"]')
+    ).toHaveCount(1)
   } finally {
     release()
   }
-  for (const tab of await page.getByRole("tab").all()) {
-    await expect(tab).toBeEnabled()
-  }
+  await expect(page.getByRole("button", { name: "帳號選單" })).toBeVisible()
   await page.unroute(modulePath)
   expect(hydrationErrors).toEqual([])
 }
@@ -77,6 +75,7 @@ test("authenticated provider queue shows active daily work and historical FIFO w
   request,
 }) => {
   await login(page)
+  await page.getByRole("link", { name: "供應商佇列" }).click()
   const queue = page.getByRole("region", { name: "供應商工作佇列" })
   await expect(
     queue.getByRole("tab", { name: "twelve_data (0)" })
@@ -115,7 +114,7 @@ test("authenticated provider queue shows active daily work and historical FIFO w
     queue.getByText("此供應商目前沒有等待或執行中的工作。")
   ).toBeVisible()
   await queue.getByRole("tab", { name: "finlab (3)" }).click()
-  await page.getByRole("tab", { name: "缺漏告警", exact: true }).click()
+  await page.getByRole("button", { name: "重新整理" }).click()
   await expect(queue.getByRole("tab", { name: "finlab (3)" })).toHaveAttribute(
     "aria-selected",
     "true"
@@ -126,41 +125,41 @@ test("authenticated provider queue shows active daily work and historical FIFO w
   ).toBeGreaterThan(0)
 })
 
-test("tabs, browser history and backfill draft remain independent", async ({
+test("sidebar links, browser history and backfill draft remain independent", async ({
   page,
   request,
 }) => {
   await login(page)
   // Daily completeness has its own page; deliveries open on the alerts.
-  await expect(page.getByRole("tab", { name: "交付計畫" })).toHaveCount(0)
-  await expect(page.getByRole("tab", { name: "缺漏告警" })).toHaveAttribute(
-    "aria-selected",
-    "true"
+  await expect(page.getByRole("link", { name: "交付計畫" })).toHaveCount(0)
+  await expect(page.getByRole("link", { name: "缺漏告警" })).toHaveAttribute(
+    "aria-current",
+    "page"
   )
-  await page.getByRole("tab", { name: "Universe 名單" }).click()
+  await page.getByRole("link", { name: "Universe 名單" }).click()
   await expect(page).toHaveURL(/tab=candidates/)
-  await withDelayedTabs(
+  await withDelayedNavigation(
     page,
     () => page.reload({ waitUntil: "commit" }),
     async () => {
       await expect(
-        page.getByRole("tab", { name: "Universe 名單" })
-      ).toHaveAttribute("aria-selected", "true")
+        page.getByRole("link", { name: "Universe 名單" })
+      ).toHaveAttribute("aria-current", "page")
     }
   )
-  await page.getByRole("tab", { name: "缺漏告警" }).click()
+  await page.getByRole("link", { name: "缺漏告警" }).click()
   await expect(page).toHaveURL(/tab=alerts/)
-  await expect(page.getByRole("tab", { name: "缺漏告警" })).toBeFocused()
+  await expect(page.getByRole("link", { name: "缺漏告警" })).toBeFocused()
   await page
     .getByRole("button", { name: "帶入 tw_equity_eod 2026-10-07 回補參數" })
     .click()
   await expect(page.getByLabel("回補起始日期")).toHaveValue("2026-10-07")
   await page.getByLabel("回補結束日期").fill("2026-10-08")
-  await page.getByRole("tab", { name: "Universe 名單" }).click()
+  await page.getByRole("link", { name: "Universe 名單" }).click()
   await page.goBack()
-  await expect(page.getByRole("tab", { name: "歷史回補" })).toHaveAttribute(
-    "aria-selected",
-    "true"
+  await expect(page.getByRole("link", { name: "歷史回補" })).toHaveAttribute(
+    "aria-current",
+    "page"
   )
   await expect(page.getByLabel("回補結束日期")).toHaveValue("2026-10-08")
   await expect(
@@ -168,42 +167,38 @@ test("tabs, browser history and backfill draft remain independent", async ({
   ).toBeDisabled()
   await page.goForward()
   await expect(
-    page.getByRole("tab", { name: "Universe 名單" })
-  ).toHaveAttribute("aria-selected", "true")
+    page.getByRole("link", { name: "Universe 名單" })
+  ).toHaveAttribute("aria-current", "page")
   expect(
     (await (await request.get(`${backend}/fixture/state`)).json()).mutations
   ).toEqual([])
 })
 
-test("viewer deep links cannot expose historical backfill and tab keyboard navigation works", async ({
+test("viewer deep links cannot expose historical backfill and sidebar keyboard navigation works", async ({
   page,
   request,
 }) => {
   await request.post(`${backend}/fixture/reset`, { data: { role: "viewer" } })
   await login(page, "viewer")
-  await withDelayedTabs(
+  await withDelayedNavigation(
     page,
     () =>
       page.goto("/dashboard/operations/deliveries?tab=backfills", {
         waitUntil: "commit",
       }),
     async () => {
-      await expect(page.getByRole("tab", { name: "缺漏告警" })).toHaveAttribute(
-        "aria-selected",
-        "true"
-      )
-      await expect(page.getByRole("tab", { name: "歷史回補" })).toHaveCount(0)
+      await expect(
+        page.getByRole("link", { name: "缺漏告警" })
+      ).toHaveAttribute("aria-current", "page")
+      await expect(page.getByRole("link", { name: "歷史回補" })).toHaveCount(0)
     }
   )
-  await page.getByRole("tab", { name: "缺漏告警" }).focus()
-  await page.keyboard.press("ArrowRight")
-  await expect(page.getByRole("tab", { name: "Universe 名單" })).toBeFocused()
+  await page.getByRole("link", { name: "Universe 名單" }).focus()
+  await page.keyboard.press("Enter")
   await expect(page).toHaveURL(/tab=candidates/)
-  await page.keyboard.press("ArrowLeft")
-  await expect(page.getByRole("tab", { name: "缺漏告警" })).toHaveAttribute(
-    "aria-selected",
-    "true"
-  )
+  await page.getByRole("link", { name: "缺漏告警" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/tab=alerts/)
   await expect(
     page.getByRole("table", { name: "未解決的交付缺漏" })
   ).toContainText("tw_equity_eod")
@@ -222,7 +217,8 @@ test("FMP dataset options show the key below the name and keep only the name aft
   page,
 }) => {
   await login(page)
-  await page.getByRole("tab", { name: "歷史回補" }).click()
+  await page.getByRole("link", { name: "歷史回補" }).click()
+  await page.getByRole("button", { name: "新增回補" }).click()
   await page.locator("#backfill-provider").click()
   await page.getByRole("option", { name: "fmp", exact: true }).click()
   const trigger = page.locator("#backfill-dataset")
@@ -280,9 +276,9 @@ for (const role of ["operator", "owner"]) {
     ).toEqual([])
     await confirmation.check()
     await expect(create).toBeEnabled()
-    await page.getByRole("tab", { name: "缺漏告警" }).click()
+    await page.getByRole("link", { name: "缺漏告警" }).click()
     await page.getByRole("button", { name: "重新整理", exact: true }).click()
-    await page.getByRole("tab", { name: "歷史回補" }).click()
+    await page.getByRole("link", { name: "歷史回補" }).click()
     await expect(preview).toBeVisible()
     await expect(confirmation).toBeChecked()
     const refresh = page.getByRole("button", { name: "重新整理", exact: true })
@@ -351,7 +347,7 @@ test("changed parameters and a new alert invalidate preview and confirmation; a 
   request,
 }) => {
   await login(page)
-  await page.getByRole("tab", { name: "缺漏告警" }).click()
+  await page.getByRole("link", { name: "缺漏告警" }).click()
   await page
     .getByRole("button", { name: "帶入 tw_equity_eod 2026-10-07 回補參數" })
     .click()
@@ -367,7 +363,7 @@ test("changed parameters and a new alert invalidate preview and confirmation; a 
   await page.getByRole("button", { name: "驗證交易日", exact: true }).click()
   await expect(page.getByRole("checkbox")).toBeEnabled()
   await page.getByRole("checkbox").check()
-  await page.getByRole("tab", { name: "缺漏告警" }).click()
+  await page.getByRole("link", { name: "缺漏告警" }).click()
   await page
     .getByRole("button", { name: "帶入 tw_equity_eod 2026-10-07 回補參數" })
     .click()
@@ -387,7 +383,7 @@ test("changed parameters and a new alert invalidate preview and confirmation; a 
   )
   await page.getByRole("button", { name: "驗證交易日", exact: true }).click()
   await expect(page.getByRole("button", { name: "驗證中…" })).toBeVisible()
-  await page.getByRole("tab", { name: "缺漏告警" }).click()
+  await page.getByRole("link", { name: "缺漏告警" }).click()
   await page
     .getByRole("button", { name: "帶入 tw_equity_eod 2026-10-06 回補參數" })
     .click()
@@ -437,7 +433,7 @@ for (const expiry of ["local", "upstream"] as const) {
     request,
   }) => {
     await login(page)
-    await page.getByRole("tab", { name: "缺漏告警" }).click()
+    await page.getByRole("link", { name: "缺漏告警" }).click()
     await page
       .getByRole("button", {
         name: "帶入 tw_equity_eod 2026-10-07 回補參數",
@@ -507,9 +503,7 @@ for (const expiry of ["local", "upstream"] as const) {
       .fill(expiry === "local" ? "viewer" : "owner")
     await page.getByLabel("密碼", { exact: true }).fill("fixture-password")
     await page.getByRole("button", { name: "重新登入" }).click()
-    await expect(
-      page.getByRole("heading", { name: "資料導入營運台" })
-    ).toBeVisible()
+    await expect(page.getByRole("heading", { name: "營運概況" })).toBeVisible()
   })
 }
 
@@ -520,7 +514,7 @@ test("owner refreshes a universe by hand after reading the approval; a viewer ca
   const refreshPath = "/api/v1/admin/universes/refresh"
   await request.post(`${backend}/fixture/reset`, { data: { role: "owner" } })
   await login(page)
-  await page.getByRole("tab", { name: "Universe 名單" }).click()
+  await page.getByRole("link", { name: "Universe 名單" }).click()
   await expect(page).toHaveURL(/tab=candidates/)
   const table = page.getByRole("table", { name: "Universe 名單", exact: true })
   await expect(table).toContainText("尚未發布 baseline")
@@ -555,7 +549,7 @@ test("owner refreshes a universe by hand after reading the approval; a viewer ca
 
   await request.post(`${backend}/fixture/reset`, { data: { role: "viewer" } })
   await login(page, "viewer")
-  await page.getByRole("tab", { name: "Universe 名單" }).click()
+  await page.getByRole("link", { name: "Universe 名單" }).click()
   await expect(table).toContainText("僅 owner 可更新")
   await expect(page.getByRole("button", { name: /手動更新/ })).toHaveCount(0)
   state = await (await request.get(`${backend}/fixture/state`)).json()
@@ -567,6 +561,7 @@ test.describe("in another browser zone", () => {
 
   test("provider queue times follow the browser zone", async ({ page }) => {
     await login(page)
+    await page.getByRole("link", { name: "供應商佇列" }).click()
     const queue = page.getByRole("region", { name: "供應商工作佇列" })
     await queue.getByRole("tab", { name: "finlab (3)" }).click()
     await expect(

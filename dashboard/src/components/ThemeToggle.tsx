@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 
+import { Monitor, Moon, Sun } from "lucide-react"
 import { Button } from "./ui/button"
 
 type ThemeMode = "light" | "dark" | "auto"
@@ -75,11 +76,11 @@ export default function ThemeToggle() {
       onClick={toggleMode}
       aria-label={label}
       title={label}
-      className="rounded-full"
+      className="size-11"
       size="sm"
-      variant="outline"
+      variant="ghost"
     >
-      {mode === "auto" ? "Auto" : mode === "dark" ? "Dark" : "Light"}
+      {mode === "auto" ? <Monitor /> : mode === "dark" ? <Moon /> : <Sun />}
     </Button>
   )
 }

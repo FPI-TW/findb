@@ -76,6 +76,7 @@ import { monthEndDate, monthStartDate } from "./HistoricalBackfillsPanel"
 import {
   IngestionOverviewPanel,
   OperationsOverviewPage,
+  SchedulerPage,
   describeSchedulerRuntime,
   schedulerActivityLabel,
   selectSchedulerRuntimeStatus,
@@ -238,6 +239,8 @@ function deliveriesResponse(
 }
 
 async function waitForBackfillScopes() {
+  const add = screen.queryByRole("button", { name: "新增回補" })
+  if (add) fireEvent.click(add)
   await waitFor(() =>
     expect(screen.getByRole("combobox", { name: "供應商" })).toBeEnabled()
   )
@@ -660,13 +663,24 @@ describe("Operations presentation", () => {
     )
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <OperationsOverviewPage role="viewer" />
+        <OperationsOverviewPage />
       </QueryClientProvider>
     )
     expect(
       await screen.findByRole("heading", { name: "TW" })
     ).toBeInTheDocument()
     expect(screen.getByRole("heading", { name: "US" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "HK / US" })).toBeVisible()
+    expect(screen.queryByRole("button", { name: "全部停止" })).toBeNull()
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SchedulerPage role="viewer" />
+      </QueryClientProvider>
+    )
+    for (const button of await screen.findAllByRole("button", {
+      name: /展開 .* 詳細資料/,
+    }))
+      fireEvent.click(button)
     expect(
       screen.getByText(
         /美股日K（Twelve Data 補缺） · US · 每日 17:00（America\/New_York）· 抓當日 US 資料/
@@ -947,6 +961,10 @@ describe("Operations presentation", () => {
           />
         </QueryClientProvider>
       )
+      for (const button of screen.getAllByRole("button", {
+        name: /展開 .* 詳細資料/,
+      }))
+        fireEvent.click(button)
       const owner = screen.getByRole("region", {
         name: "full_market_finlab_v1 Owner 設定",
       })
@@ -971,10 +989,10 @@ describe("Operations presentation", () => {
       ).toBeInTheDocument()
       expect(
         screen.getByText(
-          "部署前人工確認：請停止所有排程，確認每張卡片的「Owner 設定」與「Runtime 實況」均為已停止。"
+          "部署前人工確認：請停止所有排程，確認每個排程的「Owner 設定」與「Runtime 實況」均為已停止。"
         )
       ).toBeInTheDocument()
-      expect(screen.getAllByText("詳細")).toHaveLength(2)
+      expect(screen.getAllByText("技術詳細資料")).toHaveLength(2)
     })
 
     it("passes the deployment check only when every control is stopped", () => {
@@ -1183,7 +1201,8 @@ describe("Operations presentation", () => {
         />
       </QueryClientProvider>
     )
-    fireEvent.click(screen.getByText("詳細"))
+    fireEvent.click(screen.getByRole("button", { name: /展開 .* 詳細資料/ }))
+    fireEvent.click(screen.getByText("技術詳細資料"))
     const active = screen.getByRole("list", { name: "已啟用範圍" })
     expect(within(active).getByText("美股日K（FMP）")).toBeInTheDocument()
     expect(
@@ -1222,7 +1241,8 @@ describe("Operations presentation", () => {
         />
       </QueryClientProvider>
     )
-    fireEvent.click(screen.getByText("詳細"))
+    fireEvent.click(screen.getByRole("button", { name: /展開 .* 詳細資料/ }))
+    fireEvent.click(screen.getByText("技術詳細資料"))
     const pending = screen.getByRole("list", { name: "尚未納入抓取範圍" })
     const [waiting, blocked] = within(pending).getAllByRole("listitem")
     expect(waiting).toHaveTextContent("台灣期貨日K")
@@ -1280,7 +1300,8 @@ describe("Operations presentation", () => {
           exact: false,
         })
       ).toBeInTheDocument()
-      fireEvent.click(screen.getByText("詳細"))
+      fireEvent.click(screen.getByRole("button", { name: /展開 .* 詳細資料/ }))
+      fireEvent.click(screen.getByText("技術詳細資料"))
       const pending = screen.getByRole("list", { name: "尚未納入抓取範圍" })
       expect(pending).toHaveTextContent("台股 ETF 日K")
       expect(pending).toHaveTextContent("activation_disabled；dataset_inactive")
@@ -1418,13 +1439,13 @@ describe("Operations presentation", () => {
     const queryClient = new QueryClient()
     render(
       <QueryClientProvider client={queryClient}>
-        <OperationsOverviewPage role="viewer" />
+        <SchedulerPage role="viewer" />
       </QueryClientProvider>
     )
     expect(screen.getAllByRole("status").length).toBeGreaterThan(0)
   })
 
-  it("renders revision-safe bulk controls on the owner overview route", async () => {
+  it("renders revision-safe bulk controls on the owner scheduler route", async () => {
     const schedulers = [
       makeScheduler({
         scheduler_key: "scheduler-finlab",
@@ -1444,7 +1465,7 @@ describe("Operations presentation", () => {
 
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <OperationsOverviewPage role="owner" />
+        <SchedulerPage role="owner" />
       </QueryClientProvider>
     )
 
@@ -1471,7 +1492,7 @@ describe("Operations presentation", () => {
 
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <OperationsOverviewPage role="viewer" />
+        <SchedulerPage role="viewer" />
       </QueryClientProvider>
     )
 
@@ -1683,10 +1704,8 @@ describe("Operations presentation", () => {
     )
     expect(screen.getByText(`無法啟動：${reason}`)).toBeInTheDocument()
     expect(
-      screen.getByText(
-        `全部啟動將跳過 1 個 Scheduler：${schedulerKey}（${reason}）`
-      )
-    ).toBeInTheDocument()
+      screen.getByText("全部啟動將跳過 1 個 Scheduler").closest("details")
+    ).toHaveTextContent(`${schedulerKey}（${reason}）`)
     expect(
       screen.queryByText(/全市場設定或 scope 無效/)
     ).not.toBeInTheDocument()
@@ -2512,17 +2531,25 @@ describe("Operations presentation", () => {
         })
       )
       return (
-        <DeliveriesPage
-          role="operator"
-          search={search}
-          updateSearch={value => {
-            setSearch(current => {
-              const next = typeof value === "function" ? value(current) : value
-              update(next)
-              return next
-            })
-          }}
-        />
+        <>
+          <button
+            onClick={() => setSearch(prev => ({ ...prev, tab: "backfills" }))}
+          >
+            歷史回補
+          </button>
+          <DeliveriesPage
+            role="operator"
+            search={search}
+            updateSearch={value => {
+              setSearch(current => {
+                const next =
+                  typeof value === "function" ? value(current) : value
+                update(next)
+                return next
+              })
+            }}
+          />
+        </>
       )
     }
     render(
@@ -2537,15 +2564,15 @@ describe("Operations presentation", () => {
       ).not.toBeDisabled()
     )
     expect(
-      mocks.loadDeliveryResource.mock.calls.every(([input]) =>
-        ["alerts", "providerWork"].includes(input.data.resource)
+      mocks.loadDeliveryResource.mock.calls.every(
+        ([input]) => input.data.resource === "alerts"
       )
     ).toBe(true)
     fireEvent.click(screen.getByRole("button", { name: "交付缺漏分頁下一頁" }))
     expect(update).toHaveBeenCalledWith(
       expect.objectContaining({ p: 3, bp: 2 })
     )
-    fireEvent.click(screen.getByRole("tab", { name: "歷史回補" }))
+    fireEvent.click(screen.getByRole("button", { name: "歷史回補" }))
     await screen.findByRole("button", { name: "歷史回補請求分頁下一頁" })
     await waitFor(() =>
       expect(
@@ -2708,30 +2735,44 @@ describe("Operations presentation", () => {
     })
   })
 
+  function DeliveryHarness() {
+    const [search, setSearch] = useState(() => deliveriesSearchSchema.parse({}))
+    return (
+      <>
+        <button onClick={() => setSearch(prev => ({ ...prev, tab: "alerts" }))}>
+          缺漏告警
+        </button>
+        <button
+          onClick={() => setSearch(prev => ({ ...prev, tab: "backfills" }))}
+        >
+          歷史回補
+        </button>
+        <DeliveriesPage
+          role="operator"
+          search={search}
+          updateSearch={setSearch}
+        />
+      </>
+    )
+  }
   it("switches from alerts to backfill without submitting, and keeps the draft across tabs", async () => {
     mocks.loadDashboard.mockResolvedValue(
       deliveriesResponse([makeMissingDelivery()])
     )
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <DeliveriesPage role="operator" />
+        <DeliveryHarness />
       </QueryClientProvider>
     )
     // Alerts open first now that daily completeness lives in its own page.
     expect(screen.queryByRole("tab", { name: "交付計畫" })).toBeNull()
-    expect(screen.getByRole("tab", { name: "缺漏告警" })).toHaveAttribute(
-      "aria-selected",
-      "true"
-    )
+    expect(screen.getByRole("heading", { name: "缺漏告警" })).toBeVisible()
     fireEvent.click(
       await screen.findByRole("button", {
         name: "帶入 tw_futures_eod 2026-08-31 回補參數",
       })
     )
-    expect(screen.getByRole("tab", { name: "歷史回補" })).toHaveAttribute(
-      "aria-selected",
-      "true"
-    )
+    expect(screen.getByRole("heading", { name: "歷史回補" })).toBeVisible()
     expect(screen.getByRole("combobox", { name: "供應商" })).toHaveTextContent(
       "taifex"
     )
@@ -2742,8 +2783,8 @@ describe("Operations presentation", () => {
     fireEvent.change(screen.getByLabelText("回補結束日期"), {
       target: { value: "2026-09-01" },
     })
-    fireEvent.click(screen.getByRole("tab", { name: "缺漏告警" }))
-    fireEvent.click(screen.getByRole("tab", { name: "歷史回補" }))
+    fireEvent.click(screen.getByRole("button", { name: "缺漏告警" }))
+    fireEvent.click(screen.getByRole("button", { name: "歷史回補" }))
     expect(screen.getByLabelText("回補結束日期")).toHaveValue("2026-09-01")
     expect(mocks.createHistoricalBackfill).not.toHaveBeenCalled()
     expect(screen.getByRole("button", { name: "建立回補" })).toBeDisabled()
@@ -2802,11 +2843,11 @@ describe("Operations presentation", () => {
 
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <DeliveriesPage role="operator" />
+        <DeliveryHarness />
       </QueryClientProvider>
     )
 
-    fireEvent.click(screen.getByRole("tab", { name: "歷史回補" }))
+    fireEvent.click(screen.getByRole("button", { name: "歷史回補" }))
     await waitForBackfillScopes()
     chooseBackfillScope("finlab", "tw_equity_eod")
     fireEvent.change(screen.getByLabelText("回補起始日期"), {
@@ -2820,7 +2861,7 @@ describe("Operations presentation", () => {
       expect(mocks.previewHistoricalBackfill).toHaveBeenCalledTimes(1)
     )
 
-    fireEvent.click(screen.getByRole("tab", { name: "缺漏告警" }))
+    fireEvent.click(screen.getByRole("button", { name: "缺漏告警" }))
     fireEvent.click(
       await screen.findByRole("button", {
         name: "帶入 tw_futures_eod 2026-08-31 回補參數",
@@ -2856,7 +2897,6 @@ describe("Operations presentation", () => {
       </QueryClientProvider>
     )
 
-    fireEvent.click(screen.getByRole("tab", { name: "缺漏告警" }))
     expect(await screen.findByText("台灣期貨日K")).toBeInTheDocument()
     expect(
       screen.queryByRole("button", {

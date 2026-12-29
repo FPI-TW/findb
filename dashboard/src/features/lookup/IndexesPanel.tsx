@@ -90,7 +90,7 @@ export function IndexesPanel({
       {
         id: "industry",
         header: "HSICS 行業代碼",
-        meta: { minWidth: 160 },
+        meta: { minWidth: 160, mobileWide: true },
         cell: ({ row }) => {
           const industry = row.original.classification
           if (!industry) return "—"
@@ -128,21 +128,40 @@ export function IndexesPanel({
 
   return (
     <Card className="gap-0 py-0">
-      <CardHeader className="border-b border-line px-4 py-4 sm:px-5">
-        <CardTitle>恆生指數成分股</CardTitle>
-        <CardDescription className="mt-1 space-y-1">
-          <span className="block">
-            指數代碼用於 <code>/indexes/{"{code}"}/constituents</code> 與{" "}
-            <code>/indexes/{"{code}"}/changes</code>
-            ；成分股查詢日期不得早於歷史起日。
-          </span>
-          <span className="block">
-            HSICS 行業代碼用於 <code>/classifications/hsics</code> 的{" "}
-            <code>industry</code>。
-          </span>
-        </CardDescription>
+      <CardHeader className="border-b border-line p-3 sm:p-4">
+        <CardTitle>
+          指數清單 {query.data ? ` · ${query.data.length} 筆` : ""}
+        </CardTitle>
+        <details className="text-sm text-muted">
+          <summary className="cursor-pointer text-accent">如何使用代碼</summary>
+          <CardDescription className="mt-1 space-y-1">
+            <span className="block">
+              指數代碼用於 <code>/indexes/{"{code}"}/constituents</code> 與{" "}
+              <code>/indexes/{"{code}"}/changes</code>
+              ；成分股查詢日期不得早於歷史起日。
+            </span>
+            <span className="block">
+              HSICS 行業代碼用於 <code>/classifications/hsics</code> 的{" "}
+              <code>industry</code>。
+            </span>
+          </CardDescription>
+        </details>
       </CardHeader>
-      <CardContent className="px-4 py-4 sm:px-5">
+      <CardContent className="p-3 sm:p-4">
+        {query.isError && query.data && (
+          <Alert variant="destructive">
+            <AlertTitle>更新失敗，保留上次資料</AlertTitle>
+            <AlertDescription>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void query.refetch()}
+              >
+                重試
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
         {query.isPending ? (
           <div role="status" aria-live="polite" className="space-y-2">
             <span className="sr-only">正在載入指數清單</span>
@@ -150,7 +169,7 @@ export function IndexesPanel({
               <Skeleton key={index} className="h-9 w-full" />
             ))}
           </div>
-        ) : query.isError ? (
+        ) : query.isError && !query.data ? (
           <Alert variant="destructive">
             <Database />
             <AlertTitle>無法載入指數清單</AlertTitle>
@@ -168,6 +187,8 @@ export function IndexesPanel({
           </Alert>
         ) : (
           <DataTable
+            stackOnMobile
+            fillAvailableWidth
             ariaLabel="恆生指數成分股"
             caption="恆生指數成分股"
             columns={columns}

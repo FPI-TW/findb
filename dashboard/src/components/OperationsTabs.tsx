@@ -22,7 +22,7 @@ export function OperationsTabs<T extends string>({
       <div
         role="tablist"
         aria-label={label}
-        className="mb-4 flex gap-2 overflow-x-auto"
+        className="mb-4 flex gap-3 overflow-x-auto border-b border-line sm:gap-5"
       >
         {tabs.map((tab, index) => (
           <Button
@@ -34,7 +34,8 @@ export function OperationsTabs<T extends string>({
             aria-selected={selected === tab.value}
             disabled={!hydrated}
             tabIndex={hydrated && selected === tab.value ? 0 : -1}
-            variant={selected === tab.value ? "default" : "outline"}
+            variant="ghost"
+            className="h-11 rounded-none border-b-2 border-transparent px-1 text-muted hover:bg-transparent aria-selected:border-accent aria-selected:text-accent focus-visible:-outline-offset-2"
             onClick={() => onChange(tab.value)}
             onKeyDown={event => {
               const next =

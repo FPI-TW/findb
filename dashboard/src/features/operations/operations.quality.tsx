@@ -281,13 +281,11 @@ export function QualityPage({
   return (
     <>
       <PageIntro
-        eyebrow="Correctness"
         title="資料品質"
         description="集中檢視尚未解決的 DQ 規則問題。"
       />
       <OperationsDashboardStatus state={state} />
       <Panel
-        eyebrow="Unresolved issues"
         title="未解決 DQ 問題"
         icon={<ShieldCheck size={19} />}
         result={{ ok: true, data: null }}

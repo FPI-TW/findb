@@ -109,16 +109,16 @@ function CellButton({
       title={`${cell.trade_date} ${STATE_LABELS[state]}${gaps ? ` · 缺口 ${gaps}` : ""}`}
       className={`flex h-8 w-full min-w-11 items-center justify-center gap-0.5 rounded font-mono text-xs tabular-nums focus-visible:ring-3 focus-visible:ring-accent/30 focus-visible:outline-none ${
         state === "complete" || state === "backfilled"
-          ? "bg-accent-soft text-accent"
-          : state === "incomplete" ||
-              state === "pending_complement" ||
-              state === "backfill_partial"
-            ? "bg-warning-soft text-warning"
-            : state === "late" || state === "not_planned"
-              ? "bg-danger-soft text-danger"
-              : state === "not_due"
-                ? "bg-surface-soft text-muted"
-                : "text-muted"
+          ? "bg-success-soft text-success"
+          : state === "incomplete" || state === "pending_complement"
+            ? "bg-surface-soft text-muted"
+            : state === "backfill_partial"
+              ? "bg-warning-soft text-warning"
+              : state === "late" || state === "not_planned"
+                ? "bg-danger-soft text-danger"
+                : state === "not_due"
+                  ? "bg-surface-soft text-muted"
+                  : "text-muted"
       } ${selected ? "ring-2 ring-accent" : cell.counts_synced ? "" : "ring-1 ring-warning"}`}
     >
       <span aria-hidden="true">{STATE_SYMBOLS[state]}</span>
@@ -152,10 +152,8 @@ function CellDetails({
           <Badge
             variant={
               cell.state === "complete" || cell.state === "backfilled"
-                ? "secondary"
-                : cell.state === "incomplete" ||
-                    cell.state === "pending_complement" ||
-                    cell.state === "backfill_partial"
+                ? "success"
+                : cell.state === "backfill_partial"
                   ? "warning"
                   : cell.state === "late" || cell.state === "not_planned"
                     ? "destructive"
@@ -226,7 +224,7 @@ function CellDetails({
       )}
       {!cell.counts_synced && (
         <p className="text-xs text-muted">
-          已存計數還在更新，數字可能落後；交付監控會自動補正，不需手動處理。
+          已存計數還在更新，數字可能落後；系統會自動補正，不需手動處理。
         </p>
       )}
       {cell.plan_id && counts && (
@@ -317,12 +315,10 @@ export function CompletenessPage({
   return (
     <>
       <PageIntro
-        eyebrow="Completeness"
         title="資料完整性"
-        description="每個資料集在每個交易日是否完整。格子只讀已存的交付統計；點選格子可查看缺口明細並帶入回補。"
+        description="點選日期查看缺口或帶入回補。"
       />
       <Panel
-        eyebrow="Dataset × trade date"
         title="完整性矩陣"
         icon={<Grid3x3 size={19} />}
         result={{ ok: true, data: null }}
@@ -386,32 +382,37 @@ export function CompletenessPage({
           </label>
         </div>
         <p className="mb-3 text-xs text-muted">
-          未指定日期時顯示到今天為止的 28 天；範圍最多 {MAX_DAYS}{" "}
-          天。日期是各交易所的當地交易日。
+          預設近 28 天，最多 {MAX_DAYS} 天。日期依交易所當地時間。
         </p>
         {problem && (
           <p role="alert" className="mb-3 text-sm text-danger">
             {problem}
           </p>
         )}
-        <ul
-          aria-label="圖例"
-          className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted"
-        >
-          {(Object.keys(STATE_LABELS) as CompletenessState[])
-            .filter(state => state !== "not_started")
-            .map(state => (
-              <li key={state}>
-                <span aria-hidden="true" className="mr-1 font-mono">
-                  {STATE_SYMBOLS[state]}
-                </span>
-                {STATE_LABELS[state]}
-              </li>
-            ))}
-          <li>數字＝缺漏＋受阻檔數</li>
-          <li>空白＝首次抓取日之前</li>
-          <li>黃框＝計數同步中</li>
-        </ul>
+        <details className="mb-3 text-xs text-muted">
+          <summary className="cursor-pointer">
+            <span className="text-success">● 完整</span>　◑ 未完成　◷ 待補缺　
+            <span className="text-danger">◐ 逾時</span>　全部圖例
+          </summary>
+          <ul
+            aria-label="圖例"
+            className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted"
+          >
+            {(Object.keys(STATE_LABELS) as CompletenessState[])
+              .filter(state => state !== "not_started")
+              .map(state => (
+                <li key={state}>
+                  <span aria-hidden="true" className="mr-1 font-mono">
+                    {STATE_SYMBOLS[state]}
+                  </span>
+                  {STATE_LABELS[state]}
+                </li>
+              ))}
+            <li>數字＝缺漏＋受阻檔數</li>
+            <li>空白＝首次抓取日之前</li>
+            <li>黃框＝計數同步中</li>
+          </ul>
+        </details>
         <QueryStatus
           hasData={data !== undefined}
           pending={query.isFetching}

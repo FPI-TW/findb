@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700&display=swap");
 @import "tailwindcss";
 
 @theme inline {
@@ -15,53 +15,57 @@
   --color-danger: var(--danger);
   --color-danger-ink: var(--danger-ink);
   --color-danger-soft: var(--danger-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
-  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", "Noto Sans TC", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "DM Mono", ui-monospace, monospace;
   --shadow-panel: var(--shadow);
 }
 
 :root {
-  /* Three surface levels (page < card < inset) with borders that stay visible;
-     every text colour keeps at least 4.5:1 on the surfaces it is used on. */
   color-scheme: light;
-  --bg: #e6ebe8;
+  --bg: #f8fafc;
   --surface: #ffffff;
-  --surface-soft: #f1f4f2;
-  --ink: #0f1813;
-  --muted: #4f5c55;
-  --line: #c3ccc6;
-  --line-strong: #86938b;
-  --accent: #0f5a3f;
+  --surface-soft: #f1f5f9;
+  --ink: #0f172a;
+  --muted: #475569;
+  --line: #e2e8f0;
+  --line-strong: #748399;
+  --accent: #4f46e5;
   --accent-ink: #ffffff;
-  --accent-soft: #d7ece1;
-  --danger: #b3261e;
+  --accent-soft: #eef2ff;
+  --success: #047350;
+  --success-soft: #e2f8ef;
+  --danger: #b4232a;
   --danger-ink: #ffffff;
-  --danger-soft: #fbe5e2;
-  --warning: #7f5400;
-  --warning-soft: #f8ecd2;
-  --shadow: 0 1px 2px rgba(15, 30, 22, 0.08), 0 8px 24px rgba(15, 30, 22, 0.08);
+  --danger-soft: #fff1f2;
+  --warning: #924500;
+  --warning-soft: #fff6dc;
+  --shadow: 0 1px 2px rgb(15 23 42 / 4%);
 }
 
 .dark {
   color-scheme: dark;
-  --bg: #090d0b;
-  --surface: #141b17;
-  --surface-soft: #1d2621;
-  --ink: #eef5f0;
-  --muted: #a7b4ab;
-  --line: #34433a;
-  --line-strong: #5b6d62;
-  --accent: #5fd09e;
-  --accent-ink: #06140d;
-  --accent-soft: #173a2b;
-  --danger: #ff8f82;
-  --danger-ink: #2b0a06;
-  --danger-soft: #3d1c19;
-  --warning: #f2bb63;
-  --warning-soft: #3a2b10;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.35);
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface-soft: #253248;
+  --ink: #f1f5f9;
+  --muted: #aab9cd;
+  --line: #384861;
+  --line-strong: #768ba6;
+  --accent: #a5b4fc;
+  --accent-ink: #101936;
+  --accent-soft: #2a365f;
+  --success: #6ee7b7;
+  --success-soft: #143e39;
+  --danger: #fda4af;
+  --danger-ink: #410916;
+  --danger-soft: #502333;
+  --warning: #fcd27c;
+  --warning-soft: #48341c;
+  --shadow: none;
 }
 
 * {
@@ -77,5 +81,27 @@ body {
   margin: 0;
   color: var(--ink);
   background: var(--bg);
-  font-family: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  font-family: "Inter", "Noto Sans TC", ui-sans-serif, system-ui, sans-serif;
+}
+
+body {
+  font-variant-numeric: tabular-nums;
+}
+:where(button, a, summary, [tabindex], input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px;
+}
+:where(button, a, summary, input, select, textarea) {
+  scroll-margin-block: 5rem;
+}
+@media (pointer: coarse) {
+  :where(
+    [data-slot="button"],
+    [data-slot="select-trigger"],
+    [data-slot="input"],
+    summary
+  ) {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }

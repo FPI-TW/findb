@@ -308,14 +308,9 @@ export function UsersPage() {
   )
 
   return (
-    <div className="grid gap-5">
+    <div className="grid gap-3">
       <header>
-        <p className="mb-1 font-mono text-xs font-medium tracking-widest text-accent uppercase">
-          Admin identities
-        </p>
-        <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
-          管理者使用者
-        </h2>
+        <h1 className="text-2xl font-semibold tracking-tight">管理者使用者</h1>
         <p className="mt-2 text-sm text-muted">
           建立具名帳號、分配角色，並管理啟用狀態與臨時密碼。
         </p>

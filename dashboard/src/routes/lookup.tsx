@@ -15,7 +15,7 @@ function LookupRoute() {
   const navigate = Route.useNavigate()
   const updateSearch = useCallback(
     (next: LookupSearch) => {
-      void navigate({ search: next, replace: true })
+      void navigate({ search: next, replace: true, resetScroll: false })
     },
     [navigate]
   )
