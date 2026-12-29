@@ -295,7 +295,6 @@ export function UniverseFeedsPanel({
     <Panel
       className="mb-5"
       title="Universe 名單"
-      eyebrow="Governance"
       icon={<ListChecks size={19} />}
       result={{ ok: true, data: null }}
     >

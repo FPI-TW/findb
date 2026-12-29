@@ -235,15 +235,12 @@ export function CalendarManagementPage({
   const canPublish = role === "owner"
 
   return (
-    <div className="grid gap-5">
+    <div className="grid gap-3">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="mb-1 font-mono text-xs font-medium tracking-widest text-accent uppercase">
-            Market calendar
-          </p>
-          <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
+          <h1 className="text-2xl font-semibold tracking-tight">
             交易日曆管理
-          </h2>
+          </h1>
           <p className="mt-2 text-sm text-muted">
             各市場與年度分開管理；所有匯入均先由後端解析與預覽，再儲存草稿。
           </p>

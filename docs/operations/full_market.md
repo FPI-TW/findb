@@ -57,7 +57,7 @@ Health 輸出不隨失敗成員數成長，避免把同一個 container 的本�
 `delivery_timing` 與診斷輸出輪替掉：
 
 - 每個未完成 plan 以 `failure_counts` 回報各原因的成員數；`failures` 只列範例，整份 health 合計最多 20 筆
-  （`HEALTH_FAILURE_SAMPLES`，由最早的 plan 開始列）。完整的失敗成員由 Dashboard 交付計畫的缺口明細或
+  （`HEALTH_FAILURE_SAMPLES`，由最早的 plan 開始列）。完整的失敗成員由 Dashboard 資料完整性頁的缺口明細或
   Admin `GET /admin/delivery-plans/{plan_id}/summary` 查詢；settlement proof 仍帶該 plan 的完整清單。
 - Cycle 印出的 health 單行上限 16 KB（`HEALTH_LINE_LIMIT_BYTES`）。超過時先拿掉 `failures` 範例，仍超過則只保留
   純量欄位與 `plans_count`／`unresolved_count`／`date_prerequisites_count`／`provider_outages_count`，兩種情況都帶
@@ -100,8 +100,8 @@ Source `execution-config?execution_profile=full_market` 已發布 credential 範
 授權及 provider-work owner／queue 核對；心跳新鮮且 cycle 持續完成可屬正常間歇。心跳過期、
 cycle 沒有完成或授權拒絕時，保留相應證據再判定原因，不能只憑這一組狀態宣告故障或健康。
 
-Dashboard「導入與排程」卡片把「Owner 設定」（desired：已啟用／已停止與 revision）和
-「Runtime 實況」分開顯示，實況依下表由 Admin scheduler 回應推導，並附一句白話說明。
+Dashboard「排程控制」把「Owner 設定」（desired：已啟用／已停止與 revision）和
+「實際狀態」分開顯示。展開排程可看 Runtime 實況與原因，判定依下表。
 門檻取自回應的 `expected_cycle_interval_seconds`（Backend `SCHEDULER_EXPECTED_CYCLE_INTERVAL_SECONDS`，
 預設 30，須與 Fetcher bootstrap `poll_seconds` 一致；
 欄位缺少時 Dashboard 以 30 秒計），心跳過期與 cycle 停滯門檻皆為 3 × 間隔。
@@ -119,8 +119,8 @@ Dashboard「導入與排程」卡片把「Owner 設定」（desired：已啟用�
 | 其他 desired=running | 已啟用但沒有進入 cycle |
 
 授權 re-check 會在 cycle 之間短暫回報 observed=running；只要最近 cycle 已完成，就不算抓取中。
-卡片另以 market-freshness 的持久化 plan 摘要顯示各 feed 當期交易日的 data／expected、blocked
-與狀態，用於辨識 cycle 照常完成但沒有產出的情況；完整成員核對仍在「交付監控」。
+排程明細另以 market-freshness 的持久化 plan 摘要顯示各 feed 當期交易日的 data／expected、blocked
+與狀態，用於辨識 cycle 照常完成但沒有產出的情況；完整成員核對在「資料完整性」。
 
 Backend／Source 暫時不可用時，尚無 active owner 的長駐 runtime 會印出固定的
 `fetcher_source_wait reason=source_unavailable` 並退避重查，不因單次 521 退出。等待期間
@@ -756,7 +756,7 @@ Production 每日執行四條 feed，Serve 查詢見
 [盤中儲存](../architecture/intraday_storage.md#finlab-的盤中資料)。
 
 - **啟用**：四個 dataset 由 migration 建立，和其他 dataset 一樣是啟用狀態（系統沒有「啟用 dataset」的操作；
-  未啟用的 dataset 會讓排程卡片顯示設定錯誤，交付也會被拒收）。部署不會開始抓取：dataset 沒有 baseline 就不會
+  未啟用的 dataset 會讓排程列顯示設定錯誤，交付也會被拒收）。部署不會開始抓取：dataset 沒有 baseline 就不會
   被納入，而第一份 baseline 只能由 Owner 在 Dashboard 的名單頁手動更新產生，排程的名單更新只處理已納入的
   dataset。control 啟動時凍結當下可用的 dataset，所以在 control 執行中才有 baseline 的 dataset，要停止再啟動
   control 才會納入。
@@ -1060,7 +1060,7 @@ AWS 路徑、首次切換、備份與回退下限見 [deployment.md](deployment.
 
 ## Dashboard 與 API
 
-Overview／交付監控只呈現 Full market，沒有執行模式分頁；Dashboard 對 Admin API 固定傳入
+營運概況與交付功能只呈現 Full market，沒有執行模式分頁；Dashboard 對 Admin API 固定傳入
 `execution_profile=full_market`，舊連結的 `profile` 參數會被忽略。頁面呈現數量、缺口、告警、首次日期與啟動狀態。
 API 的 `execution_profile` 參數保留但只接受 `full_market`，其他值回傳 422；未指定時即為 Full market。
 細節見 [dashboard.md](dashboard.md)。
@@ -1393,7 +1393,7 @@ controls，也不回報假 provider failure／no_data。Retryable round 排空�
 兩環境都已切換到 provider work，`PROVIDER_WORK_REQUIRED` 固定為 true、不能關閉，沒有其他相容路徑。
 切換紀錄、migration／import、rollback 下限與 preflight 見
 [deployment](deployment.md#provider-work-切換)，完整契約與新 provider 必要條件見
-[provider work](../architecture/provider_work.md)。交付監控頁會顯示共用 provider queue、active work、順位、
+[provider work](../architecture/provider_work.md)。「供應商佇列」頁會顯示共用 provider queue、active work、順位、
 wait reason、retry／heartbeat；GET projection 不更動 controls、lease 或 audit。
 
 ## 港股個股日線

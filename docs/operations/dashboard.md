@@ -3,14 +3,30 @@
 Dashboard 透過具名 session 與 Admin API 提供監控及授權操作，不直接連線資料庫。
 既有頁面 URL 保持相容，營運台依下列責任分組：
 
-| 分組     | 頁面                             | 用途                                                  |
-| -------- | -------------------------------- | ----------------------------------------------------- |
-| 營運監控 | 導入概況                         | 全市場排程、readiness、Owner 啟停、佇列與 Worker 健康 |
-| 營運監控 | 資料完整性                       | 資料集 × 交易日矩陣、單日缺口明細、帶入回補           |
-| 營運監控 | 交付監控                         | 資料集日期層級告警、Universe 名單、授權歷史回補       |
-| 營運監控 | 資料品質                         | 未解決 DQ 問題及政策資訊                              |
-| 資料稽核 | 修正稽核、改代號、原始資料       | 修正 lineage、改代號紀錄與候選、保留中的 raw payload  |
-| 系統管理 | 交易日曆、API 憑證、管理者使用者 | 日曆治理及身份／憑證管理，依原有角色限制操作          |
+| 分組 | 頁面 |
+| --- | --- |
+| 營運監控 | 營運概況、資料完整性、缺漏告警、供應商佇列、資料品質 |
+| 營運操作 | 排程控制、歷史回補、Universe 名單 |
+| 資料稽核 | 修正稽核、改代號、原始資料 |
+| 系統管理 | 交易日曆、API 憑證、管理者使用者 |
+
+桌機可收合側欄。手機可直接切到概況或缺漏告警，其他功能從選單進入。頁首顯示環境、主題與重新整理，帳號選單提供角色資訊及登出。
+
+## 營運概況與排程控制
+
+- `/dashboard/operations` 先列出排程、當期交付及佇列異常，再按市場顯示各供應商的實況和交付狀態。
+  「查看排程」展開對應排程，「查看缺口」選取資料完整性矩陣中的資料集和交易日。
+  等待下一輪、未到期、預定自動補缺和正常停止本身不列為異常。查詢失敗時先看最後成功時間。
+- `/dashboard/operations/schedulers` 每個排程一列。依序核對實際狀態、Owner 設定及最近一輪。
+  選取排程名稱可展開多列，比對心跳、受阻原因、各 feed 時間與交付進度。網址可用 `scheduler` 指定初始展開的排程。
+  只有 Owner 可使用右側啟停及批次控制。部署前展開部署檢查，確認所有排程的設定與實況均已停止。
+
+## 公開查詢
+
+`/dashboard/lookup` 預設開啟「資料集時間範圍」，可按市場、資料集篩選或清除條件。
+「標的」支援搜尋、排序、分頁與匯出符合條件的 CSV。點代號複製 `MARKET:SYMBOL`，右側箭頭開啟商品明細。
+明細提供端點資料範圍、適用的期貨合約與可展開的 API 範例，可直接複製網址或 curl。
+「恆生指數成分股」提供指數和 HSICS 代碼。Lookup 使用 Serve API，與營運台的管理員權限分開。
 
 ## 資料完整性
 
@@ -33,7 +49,7 @@ Dashboard 透過具名 session 與 Admin API 提供監控及授權操作，不�
   - 空白：首次抓取日之前
   - 有每日計畫的日期，回補寫入會直接更新該計畫的計數，格子照計畫狀態顯示。
 
-  數字是缺漏＋受阻檔數。黃框表示已存計數還在同步，數字可能落後，由交付監控自動補正。
+  數字是缺漏＋受阻檔數。黃框表示已存計數還在同步，數字可能落後，由系統自動補正。
 
 - **讀取方式**：矩陣只讀已存的計畫摘要、分區計數、日曆決策、Twelve Data 補缺請求狀態、已結束的回補 items 與未關閉告警，不在讀取時重新分類計畫
   （API 見 [API 使用指南](../api/api_usage_guide.md)）。
@@ -42,17 +58,18 @@ Dashboard 透過具名 session 與 Admin API 提供監控及授權操作，不�
   - operator／owner 可「帶入回補」，帶著供應商、資料集與日期開啟歷史回補分頁。草稿以 URL 參數 `seed` 傳遞，
     填入表單後立即從 URL 移除，重新載入不會再填一次；仍需預覽、確認與送出才會建立回補。
 - **URL 參數**：`from`、`to`、`market`、`gaps` 與所選格子（`dataset`、`provider`、`date`）。
-  導入概況的 feed 連結帶這三個欄位，直接選取該 feed 的預期日期。
+  營運概況的 feed 連結帶這三個欄位，直接選取該 feed 的預期日期。
 - **說明**：`expected = data + no_data + missing + blocked + unavailable`。正常無資料依後端持久化證據判定；
   無法取得（例如供應商未收錄）不算缺口；清單外有資料是 provider 有提供、但不在凍結清單上的標的，
   已寫入，不計入預期。
 
-## 交付監控
+## 缺漏告警、Universe 名單與歷史回補
 
-入口為 `/dashboard/operations/deliveries`，分為缺漏告警、Universe 名單與歷史回補，預設開啟缺漏告警；
+三個側欄入口共用 `/dashboard/operations/deliveries`，依 `tab` 切換，預設開啟缺漏告警。
 viewer 不顯示歷史回補。舊的計畫分頁連結（`tab=plans`）會帶著 `dataset`、`date` 導向資料完整性頁。
 頁面只呈現 Full market，沒有執行模式分頁；Dashboard 所有請求固定帶 `execution_profile=full_market`。
 
+- 歷史回補預設先顯示紀錄。按「新增回補」或「帶入回補」才展開表單、載入可選範圍。
 - 歷史回補列表只讀各請求的狀態件數（`include_items=false`）；展開某一列時才分頁載入該請求的日期項目，
   每個日期另列出該日期寫入的清單外代碼。
 - 選擇可選成員的資料集（生成的 `INTRADAY_DATASETS` 與 `DAILY_SELECTION_DATASETS`，TAIFEX 以外）時多一個
@@ -75,14 +92,14 @@ viewer 不顯示歷史回補。舊的計畫分頁連結（`tab=plans`）會帶�
   規則見 [Full market](full_market.md)。
 - 同一分頁下方唯讀列出待發布版本，並可檢視相對最近 published release 的新增、移除、欄位變更與未變更成員數；
   個別候選的發布仍由既有 Owner API 治理。
-- 切換分頁會保留本次進入頁面後的回補草稿；重新載入頁面不保留未提交草稿。
+- 在缺漏告警、Universe 名單與歷史回補之間切換會保留回補草稿；重新載入頁面不保留未提交草稿。
   手動與定期更新不改寫草稿、預覽或確認狀態；修改參數或帶入新的告警會取消先前預覽與確認，
   較晚完成的舊預覽也不能授權目前草稿。建立後由回補紀錄刷新顯示已建立請求。
 
 URL 的 `tab=alerts|candidates|backfills`、告警 `p/ps`、Universe 名單分頁的候選清單 `cp/cps`、回補 `bp/bps`
 各自獨立。切換分頁、篩選及換頁可用瀏覽器上一頁／下一頁還原；新篩選會將該清單頁碼重設為 1。
 舊連結帶的 `profile` 參數會被忽略，不報錯也不切換內容。
-完整性矩陣與告警都是唯讀核對，不會啟動抓取，也不會自動建立回補；排程操作仍在導入概況。
+完整性矩陣與告警都是唯讀核對，不會啟動抓取，也不會自動建立回補；排程操作集中在「排程控制」。
 
 ## 改代號
 
@@ -108,7 +125,7 @@ URL 的 `tab=alerts|candidates|backfills`、告警 `p/ps`、Universe 名單分�
 並在固定高度狀態列顯示更新進度。失敗顯示錯誤、最後成功時間與重試；失敗請求不推進成功時間。
 新篩選無快取時使用骨架，避免把上一條件的資料誤當成新結果。
 
-頁首「重新整理」只刷新目前頁面／分頁與必要的選項查詢。概況、資料完整性、DQ、缺漏告警、Universe 名單與候選及
+頁首「重新整理」只刷新目前頁面／分頁與必要的選項查詢。概況、排程控制、供應商佇列、資料完整性、DQ、缺漏告警、Universe 名單與候選及
 回補紀錄每 60 秒更新；隱藏分頁及瀏覽器背景停止輪詢，重新可見時只有超過 60 秒的資料才補刷新。
 稽核、交易日曆、使用者與憑證不定時輪詢，使用手動刷新及操作後失效重取。
 
@@ -148,8 +165,8 @@ URL 的 `tab=alerts|candidates|backfills`、告警 `p/ps`、Universe 名單分�
 
 ## 前端維護契約
 
-- 側邊欄依路徑標示目前頁面，不將 profile、篩選或分頁等查詢參數納入選取比對；
-  導入概況只精確匹配 `/operations`，進入其他營運子頁時不會同時選取概況。
+- 側邊欄依路徑與交付功能的 `tab` 標示目前頁面，不將 profile、篩選或分頁等查詢參數納入選取比對；
+  營運概況只精確匹配 `/operations`，進入其他營運子頁時不會同時選取概況。
 - `OperationsRefreshProvider` 管理可見查詢的 exact keys；資料元件透過
   `useRegisterOperationsQuery(key, enabled)` 註冊，隱藏分頁同時停用查詢及註冊。
   可見性註冊只限制頁首刷新；認證監看涵蓋所有 operations／calendar／admin 查詢，
@@ -166,25 +183,23 @@ URL 的 `tab=alerts|candidates|backfills`、告警 `p/ps`、Universe 名單分�
   `hasData` 根據是否有成功 response，不能以資料列數判斷。
 - 表格初次載入使用共用欄位骨架；已有外部 QueryStatus 時傳入 `refreshingState={null}`，避免重複提示。
   `errorState={null}` 可將錯誤公告交給外部狀態列。表格使用穩定業務 ID，不因輪詢重設展開或頁碼。
-- 概況保留聚合查詢，以具名來源保存各自的錯誤及成功時間；交付四分頁各自查詢，不因任一分頁失敗
+- 概況保留聚合查詢，以具名來源保存各自的錯誤及成功時間；交付功能與供應商佇列各自查詢，不因任一分頁失敗
   而覆蓋其他分頁的有效結果。未顯示的回補編輯器保留本地草稿但停止查詢。
 - 新增非同步頁面時，同步測試空集合重整失敗、快取隔離、隱藏查詢及錯誤恢復。
 
 測試方式見 [testing.md](testing.md)；全市場交付判定與操作邊界見 [full_market.md](full_market.md)。
 
 Overview、freshness、schedulers、plans、alerts 的 Admin API 請求固定帶 `execution_profile=full_market`。
-導入概況只有一個排程區塊與一組 Owner「全部啟動／全部停止」；
-排程卡片分為「Owner 設定」與「Runtime 實況」兩欄，主區另顯示最近一輪 cycle 與當期交付進度；
-Revision、Heartbeat、cycle 原始時間、poll 間隔、凍結範圍、feed readiness 與 control 所屬環境
-收在「詳細」。本次凍結範圍、Feed 就緒狀態、已啟用範圍與尚未納入抓取範圍都可直接複製資料集代碼。
-批次控制區以「N 已啟用 · M 抓取中」計數並顯示可部署總結。
+排程控制和營運概況共用 overview 查詢。批次控制顯示「N 已啟用 · M 抓取中」，可展開部署檢查及被略過的原因。
+Revision、cycle 原始時間、poll 間隔、凍結範圍、feed readiness 與環境收在「技術詳細資料」。
+本次凍結範圍、Feed 就緒狀態、已啟用範圍與尚未納入抓取範圍都可直接複製資料集代碼。
 尚未納入抓取範圍的 feed
 若有 blocker，顯示實際原因；沒有 blocker 則顯示「尚未啟用」，不視為日曆缺漏或資料缺漏。
-啟停成功後，卡片先套用 scheduler 回應，再重新取得 freshness；freshness 的 activation 只對其計算時的
+啟停成功後，排程列先套用 scheduler 回應，再重新取得 freshness；freshness 的 activation 只對其計算時的
 revision 有效，因此重新取得前不會把「已要求執行但尚未啟用」判為設定錯誤。重新取得後若同一
 revision 仍未啟用，才顯示設定錯誤。
 
-FactSet 的排程卡片、批次啟動跳過提示與確認視窗把 `full_market_baseline_missing` 顯示為
+FactSet 的排程明細、批次啟動跳過提示與確認視窗把 `full_market_baseline_missing` 顯示為
 「尚無已發布的 FactSet HKEX baseline」；操作順序見 [FactSet 港股環境啟用](factset_hk.md#環境啟用)。
 其他供應商使用一般 baseline 訊息。
 
@@ -195,13 +210,13 @@ FactSet 的排程卡片、批次啟動跳過提示與確認視窗把 `full_marke
 資料完整性矩陣把「依設定略過」與休市日顯示為休市格（·），不混入 expected、missing、blocked 或 no_data。
 人工回補的 skipped_calendar 顯示「依設定略過」，不算成功 Source run。
 
-交付監控頁的「供應商工作佇列」顯示跨每日抓取／historical／maintenance／rerun 的 provider owner、
+「供應商佇列」頁（`/dashboard/operations/provider-work`）顯示跨每日抓取／historical／maintenance／rerun 的 provider owner、
 FIFO 位置、等待原因、round、not_before、started_at 與 heartbeat。依供應商分頁，各頁標示工作數並只列出該供應商的工作，
 保留原 FIFO 順序；固定分頁來自生成 catalog 的 Source providers（`SOURCE_PROVIDERS`，目前八個現役供應商），
 即使 API 沒有回傳該供應商的未結算工作，仍顯示 `(0)` 與空清單提示。預設選取 `twelve_data`。
 API 回傳的其他供應商仍可動態補入；同一清單也供 Source 憑證表單使用（各供應商的 dataset 來自
 `SOURCE_PROVIDER_DATASETS`，例如 FactSet 僅對應 `hk_equity_eod`）。
-切換供應商不影響下方的交付功能分頁；定期或手動更新保留目前選取的供應商。
+定期或手動更新保留目前選取的供應商。
 資料來自唯讀 Admin `/provider-work`，不包含 lease token；
 初次回應前顯示 loading，使用既有 operations query refresh 註冊與 session query scope。
 
@@ -220,7 +235,7 @@ API 回傳的其他供應商仍可動態補入；同一清單也供 Source 憑�
 
 ### 市場排程顯示
 
-排程卡片依 market 分組，使用 Backend 發布的逐 feed 時間與時區；FinLab equity／ETF
+營運概況依 market 分組，排程控制依 scheduler key 排序，使用 Backend 發布的逐 feed 時間與時區；FinLab equity／ETF
 維持同一 control。Slot 不再顯示或參與分組，API 舊欄位維持相容。
 缺少已發布排程時顯示「尚無發布排程」，不把舊 card-level 時間當作替代設定。
 新 Source credential 的 provider／dataset 選項來自生成 catalog；退役 provider（Shioaji）的 credential

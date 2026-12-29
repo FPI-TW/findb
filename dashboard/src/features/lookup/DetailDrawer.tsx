@@ -171,7 +171,7 @@ export function DetailDrawer({
       />
       <aside
         ref={drawerRef}
-        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-xl flex-col overflow-hidden border-l border-line bg-surface shadow-2xl outline-none"
+        className="fixed inset-y-0 right-0 z-50 flex w-full sm:max-w-xl flex-col overflow-hidden border-l border-line bg-surface shadow-2xl outline-none"
         role="dialog"
         aria-modal="true"
         aria-labelledby="lookup-detail-title"
@@ -180,9 +180,6 @@ export function DetailDrawer({
       >
         <header className="flex items-start justify-between gap-4 border-b border-line p-5">
           <div className="min-w-0">
-            <p className="font-mono text-xs tracking-widest text-accent uppercase">
-              Instrument
-            </p>
             <h2
               id="lookup-detail-title"
               className="mt-1 truncate text-xl font-semibold"
@@ -201,17 +198,14 @@ export function DetailDrawer({
             <X />
           </Button>
         </header>
-        <div className="flex-1 space-y-6 overflow-y-auto p-5">
+        <div className="flex-1 space-y-4 divide-y divide-line overflow-y-auto overscroll-contain p-4 [&>section]:pb-4">
           <section aria-labelledby="lookup-meta-heading">
             <h3 id="lookup-meta-heading" className="mb-3 text-sm font-semibold">
               基本資訊
             </h3>
-            <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
               {meta.map(([label, value]) => (
-                <div
-                  key={label ?? "meta"}
-                  className="rounded-lg bg-surface-soft px-3 py-2"
-                >
+                <div key={label ?? "meta"} className="min-w-0 last:col-span-2">
                   <dt className="text-xs text-muted">{label}</dt>
                   <dd className="mt-1 break-all font-mono text-sm">
                     {value ?? "—"}

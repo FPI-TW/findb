@@ -4,6 +4,15 @@ import { useServerFn } from "@tanstack/react-start"
 import {
   Archive,
   ArrowRightLeft,
+  Bell,
+  ListChecks,
+  Layers,
+  CalendarRange,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Menu,
+  X,
+  UserRound,
   CalendarClock,
   CheckCircle2,
   Clock3,
@@ -18,7 +27,9 @@ import {
   TriangleAlert,
   Users,
 } from "lucide-react"
-import { useCallback, type ReactNode } from "react"
+import { createPortal } from "react-dom"
+import { Dialog, DropdownMenu } from "radix-ui"
+import { useState, useEffect, useCallback, type ReactNode } from "react"
 import { DatasetLabel } from "../../components/DatasetLabel"
 import { ContentSkeleton, QueryStatus } from "../../components/AsyncState"
 import { OperationsRefreshProvider } from "../../components/OperationsRefresh"
@@ -188,21 +199,16 @@ export function Metric({
 }
 
 export function PageIntro({
-  eyebrow,
   title,
   description,
 }: {
-  eyebrow: string
   title: string
-  description: string
+  description?: string
 }) {
   return (
-    <header className="mb-5">
-      <p className="mb-1 font-mono text-xs font-medium tracking-widest text-accent uppercase">
-        {eyebrow}
-      </p>
-      <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{title}</h2>
-      <p className="mt-2 text-sm text-muted">{description}</p>
+    <header className="mb-3">
+      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      {description && <p className="mt-1 text-sm text-muted">{description}</p>}
     </header>
   )
 }
@@ -240,7 +246,6 @@ export function EmptyState({ children }: { children: ReactNode }) {
 
 export function Panel({
   title,
-  eyebrow,
   icon,
   result,
   loading = false,
@@ -248,7 +253,6 @@ export function Panel({
   children,
 }: {
   title: string
-  eyebrow: string
   icon: ReactNode
   result: PanelResult<unknown> | null
   loading?: boolean
@@ -256,15 +260,12 @@ export function Panel({
   children: ReactNode
 }) {
   return (
-    <Card className={cn("gap-0 p-5", className)}>
+    <Card className={cn("gap-0 p-3 sm:p-4", className)}>
       <CardHeader className="mb-4 flex grid-cols-none flex-row items-center gap-3 px-0">
-        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+        <span className="inline-flex size-5 shrink-0 items-center justify-center text-accent">
           {icon}
         </span>
         <div>
-          <p className="mb-1 font-mono text-xs font-medium tracking-widest text-accent uppercase">
-            {eyebrow}
-          </p>
           <CardTitle asChild className="text-base tracking-tight">
             <h2>{title}</h2>
           </CardTitle>
@@ -320,63 +321,123 @@ export function OperationsDashboardStatus({
 }
 
 const navigation = [
-  { to: "/operations", label: "導入概況", icon: Gauge, exact: true },
   {
-    to: "/operations/completeness",
-    label: "資料完整性",
-    icon: Grid3x3,
-    exact: false,
+    group: "營運監控",
+    items: [
+      { to: "/operations", label: "營運概況", icon: Gauge },
+      { to: "/operations/completeness", label: "資料完整性", icon: Grid3x3 },
+      {
+        to: "/operations/deliveries",
+        tab: "alerts",
+        label: "缺漏告警",
+        icon: Bell,
+      },
+      {
+        to: "/operations/provider-work",
+        label: "供應商佇列",
+        icon: ListChecks,
+      },
+      { to: "/operations/quality", label: "資料品質", icon: ShieldCheck },
+    ],
   },
   {
-    to: "/operations/deliveries",
-    label: "交付監控",
-    icon: Clock3,
-    exact: false,
+    group: "營運操作",
+    items: [
+      { to: "/operations/schedulers", label: "排程控制", icon: CalendarClock },
+      {
+        to: "/operations/deliveries",
+        tab: "backfills",
+        label: "歷史回補",
+        icon: Clock3,
+      },
+      {
+        to: "/operations/deliveries",
+        tab: "candidates",
+        label: "Universe 名單",
+        icon: Layers,
+      },
+    ],
   },
   {
-    to: "/operations/quality",
-    label: "資料品質",
-    icon: ShieldCheck,
-    exact: false,
+    group: "資料稽核",
+    items: [
+      { to: "/operations/corrections", label: "修正稽核", icon: Archive },
+      {
+        to: "/operations/symbol-changes",
+        label: "改代號",
+        icon: ArrowRightLeft,
+      },
+      { to: "/operations/raw-payloads", label: "原始資料", icon: Search },
+    ],
   },
   {
-    to: "/operations/corrections",
-    label: "修正稽核",
-    icon: Archive,
-    exact: false,
-  },
-  {
-    to: "/operations/symbol-changes",
-    label: "改代號",
-    icon: ArrowRightLeft,
-    exact: false,
-  },
-  {
-    to: "/operations/raw-payloads",
-    label: "原始資料",
-    icon: Search,
-    exact: false,
-  },
-  {
-    to: "/operations/calendars",
-    label: "交易日曆",
-    icon: CalendarClock,
-    exact: false,
-  },
-  {
-    to: "/operations/credentials",
-    label: "API 憑證",
-    icon: KeyRound,
-    exact: false,
-  },
-  {
-    to: "/operations/users",
-    label: "管理者使用者",
-    icon: Users,
-    exact: false,
-    ownerOnly: true,
+    group: "系統管理",
+    items: [
+      { to: "/operations/calendars", label: "交易日曆", icon: CalendarRange },
+      { to: "/operations/credentials", label: "API 憑證", icon: KeyRound },
+      { to: "/operations/users", label: "管理者使用者", icon: Users },
+    ],
   },
 ] as const
+
+function OperationsNavigation({
+  role,
+  compact = false,
+  close,
+}: {
+  role: AdminRole
+  compact?: boolean
+  close?: () => void
+}) {
+  return (
+    <nav aria-label="營運資料分類" className="divide-y divide-line">
+      {navigation.map(({ group, items }) => (
+        <section key={group} className="space-y-0.5 py-2">
+          <h2
+            className={
+              compact ? "sr-only" : "px-3 py-1 text-xs font-semibold text-muted"
+            }
+          >
+            {group}
+          </h2>
+          {items.map(item => {
+            if (item.to === "/operations/users" && !canViewUsers(role))
+              return null
+            if ("tab" in item && item.tab === "backfills" && role === "viewer")
+              return null
+            const Icon = item.icon
+            return (
+              <Link
+                key={item.label}
+                to={item.to}
+                search={
+                  "tab" in item
+                    ? prev => ({
+                        ...("tab" in prev ? prev : {}),
+                        tab: item.tab,
+                        seed: "",
+                      })
+                    : {}
+                }
+                activeOptions={{ exact: true, includeSearch: "tab" in item }}
+                onClick={close}
+                title={item.label}
+                aria-label={item.label}
+                className={cn(
+                  "flex min-h-11 items-center gap-3 rounded-md px-3 text-sm font-medium text-muted hover:bg-surface-soft aria-[current=page]:bg-accent-soft aria-[current=page]:font-semibold aria-[current=page]:text-accent lg:min-h-9",
+                  compact && "justify-center"
+                )}
+              >
+                <Icon size={17} aria-hidden />
+                {!compact && item.label}
+              </Link>
+            )
+          })}
+        </section>
+      ))}
+    </nav>
+  )
+}
 
 function OperationsLayoutContent({
   username,
@@ -397,94 +458,131 @@ function OperationsLayoutContent({
     await navigate({ to: "/login" })
   }
 
+  const [compact, setCompact] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [tools, setTools] = useState<HTMLElement | null>(null)
+  useEffect(() => setTools(document.getElementById("operations-tools")), [])
   return (
-    <main className="mx-auto w-full max-w-screen-2xl px-3 py-6 sm:px-5 sm:py-9 sm:pb-16">
-      <section className="grid grid-cols-1 items-end gap-6 px-1 pt-3 pb-6 lg:grid-cols-2 lg:gap-12">
-        <div>
-          <p className="mb-1 font-mono text-xs font-medium tracking-widest text-accent uppercase">
-            FinDB Operations / Governed access
-          </p>
-          <h1 className="my-2.5 text-4xl leading-none tracking-tighter sm:text-5xl">
-            資料導入營運台
-          </h1>
-          <p className="m-0 max-w-2xl text-base text-muted">
-            依資料類別檢查導入穩定度、完整性、品質與稽核紀錄。
-          </p>
-        </div>
-        <Card className="flex-col items-stretch justify-between gap-5 p-4 sm:flex-row sm:items-center">
-          <div className="grid gap-1">
-            <span className="text-xs text-muted">已登入</span>
-            <strong className="font-mono">{username}</strong>
-            <small className="text-xs text-muted">{role}</small>
-          </div>
-          <div className="flex flex-col items-stretch gap-2 sm:flex-row">
+    <main className="mx-auto w-full max-w-screen-2xl flex-1 px-3 pb-8 sm:px-5">
+      {tools &&
+        createPortal(
+          <>
             <Button
-              type="button"
+              title="重新整理"
+              aria-label="重新整理"
+              size="icon-lg"
+              variant="ghost"
               onClick={() => void refresh()}
               disabled={pending}
             >
-              <RefreshCw className={pending ? "animate-spin" : ""} size={17} />
-              重新整理
+              <RefreshCw
+                className={pending ? "motion-safe:animate-spin" : ""}
+              />
             </Button>
-            <Button
-              variant="secondary"
-              type="button"
-              onClick={() => void signOut()}
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <Button
+                  variant="ghost"
+                  aria-label="帳號選單"
+                  className="gap-2 px-2"
+                >
+                  <UserRound />
+                  <span className="hidden max-w-32 truncate md:inline">
+                    {username}
+                  </span>
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content
+                  align="end"
+                  sideOffset={6}
+                  className="z-50 min-w-44 rounded-lg border border-line bg-surface p-1 text-sm shadow-lg"
+                >
+                  <DropdownMenu.Label className="border-b border-line px-3 py-2">
+                    {username} · {role}
+                  </DropdownMenu.Label>
+                  <DropdownMenu.Item
+                    onSelect={() => void signOut()}
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 outline-none data-highlighted:bg-accent-soft"
+                  >
+                    <LogOut size={16} />
+                    登出
+                  </DropdownMenu.Item>
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+          </>,
+          tools
+        )}
+      <div className="flex items-center gap-2 border-b border-line py-2 text-sm lg:hidden">
+        <Dialog.Root open={open} onOpenChange={setOpen}>
+          <Dialog.Trigger asChild>
+            <Button variant="ghost">
+              <Menu />
+              選單
+            </Button>
+          </Dialog.Trigger>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40" />
+            <Dialog.Content
+              aria-describedby={undefined}
+              className="fixed inset-y-0 left-0 z-50 w-72 max-w-full overflow-y-auto bg-surface p-3"
             >
-              <LogOut size={16} />
-              登出
-            </Button>
-          </div>
-        </Card>
-      </section>
-
-      <div className="grid gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] lg:items-start">
-        <aside className="min-w-0 lg:sticky lg:top-21">
-          <nav
-            className="flex gap-1 overflow-x-auto rounded-xl border border-line bg-surface p-2 shadow-sm lg:flex-col lg:overflow-visible"
-            aria-label="營運資料分類"
+              <div className="flex items-center justify-between">
+                <Dialog.Title className="font-semibold">營運台</Dialog.Title>
+                <Dialog.Close asChild>
+                  <Button variant="ghost" aria-label="關閉選單">
+                    <X />
+                  </Button>
+                </Dialog.Close>
+              </div>
+              <OperationsNavigation role={role} close={() => setOpen(false)} />
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+        <Link
+          to="/operations"
+          activeOptions={{ exact: true }}
+          className="rounded-md px-3 py-3 aria-[current=page]:bg-accent-soft aria-[current=page]:text-accent"
+        >
+          概況
+        </Link>
+        <Link
+          to="/operations/deliveries"
+          search={{ tab: "alerts" }}
+          className="rounded-md px-3 py-3 aria-[current=page]:bg-accent-soft aria-[current=page]:text-accent"
+        >
+          缺漏告警
+        </Link>
+      </div>
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-6 lg:items-start",
+          compact
+            ? "lg:grid-cols-[4rem_minmax(0,1fr)]"
+            : "lg:grid-cols-[13rem_minmax(0,1fr)]"
+        )}
+      >
+        <aside className="sticky top-15 hidden max-h-[calc(100dvh-4rem)] overflow-y-auto border-r border-line py-2 pr-3 lg:block">
+          <Button
+            className="w-full justify-start"
+            variant="ghost"
+            size="sm"
+            aria-label={compact ? "展開側欄" : "收合側欄"}
+            onClick={() => setCompact(!compact)}
           >
-            {navigation
-              .filter(
-                item =>
-                  !("ownerOnly" in item) ||
-                  !item.ownerOnly ||
-                  canViewUsers(role)
-              )
-              .map((item, index) => {
-                const Icon = item.icon
-                return (
-                  <div key={item.to} className="shrink-0">
-                    {[0, 4, 6].includes(index) && (
-                      <p className="hidden px-3 pt-3 pb-1 text-xs font-medium text-muted lg:block">
-                        {index === 0
-                          ? "營運監控"
-                          : index === 4
-                            ? "資料稽核"
-                            : "系統管理"}
-                      </p>
-                    )}
-                    <Link
-                      to={item.to}
-                      activeOptions={{
-                        exact: item.exact,
-                        includeSearch: false,
-                      }}
-                      activeProps={{
-                        className:
-                          "bg-accent-soft text-accent ring-1 ring-accent/20",
-                      }}
-                      className="inline-flex w-full min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-bold whitespace-nowrap text-muted transition-colors hover:bg-surface-soft hover:text-ink focus-visible:ring-3 focus-visible:ring-accent/20 focus-visible:outline-none"
-                    >
-                      <Icon className="size-4" aria-hidden="true" />
-                      {item.label}
-                    </Link>
-                  </div>
-                )
-              })}
-          </nav>
+            {compact ? (
+              <PanelLeftOpen />
+            ) : (
+              <>
+                <PanelLeftClose />
+                收合側欄
+              </>
+            )}
+          </Button>
+          <OperationsNavigation role={role} compact={compact} />
         </aside>
-        <div className="min-w-0">
+        <div className="min-w-0 pt-4 lg:pt-6">
           <Outlet />
         </div>
       </div>
@@ -529,13 +627,13 @@ export const STATUS_LABELS: Record<FreshnessStatus, string> = {
 }
 
 export function freshnessVariant(status: FreshnessStatus) {
-  if (status === "fresh") return "default" as const
+  if (status === "fresh") return "success" as const
   if (
     status === "not_due" ||
     status === "partial" ||
     status === "pending_complement"
   )
-    return "warning" as const
+    return "secondary" as const
   return "destructive" as const
 }
 

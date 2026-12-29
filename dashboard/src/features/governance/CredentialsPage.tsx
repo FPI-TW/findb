@@ -425,14 +425,9 @@ export function CredentialsPage({
   const credentialsError = credentialsQuery.error
 
   return (
-    <div className="grid gap-5">
+    <div className="grid gap-3">
       <header>
-        <p className="mb-1 font-mono text-xs font-medium tracking-widest text-accent uppercase">
-          Credential governance
-        </p>
-        <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
-          API Credentials
-        </h2>
+        <h1 className="text-2xl font-semibold tracking-tight">API 憑證</h1>
         <p className="mt-2 text-sm text-muted">
           集中確認用途、owner、生命週期、使用狀態，並安全增發與輪替。
         </p>

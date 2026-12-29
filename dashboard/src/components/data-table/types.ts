@@ -22,6 +22,8 @@ export type DataTableColumnMeta = {
   align?: "left" | "center" | "right"
   /** Allow cell contents to wrap instead of staying on one line. */
   wrap?: boolean
+  /** Span both columns in the stacked mobile layout. */
+  mobileWide?: boolean
   /** Keep this column visible while the table viewport scrolls horizontally. */
   pin?: "left" | "right"
 }
@@ -97,6 +99,8 @@ export type DataTableProps<TData extends RowData> = {
   tableClassName?: string
   /** Fill the viewport when column content is narrower, while preserving horizontal overflow. */
   fillAvailableWidth?: boolean
+  /** Stack labelled values on small screens for non-sortable lists. */
+  stackOnMobile?: boolean
   "aria-busy"?: boolean
 }
 

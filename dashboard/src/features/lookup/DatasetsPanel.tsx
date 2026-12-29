@@ -8,13 +8,7 @@ import { DataTable } from "../../components/data-table"
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert"
 import { Badge } from "../../components/ui/badge"
 import { Button } from "../../components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "../../components/ui/card"
+import { Card, CardContent } from "../../components/ui/card"
 import { Label } from "../../components/ui/label"
 import {
   Select,
@@ -56,7 +50,7 @@ function FilterSelect({
   onChange: (value: string) => void
 }) {
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger id={id} size="sm">
@@ -79,33 +73,22 @@ function FilterSelect({
 
 const columns: ColumnDef<ServeDataset, unknown>[] = [
   {
-    accessorKey: "market",
-    header: "市場",
-    cell: ({ row }) => row.original.market,
-  },
-  {
     accessorKey: "dataset_key",
     header: "資料集",
-    meta: { minWidth: 220, wrap: true },
+    meta: { minWidth: 270, wrap: true, mobileWide: true },
     cell: ({ row }) => <DatasetLabel datasetKey={row.original.dataset_key} />,
+  },
+  {
+    accessorKey: "market",
+    header: "市場",
+    meta: { width: 90 },
+    cell: ({ row }) => row.original.market,
   },
   {
     accessorKey: "interval",
     header: "頻率",
+    meta: { width: 90 },
     cell: ({ row }) => row.original.interval,
-  },
-  {
-    accessorKey: "operation_id",
-    header: "API 端點",
-    meta: { minWidth: 220 },
-    cell: ({ row }) => (
-      <div>
-        <code className="text-xs">
-          {OPERATION_PATHS[row.original.operation_id] ?? "—"}
-        </code>
-        <div className="text-xs text-muted">{row.original.operation_id}</div>
-      </div>
-    ),
   },
   {
     id: "start",
@@ -128,10 +111,20 @@ const columns: ColumnDef<ServeDataset, unknown>[] = [
     ),
   },
   {
+    accessorKey: "availability",
+    header: "狀態",
+    cell: ({ row }) =>
+      row.original.availability === "available" ? (
+        <Badge variant="success">有資料</Badge>
+      ) : (
+        <Badge variant="outline">尚無資料</Badge>
+      ),
+  },
+  {
     id: "instruments",
     header: "標的數",
     accessorFn: row => row.coverage.instrument_count,
-    meta: { align: "right" },
+    meta: { width: 100, align: "right" },
     // Market totals are not per instrument.
     cell: ({ row }) =>
       row.original.data_kind === "institutional_flow_summary"
@@ -139,14 +132,17 @@ const columns: ColumnDef<ServeDataset, unknown>[] = [
         : row.original.coverage.instrument_count.toLocaleString(),
   },
   {
-    accessorKey: "availability",
-    header: "狀態",
-    cell: ({ row }) =>
-      row.original.availability === "available" ? (
-        <Badge variant="secondary">有資料</Badge>
-      ) : (
-        <Badge variant="outline">尚無資料</Badge>
-      ),
+    accessorKey: "operation_id",
+    header: "API 端點",
+    meta: { minWidth: 220, mobileWide: true },
+    cell: ({ row }) => (
+      <div>
+        <code className="text-xs">
+          {OPERATION_PATHS[row.original.operation_id] ?? "—"}
+        </code>
+        <div className="text-xs text-muted">{row.original.operation_id}</div>
+      </div>
+    ),
   },
 ]
 
@@ -178,16 +174,8 @@ export function DatasetsPanel({ active }: { active: boolean }) {
 
   return (
     <Card className="gap-0 py-0">
-      <CardHeader className="border-b border-line px-4 py-4 sm:px-5">
-        <CardTitle>資料集時間範圍</CardTitle>
-        <CardDescription className="mt-1">
-          各資料集已儲存的最早與最新交易日（交易所當地日期），即該端點可查詢的
-          start_date／end_date
-          範圍；為所有標的合計的範圍，單一標的的範圍請在「標的」分頁查看。最早交易日是目前已回補到的最早日期，歷史回補持續進行，這個日期會隨之往前。
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4 px-4 py-4 sm:px-5">
-        <div className="grid gap-3 sm:grid-cols-2">
+      <CardContent className="space-y-3 p-3 sm:p-4">
+        <div className="grid grid-cols-[1fr_2fr] items-end gap-3 sm:grid-cols-[10rem_minmax(0,22rem)_auto]">
           <FilterSelect
             id="lookup-dataset-market"
             label="市場"
@@ -209,7 +197,40 @@ export function DatasetsPanel({ active }: { active: boolean }) {
             }))}
             onChange={setDataset}
           />
+          <Button
+            className="col-span-2 h-9 justify-self-end max-sm:disabled:hidden sm:col-auto sm:justify-self-start"
+            variant="ghost"
+            disabled={market === ALL && dataset === ALL}
+            onClick={() => {
+              setMarket(ALL)
+              setDataset(ALL)
+            }}
+          >
+            清除條件
+          </Button>
         </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-sm">
+          <strong className="font-semibold">
+            {query.data ? `共 ${rows.length} 個資料集` : "資料集"}
+          </strong>
+          <span className="text-xs text-muted">
+            交易日採交易所當地日期，涵蓋所有標的。最早日期會隨回補更新。
+          </span>
+        </div>
+        {query.isError && query.data && (
+          <Alert variant="destructive">
+            <AlertTitle>更新失敗，保留上次資料</AlertTitle>
+            <AlertDescription>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void query.refetch()}
+              >
+                重試
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
         {query.isPending ? (
           <div role="status" aria-live="polite" className="space-y-2">
             <span className="sr-only">正在載入資料集</span>
@@ -217,7 +238,7 @@ export function DatasetsPanel({ active }: { active: boolean }) {
               <Skeleton key={index} className="h-9 w-full" />
             ))}
           </div>
-        ) : query.isError ? (
+        ) : query.isError && !query.data ? (
           <Alert variant="destructive">
             <Database />
             <AlertTitle>無法載入資料集</AlertTitle>
@@ -235,6 +256,8 @@ export function DatasetsPanel({ active }: { active: boolean }) {
           </Alert>
         ) : (
           <DataTable
+            stackOnMobile
+            fillAvailableWidth
             ariaLabel="資料集時間範圍"
             caption="資料集時間範圍"
             columns={columns}

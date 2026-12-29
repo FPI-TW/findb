@@ -1,4 +1,5 @@
-import { Clipboard, Terminal } from "lucide-react"
+import { useState } from "react"
+import { Clipboard, Terminal, ChevronDown } from "lucide-react"
 
 import { Button } from "../../components/ui/button"
 import type { ApiExample } from "./examples"
@@ -20,6 +21,7 @@ export function ApiExamples({
   examples: ApiExample[]
   onCopied: (message: string) => void
 }) {
+  const [expanded, setExpanded] = useState<string[]>([])
   async function copy(value: string, label: string) {
     try {
       await navigator.clipboard.writeText(value)
@@ -56,12 +58,29 @@ export function ApiExamples({
             className="rounded-lg bg-surface-soft px-3 py-2"
           >
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <p className="text-sm">
+              <button
+                type="button"
+                aria-expanded={expanded.includes(example.operationId)}
+                className="flex cursor-pointer items-center gap-1 text-sm font-semibold"
+                onClick={() =>
+                  setExpanded(prev =>
+                    prev.includes(example.operationId)
+                      ? prev.filter(id => id !== example.operationId)
+                      : [...prev, example.operationId]
+                  )
+                }
+              >
+                <ChevronDown
+                  size={15}
+                  className={
+                    expanded.includes(example.operationId) ? "rotate-180" : ""
+                  }
+                />
                 {example.title}{" "}
                 <code className="text-xs text-muted">
                   {example.operationId}
                 </code>
-              </p>
+              </button>
               <div className="flex gap-1">
                 <Button
                   type="button"
@@ -85,12 +104,14 @@ export function ApiExamples({
                 </Button>
               </div>
             </div>
-            <code className="mt-1 block font-mono text-xs break-all">
-              GET {example.path}
-            </code>
-            {example.note && (
-              <p className="mt-1 text-xs text-muted">{example.note}</p>
-            )}
+            <div hidden={!expanded.includes(example.operationId)}>
+              <code className="mt-1 block font-mono text-xs break-all">
+                GET {example.path}
+              </code>
+              {example.note && (
+                <p className="mt-1 text-xs text-muted">{example.note}</p>
+              )}
+            </div>
           </li>
         ))}
       </ul>

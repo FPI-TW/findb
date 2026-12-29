@@ -91,13 +91,11 @@ export function CorrectionsPage({
   return (
     <>
       <PageIntro
-        eyebrow="Audit trail"
         title="修正稽核"
         description="檢視 canonical 資料近期的人工修正紀錄。"
       />
       <OperationsDashboardStatus state={state} />
       <Panel
-        eyebrow="Recent corrections"
         title="近期修正"
         icon={<Archive size={19} />}
         result={{ ok: true, data: null }}

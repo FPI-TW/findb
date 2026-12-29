@@ -275,9 +275,11 @@ const monthItemColumns: ColumnDef<BackfillItem, unknown>[] = [
 ]
 
 function BackfillItemsTable({
+  active,
   requestId,
   month = false,
 }: {
+  active: boolean
   requestId: string
   month?: boolean
 }) {
@@ -290,9 +292,10 @@ function BackfillItemsTable({
     scope,
     requestId,
   ] as const
-  useRegisterOperationsQuery(queryKey, true)
+  useRegisterOperationsQuery(queryKey, active)
   const items = useQuery({
     ...manualQueryOptions,
+    enabled: active,
     queryKey,
     queryFn: () => load({ data: { requestId, page: 1, pageSize: 500 } }),
   })
@@ -411,13 +414,14 @@ export function HistoricalBackfillsPanel({
   active?: boolean
   seed?: BackfillSeed | undefined
 } = {}) {
+  const [editing, setEditing] = useState(false)
   const query = useDeliveryResource(
     { resource: "backfills", page: search.bp, pageSize: search.bps },
     active && role !== "viewer"
   )
   const scopesQuery = useDeliveryResource(
     { resource: "scopes", page: 1, pageSize: 25 },
-    active && role !== "viewer"
+    active && editing && role !== "viewer"
   )
   const backfills =
     query.data?.resource === "backfills"
@@ -604,6 +608,7 @@ export function HistoricalBackfillsPanel({
   }, [])
   useEffect(() => {
     if (!seed) return
+    setEditing(true)
     setBackfillDraft({
       provider: seed.source,
       dataset: seed.dataset_key,
@@ -655,23 +660,38 @@ export function HistoricalBackfillsPanel({
         label="回補紀錄"
         onRetry={() => void query.refetch({ cancelRefetch: false })}
       />
-      <QueryStatus
-        hasData={scopesQuery.data !== undefined}
-        pending={scopesQuery.isFetching}
-        error={scopesQuery.error}
-        updatedAt={scopesQuery.dataUpdatedAt}
-        label="回補範圍"
-        onRetry={() => void scopesQuery.refetch({ cancelRefetch: false })}
-      />
       {role !== "viewer" && (
         <Panel
-          className="mt-5"
-          eyebrow="Historical"
+          className="mt-1"
           title="供應商歷史回補"
           icon={<Clock3 size={19} />}
           result={{ ok: true, data: null }}
         >
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">回補請求紀錄</h3>
+            <Button
+              type="button"
+              size="sm"
+              aria-expanded={editing}
+              aria-controls="backfill-editor"
+              onClick={() => setEditing(!editing)}
+            >
+              {editing ? "收合回補表單" : "新增回補"}
+            </Button>
+          </div>
+          {editing && (
+            <QueryStatus
+              hasData={scopesQuery.data !== undefined}
+              pending={scopesQuery.isFetching}
+              error={scopesQuery.error}
+              updatedAt={scopesQuery.dataUpdatedAt}
+              label="回補範圍"
+              onRetry={() => void scopesQuery.refetch({ cancelRefetch: false })}
+            />
+          )}
           <form
+            hidden={!editing}
+            id="backfill-editor"
             className="mb-6 overflow-hidden rounded-xl border border-line bg-surface"
             onSubmit={event => {
               event.preventDefault()
@@ -707,6 +727,8 @@ export function HistoricalBackfillsPanel({
                 },
               })
                 .then(() => {
+                  setEditing(false)
+                  invalidatePreview()
                   updateSearch(current => ({ ...current, bp: 1 }))
                   return refresh()
                 })
@@ -1128,12 +1150,7 @@ export function HistoricalBackfillsPanel({
               </div>
             </section>
           </form>
-          <div className="mb-3">
-            <h3 className="m-0 text-sm font-bold text-ink">回補請求紀錄</h3>
-            <p className="mt-1 mb-0 text-xs text-muted">
-              追蹤已建立請求的日期、執行狀態與 run ID。
-            </p>
-          </div>
+
           <DataTable
             ariaLabel="回補請求紀錄"
             columns={backfillColumns}
@@ -1149,6 +1166,7 @@ export function HistoricalBackfillsPanel({
               <div className="space-y-2">
                 <DatasetLabel datasetKey={original.dataset_key} copyable />
                 <BackfillItemsTable
+                  active={active}
                   requestId={original.request_id}
                   month={original.granularity === "month"}
                 />

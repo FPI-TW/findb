@@ -53,6 +53,8 @@ const TEXT_PAIRS: [string, string][] = [
   ["danger", "surface"],
   ["danger", "danger-soft"],
   ["danger-ink", "danger"],
+  ["success", "success-soft"],
+  ["success", "surface"],
   ["warning", "surface"],
   ["warning", "warning-soft"],
 ]

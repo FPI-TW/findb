@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import {
   Clipboard,
+  ChevronRight,
   Database,
   Download,
   RefreshCw,
@@ -24,7 +25,6 @@ import { Button } from "../../components/ui/button"
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "../../components/ui/card"
@@ -120,7 +120,7 @@ function SelectField({
   onChange: (value: string) => void
 }) {
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger id={id} size="sm">
@@ -153,10 +153,16 @@ export function LookupPage({
   const [announcement, setAnnouncement] = useState("")
   const restoredPreferences = useRef(false)
 
+  // Opening a drawer must not replace the list or unmount the focused trigger.
+  const { ds, q, m, ac, st, sb, sd, ps, p } = search
+  const listSearch = useMemo(
+    () => ({ ds, q, m, ac, st, sb, sd, ps, p, id: "" }),
+    [ds, q, m, ac, st, sb, sd, ps, p]
+  )
   const lookupQuery = useQuery({
     // The detail drawer uses the page already fetched. Its id is not an API filter.
-    queryKey: ["lookup", { ...search, id: "" }],
-    queryFn: ({ signal }) => loadLookupPage(search, signal),
+    queryKey: ["lookup", listSearch],
+    queryFn: ({ signal }) => loadLookupPage(listSearch, signal),
     enabled: search.ds === "instruments",
   })
 
@@ -217,11 +223,26 @@ export function LookupPage({
       id: column.key,
       accessorFn: (item: LookupItem) =>
         (item as unknown as Record<string, unknown>)[column.key],
-      header: column.label,
+      header: {
+        market: "市場",
+        symbol: "代號",
+        name: "名稱",
+        asset_class: "類別",
+        currency: "幣別",
+        eod_first_date: "日 K 起日",
+        eod_latest_date: "日 K 最新",
+        eod_latest_close: "收盤價",
+        intraday_first_date: "盤中起日",
+        intraday_latest_date: "盤中最新",
+        status: "狀態",
+      }[column.key],
       enableSorting: column.sortable !== false,
       meta: {
-        minWidth:
-          column.key === "name" ? 160 : column.key === "symbol" ? 132 : 104,
+        ...(column.key === "market"
+          ? { width: 76 }
+          : column.key === "symbol"
+            ? { width: 108 }
+            : { minWidth: column.key === "name" ? 140 : 104 }),
         ...(column.type === "number" ? { align: "right" as const } : {}),
       },
       cell: ({ row }: { row: { original: LookupItem } }) => {
@@ -232,11 +253,7 @@ export function LookupPage({
           return (
             <button
               type="button"
-              className={
-                column.key === "symbol"
-                  ? "inline-flex items-center gap-1 font-sans font-bold tracking-wide text-accent hover:underline"
-                  : "inline-flex items-center gap-1 font-mono font-semibold text-accent hover:underline"
-              }
+              className="inline-flex min-h-8 items-center gap-1 font-semibold text-accent hover:underline pointer-coarse:min-h-11"
               aria-label={`複製 ${String(copyValue ?? "")}`}
               title={`複製 ${String(copyValue ?? "")}`}
               onClick={() => void copyIdentifier(copyValue, "MARKET:SYMBOL")}
@@ -247,7 +264,7 @@ export function LookupPage({
           )
         }
         return column.type === "status" ? (
-          <Badge variant={value === "active" ? "secondary" : "outline"}>
+          <Badge variant={value === "active" ? "success" : "secondary"}>
             {value}
           </Badge>
         ) : (
@@ -262,28 +279,28 @@ export function LookupPage({
         id: "detail",
         header: "詳細",
         enableSorting: false,
-        meta: { width: 76, pin: "right", align: "center" },
+        meta: { width: 60, pin: "right", align: "center" },
         cell: ({ row }: { row: { original: LookupItem } }) => {
           const id = row.original.instrument_id
           const title = row.original.symbol || id
           return (
             <Button
               type="button"
-              size="icon-xs"
+              size="icon-sm"
               variant="ghost"
               // Sits on the row's first text line, like the other cells.
               className="-my-1"
               aria-label={`查看 ${title} 詳情`}
               title={`查看 ${title} 詳情`}
-              onClick={() => patchSearch({ id })}
+              onClick={() => updateSearch({ ...listSearch, id })}
             >
-              <Search aria-hidden="true" />
+              <ChevronRight aria-hidden="true" />
             </Button>
           )
         },
       },
     ]
-  }, [search])
+  }, [listSearch, updateSearch])
 
   const handleSortingChange: OnChangeFn<SortingState> = nextOrUpdater => {
     const next = functionalUpdate(nextOrUpdater, currentSorting)
@@ -398,27 +415,8 @@ export function LookupPage({
     queryError instanceof Error ? queryError.message : "無法載入查詢資料。"
 
   return (
-    <main className="mx-auto w-full max-w-screen-2xl flex-1 space-y-5 px-4 py-8 sm:px-6 lg:px-8">
-      <header className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
-        <div>
-          <p className="font-mono text-xs font-medium tracking-widest text-accent uppercase">
-            Public data explorer
-          </p>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight">
-            金融商品查詢
-          </h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            查詢呼叫 Serve API 所需的參數：各資料集的時間範圍、標的代號與
-            instrument_id、各端點的資料範圍，以及恒生指數與 HSICS 行業代碼。
-          </p>
-        </div>
-        {response && search.ds === "instruments" && (
-          <div className="text-sm text-muted">
-            目前條件共 {totalRecords.toLocaleString()} 筆
-          </div>
-        )}
-      </header>
-
+    <main className="mx-auto w-full max-w-screen-2xl min-w-0 flex-1 space-y-3 px-3 py-5 sm:px-5">
+      <h1 className="text-2xl font-semibold tracking-tight">金融商品查詢</h1>
       <OperationsTabs
         label="查詢類別"
         tabs={LOOKUP_TABS}
@@ -431,71 +429,59 @@ export function LookupPage({
           ) : tab === "datasets" ? (
             <DatasetsPanel active />
           ) : (
-            <div className="space-y-5">
-              <Card className="gap-4 py-4">
-                <CardHeader className="px-4 sm:px-5">
-                  <CardTitle>金融商品</CardTitle>
-                  <CardDescription>
-                    僅顯示至少屬於一個 active dataset scope 的商品。
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4 px-4 sm:px-5">
-                  <div className="relative">
-                    <Search
-                      className="pointer-events-none absolute top-2.5 left-3 text-muted"
-                      size={18}
-                      aria-hidden
-                    />
-                    <Input
-                      className="pl-10"
-                      type="search"
-                      value={queryInput}
-                      placeholder="標的名稱、Symbol、Instrument ID…"
-                      aria-label="搜尋"
-                      onChange={event => setQueryInput(event.target.value)}
-                    />
+            <div className="space-y-3">
+              <Card className="gap-2 p-3 sm:p-4">
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute top-2.5 left-3 text-muted"
+                    size={18}
+                    aria-hidden
+                  />
+                  <Input
+                    className="pl-10"
+                    type="search"
+                    value={queryInput}
+                    placeholder="標的名稱、Symbol、Instrument ID…"
+                    aria-label="搜尋"
+                    onChange={event => setQueryInput(event.target.value)}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_1fr_1fr_auto]">
+                  <SelectField
+                    id="lookup-market"
+                    label="市場"
+                    value={search.m}
+                    options={markets}
+                    onChange={m => patchSearch({ m, p: 1, id: "" })}
+                  />
+                  <SelectField
+                    id="lookup-secondary"
+                    label="類別"
+                    value={search.ac}
+                    options={secondaryOptions}
+                    optionLabel={assetClassLabel}
+                    onChange={value => patchSearch({ ac: value, p: 1, id: "" })}
+                  />
+                  <SelectField
+                    id="lookup-tertiary"
+                    label="狀態"
+                    value={search.st}
+                    options={tertiaryOptions}
+                    onChange={value => patchSearch({ st: value, p: 1, id: "" })}
+                  />
+                  <div className="flex items-end">
+                    <Button
+                      className="w-full"
+                      type="button"
+                      variant="outline"
+                      disabled={!filtersDirty}
+                      onClick={clearFilters}
+                    >
+                      <SlidersHorizontal />
+                      清除條件
+                    </Button>
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <SelectField
-                      id="lookup-market"
-                      label="市場"
-                      value={search.m}
-                      options={markets}
-                      onChange={m => patchSearch({ m, p: 1, id: "" })}
-                    />
-                    <SelectField
-                      id="lookup-secondary"
-                      label="類別"
-                      value={search.ac}
-                      options={secondaryOptions}
-                      optionLabel={assetClassLabel}
-                      onChange={value =>
-                        patchSearch({ ac: value, p: 1, id: "" })
-                      }
-                    />
-                    <SelectField
-                      id="lookup-tertiary"
-                      label="狀態"
-                      value={search.st}
-                      options={tertiaryOptions}
-                      onChange={value =>
-                        patchSearch({ st: value, p: 1, id: "" })
-                      }
-                    />
-                    <div className="flex items-end">
-                      <Button
-                        className="w-full"
-                        type="button"
-                        variant="outline"
-                        disabled={!filtersDirty}
-                        onClick={clearFilters}
-                      >
-                        <SlidersHorizontal />
-                        清除條件
-                      </Button>
-                    </div>
-                  </div>
-                </CardContent>
+                </div>
               </Card>
 
               {queryError && hasResponse && (
@@ -536,20 +522,15 @@ export function LookupPage({
                 </Alert>
               ) : (
                 <Card className="gap-0 py-0">
-                  <CardHeader className="border-b border-line px-4 py-4 sm:px-5">
-                    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                  <CardHeader className="px-3 py-3 sm:px-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <CardTitle>
                           {totalRecords.toLocaleString()} 筆符合條件
                         </CardTitle>
-                        <CardDescription className="mt-1">
-                          顯示{" "}
-                          {totalRecords === 0
-                            ? 0
-                            : (currentPage - 1) * search.ps + 1}
-                          –{Math.min(currentPage * search.ps, totalRecords)} /{" "}
-                          {totalRecords.toLocaleString()}
-                        </CardDescription>
+                        <p className="mt-1 text-xs text-muted">
+                          僅列出有效資料集範圍內的商品
+                        </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         {refreshing && (
@@ -569,7 +550,7 @@ export function LookupPage({
                       </div>
                     </div>
                   </CardHeader>
-                  <CardContent className="px-4 py-4 sm:px-5">
+                  <CardContent className="px-3 pb-3 sm:px-4">
                     <DataTable
                       ariaLabel="金融商品查詢結果"
                       caption="金融商品查詢結果"

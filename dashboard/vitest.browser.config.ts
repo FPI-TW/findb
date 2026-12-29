@@ -4,6 +4,8 @@ import { defineConfig } from "vitest/config"
 
 export default defineConfig({
   plugins: [tailwindcss()],
+  // Do not pre-transform mocked Start server entries in the browser runner.
+  server: { preTransformRequests: false },
   optimizeDeps: {
     exclude: ["@tanstack/react-start", "@tanstack/react-start/server"],
   },

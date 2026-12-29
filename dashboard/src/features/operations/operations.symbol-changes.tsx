@@ -251,7 +251,7 @@ function CandidatesPanel({ role }: { role: AdminRole }) {
         id: "decision",
         header: "處理",
         enableSorting: false,
-        meta: { minWidth: 220, pin: "right" },
+        meta: { minWidth: 220, pin: "right", mobileWide: true },
         cell: ({ row }) => {
           const candidate = row.original
           if (candidate.status !== "open")
@@ -307,7 +307,6 @@ function CandidatesPanel({ role }: { role: AdminRole }) {
   return (
     <Panel
       title="改代號候選"
-      eyebrow="Symbol changes"
       icon={<ArrowRightLeft size={19} />}
       result={{ ok: true, data: null }}
     >
@@ -357,6 +356,7 @@ function CandidatesPanel({ role }: { role: AdminRole }) {
         error={candidates.data === undefined ? candidates.error : undefined}
         errorState={null}
         emptyState={`沒有${STATUS_LABELS[status]}的候選。`}
+        stackOnMobile
         fillAvailableWidth
       />
       <DecisionDialog
@@ -413,7 +413,7 @@ function RecordsPanel() {
       {
         accessorKey: "evidence",
         header: "依據",
-        meta: { minWidth: 280 },
+        meta: { minWidth: 280, mobileWide: true },
         cell: context => (
           <span className="text-xs wrap-anywhere">
             {context.getValue<string>()}
@@ -459,7 +459,6 @@ function RecordsPanel() {
   return (
     <Panel
       title="改代號紀錄"
-      eyebrow="Symbol changes"
       icon={<History size={19} />}
       result={{ ok: true, data: null }}
     >
@@ -511,6 +510,7 @@ function RecordsPanel() {
         error={records.data === undefined ? records.error : undefined}
         errorState={null}
         emptyState="沒有符合的改代號紀錄。"
+        stackOnMobile
         fillAvailableWidth
       />
     </Panel>

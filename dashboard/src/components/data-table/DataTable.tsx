@@ -301,6 +301,7 @@ export function DataTable<TData extends RowData>({
   viewportClassName,
   tableClassName,
   fillAvailableWidth = false,
+  stackOnMobile = false,
   "aria-busy": ariaBusy,
 }: DataTableProps<TData>) {
   const [internalSorting, setInternalSorting] = React.useState<SortingState>([])
@@ -390,7 +391,7 @@ export function DataTable<TData extends RowData>({
       <div
         aria-busy={(ariaBusy ?? isLoading) || isRefreshing}
         className={cn(
-          "@container relative max-h-128 w-full overflow-auto rounded-lg border border-line",
+          "@container relative max-h-[max(24rem,calc(100dvh-21rem))] w-full overflow-auto rounded-lg border border-line",
           viewportClassName
         )}
         data-slot="data-table-viewport"
@@ -401,7 +402,9 @@ export function DataTable<TData extends RowData>({
           className={cn(
             "border-separate border-spacing-0 text-xs",
             fillAvailableWidth ? "w-full min-w-max" : "w-max min-w-full",
-            tableClassName
+            tableClassName,
+            stackOnMobile &&
+              "max-sm:block max-sm:w-full max-sm:min-w-0 max-sm:[&_tbody]:block max-sm:[&_thead]:sr-only"
           )}
           data-slot="data-table-table"
         >
@@ -476,7 +479,11 @@ export function DataTable<TData extends RowData>({
                     aria-expanded={
                       includeExpander ? row.getIsExpanded() : undefined
                     }
-                    className="border-b border-line transition-colors last:border-0 hover:bg-surface-soft"
+                    className={cn(
+                      "border-b border-line transition-colors last:border-0 hover:bg-surface-soft",
+                      stackOnMobile &&
+                        "max-sm:grid max-sm:grid-cols-2 max-sm:gap-2 max-sm:p-3"
+                    )}
                     data-row-id={row.id}
                     data-state={row.getIsExpanded() ? "expanded" : undefined}
                   >
@@ -497,10 +504,15 @@ export function DataTable<TData extends RowData>({
                       return (
                         <td
                           className={cn(
-                            "border-b border-line px-3 py-2 align-top text-ink",
+                            "h-12 border-b border-line px-3 py-2 align-middle text-sm text-ink",
                             cellAlignment(meta),
                             cellWrapping(meta),
-                            pinClasses(meta, false)
+                            pinClasses(meta, false),
+                            stackOnMobile &&
+                              "max-sm:static! max-sm:block max-sm:h-auto max-sm:w-auto! max-sm:min-w-0! max-sm:border-0 max-sm:bg-transparent max-sm:p-0 max-sm:text-left max-sm:wrap-anywhere max-sm:whitespace-normal",
+                            stackOnMobile &&
+                              meta?.mobileWide &&
+                              "max-sm:col-span-2"
                           )}
                           data-column-id={cell.column.id}
                           key={cell.id}
@@ -510,6 +522,16 @@ export function DataTable<TData extends RowData>({
                             includeExpander
                           )}
                         >
+                          {stackOnMobile &&
+                            typeof cell.column.columnDef.header ===
+                              "string" && (
+                              <span
+                                className="block text-xs text-muted sm:hidden"
+                                aria-hidden
+                              >
+                                {cell.column.columnDef.header}
+                              </span>
+                            )}
                           {flexRender(
                             cell.column.columnDef.cell,
                             cell.getContext()
