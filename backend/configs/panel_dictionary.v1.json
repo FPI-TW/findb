@@ -2494,6 +2494,75 @@
           "description_zh": "借券賣出成交金額，單位：新台幣元。"
         }
       ]
+    },
+    {
+      "table": "stock_index_price",
+      "dataset_key": "tw_market_panel_late",
+      "provider": "finlab",
+      "column_kind": "series",
+      "label_format": "code",
+      "non_trading_days": false,
+      "name_en": "Closing levels of TWSE and TPEx indices, one series per index",
+      "name_zh": "證交所與櫃買中心各指數的收盤，一個指數一條序列",
+      "fields": [
+        {
+          "field": "close_index",
+          "source_key": "stock_index_price:收盤指數",
+          "type": "double",
+          "unit": "point",
+          "differential": "recent",
+          "description_en": "Closing level of the index. The series name is FinLab's index name, prefixed 上市 (TWSE) or 上櫃 (TPEx); a renamed index can appear under more than one name.",
+          "description_zh": "指數收盤點數。序列名稱是 FinLab 的指數名稱，以「上市」（證交所）或「上櫃」（櫃買中心）開頭；改過名的指數可能以多個名稱出現。"
+        },
+        {
+          "field": "change_pct",
+          "source_key": "stock_index_price:漲跌百分比(%)",
+          "type": "double",
+          "unit": "percent",
+          "differential": "recent",
+          "description_en": "Change of the closing level from the previous trading day, in percent.",
+          "description_zh": "收盤點數相對前一交易日的漲跌幅，單位：%。"
+        }
+      ]
+    },
+    {
+      "table": "stock_index_vol",
+      "dataset_key": "tw_market_panel_late",
+      "provider": "finlab",
+      "column_kind": "series",
+      "label_format": "code",
+      "non_trading_days": false,
+      "name_en": "Trading totals of the TWSE and TPEx markets by security type and industry",
+      "name_zh": "上市與上櫃市場依證券種類與產業分類的成交統計",
+      "fields": [
+        {
+          "field": "traded_shares",
+          "source_key": "stock_index_vol:成交股數",
+          "type": "int64",
+          "unit": "share",
+          "differential": "recent",
+          "description_en": "Shares (units) traded in the category on the day, as the exchange reports them. The series name is FinLab's category name, prefixed 上市 (TWSE) or 上櫃 (TPEx).",
+          "description_zh": "該分類當日成交股數（單位數），照交易所報表的原值。序列名稱是 FinLab 的分類名稱，以「上市」或「上櫃」開頭。"
+        },
+        {
+          "field": "turnover",
+          "source_key": "stock_index_vol:成交金額",
+          "type": "int64",
+          "unit": "twd",
+          "differential": "recent",
+          "description_en": "Traded value of the category on the day, in New Taiwan dollars.",
+          "description_zh": "該分類當日成交金額，單位：新台幣元。"
+        },
+        {
+          "field": "trade_count",
+          "source_key": "stock_index_vol:成交筆數",
+          "type": "int64",
+          "unit": "count",
+          "differential": "recent",
+          "description_en": "Number of trades in the category on the day.",
+          "description_zh": "該分類當日成交筆數。"
+        }
+      ]
     }
   ]
 }

@@ -145,6 +145,7 @@ Serve 的 `/serve/panels/{table}`（`app/services/serve_panels.py`）：
 
 ## 尚未實作
 
-- 歷史回補：兩條 feed 的 historical 為 `unsupported`，目前只有首次交付帶入的最近約 40 個索引日與之後的每日更新。
+- 歷史回補：兩條 feed 的 historical 為 `unsupported`，Owner 2026-12-30 決定先不做；資料從首次交付帶入的最近約
+  40 個索引日開始，之後是每日更新。
   某一天的交付失敗時，只能等之後的交付在範圍內寫入（見「寫入」）。
   列在 [#904](https://github.com/FPI-TW/findb/issues/904)。

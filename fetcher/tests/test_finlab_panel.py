@@ -442,6 +442,44 @@ def test_a_label_that_is_not_a_security_code_rejects_the_table() -> None:
     assert raised.value.code == "bad_label"
 
 
+def test_index_names_are_kept_whole_as_series_and_whole_amounts_become_integers() -> None:
+    indices, volumes = TABLES["stock_index_price"], TABLES["stock_index_vol"]
+    # FinLab's index names hold spaces, colons and brackets; a series keeps all of them.
+    names = ["上市低波動精選 30 報酬指數", "上櫃Quality 50指數:報酬指數", "上市發行量加權股價指數"]
+    _, rows = mapped(
+        indices,
+        {
+            "stock_index_price:收盤指數": frame({D3: dict(zip(names, (8123.4, 301.2, 38774.44)))}),
+            "stock_index_price:漲跌百分比(%)": frame({D3: dict(zip(names, (0.5, -1.2, 1.38)))}),
+        },
+    )
+    assert {row["symbol"]: row["close_index"] for row in rows.to_pylist()} == {
+        "上市低波動精選 30 報酬指數": 8123.4,
+        "上櫃Quality 50指數:報酬指數": 301.2,
+        "上市發行量加權股價指數": 38774.44,
+    }
+    # The volume keys arrive as floats holding whole numbers.
+    _, rows = mapped(
+        volumes,
+        {
+            "stock_index_vol:成交股數": frame({D3: {"上市總計(1~15)": 8125323168.0}}),
+            "stock_index_vol:成交金額": frame({D3: {"上市總計(1~15)": 545197991871.0}}),
+            "stock_index_vol:成交筆數": frame({D3: {"上市總計(1~15)": 2999619.0}}),
+        },
+    )
+    [record] = rows.to_pylist()
+    assert record["symbol"] == "上市總計(1~15)"
+    assert (record["traded_shares"], record["turnover"], record["trade_count"]) == (
+        8125323168,
+        545197991871,
+        2999619,
+    )
+    assert {str(rows.schema.field(name).type) for name in ("traded_shares", "turnover")} == {
+        "int64"
+    }
+    assert (indices.dataset_key, volumes.dataset_key) == ("tw_market_panel_late",) * 2
+
+
 def _index(label_dates: dict[str, str | None], revision: float = 1_796_800_000.0) -> dict:
     """A publication index that says through which date each key is published."""
     profiles = [{"data_period": {"label_date": value}} for value in label_dates.values()]

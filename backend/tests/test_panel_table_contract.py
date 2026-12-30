@@ -308,6 +308,8 @@ def test_the_dictionary_defines_each_table_and_its_layout() -> None:
         "tw_etf_pcf_daily",
         "ceil_floor_unfilled",
         "short_sell_value",
+        "stock_index_price",
+        "stock_index_vol",
     ]
     margin = dictionary.table(TABLE)
     columns = margin.row_layout()
