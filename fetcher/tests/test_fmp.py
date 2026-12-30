@@ -707,7 +707,10 @@ def test_hk_equity_universe_uses_the_official_list_without_a_factset_catalogue()
     ] == [("00700", "0700.HK", "HKD", "mapped"), ("83000", "83000.HK", "CNY", "mapped")]
 
 
-def test_hk_history_uses_the_frozen_cohort_and_skips_unconfirmed_members(monkeypatch, tmp_path):
+@pytest.mark.parametrize("replay", [False, True])
+def test_hk_history_uses_the_frozen_cohort_and_skips_unconfirmed_members(
+    monkeypatch, tmp_path, replay
+):
     from findb_fetcher import member_historical
     from findb_fetcher.member_historical import CURRENT_RELEASE_COHORT, MemberHistoricalRunner
     from findb_fetcher.raw_storage import R2RawPayloadStore, RawStorageConfig
@@ -719,8 +722,13 @@ def test_hk_history_uses_the_frozen_cohort_and_skips_unconfirmed_members(monkeyp
         "00002": "halted",
         "00003": "pending",
         "00004": "no_trade",
+        "00080": "traded",
+        "00133": "no_trade",
+        "00339": "historical_unverified",
     }
     item = _item("fmp", "hk_equity_fmp_eod", [listing(k, "HKD", k[1:] + ".HK") for k in status])
+    for member in item.universe_snapshot["members"][-3:]:
+        member.update(mapping_status="gap", provider_symbol=member["symbol"])
     item = replace(
         item,
         market="HK",
@@ -728,6 +736,15 @@ def test_hk_history_uses_the_frozen_cohort_and_skips_unconfirmed_members(monkeyp
         universe_snapshot={**item.universe_snapshot, "cohort": CURRENT_RELEASE_COHORT},
     )
     owner = _Owner(tmp_path, item)
+    old = {
+        "00080": {"member_key": "00080", "outcome": "invalid", "reason": "row_structure_invalid"},
+        "00133": {"member_key": "00133", "outcome": "missing"},
+        "00339": {"member_key": "00339", "outcome": "invalid", "reason": "row_structure_invalid"},
+    }
+    prefix = "member-historical:outcome:"
+    if replay:
+        for key, entry in old.items():
+            owner.journal.response(prefix + key, json.dumps(entry).encode())
 
     def request(action):
         assert action == "official-status" and owner.frozen
@@ -763,13 +780,55 @@ def test_hk_history_uses_the_frozen_cohort_and_skips_unconfirmed_members(monkeyp
     )
     try:
         result = runner.run(item)
+        assert runner.run(item).result_evidence == result.result_evidence
     finally:
         runner.close()
     assert [r.url.params["symbol"] for r in server.requests] == ["0001.HK"]
+    assert len(delivery.prepared) == 1
     assert delivery.prepared[0]["payload"]["batch"]["delivery_mode"] == "backfill"
     assert {r["member_key"]: r["outcome"] for r in result.result_evidence["members"]} == {
         "00001": "data",
         "00002": "missing",
         "00003": "missing",
         "00004": "missing",
+        "00080": "mapping_gap",
+        "00133": "mapping_gap",
+        "00339": "mapping_gap",
     }
+    assert result.status == "partial"
+    for key, entry in old.items():
+        stored = json.loads(owner.journal.response(prefix + key))
+        assert stored == (entry if replay else {"member_key": key, "outcome": "mapping_gap"})
+
+
+@pytest.mark.parametrize("kind", ["mapped", "receipt", "raw", "data", "other_dq"])
+def test_hk_gap_replay_preserves_evidence_and_real_failures(tmp_path, kind):
+    from findb_fetcher.member_historical import CURRENT_RELEASE_COHORT, MemberHistoricalRunner
+    from test_member_historical import _item, _Owner
+    from test_member_historical import _member as listing
+
+    member = listing("00080", "HKD")
+    if kind != "mapped":
+        member["mapping_status"] = "gap"
+    item = _item("fmp", "hk_equity_fmp_eod", [member])
+    item = replace(
+        item,
+        market="HK",
+        universe_snapshot={**item.universe_snapshot, "cohort": CURRENT_RELEASE_COHORT},
+    )
+    owner = _Owner(tmp_path, item)
+    outcome = {"member_key": "00080", "outcome": "invalid", "reason": "row_structure_invalid"}
+    if kind == "receipt":
+        owner.journal.response("member-historical:receipt:00080", b"{}")
+    if kind == "raw":
+        outcome["raw"] = {"sha256": "a" * 64}
+    if kind == "data":
+        outcome = {"member_key": "00080", "outcome": "data"}
+    if kind == "other_dq":
+        outcome["reason"] = "price_jump"
+    owner.journal.response("member-historical:outcome:00080", json.dumps(outcome).encode())
+    runner = MemberHistoricalRunner("fmp", delivery=None, raw_store=None, adapter=FMPAdapter())
+    try:
+        assert runner._member(owner, item, {}, member, [member]) == outcome
+    finally:
+        runner.close()

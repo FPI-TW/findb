@@ -866,16 +866,38 @@ class MemberHistoricalRunner:
         cohort: list[dict],
     ) -> dict[str, Any] | _Accepted:
         key = member["member_key"]
+        hk_gap = (
+            item.dataset_key == "hk_equity_fmp_eod"
+            and current_release_cohort(item)
+            and member["mapping_status"] == "gap"
+        )
         saved = owner.journal.response(_JOURNAL + "outcome:" + key)
         if saved is not None:
-            return json.loads(saved)
+            outcome = json.loads(saved)
+            # Older HK workers checked trading status and ticker syntax before
+            # mapping. Replay only their two pre-dispatch results from the frozen
+            # mapping, without replacing the journal or a delivered row's DQ.
+            if (
+                hk_gap
+                and outcome
+                in (
+                    {"member_key": key, "outcome": "missing"},
+                    {"member_key": key, "outcome": "invalid", "reason": "row_structure_invalid"},
+                )
+                and owner.journal.response(_JOURNAL + "receipt:" + key) is None
+            ):
+                return {"member_key": key, "outcome": "mapping_gap"}
+            return outcome
         job_key = "historical-member:" + key
         restored = owner.restore(job_key=job_key)
         if len(restored) > 1:
             raise ValueError("historical prepared member identity is ambiguous")
         if restored:
             return self._deliver(owner, key, job_key, json.loads(restored[0]))
-        step = self._acquire(owner, item, feed, member, cohort, key, job_key)
+        if hk_gap:
+            step: dict[str, Any] | _Accepted = {"member_key": key, "outcome": "mapping_gap"}
+        else:
+            step = self._acquire(owner, item, feed, member, cohort, key, job_key)
         if not isinstance(step, _Accepted):
             owner.journal.response(_JOURNAL + "outcome:" + key, canonical_bytes(step))
         return step
