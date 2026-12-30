@@ -147,6 +147,7 @@ daily plan 的唯一成員是板別（[契約文件](../architecture/ingress_con
 每日更新先上線，歷史回補另行決定，與第一波的盤中資料相同。
 
 2A 的 248 個 key 是每個交易日更新的 285 個，扣掉重疊的 20 個、不收的還原價 4 個、海外市值 5 個與盤後定價 8 個。
+重疊的 20 個比對後收 5 個（`stock_index_price`、`stock_index_vol`，見「暫不處理與待決定的項目」），一起放在 `late`。
 
 `tw_option_recent_trades`（選擇權逐筆）只保留最新一個交易日。Owner 決定不先歸檔原始檔，
 隨 2C 處理；2C 上線前的資料不回補。
@@ -159,8 +160,8 @@ Owner 於 2026-12-09 決定：
 | --- | --- | --- |
 | 海外資料（美、港、日、韓、英） | 先不處理 | 美股每日更新的 177 個 key（原規劃的子批 2D）與非每日更新的 142 個 key、港日韓英 48 個群組，以及掛在台股目錄下的 5 個海外市值欄位。表名與 FMP 的端點名稱相同，來源是否就是 FMP 沒有查證 |
 | 547 筆未提供 API Key 的項目 | 不處理 | 需求表沒有對應的 FinLab key，也沒有使用情境 |
-| 盤後定價（`after_market_fixed_price`，8 個 key） | 待決定 | 欄位含權證，共 107,711 欄；每日差異檔約 530 MB，是 2A 其餘 41 張表合計的 4 倍。不納入 2A |
-| 與現行來源重疊的台股表 | 待決定 | `futures_price`（TAIFEX）、`stock_index_price`、`stock_index_vol`、`world_index`（TWSE、TPEx、FMP 指數），共 20 個 key。不排入子批；要先核對價格是否還原、成交量單位與涵蓋標的，語意相同就不重複導入，不同才分開保存 |
+| 盤後定價（`after_market_fixed_price`，8 個 key） | 不收（Owner 2026-12-30） | 欄位含權證，共 107,711 欄；每日差異檔約 530 MB，是 2A 其餘 41 張表合計的 4 倍 |
+| 與現行來源重疊的台股表 | 收 `stock_index_price`、`stock_index_vol`；`futures_price`、`world_index` 不收（Owner 2026-12-30） | 共 20 個 key。2026-12-30 以最近約 40 個交易日的差異檔與 production 逐日比對（結果貼在 [#904 的留言](https://github.com/FPI-TW/findb/issues/904#issuecomment-8207009331)）：重疊部分都未還原、單位一致，數值相同，差別在涵蓋範圍。`futures_price` 每個商品只有近月、沒有結算價，FinDB 的 TAIFEX 有全部月份與結算價，要其他商品時擴充 TAIFEX 名單。`world_index` 是海外指數，屬「海外資料先不處理」，需要時加進 FMP 的指數名單。兩張指數表的其餘內容（約 490 個指數、98 個成交分類）現行來源沒有，以面板保存；`^TWII`、`^TWOII` 的正式值仍是 TWSE、TPEx |
 
 ## 取樣結果（2026-12-09）
 
@@ -203,7 +204,7 @@ Owner 於 2026-12-09 確認：
 | 治理單位 | 少數幾個 dataset，daily plan 的成員是 FinLab 的表；不替每張表各建一個 dataset |
 | 取樣下載 | 放行；不再評估額度，只確認設計需要的事（2026-12-09 已完成） |
 | `tw_option_recent_trades` | 不先歸檔原始檔，隨 2C 處理 |
-| 歷史回補 | 每日更新先上線，回補在各子批上線後再決定 |
+| 歷史回補 | 每日更新先上線，回補在各子批上線後再決定；2A 已決定先不做（2026-12-30） |
 
 2A 的設計前提（同日確認）：
 
@@ -266,7 +267,7 @@ Owner 定為 20:00 與 22:00 兩組：
 | dataset | 排程（台北） | 完成期限 | 成員 |
 | --- | --- | --- | --- |
 | `tw_market_panel_early` | 交易日 20:00 | 隔日 02:00 | 20:00 前發布的表，22 張 |
-| `tw_market_panel_late` | 交易日 22:00 | 隔日 04:00 | 20:00 之後發布的表，17 張；其中 5 張在 22:00 之後才發布，由重試補齊 |
+| `tw_market_panel_late` | 交易日 22:00 | 隔日 04:00 | 20:00 之後發布的表，19 張；其中 5 張在 22:00 之後才發布，由重試補齊 |
 
 分組依 2026-12-11 到 12-18 六個交易日的實測（本機每 10 分鐘讀一次公開發布索引；每個 key 取資料日第一次涵蓋
 當天的發布時間，一張表取最晚的 key，下表是六天中最晚的一天，台北時間）。結果貼在
@@ -279,6 +280,7 @@ Owner 定為 20:00 與 22:00 兩組：
 | `late`（第一批上線 3 張） | `foreign_investors_shareholding` 21:04、`margin_transactions` 21:31、`security_lending` 21:34 |
 | `late`（本次字典加入，22:00 前 9 張） | `intraday_lending_fee` 20:03、`intraday_trading_stat` 20:49、`intraday_trading` 21:06、`margin_balance` 21:09、`tw_credit_trading_daily` 21:18、`qfii_top_and_industry` 21:21、`margin_lending_auction` 21:30、`security_lending_sell` 21:30、`margin_short_sell_mark` 21:36 |
 | `late`（本次字典加入，22:00 後 5 張） | `tw_etf_primary_market_snapshot` 22:11、`tw_gov_bond_yield_curve_daily` 22:16、`tw_etf_pcf_daily` 22:40、`ceil_floor_unfilled` 23:41、`short_sell_value` 23:46 |
+| `late`（2026-12-30 加入，22:00 前 2 張） | `stock_index_vol` 20:17、`stock_index_price` 20:25（12-29 公開發布索引的最後更新時間；FinLab 排程為 19:16／20:16 與 19:24／20:24） |
 | 不收（2 張） | `tw_tpex_etf_close_snapshot` 22:08（只有抓取狀態、抓取時間與原始 JSON）、`tw_etf_pcf_coverage` 23:01（FinLab 自己的抓取稽核），依 Owner 2026-12-20「爬取欄位不收」的決定，整張不收 |
 
 - 22:00 之後發布的 5 張不另開 dataset：22:00 的第一輪先交付已發布的表，其餘由每 30 分鐘一次的重試在 00:00 前後
@@ -287,15 +289,14 @@ Owner 定為 20:00 與 22:00 兩組：
   一次檢查完成後以 0 列交付（見[抓取與轉換](../architecture/panel_tables.md#抓取與轉換)）。
 - 多數表每天的發布時間相差不到 5 分鐘；12-09、12-10 曾觀察到 `price` 晚到 21:49、18:49，晚於排程時由重試補上。
 - 兩個 dataset 都是 FinLab 的 `daily` feed，走現有的 `default` 執行線，排在 18:00 的日 K 之後；
-  日曆市場是 TW。歷史回補先宣告為不支援，上線後再決定。
+  日曆市場是 TW。歷史回補宣告為不支援，Owner 2026-12-30 決定先不做。
 - 成員是固定名單（表的清單），做法比照三大法人表與 HSIL 參考資料的固定成員，不需要 maintenance 刷新。
 
 ### 剩餘工作
 
 | 項目 | 說明 |
 | --- | --- |
-| 其餘的表上線 | 字典已涵蓋 2A 的 39 張表（2 張不收，見上表）；部署後 Owner 在名單頁手動更新兩個 dataset 的名單，staging 依排程跑完一個交易日再 promote |
-| 歷史回補 | 兩條 feed 目前宣告為不支援。做法是整張面板下載一次、直接轉成月檔；是否要做、涵蓋多久由 Owner 決定 |
+| 兩張指數表上線 | 字典 PR 加入 `late`；部署後 Owner 在名單頁手動更新 `late` 的名單（22:00 前），staging 依排程跑完一個交易日再 promote |
 
 ### 已定事項（2A）
 
@@ -303,7 +304,7 @@ Owner 於 2026-12-09 確認：
 
 | 項目 | 決定 |
 | --- | --- |
-| `after_market_fixed_price`（盤後定價） | 不納入 2A，列為待決定；2A 是 41 張表、248 個 key |
+| `after_market_fixed_price`（盤後定價） | 不納入 2A；2026-12-30 決定不收。2A 是 41 張表、248 個 key |
 | dataset | `tw_market_panel_early`（交易日 20:00）與 `tw_market_panel_late`（交易日 22:00） |
 | 原始差異檔 | 存進 Raw R2，由 raw bucket 既有的 Cloudflare lifecycle 在 90 天後刪除（#412）；39 張表每個交易日約 200 MB，穩定後約 12 GB |
 | 欄位的英文名稱 | 隨第一個 PR 的字典起草，由 Owner 在 PR 審閱 |
