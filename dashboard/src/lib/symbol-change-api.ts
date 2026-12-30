@@ -27,6 +27,8 @@ export const symbolChangeListSchema = z.object({
 export const candidateStatusSchema = z.enum(["open", "confirmed", "dismissed"])
 export type CandidateStatus = z.infer<typeof candidateStatusSchema>
 
+// Mirrors the Admin API response field for field: a field it does not send
+// fails every list that has a candidate.
 export const symbolChangeCandidateSchema = z.object({
   candidate_id: z.string(),
   market: z.string(),
@@ -39,8 +41,6 @@ export const symbolChangeCandidateSchema = z.object({
   effective_date: z.string(),
   provider: z.string(),
   dataset_key: z.string(),
-  previous_release_id: z.string(),
-  release_id: z.string(),
   detected_at: z.string(),
   status: candidateStatusSchema,
   decided_by: z.string().nullable().optional(),
