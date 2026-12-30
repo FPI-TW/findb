@@ -61,6 +61,7 @@ ROW_DQ_ERRORS = frozenset(
         "HKEX_NOT_TRADING",
         "HKEX_PENDING",
         "HK_OPEN_SCALE",
+        "HK_T3_UNVERIFIED",
         "HK_HISTORY_INVALID",
         "HK_HISTORY_PRICE_JUMP",
         "QUOTE_HIGH_BELOW_LOW",

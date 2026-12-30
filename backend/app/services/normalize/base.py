@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
-from sqlalchemy import case, func, select, text
+from sqlalchemy import case, false, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -360,6 +360,8 @@ class BaseNormalizer(ABC):
         instrument_id: UUID,
         record: MappedRecord,
         run_id: UUID,
+        *,
+        insert_only: bool = False,
     ) -> bool:
         """
         Upsert EOD data record.
@@ -411,6 +413,8 @@ class BaseNormalizer(ABC):
                 else_=stmt.excluded.volume,
             )
         wins = self._incoming_source_wins(t, stmt.excluded)
+        if insert_only:
+            wins = false()
         if record.market == "HK" and record.asset_class == "equity":
             # Neither provider can silently replace the other's history.
             wins = wins & (t.c.source == stmt.excluded.source)
@@ -799,6 +803,11 @@ class BaseNormalizer(ABC):
                 else None
             )
             historical = run is not None and run.delivery_mode == "backfill"
+            retry_days = None
+            if historical and run is not None and run.dataset_key == "hk_equity_fmp_eod":
+                from app.services.hk_t3 import retry_window
+
+                retry_days = await retry_window(self.db, run_id)
             hk_gate = run is not None and (
                 run.dataset_key == "hk_equity_fmp_eod"
                 or (
@@ -925,14 +934,20 @@ class BaseNormalizer(ABC):
                         from app.services.hk_equity import check_bar, mark_unverified
 
                         issue_hk, unverified = await check_bar(
-                            self.db, record, instrument, historical=historical
+                            self.db,
+                            record,
+                            instrument,
+                            historical=historical,
+                            retry_days=retry_days,
                         )
                         if issue_hk:
                             await self.record_dq_issue(issue_hk, run_id, instrument_id)
                             result.dq_issues.append(issue_hk)
                             result.failed_records += 1
                             continue
-                    applied = await self.upsert_eod(instrument_id, record, run_id)
+                    applied = await self.upsert_eod(
+                        instrument_id, record, run_id, insert_only=retry_days is not None
+                    )
                     if applied and unverified:
                         await mark_unverified(self.db, instrument_id, trade_day, run_id)
                     if applied:

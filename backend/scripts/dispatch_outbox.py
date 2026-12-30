@@ -11,6 +11,7 @@ from app.db_engine import create_app_engine, deadline_session
 from app.services.complement_backfill import schedule_due_complement_backfills
 from app.services.delivery_monitor import scan_missing_deliveries
 from app.services.delivery_plan_summary import backfill_missing_summaries
+from app.services.hk_t3 import schedule_due_hk_t3
 from app.services.ingestion_attempts import reconcile_stale_ingestion_attempts
 from app.services.normalization_queue import (
     claim_outbox_batch,
@@ -107,15 +108,33 @@ async def queue_complement_backfills_safely(
         logger.exception("Failed to queue complement backfills")
 
 
+async def queue_hk_t3_safely(session_factory: async_sessionmaker[AsyncSession]) -> None:
+    try:
+        async with deadline_session(
+            session_factory, settings.DELIVERY_MONITOR_TIMEOUT_SECONDS
+        ) as session:
+            request = await schedule_due_hk_t3(session)
+            if request is not None:
+                logger.info(
+                    "hk_t3 trade_date=%s request=%s status=%s",
+                    request.start_date,
+                    request.request_id,
+                    request.status,
+                )
+    except Exception as exc:
+        logger.warning("HK T+3 scheduling failed: %s", type(exc).__name__)
+
+
 async def delivery_monitor_loop(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     """Run monitor scans independently and serially with one immediate startup scan.
 
-    Each round queues due complement backfills before evaluating delivery alerts.
+    Queue complement and HK T+3 backfills before evaluating delivery alerts.
     """
     while True:
         await queue_complement_backfills_safely(session_factory)
+        await queue_hk_t3_safely(session_factory)
         await scan_missing_deliveries_safely(session_factory)
         await asyncio.sleep(settings.DELIVERY_MONITOR_SECONDS)
 
