@@ -43,17 +43,8 @@ async def unverified_history_allowed(db: AsyncSession, day: date) -> bool:
     )
 
 
-async def hk_statuses(
-    db: AsyncSession, day: date, keys: set[str], *, historical: bool
-) -> dict[str, str]:
-    quiet = await official_halts(db, provider="fmp", dataset_key=HK_FMP, trade_date=day, keys=keys)
-    fallback = (
-        "historical_unverified"
-        if historical and await unverified_history_allowed(db, day)
-        else "pending"
-    )
-    statuses = dict.fromkeys(keys, fallback)
-    traded = await db.scalars(
+def _traded_symbols(day: date, keys: set[str]):
+    return (
         select(Instrument.symbol)
         .join(ExchangeDailyQuote)
         .where(
@@ -66,6 +57,34 @@ async def hk_statuses(
             ExchangeDailyQuote.volume > 0,
         )
     )
+
+
+async def rmb_counter_gaps(
+    db: AsyncSession, *, provider: str, dataset_key: str, trade_date: date, absent: set[str]
+) -> dict[str, str]:
+    """Classify only confirmed FMP omissions. A CNY trade still needs its own bar."""
+    if (provider, dataset_key) != ("fmp", HK_FMP):
+        return {}
+    counters = {key for key in absent if len(key) == 5 and key.startswith("8") and key.isdigit()}
+    if not counters:
+        return {}
+    traded = await db.scalars(
+        _traded_symbols(trade_date, counters).where(ExchangeDailyQuote.currency == "CNY")
+    )
+    return dict.fromkeys(traded, "rmb_counter_missing")
+
+
+async def hk_statuses(
+    db: AsyncSession, day: date, keys: set[str], *, historical: bool
+) -> dict[str, str]:
+    quiet = await official_halts(db, provider="fmp", dataset_key=HK_FMP, trade_date=day, keys=keys)
+    fallback = (
+        "historical_unverified"
+        if historical and await unverified_history_allowed(db, day)
+        else "pending"
+    )
+    statuses = dict.fromkeys(keys, fallback)
+    traded = await db.scalars(_traded_symbols(day, keys))
     statuses.update(dict.fromkeys(traded, "traded"))
     statuses.update({k: v["source_status"] for k, v in quiet.items()})
     return statuses

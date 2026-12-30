@@ -1978,6 +1978,7 @@ async def create_request(
     member_scope: str | None = None,
     granularity: Literal["date", "month"] = "date",
     not_before: datetime | None = None,
+    hk_t3_days: list[date] | None = None,
 ) -> tuple[HistoricalBackfillRequest, bool]:
     """Create a backfill request and queue its dates, or return the one the key names.
 
@@ -1985,6 +1986,15 @@ async def create_request(
     holds every date of a date request until later still.
     """
     provider = provider.lower()
+    if hk_t3_days is not None and (
+        (provider, dataset_key) != ("fmp", "hk_equity_fmp_eod")
+        or granularity != "date"
+        or member_scope != "gaps"
+        or symbols is not None
+        or len(hk_t3_days) != 4
+        or not start_date == end_date == hk_t3_days[0]
+    ):
+        raise HistoricalBackfillError("invalid HK T+3 scope")
     if not_before is not None and (not_before.tzinfo is None or granularity != "date"):
         raise HistoricalBackfillError("not_before needs a timezone and a date request")
     if granularity == MONTH_GRANULARITY:
@@ -2087,6 +2097,11 @@ async def create_request(
             for day in calendar
             if not (policy["skip_non_trading_days"] and not day["is_open"])
         ]
+        candidates = universe_snapshot["members"]
+        if hk_t3_days is not None:
+            from app.services.hk_t3 import eligible_members
+
+            candidates = await eligible_members(db, hk_t3_days, candidates)
         universe_snapshot = {
             **universe_snapshot,
             "selection": selection,
@@ -2095,14 +2110,14 @@ async def create_request(
                 provider=provider,
                 dataset_key=dataset_key,
                 days=current_days,
-                members=universe_snapshot["members"],
+                members=candidates,
                 symbols=selection.get("symbols"),
                 range_stored=(
                     await _range_stored(
                         db,
                         provider=provider,
                         dataset_key=dataset_key,
-                        candidates=dict.fromkeys(current_days, universe_snapshot["members"]),
+                        candidates=dict.fromkeys(current_days, candidates),
                     )
                     if selection.get("mode") == "gaps"
                     else None
@@ -2174,7 +2189,11 @@ async def create_request(
             kind="historical",
             dataset_key=dataset_key,
             trade_date=item.trade_date,
-            scope={"item_id": str(item.item_id), "request_id": str(row.request_id)},
+            scope={
+                "item_id": str(item.item_id),
+                "request_id": str(row.request_id),
+                **({"hk_t3_days": [day.isoformat() for day in hk_t3_days]} if hk_t3_days else {}),
+            },
             not_before=max(ready, not_before) if not_before else ready,
         )
     return row, False

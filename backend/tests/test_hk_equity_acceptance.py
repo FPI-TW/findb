@@ -220,6 +220,40 @@ async def test_plan_keeps_traded_gap_and_reconciles_late_halts(test_session, cli
     assert (await call("settle", outcome="partial", proof={}))["state"] == "partial"
 
 
+async def test_rmb_absence_is_visible_without_blocking_delivery(test_session, monkeypatch):
+    from app.services.delivery_monitor import advance_gap_streaks
+    from app.services.full_market import plan_complete, reconcile_plan
+    from tests import test_full_market as fixtures
+
+    universe = fixtures._universe(HK_FMP, 1)
+    universe.members[0].symbol = "80020"
+    universe.members[0].provider_symbol = "80020.HK"
+    universe.members[0].currency = "CNY"
+    monkeypatch.setattr(fixtures, "_universe", lambda *args, **kwargs: universe)
+    db = test_session
+    _, _, plan = await _activated_plan(db, HK_FMP, count=1)
+    await seed_dataset(db)
+    member = (await _members(db, plan))["80020"]
+    await deliver(
+        db,
+        stub_stores(monkeypatch),
+        [quote("80020", currency="CNY", trade_date=plan.trade_date.isoformat())],
+        day=plan.trade_date,
+    )
+    assert (await reconcile_plan(db, plan)).missing == 1
+    await _block(db, plan, "fmp", member, "no_source_row")
+    stored = await stored_summary_response(db, plan)
+    assert plan_complete(stored)
+    assert (stored.unavailable, stored.mapping_gap, stored.data, stored.no_data) == (1, 0, 0, 0)
+    summary = await reconcile_plan(db, plan)
+    assert summary.gaps == [
+        {"member_key": "80020", "status": "unavailable", "reason": "rmb_counter_missing"}
+    ]
+    assert advance_gap_streaks({"80020": 2}, summary.gaps) == {}
+    assert member.outcome_reason == "no_source_row"
+    assert await db.scalar(select(MarketDataEOD)) is None
+
+
 async def test_fmp_cannot_replace_factset_or_manual_history(test_session, monkeypatch, client):
     db = test_session
     await _dataset(db, HK_FMP)

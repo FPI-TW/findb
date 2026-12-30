@@ -28,7 +28,12 @@ def different_scale(a: Decimal, b: Decimal) -> bool:
 
 
 async def check_bar(
-    db: AsyncSession, record: MappedRecord, instrument: Instrument, *, historical: bool
+    db: AsyncSession,
+    record: MappedRecord,
+    instrument: Instrument,
+    *,
+    historical: bool,
+    retry_days: list[date] | None = None,
 ) -> tuple[DQIssueRecord | None, bool]:
     """Called under the quote-date lock. Only historical gaps before coverage may bypass HKEX."""
     day = record.trade_date.date()
@@ -53,6 +58,11 @@ async def check_bar(
         return reject("HK_IDENTITY_MISMATCH")
     if record.open is None or record.close is None or min(record.open, record.close) <= 0:
         return reject("HK_PRICE_INVALID")
+    if retry_days is not None:
+        from app.services.hk_t3 import safe_to_publish
+
+        if not await safe_to_publish(db, record, instrument.instrument_id, retry_days):
+            return reject("HK_T3_UNVERIFIED")
     if await official_halts(
         db, provider="fmp", dataset_key=HK_FMP, trade_date=day, keys={record.symbol}
     ):

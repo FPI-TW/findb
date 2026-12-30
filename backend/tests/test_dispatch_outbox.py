@@ -113,12 +113,16 @@ async def test_each_monitor_round_queues_due_complements_before_scanning(monkeyp
     async def stop(seconds):
         raise StopLoopError
 
+    async def hk_t3(session_factory):
+        calls.append("hk_t3")
+
     monkeypatch.setattr(dispatch_outbox, "queue_complement_backfills_safely", queue)
+    monkeypatch.setattr(dispatch_outbox, "queue_hk_t3_safely", hk_t3)
     monkeypatch.setattr(dispatch_outbox, "scan_missing_deliveries_safely", scan)
     monkeypatch.setattr(dispatch_outbox.asyncio, "sleep", stop)
     with pytest.raises(StopLoopError):
         await dispatch_outbox.delivery_monitor_loop(None)
-    assert calls == ["queue", "scan"]
+    assert calls == ["queue", "hk_t3", "scan"]
 
 
 @pytest.mark.asyncio

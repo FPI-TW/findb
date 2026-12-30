@@ -30,6 +30,7 @@ export const reasonLabels: Record<string, string> = {
   halted: "暫停交易",
   no_trade: "無成交紀錄",
   no_source_row: "來源檔案沒有此標的",
+  rmb_counter_missing: "FMP 人民幣櫃台缺列（不計入缺漏）",
   normalization_failed: "資料檢查未通過",
   pending: "尚待交付",
   permission_denied: "權限不足",

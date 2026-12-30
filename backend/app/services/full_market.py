@@ -1215,7 +1215,7 @@ async def classify_plan(
             trade_date=plan.trade_date,
             expected=unresolved,
         )
-    from app.services.official_halts import official_halts
+    from app.services.official_halts import official_halts, rmb_counter_gaps
 
     # A member with no row and no outcome of its own that the exchange's own feed
     # recorded halted or not trading for the date (#593, #812); its outcome stays
@@ -1256,6 +1256,19 @@ async def classify_plan(
             and member.member_key not in halted
         },
     )
+    rmb_gaps = await rmb_counter_gaps(
+        db,
+        provider=plan.provider,
+        dataset_key=plan.dataset_key,
+        trade_date=plan.trade_date,
+        absent={
+            member.member_key
+            for member in members
+            if member.mapping_status == "mapped"
+            and member.outcome == "blocked"
+            and member.outcome_reason == "no_source_row"
+        },
+    )
     states: list[MemberState] = []
     for member in members:
         mapping_gap = member.mapping_status == "gap"
@@ -1280,6 +1293,8 @@ async def classify_plan(
             # The provider cannot serve a member it has no symbol for: a known case,
             # counted apart from blocked members and not holding the plan open.
             state = "unavailable"
+        elif member.member_key in rmb_gaps:
+            state, reason = "unavailable", rmb_gaps[member.member_key]
         elif member.outcome == "blocked":
             state = "blocked"
         else:

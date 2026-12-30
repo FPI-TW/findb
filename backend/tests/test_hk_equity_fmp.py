@@ -150,11 +150,67 @@ async def test_factset_manual_selection_only_fetches_gaps(test_session, hk):
         ) == ["00005"]
 
 
+async def test_rmb_unavailable_requires_traded_cny_and_scoped_absence(test_session, hk):
+    from app.schemas.eod_completion import EODCompletionEvidence
+    from app.services.eod_completion import unavailable_members
+    from app.services.official_halts import rmb_counter_gaps
+
+    db = test_session
+    await deliver(
+        db,
+        hk,
+        [
+            quote("80020", currency="CNY"),
+            quote("80388", currency="CNY"),
+            quote("80883", currency="CNY"),
+            quote("80941", currency="CNY", trading_status="no_trade", volume=0, turnover=0),
+            quote("80992"),
+            quote("02986"),
+        ],
+    )
+    digest = "a" * 64
+    raw = {"ref": f"r2://{'b' * 32}/fmp/{HK_FMP}/{digest}.json", "sha256": digest}
+    evidence = EODCompletionEvidence.model_validate(
+        {
+            "version": 2,
+            "schema_id": "market_eod",
+            "schema_version": 2,
+            "trade_date": DAY,
+            "members": [
+                {"member_key": key, "outcome": "missing", "reason": "no_source_row", "raw": raw}
+                for key in ("80020", "80941", "80992", "02986", "82388")
+            ]
+            + [
+                {"member_key": "80388", "outcome": "missing"},
+                {
+                    "member_key": "80883",
+                    "outcome": "invalid",
+                    "reason": "row_structure_invalid",
+                    "raw": raw,
+                },
+            ],
+        }
+    )
+    assert await unavailable_members(
+        db, provider="fmp", dataset_key=HK_FMP, evidence=evidence, current_release=True
+    ) == {"80020": "rmb_counter_missing"}
+    assert not await rmb_counter_gaps(
+        db, provider="factset", dataset_key="hk_equity_eod", trade_date=DAY, absent={"80020"}
+    )
+
+
 def test_comparison_distinguishes_quiet_missing_and_scale_errors():
     from scripts.compare_hk_equity import metric
 
-    official = {1: {"shares": 0}, 2: {"shares": 1}, 3: {"shares": 1, "high": 10, "low": 8}}
-    assert metric({1: {"volume": 4}, 3: {"open": 100, "volume": 0}}, official, {3: 10}) == {
+    first, second, third = [(DAY.isoformat(), code) for code in (1, 2, 3)]
+    official = {
+        first: {"shares": 0},
+        second: {"shares": 1},
+        third: {"shares": 1, "high": 10, "low": 8},
+    }
+    assert metric(
+        {first: {"volume": 4}, third: {"open": 100, "volume": 0}}, official, {third: 10}
+    ) == {
         "traded": 2,
         "covered": 1,
         "zero_volume": 1,
@@ -163,6 +219,35 @@ def test_comparison_distinguishes_quiet_missing_and_scale_errors():
         "open_scale": 1,
         "open_pairs": 1,
         "open_diff_gt_005": 1,
+    }
+
+
+def test_temporary_counters_are_diagnostic_only_and_date_bounded():
+    from scripts.compare_hk_equity import metric
+
+    day = "2026-12-29"
+    quote = {"currency": "HKD", "shares": 20, "low": 1, "high": 2, "close": 2}
+    bar = {"volume": 20, "open": 1, "low": 1, "high": 2, "close": 2}
+    quotes = {
+        (day, 2931): quote,
+        (day, 2901): quote,
+        (day, 2994): quote,
+        (day, 2986): quote,  # rights
+        (day, 80020): {**quote, "currency": "CNY"},
+        (day, 80388): {**quote, "currency": "CNY"},
+        ("2026-12-30", 2931): quote,  # parallel
+        ("2026-12-14", 2931): quote,
+    }
+    rows = {(day, 348): bar, (day, 1549): {**bar, "volume": 0}, (day, 80388): bar}
+    assert metric(rows, quotes, {}) == {
+        "traded": 8,
+        "missing": 6,
+        "rmb_counter_missing": 1,
+        "covered": 1,
+        "exact": 1,
+        "original_match": 1,
+        "original_mismatch": 1,
+        "original_missing": 1,
     }
 
 
