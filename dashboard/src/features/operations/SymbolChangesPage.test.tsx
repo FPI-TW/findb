@@ -40,8 +40,6 @@ const candidate = {
   effective_date: "2026-12-01",
   provider: "fmp",
   dataset_key: "us_equity_fmp_eod",
-  previous_release_id: "019565d2-f838-7c91-85c1-72d4d7bbbe91",
-  release_id: "019565d2-f838-7c91-85c1-72d4d7bbbe92",
   detected_at: "2026-12-01T11:30:00Z",
   status: "open" as const,
   decided_by: null,
