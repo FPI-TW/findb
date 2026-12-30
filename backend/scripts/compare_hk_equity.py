@@ -12,6 +12,41 @@ from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
+# HKEX share consolidation notices (docs/operations/hkex.md). The inclusive
+# observation cutoff is not a prediction of when parallel trading will start.
+# These aliases are diagnostic only. They never supply a missing daily row.
+CONSOLIDATIONS = {
+    2901: (1549, "2026-12-28", "2026-12-29"),
+    2931: (348, "2026-12-15", "2026-12-29"),
+    2994: (1680, "2026-12-22", "2026-12-29"),
+    2988: (1150, "2026-12-16", "2026-12-29"),
+    8590: (8392, "2026-12-16", "2026-12-29"),
+}
+QUOTE_FIELDS = (("shares", "volume"), ("high", "high"), ("low", "low"), ("close", "close"))
+
+
+def original_counter_check(key, quote, rows, quotes):
+    """Compare a temporary counter with the original ticker on the same day."""
+    day, code = key
+    if code not in CONSOLIDATIONS or quote["currency"] != "HKD":
+        return None
+    original, start, through = CONSOLIDATIONS[code]
+    if not start <= day <= through or quotes.get((day, original), {}).get("shares"):
+        return None
+    row = rows.get((day, original))
+    if not row:
+        return "original_missing"
+    if not all(quote.get(field) is not None for field, _ in QUOTE_FIELDS):
+        return "original_unverified"
+    if (
+        row.get("currency", "HKD") == "HKD"
+        and row.get("open") is not None
+        and quote["low"] <= row["open"] <= quote["high"]
+        and all(quote[q] == row.get(r) for q, r in QUOTE_FIELDS)
+    ):
+        return "original_match"
+    return "original_mismatch"
+
 
 def read(path):
     return json.loads(path.read_text(), parse_float=Decimal)
@@ -33,15 +68,17 @@ def metric(rows, quotes, opens):
             continue
         counts["traded"] += 1
         if not row:
+            if quote.get("currency") == "CNY" and 80000 <= key[1] <= 89999:
+                counts["rmb_counter_missing"] += 1
+                continue
             counts["missing"] += 1
+            if check := original_counter_check(key, quote, rows, quotes):
+                counts[check] += 1
             continue
         counts["covered"] += 1
         if row.get("volume") == 0:
             counts["zero_volume"] += 1
-        if all(
-            quote.get(q) == row.get(r)
-            for q, r in (("shares", "volume"), ("high", "high"), ("low", "low"), ("close", "close"))
-        ):
+        if all(quote.get(q) == row.get(r) for q, r in QUOTE_FIELDS):
             counts["exact"] += 1
         low, high = quote.get("low") or quote.get("close"), quote.get("high") or quote.get("close")
         price = row.get("open")
@@ -100,6 +137,7 @@ def compare(args):
                 rows[key] = {
                     **{k: r.get("adj" + k.title()) for k in ("open", "high", "low", "close")},
                     "volume": r.get("volume"),
+                    "currency": r.get("currency", "HKD"),
                 }
         output[label] = metric(rows, quotes, opens)
         for path in args.bulk:

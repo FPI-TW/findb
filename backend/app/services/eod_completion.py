@@ -160,9 +160,27 @@ async def unavailable_members(
     current_release: bool,
 ) -> dict[str, str]:
     """Members the provider cannot supply for the date, with the reason."""
+    from app.services.official_halts import rmb_counter_gaps
+
     unavailable = {
         row.member_key: "mapping_gap" for row in evidence.members if row.outcome == "mapping_gap"
     }
+    unavailable.update(
+        await rmb_counter_gaps(
+            db,
+            provider=provider,
+            dataset_key=dataset_key,
+            trade_date=evidence.trade_date,
+            absent={
+                row.member_key
+                for row in evidence.members
+                if row.outcome == "missing"
+                and row.reason == "no_source_row"
+                and row.raw is not None
+                and f"/{provider}/{dataset_key}/" in row.raw.ref
+            },
+        )
+    )
     if current_release:
         missing = {row.member_key for row in evidence.members if row.outcome == "missing"}
         for key in await not_yet_listed(

@@ -75,12 +75,30 @@ HKEX 排程為香港時間 21:05，完成期限為次日 03:05。FMP 排程為 2
 5. 同一 transaction 套用官方欄位並寫入交付證據。`source` 保留原供應商，`field_sources` 標示官方欄位，取代前後值記在 `eod_field_correction`。收盤不同或量差超過 1% 記 DQ warning。人工修正優先，兩個供應商不能互相覆寫既有日線。
 6. 早於 **2026-09-29** 的歷史回補，只有在當天無官方報表歸檔且該檔無官方證據時才可走獨立 DQ。要求價量為正、高低合理，檢查當日價格倍數及前後七日內最近無旗標收盤的跳價。通過者在 Serve 標記 `hkex_unverified`，後續官方成交列核對後解除。近期延遲、缺檔或部分匯入均不得放行。
 
+### 人民幣櫃台缺列
+
+五位 `8xxxx` 代號照常抓取與重試。只有同日 HKEX 確認以 CNY 成交、成交量大於零且 FMP 回報 `no_source_row` 時，計畫才單列為 `unavailable / rmb_counter_missing`。歷史回補須有該資料集的原始回應證據。這類缺列不計入正式缺漏、逾期與連續缺漏告警，保留原始結果，不算交付行情或無成交，也不以港幣櫃台代填。已取得的行情照常核對與發布。缺官方證據、請求錯誤、驗證失敗仍依原規則處理。
+
+新結算的計畫自動套用。若要更新既有計畫的儲存摘要，在 Backend 先用 `uv run python -m scripts.rebuild_delivery_plan_summaries --provider fmp --dataset hk_equity_fmp_eod --profile full_market` 確認範圍，加上 `--apply` 才會重建摘要。
+
 ## 離線比對
 
 在 Backend 目錄執行 `uv run python scripts/compare_hk_equity.py --main MAIN --gem GEM --members equity_members.json --days 20`。
 每個板別目錄放 `hkex/YYYY-MM-DD.json` 及 `fmp_nonsplit.jsonl`。名單 JSON 的 `members` 含 `symbol` 和 `currency`。
 可加 `--factset DIR`（內含 `mapping.json` 及 `prices.jsonl`）比對開盤、`--bulk FILE.csv` 或 `--full FILE.json` 比較其他端點。
-結果採兩板共同日期，`missing` 只計官方有成交的缺列，`false_volume` 計官方無成交但 FMP 有量。開盤差是與 FactSet 的差距，HKEX 報表本身沒有開盤。只分享彙總數據。
+結果採兩板共同日期，官方有成交的缺列分成 `missing` 和 `rmb_counter_missing`，`false_volume` 計官方無成交但 FMP 有量。開盤差是與 FactSet 的差距，HKEX 報表本身沒有開盤。只分享彙總數據。
+
+合股臨時櫃台只離線比對。把原代號的查詢結果放入同一板別的 `fmp_nonsplit.jsonl`。下表為 [HKEX 交易安排公告](https://www.hkex.com.hk/eng/market/sec_tradinfo/tradarng/tradarng_news/currentmonth/news.htm) 已核對的單櫃台期間，截止日是查核上限。新增或延長對照前須核對生效日期與並行交易起日，避免代號重用或混用兩櫃台的成交量。
+
+| 臨時代號 | 原代號 | 生效日 | 核對至 | HKEX 公告 |
+| --- | --- | --- | --- | --- |
+| 02901 | 01549 | 2026-12-28 | 2026-12-29 | [合股](https://www.hkex.com.hk/eng/market/sec_tradinfo/tradarng/tradarng_news/currentmonth/e2901w_261223.htm) |
+| 02931 | 00348 | 2026-12-15 | 2026-12-29 | [合股](https://www.hkex.com.hk/eng/market/sec_tradinfo/tradarng/tradarng_news/currentmonth/e2931k_261211.htm)、[12 月 30 日並行交易](https://www.hkex.com.hk/eng/market/sec_tradinfo/tradarng/tradarng_news/currentmonth/e2931q_261228.htm) |
+| 02994 | 01680 | 2026-12-22 | 2026-12-29 | [合股](https://www.hkex.com.hk/eng/market/sec_tradinfo/tradarng/tradarng_news/currentmonth/e2994c_261218.htm) |
+| 02988 | 01150 | 2026-12-16 | 2026-12-29 | [合股](https://www.hkex.com.hk/eng/market/sec_tradinfo/tradarng/tradarng_news/currentmonth/e2988q_261214.htm) |
+| 08590 | 08392 | 2026-12-16 | 2026-12-29 | [合股](https://www.hkex.com.hk/eng/market/sec_tradinfo/tradarng/tradarng_news/currentmonth/e8590g_261214.htm) |
+
+臨時櫃台有成交但 FMP 缺列時，另計原代號同日缺列、官方欄位不足、價量吻合或不符（`original_missing`、`original_unverified`、`original_match`、`original_mismatch`）。原櫃台在官方報表同日也有成交時跳過比對。吻合須高低收、成交量一致且開盤在區間內。各類均保留原缺漏，禁止自動替代。
 
 ## DQ
 
