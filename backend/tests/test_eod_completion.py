@@ -409,3 +409,47 @@ def test_raw_evidence_names_only_known_content(extension, accepted):
     else:
         with pytest.raises(ValueError, match="immutable raw content"):
             EODRawEvidence.model_validate(raw)
+
+
+async def test_hk_fmp_unmapped_ticker_is_not_an_invalid_raw_row(test_session):
+    from app.services.official_halts import HK_FMP
+
+    db = test_session
+    db.add(DatasetRegistry(dataset_key=HK_FMP, name="HK FMP", market="HK", asset_class="equity"))
+    await db.flush()
+    work = ProviderWork(
+        environment=queue.environment(),
+        provider="fmp",
+        dataset_key=HK_FMP,
+        kind="historical",
+        stable_key="hk-gap",
+        trade_date=DAY,
+        manifest={
+            "contract": {"schema_id": "market_eod", "schema_version": 2},
+            "members": [
+                {"key": "00700", "mapping_status": "mapped"},
+                {"key": "00080", "mapping_status": "gap"},
+                {"key": "00094", "mapping_status": "mapped"},
+            ],
+        },
+    )
+    db.add(work)
+    accepted = await run(
+        db, dataset_key=HK_FMP, source="fmp", status="completed", total_records=1, failed_records=0
+    )
+    db.add(DeliveryMemberEvidence(run_id=accepted.run_id, member_key="00700"))
+    await db.flush()
+    evidence = proof(("00700", "data"), ("00080", "invalid"), ("00094", "missing"))
+    gap, missing = evidence.members[1:]
+    gap.reason = "row_structure_invalid"
+    missing.reason = "no_source_row"
+    missing.raw = EODRawEvidence(
+        ref=f"r2://{'a' * 32}/raw/fmp/{HK_FMP}/member/{'b' * 64}.json", sha256="b" * 64
+    )
+    with pytest.raises(ValueError, match="gap claim lacks"):
+        await validate_eod_completion(db, work, [accepted], evidence, outcome="partial")
+    gap.outcome, gap.reason = "mapping_gap", None
+    result = await validate_eod_completion(db, work, [accepted], evidence, outcome="partial")
+    assert result["data"] == ["00700"]
+    assert result["unavailable"] == {"00080": "mapping_gap"}
+    assert result["gaps"] == ["00094"]
