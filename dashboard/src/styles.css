@@ -87,9 +87,31 @@ body {
 body {
   font-variant-numeric: tabular-nums;
 }
-:where(button, a, summary, [tabindex], input, select, textarea):focus-visible {
-  outline: 2px solid var(--accent) !important;
-  outline-offset: 2px;
+
+/* Keep keyboard focus inside scroll containers without replacing selection rings. */
+:where(
+  button,
+  a,
+  summary,
+  [tabindex="0"],
+  input,
+  select,
+  textarea
+):focus-visible {
+  outline: none;
+  @apply inset-shadow-[3px_0_0_currentColor];
+}
+
+/* Native checkboxes paint over inset shadows. */
+:where(input[type="checkbox"], input[type="radio"]):focus-visible {
+  box-shadow: 0 3px 0 var(--accent);
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 :where(button, a, summary, input, select, textarea) {
   scroll-margin-block: 5rem;

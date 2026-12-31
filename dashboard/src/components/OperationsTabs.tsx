@@ -35,7 +35,7 @@ export function OperationsTabs<T extends string>({
             disabled={!hydrated}
             tabIndex={hydrated && selected === tab.value ? 0 : -1}
             variant="ghost"
-            className="h-11 rounded-none border-b-2 border-transparent px-1 text-muted hover:bg-transparent aria-selected:border-accent aria-selected:text-accent focus-visible:-outline-offset-2"
+            className="h-11 rounded-none border-b-2 border-transparent px-1 text-muted hover:bg-transparent aria-selected:border-accent aria-selected:text-accent"
             onClick={() => onChange(tab.value)}
             onKeyDown={event => {
               const next =

@@ -1,4 +1,10 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
+
+async function expectKeyboardFocus(control: Locator) {
+  await expect(control).toBeFocused()
+  await expect(control).toHaveCSS("outline-style", "none")
+  await expect(control).toHaveCSS("box-shadow", /inset/)
+}
 
 async function fits(page: Page) {
   expect(
@@ -34,11 +40,25 @@ test("scheduler density, direct links and mobile monitoring", async ({
   await expect(rows).toHaveCount(8)
   await expect(rows.first()).toBeInViewport({ ratio: 1 })
   await expect(rows.last()).toBeInViewport({ ratio: 1 })
-  await page.getByRole("button", { name: "收合側欄" }).click()
+  const collapse = page.getByRole("button", { name: "收合側欄" })
+  const overview = page.getByRole("link", { name: "營運概況", exact: true })
+  await collapse.press("Tab")
+  await expectKeyboardFocus(overview)
+  await page.keyboard.press("Shift+Tab")
+  await expectKeyboardFocus(collapse)
+  await collapse.click()
   await expect(
     page.getByRole("link", { name: "缺漏告警", exact: true })
   ).toBeVisible()
-  await page.getByRole("button", { name: "展開側欄" }).click()
+  const expand = page.getByRole("button", { name: "展開側欄" })
+  await expand.press("Tab")
+  await expectKeyboardFocus(overview)
+  await expand.click()
+  const schedulers = page.getByRole("link", { name: "排程控制", exact: true })
+  await schedulers.click()
+  await expect(schedulers).toHaveAttribute("aria-current", "page")
+  await expect(schedulers).toHaveCSS("outline-style", "none")
+  await expect(schedulers).toHaveCSS("box-shadow", "none")
   await fits(page)
   await page.setViewportSize(mobile)
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
@@ -57,6 +77,12 @@ test("scheduler density, direct links and mobile monitoring", async ({
   ).toBeVisible()
   await fits(page)
   await page.getByRole("button", { name: "選單", exact: true }).click()
+  await page.getByRole("button", { name: "關閉選單" }).press("Tab")
+  await expectKeyboardFocus(overview)
+  await page.emulateMedia({ forcedColors: "active" })
+  await expect(overview).toHaveCSS("outline-style", "solid")
+  await expect(overview).toHaveCSS("outline-offset", "-2px")
+  await page.emulateMedia({ forcedColors: "none" })
   await page.getByRole("dialog").getByRole("link", { name: "排程控制" }).click()
   await expect(rows).toHaveCount(8)
   await fits(page)

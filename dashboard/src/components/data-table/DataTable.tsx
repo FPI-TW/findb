@@ -208,7 +208,7 @@ function HeaderCell<TData extends RowData>({
       {header.isPlaceholder ? null : canSort ? (
         <button
           aria-label={sortingLabel(header.column, sorted)}
-          className="inline-flex w-full cursor-pointer items-center gap-1 text-inherit outline-none focus-visible:ring-3 focus-visible:ring-accent/20"
+          className="inline-flex w-full cursor-pointer items-center gap-1 text-inherit outline-none"
           onClick={header.column.getToggleSortingHandler()}
           type="button"
         >
@@ -235,7 +235,7 @@ function ExpandButton<TData extends RowData>({ row }: { row: Row<TData> }) {
     <button
       aria-label={row.getIsExpanded() ? "收合詳細資料" : "展開詳細資料"}
       aria-expanded={row.getIsExpanded()}
-      className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted outline-none hover:bg-accent-soft hover:text-accent focus-visible:ring-3 focus-visible:ring-accent/20"
+      className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted outline-none hover:bg-accent-soft hover:text-accent"
       onClick={() => row.toggleExpanded()}
       type="button"
     >

@@ -12,7 +12,7 @@ export default function Header({ environment }: { environment: string }) {
           <Link
             to="/"
             activeOptions={{ exact: true }}
-            className="flex items-center gap-2.5 rounded-lg font-extrabold text-ink no-underline outline-none focus-visible:ring-3 focus-visible:ring-accent/20"
+            className="flex items-center gap-2.5 rounded-lg font-extrabold text-ink no-underline outline-none"
           >
             <span className="inline-flex size-9 items-center justify-center rounded-xl bg-accent-soft text-accent max-sm:hidden">
               <Activity size={18} aria-hidden="true" />
@@ -37,7 +37,7 @@ export default function Header({ environment }: { environment: string }) {
               activeOptions={{ includeSearch: false }}
               aria-label="Instrument Lookup"
               activeProps={{ className: "bg-accent-soft text-accent" }}
-              className="inline-flex min-h-11 min-w-11 justify-center items-center gap-1.5 rounded-lg px-2.5 text-sm font-semibold text-muted transition-colors hover:bg-surface-soft hover:text-ink focus-visible:ring-3 focus-visible:ring-accent/20 focus-visible:outline-none"
+              className="inline-flex min-h-11 min-w-11 justify-center items-center gap-1.5 rounded-lg px-2.5 text-sm font-semibold text-muted transition-colors hover:bg-surface-soft hover:text-ink"
             >
               <Search className="size-4" aria-hidden="true" />
               <span className="hidden sm:inline">Lookup</span>
@@ -46,7 +46,7 @@ export default function Header({ environment }: { environment: string }) {
               to="/operations"
               aria-label="Operations 營運台"
               activeProps={{ className: "bg-accent-soft text-accent" }}
-              className="inline-flex min-h-11 min-w-11 justify-center items-center gap-1.5 rounded-lg px-2.5 text-sm font-semibold text-muted transition-colors hover:bg-surface-soft hover:text-ink focus-visible:ring-3 focus-visible:ring-accent/20 focus-visible:outline-none"
+              className="inline-flex min-h-11 min-w-11 justify-center items-center gap-1.5 rounded-lg px-2.5 text-sm font-semibold text-muted transition-colors hover:bg-surface-soft hover:text-ink"
             >
               <Gauge className="size-4" aria-hidden="true" />
               <span className="hidden sm:inline">Operations</span>
