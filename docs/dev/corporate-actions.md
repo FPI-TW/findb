@@ -439,6 +439,8 @@ Owner 於 2026-12-28 決定（取代 12-22～12-27 的錨點核對、無錨點�
 - **分割、股息等事件另存**，以 Serve `/corporate-actions` 查詢；價格不做調整。
 - **跟 FMP 或 Twelve Data 一致就是正常**；大幅跳動或讀數不符只備註（warning、稽核旗標），不擋寫入。
 - **每日流程**：FMP 首抓 → 同日覆蓋一次 → Twelve Data 補缺；不加隔日 FMP 再確認。回補直接存 FMP，Twelve Data 補缺。
+- **保留的列要記成員證據**（2026-12-31）：保留不寫的成員也記 `delivery_member_evidence`，否則 Source 結算以 409 拒絕
+  （production 12-21 回補卡住）。
 - **已存交易當時的值就不覆蓋**（同日 staging 驗收後補充）：同一天已存的 FMP 列在之後那次分割生效前抓到，回補保留它；Twelve Data 的列不保留（同日再決定）。
 
 ### 消失的事件

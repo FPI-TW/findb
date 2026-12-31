@@ -22,6 +22,7 @@ from app.models.canonical import (
 )
 from app.models.registry import (
     DatasetRegistry,
+    DeliveryMemberEvidence,
     DQIssue,
     HistoricalBackfillItem,
     HistoricalBackfillRequest,
@@ -380,6 +381,17 @@ async def test_a_bar_stored_before_the_later_split_is_kept(test_session, dataset
     row = await test_session.get(MarketDataEOD, (aaa, FRI), populate_existing=True)
     assert (row.close, row.volume, row.source) == (Decimal(100), 1000, "fmp")
     assert (await test_session.scalars(select(EODSplitRestoration))).all() == []
+    # The run delivered the member: Source settles it as data (production 12-21 was
+    # refused 409 while kept members had no evidence).
+    assert await evidence(test_session, run_id) == ["AAA"]
+
+
+async def evidence(test_session, run_id) -> list[str]:
+    return list(
+        await test_session.scalars(
+            select(DeliveryMemberEvidence.member_key).where(DeliveryMemberEvidence.run_id == run_id)
+        )
+    )
 
 
 async def test_a_twelve_data_bar_stored_before_the_later_split_is_replaced(test_session, datasets):
@@ -398,6 +410,7 @@ async def test_a_twelve_data_bar_stored_before_the_later_split_is_replaced(test_
     assert result.success_records == 1 and await issues(test_session, run_id) == {}
     row = await test_session.get(MarketDataEOD, (aaa, FRI), populate_existing=True)
     assert (row.close, row.volume, row.source) == (Decimal("100.5"), 2000, "fmp")
+    assert await evidence(test_session, run_id) == ["AAA"]
 
 
 async def test_a_bar_stored_on_the_split_day_is_replaced(test_session, datasets):
