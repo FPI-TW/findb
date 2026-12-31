@@ -45,6 +45,8 @@ within each sample. The remaining probes run once per minute.
 | `normalization-daily`, `normalization-historical`, `normalization-other` | `NormalizationWaiting`, `NormalizationOldestWaitSeconds` | Queued and retrying jobs since creation, including backoff. Kind comes from the work receipt. Maintenance, reruns and missing receipts group under other |
 | Same three work groups | `NormalizationFirstStarts`, `NormalizationWaitP95`, `NormalizationWaitMax` | First starts only. Milliseconds from job creation until first processing, including publication and lock acquisition |
 | `findb-worker` | `NormalizationConnectP95`, `NormalizationLockP95`, `NormalizationLockDeferrals` | Time from delivery entry through connection checkout (including the liveness check on reuse), then the advisory lock operation including transaction overhead, in ms. Lock samples include actual deferrals. A stale duplicate adds no deferral |
+| `findb-worker` | `NormalizationSettlements` | Count of committed deliveries with both settlement timings in the minute the worker logged completion. A delivery may have started in an earlier minute |
+| `findb-worker` | `NormalizationSummaryP95`, `NormalizationSummaryMax`, `NormalizationCommitP95`, `NormalizationCommitMax` | Per-minute p95 and maximum in ms for summary and alert processing, then the terminal session commit. Use Maximum to spot isolated stalls |
 | `findb-nginx` | `ServeRequests`, `ServeRequestP95` | Request count and nginx total request time in ms for the /api/v1/serve/ prefix across HTTP statuses |
 | `host` | `NormalizationSamplerSuccess` | 1 when probes succeeded, 0 on partial failure. Missing samples can indicate a stopped timer or failed publication |
 
@@ -62,6 +64,16 @@ the worker's `Normalization started` and `Normalization settled` lines by delive
 Use `entered_at` with the matching outbox publication for the pre-worker interval,
 `before_lock_ms` from entry through pre-lock checks (including connect), `lock_ms`
 for acquisition, and `normalize_ms`, `settle_ms`, `cleanup_ms` for completion.
+The existing `settle_ms` runs from the end of normalization through the terminal commit.
+The same line splits it into three consecutive intervals, rounded independently to 0.1 ms.
+
+- `settle_prepare_ms` covers updating the job and run state in memory.
+- `summary_ms` measures `settle_run_summaries()`, including plan refresh, any missing-delivery alert resolution and ORM flushes during this call.
+- `commit_ms` measures `AsyncSession.commit()`, including any pending flush and the database round trip.
+
+Post-commit cleanup and advisory unlock are outside the total. To investigate a spike,
+compare the fields on the same delivery. The two minute maxima can come from different
+deliveries. An older worker or a failed commit supplies no split sample.
 Compare host CPU, RDS connections and CPU credits for the same window.
 
 After reviewed IaC apply, check `systemctl is-active findb-normalization-metrics.timer`

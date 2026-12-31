@@ -684,7 +684,9 @@ async def execute_normalization(
                     run.attempt_count = attempt_count
                     run.failure_code = None
                     run.next_retry_at = None
+                    summary_started = time.perf_counter()
                     await settle_run_summaries(session, run)
+                    commit_started = time.perf_counter()
                     await session.commit()
                     committed = time.perf_counter()
                     # Object cleanup that is only safe once the index change is committed.
@@ -700,7 +702,8 @@ async def execute_normalization(
                     logger.info(
                         "Normalization settled: run_id=%s dataset=%s status=%s attempt=%s "
                         "queue_wait_ms=%.0f normalize_ms=%.1f settle_ms=%.1f "
-                        "cleanup_ms=%.1f delivery_id=%s",
+                        "cleanup_ms=%.1f delivery_id=%s "
+                        "settle_prepare_ms=%.1f summary_ms=%.1f commit_ms=%.1f",
                         run_id,
                         dataset_key,
                         job.status,
@@ -710,6 +713,9 @@ async def execute_normalization(
                         (committed - normalized) * 1000,
                         (time.perf_counter() - committed) * 1000,
                         delivery_id,
+                        (summary_started - normalized) * 1000,
+                        (commit_started - summary_started) * 1000,
+                        (committed - commit_started) * 1000,
                     )
                 except EODPartitionUnavailableError as exc:
                     await session.rollback()
