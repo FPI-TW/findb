@@ -91,7 +91,7 @@ export default function LandingPage() {
                     to="/lookup"
                     search={{ ...DEFAULT_SEARCH, ds: "instruments" }}
                     preload="intent"
-                    className="group rounded-lg border border-line bg-surface-soft p-3 outline-none transition-colors hover:border-accent/40 hover:bg-accent-soft/55 focus-visible:ring-3 focus-visible:ring-accent/20"
+                    className="group rounded-lg border border-line bg-surface-soft p-3 outline-none transition-colors hover:border-accent/40 hover:bg-accent-soft/55"
                   >
                     <Database
                       className="mb-3 size-5 text-accent"
@@ -182,7 +182,7 @@ function WorkspaceLink({
     <Link
       to={to}
       preload="intent"
-      className="group rounded-lg border border-line bg-surface-soft p-3 outline-none transition-colors hover:border-accent/40 hover:bg-accent-soft/55 focus-visible:ring-3 focus-visible:ring-accent/20"
+      className="group rounded-lg border border-line bg-surface-soft p-3 outline-none transition-colors hover:border-accent/40 hover:bg-accent-soft/55"
     >
       <span className="mb-3 block text-accent [&>svg]:size-5">{icon}</span>
       <strong className="block text-sm">{label}</strong>

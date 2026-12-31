@@ -107,7 +107,7 @@ function CellButton({
       aria-pressed={selected}
       aria-label={`${row.dataset_key} ${row.provider} ${cell.trade_date}：${STATE_LABELS[state]}${gaps ? `，缺口 ${gaps}` : ""}${cell.counts_synced ? "" : "，計數同步中"}${cell.open_alert ? "，有未關閉告警" : ""}`}
       title={`${cell.trade_date} ${STATE_LABELS[state]}${gaps ? ` · 缺口 ${gaps}` : ""}`}
-      className={`flex h-8 w-full min-w-11 items-center justify-center gap-0.5 rounded font-mono text-xs tabular-nums focus-visible:ring-3 focus-visible:ring-accent/30 focus-visible:outline-none ${
+      className={`flex h-8 w-full min-w-11 items-center justify-center gap-0.5 rounded font-mono text-xs tabular-nums ${
         state === "complete" || state === "backfilled"
           ? "bg-success-soft text-success"
           : state === "incomplete" || state === "pending_complement"
