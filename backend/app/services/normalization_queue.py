@@ -5,13 +5,15 @@ import os
 import random
 import socket
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from uuid import UUID
 
 from sqlalchemy import func, literal, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.config import get_settings
 from app.db_engine import create_app_engine
@@ -497,24 +499,47 @@ async def _current_delivery(
     return job, run, kind
 
 
+def create_worker_engine(database_url: str | None = None) -> AsyncEngine:
+    return create_app_engine(
+        database_url or settings.DATABASE_URL,
+        application_name="findb-worker",
+        statement_timeout_seconds=settings.NORMALIZATION_TASK_SOFT_TIME_LIMIT,
+        pool_size=1,
+        max_overflow=0,
+        pool_pre_ping=True,
+    )
+
+
+@asynccontextmanager
+async def _worker_connection(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
+    async with engine.connect() as connection:
+        try:
+            yield connection
+        except BaseException:
+            # Rollback alone cannot release a session advisory lock. Even an
+            # interrupted acquisition may have succeeded on the server.
+            await connection.invalidate()
+            raise
+
+
 async def execute_normalization(
     run_id: UUID,
     delivery_id: UUID,
     *,
     database_url: str | None = None,
+    engine: AsyncEngine | None = None,
 ) -> None:
-    """Execute one idempotent normalization delivery in a process-local event loop."""
+    """Use the child pool, or own a one-shot engine for standalone deliveries."""
+    if engine is not None and database_url is not None:
+        raise ValueError("Pass either engine or database_url")
     entered_at = utc_now()
     entered = time.perf_counter()
     worker_id = f"{socket.gethostname()}:{os.getpid()}"
-    engine = create_app_engine(
-        database_url or settings.DATABASE_URL,
-        application_name="findb-worker",
-        pool_size=1,
-        max_overflow=0,
-    )
+    owned = engine is None
+    if engine is None:
+        engine = create_worker_engine(database_url)
     try:
-        async with engine.connect() as connection:
+        async with _worker_connection(engine) as connection:
             connected = time.perf_counter()
             session_factory = async_sessionmaker(
                 bind=connection,
@@ -712,14 +737,17 @@ async def execute_normalization(
                     )
                     await _schedule_retry(session, job_id, run_id, exc)
                 finally:
-                    await session.execute(
+                    released = await session.scalar(
                         text("SELECT pg_advisory_unlock(hashtext(:dataset_key))"),
                         {"dataset_key": dataset_key},
                     )
+                    if not released:
+                        raise RuntimeError("Worker lost its dataset advisory lock")
                     await session.commit()
                     await _heartbeat(session, worker_id, None)
     finally:
-        await engine.dispose()
+        if owned:
+            await engine.dispose()
 
 
 # Job states the health view counts; completed history is never counted.

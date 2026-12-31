@@ -28,6 +28,20 @@ PostgreSQL鎖佇列依序等待最多`NORMALIZATION_LOCK_WAIT_MS`（預設10秒�
 持有者結算即直接放鎖返回。等待只在取鎖的短transaction內生效，取得後即commit，不延伸到後續
 statement。Consumer timeout必須高於Celery hard time limit及graceful shutdown所需時間。
 
+### 正規化 Worker 的連線生命週期
+
+Celery prefork 子程序收到第一筆工作時才建立自己的 asyncio event loop 與 SQLAlchemy Engine。
+每個子程序最多保留一條 PostgreSQL 連線，取用前以 `pool_pre_ping` 檢查閒置連線。
+單一 SQL 的 `statement_timeout` 取自 `NORMALIZATION_TASK_SOFT_TIME_LIMIT`（預設 1,800 秒）。
+同一子程序可沿用編譯與 prepared statement 快取。每筆 delivery 都建立獨立的 AsyncSession 和
+Python context，仍會核對 delivery ID、取得 dataset lock，再重查一次。
+
+Session advisory lock 跨 commit 保留。Worker 檢查 `pg_advisory_unlock` 的回傳值，無法確認解鎖或
+工作異常離開連線區段時，丟棄該連線。若例外傳到 Celery wrapper，會清理該子程序的執行環境，
+下筆工作再重建。正常關閉子程序時也會釋放連線與 event loop。重送已結案的 delivery 仍沿用
+原本的去重檢查。監測時分開比對取用連線、等鎖、正規化與結算時間，詳見
+[正規化取樣](monitoring.md#normalization-sampling)。
+
 ## Scheduler operation
 
 `scheduler_control`與`scheduler_dataset`是排程時間、timezone、dataset mapping與desired
