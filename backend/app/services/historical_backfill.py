@@ -1616,7 +1616,7 @@ def _session_closed(item: HistoricalBackfillItem, now: datetime) -> bool:
     return now >= ready
 
 
-async def _current_release(
+async def current_release(
     db: AsyncSession, *, provider: str, dataset_key: str, today: date
 ) -> UniverseRelease | None:
     """The provider's latest release of the dataset in effect on ``today``."""
@@ -1640,7 +1640,7 @@ async def _current_release_snapshot(
     # Publication locks the same dataset; a request gets one immutable current
     # cohort, not different universe dates for its historical items.
     await db.refresh(dataset, with_for_update=True)
-    release = await _current_release(db, provider=provider, dataset_key=dataset_key, today=today)
+    release = await current_release(db, provider=provider, dataset_key=dataset_key, today=today)
     if release is None:
         raise HistoricalBackfillError(
             f"{provider} requires a published current universe for {dataset_key}"
@@ -1787,9 +1787,7 @@ async def preview_month_request(
             reason = "provider_scope_inactive"
     members: int | None = None
     if reason is None:
-        release = await _current_release(
-            db, provider=provider, dataset_key=dataset_key, today=today
-        )
+        release = await current_release(db, provider=provider, dataset_key=dataset_key, today=today)
         if release is None:
             reason = "universe_unpublished"
         else:

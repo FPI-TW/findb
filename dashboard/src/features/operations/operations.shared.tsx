@@ -47,6 +47,7 @@ import {
 import type {
   FreshnessStatus,
   MarketFreshness,
+  HkT3,
   PanelResult,
 } from "../../lib/admin-api"
 import type { AdminRole } from "../../lib/admin-governance-api"
@@ -637,6 +638,43 @@ export function freshnessVariant(status: FreshnessStatus) {
   return "destructive" as const
 }
 
+export const t3Labels: Record<string, string> = {
+  scheduled: "等待 T+3",
+  reports_pending: "等待 HKEX 報表",
+  awaiting_dispatch: "等待建立申請",
+  queued: "已排隊",
+  running: "補缺中",
+  settled: "無待補項目",
+  temporary: "臨時櫃台，需人工核對",
+  identity_changed: "名單、代號或幣別變更",
+  no_verified_trade: "缺少官方成交證據",
+  discontinuous: "官方行情不連續",
+  not_selected: "未納入補缺申請",
+  retry_finished: "補缺結束後仍缺",
+  ineligible: "不符合 T+3 條件",
+}
+
+export function t3Counts(status: HkT3) {
+  return `${status.active ? "" : "試算 · "}T+3 待補 ${status.pending_t3_count} · 正式缺漏 ${status.actionable_gap_count}`
+}
+
+export function T3Progress({ status }: { status: HkT3 }) {
+  return (
+    <span className="grid gap-1 text-sm">
+      <span className="font-medium tabular-nums">{t3Counts(status)}</span>
+      <span className="text-xs text-muted">
+        {t3Labels[status.phase] ?? status.phase}
+        {status.request_status && ` · ${status.request_status}`}
+        {" · 香港時間 "}
+        {formatDate(status.retry_at)} 至 {formatDate(status.expires_at)}
+      </span>
+      {!status.active && (
+        <span className="text-xs text-muted">試算期間維持原告警規則</span>
+      )}
+    </span>
+  )
+}
+
 export function FeedDetails({ feeds }: { feeds: MarketFreshness["feeds"] }) {
   return (
     <div className="mt-3 grid gap-2">
@@ -650,11 +688,15 @@ export function FeedDetails({ feeds }: { feeds: MarketFreshness["feeds"] }) {
               <Badge variant={freshnessVariant(feed.status)}>
                 {STATUS_LABELS[feed.status]}
               </Badge>
-              {feed.complement_at && (
-                <span>
-                  Twelve Data 預定補缺時間（台北）
-                  {formatDate(feed.complement_at)}
-                </span>
+              {feed.hk_t3 ? (
+                <T3Progress status={feed.hk_t3} />
+              ) : (
+                feed.complement_at && (
+                  <span>
+                    Twelve Data 預定補缺時間（台北）
+                    {formatDate(feed.complement_at)}
+                  </span>
+                )
               )}
               {!feed.runtime_eligible && (
                 <Badge variant="secondary">待啟用範圍</Badge>

@@ -26,17 +26,18 @@ DAYS = [DAY + timedelta(days=n) for n in (0, 1, 3, 6)]
 NOW = datetime.combine(DAYS[-1], hk_t3.RETRY_AT, hk_t3.HK)
 
 
-async def setup(db, monkeypatch):
+async def setup(db, monkeypatch, *, count=5):
     _, _, plan = await _activated_plan(
-        db, HK_FMP, count=5, open_dates=DAYS + [DAYS[-1] + timedelta(days=1)]
+        db, HK_FMP, count=count, open_dates=DAYS + [DAYS[-1] + timedelta(days=1)]
     )
     await seed_dataset(db)
     db.add(SchedulerDataset(scheduler_key=scheduler_key("fmp"), dataset_key=HK_FMP))
     await db.commit()
     members = await _members(db, plan)
-    for symbol in ("00001", "00002", "00003", "00004"):
-        await _block(db, plan, "fmp", members[symbol], "no_source_row")
-    await _block(db, plan, "fmp", members["00005"], "hkex_pending")
+    for symbol, member in members.items():
+        await _block(
+            db, plan, "fmp", member, "hkex_pending" if symbol == "00005" else "no_source_row"
+        )
     stores = stub_stores(monkeypatch)
 
     async def report(day):

@@ -27,7 +27,7 @@ import type {
 } from "../../lib/admin-api"
 import type { AdminRole } from "../../lib/admin-governance-api"
 import { PlanGapDetails } from "./PlanGapDetails"
-import { formatDate, PageIntro, Panel } from "./operations.shared"
+import { formatDate, PageIntro, Panel, T3Progress } from "./operations.shared"
 import {
   completenessSearchSchema,
   type CompletenessSearch,
@@ -192,10 +192,14 @@ function CellDetails({
           早於首次抓取日 {row.first_start_date ?? "（尚未啟用）"}。
         </p>
       )}
-      {cell.complement_at && (
-        <p className="text-sm">
-          Twelve Data 預定補缺時間（台北）{formatDate(cell.complement_at)}
-        </p>
+      {cell.hk_t3 ? (
+        <T3Progress status={cell.hk_t3} />
+      ) : (
+        cell.complement_at && (
+          <p className="text-sm">
+            Twelve Data 預定補缺時間（台北）{formatDate(cell.complement_at)}
+          </p>
+        )
       )}
       {cell.deadline_at && (
         <p className="text-sm">完成期限：{formatDate(cell.deadline_at)}</p>
@@ -231,6 +235,7 @@ function CellDetails({
         <PlanGapDetails
           key={cell.plan_id}
           planId={cell.plan_id}
+          showT3={!!cell.hk_t3}
           missing={counts.missing}
           blocked={counts.blocked}
           unavailable={counts.unavailable}

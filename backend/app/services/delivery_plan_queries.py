@@ -16,6 +16,7 @@ from app.models.registry import (
 from app.schemas.admin import (
     AdminDeliveryPlanResponse,
     DeliveryPlanListResponse,
+    HKT3Status,
     PaginatedDeliveryPlanListResponse,
 )
 from app.schemas.common import PaginationInfo
@@ -23,6 +24,7 @@ from app.schemas.full_market import DeliverySummaryResponse
 from app.services.complement_backfill import complement_at, pending_complement_plans
 from app.services.effective_calendar import PROVIDER_CALENDAR_SWITCHES, execution_policy
 from app.services.full_market import _skip_response, plan_complete, plan_response, summary_response
+from app.services.hk_t3_status import stored_status
 
 
 async def list_plan_datasets(
@@ -93,9 +95,15 @@ def stored_summary(
 
 
 def apply_complement_wait(
-    plan: DailyDeliveryPlan, summary: DeliverySummaryResponse, pending: bool
+    plan: DailyDeliveryPlan,
+    summary: DeliverySummaryResponse,
+    pending: bool,
+    retry: HKT3Status | None = None,
 ) -> datetime | None:
     """Keep the acquisition deadline but defer Admin lateness until the fill settles."""
+    if retry and retry.defer:
+        summary.is_late = False
+        return retry.retry_at
     if not pending or plan_complete(summary):
         return None
     summary.is_late = False
@@ -124,6 +132,9 @@ async def _stored_plan_rows(
     result = []
     for plan, pending, stored, mapping_gap, part_unsynced in rows:
         summary = stored_summary(plan, stored, mapping_gap, now=now)
+        retry = stored_status(
+            stored.hk_t3 if stored else None, gaps=summary.missing + summary.blocked, now=now
+        )
         result.append(
             AdminDeliveryPlanResponse(
                 plan_id=plan.plan_id,
@@ -136,7 +147,8 @@ async def _stored_plan_rows(
                 status="complete" if plan_complete(summary) else "incomplete",
                 # Lists never carry part or member detail; the summary read does.
                 parts=[],
-                complement_at=apply_complement_wait(plan, summary, pending),
+                hk_t3=retry,
+                complement_at=apply_complement_wait(plan, summary, pending, retry),
                 summary=summary,
                 counts_synced=stored_counts_synced(stored, mapping_gap, part_unsynced),
             )
@@ -195,10 +207,20 @@ async def list_delivery_plans(
     else:
         # Admin reads history; Source provider scope must not hide retired providers.
         data = []
-        for plan, pending in (await db.execute(stmt)).all():
+        stmt = stmt.add_columns(DailyDeliveryPlanSummary.hk_t3).outerjoin(
+            DailyDeliveryPlanSummary, DailyDeliveryPlanSummary.plan_id == DailyDeliveryPlan.plan_id
+        )
+        for plan, pending, raw in (await db.execute(stmt)).all():
             response = await plan_response(db, plan)
-            scheduled = apply_complement_wait(plan, response.summary, pending)
-            data.append(AdminDeliveryPlanResponse(**response.model_dump(), complement_at=scheduled))
+            retry = stored_status(
+                raw, gaps=response.summary.missing + response.summary.blocked, now=evaluated_at
+            )
+            scheduled = apply_complement_wait(plan, response.summary, pending, retry)
+            data.append(
+                AdminDeliveryPlanResponse(
+                    **response.model_dump(), hk_t3=retry, complement_at=scheduled
+                )
+            )
     skips = select(DailyExecutionDecision).where(
         DailyExecutionDecision.execution_profile == profile,
         DailyExecutionDecision.kind == "skipped_calendar",

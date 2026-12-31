@@ -27,6 +27,7 @@ from app.models.registry import (
     MissingDeliveryAlert,
     SchedulerControl,
 )
+from app.schemas.admin import HKT3Status
 from app.schemas.execution_config import FeedScheduleView
 from app.services.complement_backfill import complement_at, pending_complement_plans
 from app.services.delivery_policy import (
@@ -40,6 +41,7 @@ from app.services.feed_schedule import feed_schedule_view
 from app.services.full_market_governance import (
     full_market_configuration as _full_market_configuration,
 )
+from app.services.hk_t3_status import stored_status
 from app.services.provider_metadata import acquisition_feed, catalog_feed
 from app.services.scheduler_control import (
     list_scheduler_controls,
@@ -76,6 +78,7 @@ class FreshnessFeed:
     # Whether the feed is not fresh past its completion deadline. A daily that is
     # still delivering shows ``partial`` before the deadline without being overdue.
     overdue: bool = False
+    hk_t3: HKT3Status | None = None
     complement_at: datetime | None = None
     schedule: FeedScheduleView | None = None
     runtime_eligible: bool = True
@@ -564,6 +567,8 @@ async def _feed_snapshots(
         plans.c.expected_count,
         plans.c.data_count,
         plans.c.no_data_count,
+        plans.c.hk_t3,
+        plans.c.missing_count,
         plans.c.blocked_count,
         plans.c.unavailable_count,
         plans.c.deadline_at,
@@ -725,7 +730,12 @@ def _profile_feed_row(
         )
     if snapshot["deadline_at"] is not None:
         deadline = ensure_utc(snapshot["deadline_at"])
-    if state != "fresh" and snapshot.get("pending_complement"):
+    retry = stored_status(
+        snapshot.get("hk_t3"),
+        gaps=(snapshot.get("missing_count") or 0) + (snapshot.get("blocked_count") or 0),
+        now=evaluated_at,
+    )
+    if state != "fresh" and (snapshot.get("pending_complement") or (retry and retry.defer)):
         state = "pending_complement"
     # ``partial`` also covers a daily still delivering; it is overdue only once the
     # deadline passes. ``late`` and ``never_received`` already imply a passed deadline.
@@ -761,7 +771,10 @@ def _profile_feed_row(
         or None,
         status=state,
         overdue=overdue,
-        complement_at=complement_at(expected)
+        hk_t3=retry,
+        complement_at=retry.retry_at
+        if retry and retry.defer
+        else complement_at(expected)
         if expected and state == "pending_complement"
         else None,
     )

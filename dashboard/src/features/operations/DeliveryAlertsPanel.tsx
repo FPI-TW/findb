@@ -7,7 +7,7 @@ import { QueryStatus } from "../../components/AsyncState"
 import { Button } from "../../components/ui/button"
 import type { MissingDelivery } from "../../lib/admin-api"
 import type { AdminRole } from "../../lib/admin-governance-api"
-import { formatDate, Panel } from "./operations.shared"
+import { formatDate, Panel, t3Counts } from "./operations.shared"
 import { useDeliveryResource } from "./delivery.queries"
 import type { DeliveriesPageSearch } from "./operations.search"
 import type { DeliveriesSearchUpdate } from "./operations.deliveries"
@@ -34,7 +34,11 @@ const columns: ColumnDef<MissingDelivery, unknown>[] = [
     header: "問題",
     meta: { minWidth: 190, mobileWide: true },
     cell: ({ row }) =>
-      row.original.details?.code === "DATED_UNIVERSE_PENDING" ? (
+      row.original.details?.hk_t3 ? (
+        <span className="whitespace-normal">
+          {t3Counts(row.original.details.hk_t3)}
+        </span>
+      ) : row.original.details?.code === "DATED_UNIVERSE_PENDING" ? (
         <span>
           Universe 等待發布
           {row.original.details.candidate_count
@@ -96,7 +100,11 @@ export function DeliveryAlertsPanel({
               header: "處理方式",
               meta: { width: 120, pin: "right" },
               cell: ({ row }) =>
-                row.original.details?.code === "DATED_UNIVERSE_PENDING" ? (
+                row.original.details?.hk_t3 ? (
+                  <span className="whitespace-normal">
+                    {t3Counts(row.original.details.hk_t3)}
+                  </span>
+                ) : row.original.details?.code === "DATED_UNIVERSE_PENDING" ? (
                   <span className="text-xs text-muted">請先審核候選</span>
                 ) : row.original.details?.code === "CALENDAR_UNPUBLISHED" ? (
                   <span className="text-xs text-muted">請先發布日曆</span>

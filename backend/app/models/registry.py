@@ -397,6 +397,8 @@ class DailyDeliveryPlanSummary(Base):
     last_failure_code: Mapped[Optional[str]] = mapped_column(String(50))
     policy_outcome: Mapped[Optional[str]] = mapped_column(String(20))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Small monitor projection for Admin polling. Never contains member lists.
+    hk_t3: Mapped[Optional[dict]] = mapped_column(JSONB(none_as_null=True))
     # Equal to updated_at only when the same writer also maintained the part
     # counts; any other writer (e.g. a rolled-back release) forces a full refresh.
     parts_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))

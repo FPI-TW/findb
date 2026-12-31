@@ -12,12 +12,31 @@ const paginationSchema = z.object({
   total_pages: z.number().int().nonnegative(),
 })
 
-export const GAP_STATUSES = ["missing", "blocked", "unavailable"] as const
+const hkT3Schema = z.object({
+  active: z.boolean(),
+  pending_t3_count: z.number().int().nonnegative(),
+  actionable_gap_count: z.number().int().nonnegative(),
+  retry_at: isoDateTime,
+  expires_at: isoDateTime,
+  evaluated_at: isoDateTime,
+  phase: z.string(),
+  request_status: z.string().nullish(),
+  dispatch_wait_scans: z.number().int().nonnegative().optional(),
+})
+export type HkT3 = z.infer<typeof hkT3Schema>
+
+export const GAP_STATUSES = [
+  "missing",
+  "blocked",
+  "unavailable",
+  "pending_t3",
+  "actionable",
+] as const
 export type GapStatus = (typeof GAP_STATUSES)[number]
 // Gap details are the one read that classifies a plan; they load on demand, paged.
 export const deliveryPlanSummaryRequestSchema = z.object({
   planId: z.uuid(),
-  gapStatus: z.array(z.enum(GAP_STATUSES)).max(3).default([]),
+  gapStatus: z.array(z.enum(GAP_STATUSES)).max(GAP_STATUSES.length).default([]),
   gapPage: z.number().int().positive().default(1),
   gapPageSize: z.number().int().min(1).max(1000).default(1000),
 })
@@ -38,10 +57,13 @@ export const deliveryPlanSummarySchema = z.object({
   mapping_gap: z.number().int().nonnegative().default(0),
   deadline_at: isoDateTime,
   is_late: z.boolean(),
+  hk_t3: hkT3Schema.nullish(),
   complement_at: nullableDateTime.optional(),
   gaps: z.array(
     z.object({
       member_key: z.string(),
+      t3_pending: z.boolean().optional(),
+      t3_reason: z.string().optional(),
       status: z.string(),
       reason: z.string().nullable().optional(),
     })
@@ -250,6 +272,7 @@ export const marketFreshnessSchema = z.object({
         .array(
           z.object({
             schedule: feedScheduleSchema.nullable().optional(),
+            hk_t3: hkT3Schema.nullish(),
             complement_at: nullableDateTime.optional(),
             dataset_key: z.string(),
             source: z.string(),
@@ -297,6 +320,7 @@ export const missingDeliveriesSchema = z.object({
         .object({
           code: z.string(),
           severity: z.string().optional(),
+          hk_t3: hkT3Schema.nullish(),
           candidate_count: z.number().int().nonnegative().optional(),
           candidate_release_ids: z.array(z.uuid()).optional(),
           wait_age_seconds: z.number().nonnegative().optional(),
@@ -825,6 +849,7 @@ const completenessCountsSchema = z.object({
 export const completenessCellSchema = z.object({
   trade_date: z.iso.date(),
   state: z.enum(COMPLETENESS_STATES),
+  hk_t3: hkT3Schema.nullish(),
   complement_at: nullableDateTime.optional(),
   plan_id: z.uuid().nullable(),
   deadline_at: nullableDateTime,

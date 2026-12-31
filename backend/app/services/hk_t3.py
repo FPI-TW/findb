@@ -4,7 +4,10 @@ Only HKEX can establish continuity across the intervening sessions. The price
 checks are deliberately conservative: never apply a split factor or swap codes.
 """
 
+from __future__ import annotations
+
 from datetime import date, datetime, time, timedelta
+from typing import TYPE_CHECKING
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -28,11 +31,12 @@ from app.models.registry import (
     UniverseMember,
 )
 from app.services.effective_calendar import effective_days
-from app.services.normalize.exchange_overlay import lock_quote_date
-from app.services.normalize.types import MappedRecord
 from app.services.official_halts import HK_FMP
 from app.services.provider_metadata import acquisition_feed
 from app.utils import utc_now
+
+if TYPE_CHECKING:
+    from app.services.normalize.types import MappedRecord
 
 HK = ZoneInfo("Asia/Hong_Kong")
 RETRY_AT = time(21, 30)
@@ -60,6 +64,20 @@ def temporary(symbol: str) -> bool:
     )
 
 
+def valid_quote(
+    row: ExchangeDailyQuote | None, board: str, currency: str, previous: ExchangeDailyQuote | None
+) -> bool:
+    return (
+        row is not None
+        and row.source == "hkex"
+        and row.board == board
+        and row.currency == currency
+        and row.close is not None
+        and row.close > 0
+        and (previous is None or row.previous_close == previous.close)
+    )
+
+
 def continuous(quotes: dict[date, ExchangeDailyQuote], days: list[date], currency: str) -> bool:
     if len(days) != 4 or any(day not in quotes for day in days):
         return False
@@ -69,65 +87,64 @@ def continuous(quotes: dict[date, ExchangeDailyQuote], days: list[date], currenc
     previous = None
     for day in days:
         row = quotes[day]
-        if (
-            row.source != "hkex"
-            or row.board != first.board
-            or row.currency != currency
-            or row.close is None
-            or row.close <= 0
-            or (previous is not None and row.previous_close != previous)
-        ):
+        if not valid_quote(row, first.board, currency, previous):
             return False
-        previous = row.close
+        previous = row
     return True
 
 
-async def eligible_members(db: AsyncSession, days: list[date], members: list[dict]) -> list[dict]:
-    """Intersect the current cohort with the original mapped, unanswered trades."""
+async def candidate_reasons(
+    db: AsyncSession, days: list[date], members: list[dict]
+) -> tuple[dict[str, str], bool]:
+    """Assess the original gaps against the available prefix of HKEX sessions."""
+
     plan, member = DailyDeliveryPlan, DailyDeliveryMember
-    rows = await db.execute(
-        select(
-            member.member_key,
-            member.provider_symbol,
-            UniverseMember.currency,
-            Instrument.instrument_id,
-        )
-        .select_from(plan)
-        .join(member, member.plan_id == plan.plan_id)
-        .join(
-            UniverseMember,
-            (UniverseMember.release_id == plan.release_id)
-            & (UniverseMember.member_key == member.member_key),
-        )
-        .join(
-            Instrument,
-            (Instrument.symbol == member.symbol)
-            & (Instrument.market == "HK")
-            & (Instrument.asset_class == "equity"),
-        )
-        .where(
-            plan.provider == "fmp",
-            plan.dataset_key == HK_FMP,
-            plan.execution_profile == "full_market",
-            plan.trade_date == days[0],
-            member.mapping_status == "mapped",
-            member.outcome == "blocked",
-            member.outcome_reason == "no_source_row",
-            ~select(MarketDataEOD.instrument_id)
-            .where(
-                MarketDataEOD.instrument_id == Instrument.instrument_id,
-                MarketDataEOD.trade_date == days[0],
+    rows = (
+        await db.execute(
+            select(
+                member.member_key,
+                member.provider_symbol,
+                UniverseMember.currency,
+                Instrument.instrument_id,
             )
-            .exists(),
+            .select_from(plan)
+            .join(member, member.plan_id == plan.plan_id)
+            .join(
+                UniverseMember,
+                (UniverseMember.release_id == plan.release_id)
+                & (UniverseMember.member_key == member.member_key),
+            )
+            .join(
+                Instrument,
+                (Instrument.symbol == member.symbol)
+                & (Instrument.market == "HK")
+                & (Instrument.asset_class == "equity"),
+            )
+            .where(
+                plan.provider == "fmp",
+                plan.dataset_key == HK_FMP,
+                plan.execution_profile == "full_market",
+                plan.trade_date == days[0],
+                member.mapping_status == "mapped",
+                member.outcome == "blocked",
+                member.outcome_reason == "no_source_row",
+                ~select(MarketDataEOD.instrument_id)
+                .where(
+                    MarketDataEOD.instrument_id == Instrument.instrument_id,
+                    MarketDataEOD.trade_date == days[0],
+                )
+                .exists(),
+            )
         )
-    )
+    ).all()
+    reasons = {key: "temporary" for key, _, _, _ in rows if temporary(key)}
     originals = {
         (key, ticker, currency): iid
         for key, ticker, currency, iid in rows
         if not temporary(key) and currency != "CNY"
     }
     if not originals:
-        return []
+        return reasons, False
     by_id: dict[UUID, dict[date, ExchangeDailyQuote]] = {}
     for quote in await db.scalars(
         select(ExchangeDailyQuote).where(
@@ -149,33 +166,54 @@ async def eligible_members(db: AsyncSession, days: list[date], members: list[dic
             )
         ).tuples()
     )
-    if any((board, day) not in seen for board in boards for day in days):
-        raise ReportsPendingError
-    selected = []
-    for current in members:
-        identity = (current["member_key"], current["provider_symbol"], current["currency"])
-        iid = originals.get(identity)
+    pending = any((board, day) not in seen for board in boards for day in days)
+    current = {m["member_key"]: m for m in members}
+    for (key, ticker, currency), iid in originals.items():
+        listing = current.get(key)
+        quotes = by_id.get(iid, {})
+        first = quotes.get(days[0])
         if (
-            iid
-            and current["mapping_status"] == "mapped"
-            and continuous(by_id.get(iid, {}), days, current["currency"])
+            not listing
+            or listing["mapping_status"] != "mapped"
+            or (ticker, currency) != (listing["provider_symbol"], listing["currency"])
         ):
-            selected.append(current)
-    return selected
+            reasons[key] = "identity_changed"
+        elif not first or first.trading_status != "traded" or first.volume <= 0:
+            reasons[key] = "no_verified_trade"
+        else:
+            # A report that has not yet arrived cannot prove discontinuity.
+            # Check all known sessions, including a missing symbol on a published day.
+            previous = None
+            reasons[key] = "reports_pending" if pending else "eligible"
+            for day in days:
+                row = quotes.get(day)
+                if row is None and (first.board, day) not in seen:
+                    previous = None
+                    continue
+                if not valid_quote(row, first.board, currency, previous):
+                    reasons[key] = "discontinuous"
+                    break
+                previous = row
+    return reasons, pending
+
+
+async def eligible_members(db: AsyncSession, days: list[date], members: list[dict]) -> list[dict]:
+    """Freeze only a full, verified four-session selection."""
+    if len(days) != 4:
+        return []
+    reasons, pending = await candidate_reasons(db, days, members)
+    if pending:
+        raise ReportsPendingError
+    return [m for m in members if reasons.get(m["member_key"]) == "eligible"]
 
 
 class ReportsPendingError(Exception):
     """The dispatcher can try again when both relevant reports have arrived."""
 
 
-async def schedule_due_hk_t3(
-    db: AsyncSession, *, now: datetime | None = None
-) -> HistoricalBackfillRequest | None:
-    from app.services.historical_backfill import create_request
-
-    local = (now or utc_now()).astimezone(HK)
+async def enabled(db: AsyncSession) -> bool:
     if acquisition_feed("fmp", HK_FMP) is None:
-        return None
+        return False
     active = await db.scalar(
         select(SchedulerControl.scheduler_key)
         .join(SchedulerDataset)
@@ -186,13 +224,26 @@ async def schedule_due_hk_t3(
             SchedulerDataset.dataset_key == HK_FMP,
         )
     )
-    if not active:
+    return bool(active)
+
+
+def request_key(day: date) -> str:
+    return f"hk-t3:{HK_FMP}:{day}"
+
+
+async def schedule_due_hk_t3(
+    db: AsyncSession, *, now: datetime | None = None
+) -> HistoricalBackfillRequest | None:
+    from app.services.historical_backfill import create_request
+
+    local = (now or utc_now()).astimezone(HK)
+    if not await enabled(db):
         return None
     days = await session_window(db, local.date())
     if not days or (days[-1] == local.date() and local.time() < RETRY_AT):
         return None
     target = days[0]
-    key = f"hk-t3:{HK_FMP}:{target}"
+    key = request_key(target)
     if await db.scalar(
         select(HistoricalBackfillRequest.request_id).where(
             HistoricalBackfillRequest.request_key == key
@@ -252,6 +303,8 @@ async def safe_to_publish(
     db: AsyncSession, record: MappedRecord, instrument_id: UUID, days: list[date]
 ) -> bool:
     """Revalidate after queuing, including a delayed worker crossing another open day."""
+    from app.services.normalize.exchange_overlay import lock_quote_date
+
     today = utc_now().astimezone(HK).date()
     if (
         len(days) != 4

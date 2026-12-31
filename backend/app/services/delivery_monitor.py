@@ -24,6 +24,7 @@ from app.models.registry import (
     SchedulerControl,
     UniverseRelease,
 )
+from app.services import hk_t3_status
 from app.services.complement_backfill import FMP_PRIMARY, pending_complement_plans
 from app.services.delivery_plan_summary import (
     correct_summary_drift,
@@ -445,7 +446,10 @@ async def _scan_full_market_feed(
 ) -> tuple[int, int]:
     from app.services.full_market_governance import feed_schedule, is_execution_feed
 
+    hk_fmp = dataset.dataset_key == "hk_equity_fmp_eod" and source == "fmp"
     if not is_execution_feed(dataset.dataset_key, source):
+        if hk_fmp:
+            await hk_t3_status.clear_inactive(db, set())
         # Fetcher never plans a pair outside the execution manifest, so its
         # gaps cannot close through delivery even while the provider scheduler
         # runs other feeds. Registry scope alone does not keep it monitored.
@@ -459,6 +463,8 @@ async def _scan_full_market_feed(
         )
     control = await db.get(SchedulerControl, scheduler_key(source, profile))
     if control is None or control.retired_at is not None or control.desired_state != "running":
+        if hk_fmp:
+            await hk_t3_status.clear_inactive(db, set())
         return 0, await _close_open_feed_alerts(
             db,
             dataset_key=dataset.dataset_key,
@@ -570,6 +576,8 @@ async def _scan_full_market_feed(
     long_gap_feed = (
         source == "factset" or dataset.dataset_key == "hk_equity_fmp_eod"
     ) and schema_id == "market_eod"
+    windows = await hk_t3_status.open_windows(db, evaluated_at) if hk_fmp else {}
+    projected: set[UUID] = set()
     gap_streaks: dict[str, int] = {}
     unplanned_streak = 0
     for trade_date in dates:
@@ -577,15 +585,25 @@ async def _scan_full_market_feed(
         deadline = ensure_utc(plan.deadline_at) if plan else _deadline(dataset, trade_date)
         if evaluated_at < deadline:
             continue
-        # The stored counts decide completeness; only a FactSet streak needs the
+        # The stored counts decide completeness; HK streaks need the
         # incomplete plan's member gaps. Drift is caught by the rotating audit.
         summary = await stored_summary_response(db, plan, now=evaluated_at) if plan else None
         if plan and summary and long_gap_feed and not plan_complete(summary):
             summary = await reconcile_plan(db, plan, now=evaluated_at, gap_limit=None)
+        retry = (
+            await hk_t3_status.project(db, plan, summary, evaluated_at, windows=windows)
+            if plan and summary and trade_date in windows
+            else None
+        )
+        if retry and plan:
+            projected.add(plan.plan_id)
+        gaps = summary.gaps if summary else []
+        if retry and retry.active:
+            gaps = [gap for gap in gaps if not gap.get("t3_pending")]
         # Only exchange-expected dates enter this loop. Data or durable no_data
         # removes that member from gaps and therefore resets its streak. Without
         # a frozen plan, escalate the feed gap without inventing member scope.
-        gap_streaks = advance_gap_streaks(gap_streaks, summary.gaps if summary else [])
+        gap_streaks = advance_gap_streaks(gap_streaks, gaps)
         # A date no daily plan froze (before the provider's first plan, e.g. after a
         # provider switch) is settled by the historical delivery that filled it. Run
         # acceptance already resolves the alert; without this the scan reopened it.
@@ -599,7 +617,7 @@ async def _scan_full_market_feed(
         )
         unplanned_streak = 0 if plan or backfilled else unplanned_streak + 1
         complete = backfilled or bool(summary and plan_complete(summary))
-        if complete or trade_date in awaiting_fill:
+        if complete or trade_date in awaiting_fill or (retry and retry.defer):
             resolution = await db.execute(
                 update(MissingDeliveryAlert)
                 .where(
@@ -628,6 +646,8 @@ async def _scan_full_market_feed(
             "unavailable": summary.unavailable if summary else None,
             "deadline_at": deadline.isoformat(),
         }
+        if retry:
+            details["hk_t3"] = retry.model_dump(mode="json")
         if plan is None:
             calendar_wait = await _calendar_wait_details(
                 db,
@@ -687,6 +707,8 @@ async def _scan_full_market_feed(
             )
         )
         created += 1
+    if hk_fmp:
+        await hk_t3_status.clear_inactive(db, projected)
     return created, resolved
 
 

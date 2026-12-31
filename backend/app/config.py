@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     PORT: int = 8080
     APP_ENVIRONMENT: Literal["local", "staging", "production"] = "local"
+    HK_T3_ALERT_MODE: Literal["off", "shadow", "active"] = "shadow"
     EOD_LONG_GAP_TRADING_DAYS: int = Field(default=5, ge=1, le=366)
     # Kept as a deployment assertion: the legacy execution protocol is retired.
     PROVIDER_WORK_REQUIRED: bool = True

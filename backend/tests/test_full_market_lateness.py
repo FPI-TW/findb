@@ -16,7 +16,9 @@ async def _block(db, plan, provider: str, member: DailyDeliveryMember, reason: s
         plan.plan_id,
         DeliveryOutcomeRequest(
             version=1,
-            work_item_id=plan.parts[0].work_item_id,
+            work_item_id=next(
+                part.work_item_id for part in plan.parts if part.part_id == member.part_id
+            ),
             member_key=member.member_key,
             outcome="blocked",
             reason=reason,
