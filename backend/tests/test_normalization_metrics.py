@@ -33,13 +33,7 @@ def _values(metrics):
     return {(m["Dimensions"][1]["Value"], m["MetricName"]): m["Value"] for m in metrics}
 
 
-@pytest.mark.asyncio
-async def test_worker_and_sampler_agree_on_wait_and_deferral(
-    sampler, test_engine, test_session, owned_client, source_headers, monkeypatch, caplog
-):
-    from app.services import normalization_queue
-
-    caplog.set_level("INFO", logger=normalization_queue.__name__)
+async def _published_job(test_session, owned_client, source_headers):
     await _seed_dataset(test_session)
     response = await owned_client.post(
         "/api/v1/source/ingest", headers=source_headers, json=_canonical_request()
@@ -49,6 +43,17 @@ async def test_worker_and_sampler_agree_on_wait_and_deferral(
     event = (await test_session.execute(select(NormalizationOutbox))).scalar_one()
     event.status = "published"
     await test_session.commit()
+    return job
+
+
+@pytest.mark.asyncio
+async def test_worker_and_sampler_agree_on_wait_and_deferral(
+    sampler, test_engine, test_session, owned_client, source_headers, monkeypatch, caplog
+):
+    from app.services import normalization_queue
+
+    caplog.set_level("INFO", logger=normalization_queue.__name__)
+    job = await _published_job(test_session, owned_client, source_headers)
     rows = (await test_session.execute(text(sampler.BACKLOG_SQL))).all()
     counts = next(row for row in rows if row.kind == "other")
     # The owned ingest fixture uses a maintenance owner, even for full_snapshot.
@@ -72,15 +77,99 @@ async def test_worker_and_sampler_agree_on_wait_and_deferral(
     outbox = (await test_session.execute(text(sampler.BACKLOG_SQL))).one()
     assert outbox.kind == "outbox" and outbox.jobs == 1 and outbox.age >= 0
     messages = [r.getMessage() for r in caplog.records if r.name == normalization_queue.__name__]
-    assert any(f"delivery_id={job.delivery_id}" in m and "cleanup_ms=" in m for m in messages)
+    settled = [m for m in messages if m.startswith("Normalization settled:")]
+    assert len(settled) == 1
+    fields = dict(pair.split("=") for pair in settled[0].split()[2:])
+    assert fields["delivery_id"] == str(job.delivery_id)
+    assert float(fields["cleanup_ms"]) >= 0
+    parts = [float(fields[k]) for k in ("settle_prepare_ms", "summary_ms", "commit_ms")]
+    assert min(parts) >= 0
+    # Each of the three parts and their total is rounded separately to 0.1 ms.
+    assert sum(parts) == pytest.approx(float(fields["settle_ms"]), abs=0.2)
     monkeypatch.setattr(sampler, "log_lines", lambda *_: messages)
     values = _values(sampler.worker_timings(120))
     assert values["findb-worker", "NormalizationLockDeferrals"] == 1
     assert values["findb-worker", "NormalizationLockP95"] >= 15
     assert values["findb-worker", "NormalizationConnectP95"] >= 0
+    assert values["findb-worker", "NormalizationSettlements"] == 1
+    assert values["findb-worker", "NormalizationSummaryP95"] == float(fields["summary_ms"])
+    assert values["findb-worker", "NormalizationCommitP95"] == float(fields["commit_ms"])
     assert any("kind=maintenance" in m for m in messages)
     assert values["normalization-other", "NormalizationFirstStarts"] == 1
     assert values["normalization-other", "NormalizationWaitP95"] >= 15
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_commit", [False, True])
+async def test_settlement_times_only_the_terminal_commit(
+    test_engine, test_session, owned_client, source_headers, monkeypatch, caplog, fail_commit
+):
+    from app.services import normalization_queue as queue
+
+    job = await _published_job(test_session, owned_client, source_headers)
+    caplog.set_level("INFO", logger=queue.__name__)
+    elapsed = 0.0
+    settle = queue.settle_run_summaries
+
+    async def timed_summary(session, run):
+        nonlocal elapsed
+        await settle(session, run)
+        elapsed += 0.125
+        commit = session.commit
+
+        async def terminal_commit():
+            nonlocal elapsed
+            session.commit = commit  # Leave retry, unlock and heartbeat commits alone.
+            elapsed += 5
+            if fail_commit:
+                raise RuntimeError("test settlement failure")
+            await commit()
+
+        session.commit = terminal_commit
+
+    monkeypatch.setattr(queue, "time", Mock(perf_counter=lambda: elapsed))
+    monkeypatch.setattr(queue, "settle_run_summaries", timed_summary)
+    await execute_normalization(
+        job.run_id,
+        job.delivery_id,
+        database_url=test_engine.url.render_as_string(hide_password=False),
+    )
+    await test_session.refresh(job)
+    if fail_commit:
+        assert job.status == "retrying"
+        assert "Normalization settled:" not in caplog.text
+    else:
+        assert job.status == "completed"
+        assert "settle_ms=5125.0 cleanup_ms=0.0" in caplog.text
+        assert "settle_prepare_ms=0.0 summary_ms=125.0 commit_ms=5000.0" in caplog.text
+
+
+def test_settlements_can_cross_minutes_and_keep_isolated_spikes(sampler, monkeypatch):
+    old = (
+        "[INFO] Normalization settled: run_id=private dataset=test status=completed attempt=1 "
+        "queue_wait_ms=20 normalize_ms=3.1 settle_ms=5206.2 cleanup_ms=0.0 delivery_id=private"
+    )
+    lines = [old, old + " settle_prepare_ms=0.1 summary_ms=5000.0"]
+    monkeypatch.setattr(sampler, "log_lines", lambda *_: lines)
+    assert sampler.worker_timings(120) == []
+
+    # There are no starts in this minute. A new worker can still finish earlier work.
+    lines.extend(
+        old.replace("5206.2", f"{n + 2}.1")
+        + f" settle_prepare_ms=0.1 summary_ms={n}.0 commit_ms=2.0"
+        for n in range(1, 20)
+    )
+    lines.append(old + " settle_prepare_ms=0.1 summary_ms=20.0 commit_ms=5186.1")
+    metrics = sampler.worker_timings(120)
+    assert {m["Timestamp"] for m in metrics} == {"1970-01-01T00:01:00+00:00"}
+    assert "private" not in json.dumps(metrics)
+    assert _values(metrics) == {
+        ("findb-worker", "NormalizationSettlements"): 20,
+        ("findb-worker", "NormalizationSummaryP95"): 19,
+        ("findb-worker", "NormalizationSummaryMax"): 20,
+        ("findb-worker", "NormalizationCommitP95"): 2,
+        ("findb-worker", "NormalizationCommitMax"): 5186.1,
+    }
 
 
 def test_minute_is_closed_retries_excluded_and_dimensions_bounded(sampler, monkeypatch):

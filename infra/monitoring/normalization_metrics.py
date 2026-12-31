@@ -72,6 +72,9 @@ START = re.compile(
     r"Normalization started: first=([01]) queue_wait_ms=([0-9.]+) connect_ms=([0-9.]+) "
     r"lock_ms=([0-9.]+) kind=(\w+) "
 )
+SETTLED = re.compile(
+    r"Normalization settled: .*? summary_ms=([0-9]+\.[0-9]+) commit_ms=([0-9]+\.[0-9]+)(?:\s|$)"
+)
 DEFER = re.compile(
     r"Deferred normalization delivery [0-9a-f-]+ after dataset lock contention "
     r"run_id=[0-9a-f-]+ dataset=\S+ lock_ms=([0-9.]+)$"
@@ -204,6 +207,7 @@ def p95(values: list[float]) -> float:
 def worker_timings(end: int) -> list[Metric]:
     waits: dict[str, list[float]] = {}
     connections, locks = [], []
+    summaries, commits = [], []
     deferred = 0
     for line in log_lines(WORKER, end):
         if start := START.search(line):
@@ -215,14 +219,32 @@ def worker_timings(end: int) -> list[Metric]:
         elif delay := DEFER.search(line):
             deferred += 1
             locks.append(float(delay[1]))
+        elif settled := SETTLED.search(line):
+            summaries.append(float(settled[1]))
+            commits.append(float(settled[2]))
     # A previous image, an idle worker and a log gap are not zero-latency samples.
-    if not locks:
-        return []
     at = end - 60
-    result = [
-        metric("NormalizationLockDeferrals", deferred, "Count", WORKER, at),
-        metric("NormalizationLockP95", p95(locks), "Milliseconds", WORKER, at),
-    ]
+    result: list[Metric] = []
+    if locks:
+        result.extend(
+            [
+                metric("NormalizationLockDeferrals", deferred, "Count", WORKER, at),
+                metric("NormalizationLockP95", p95(locks), "Milliseconds", WORKER, at),
+            ]
+        )
+    # Settlements can fall in a later minute than their starts.
+    if summaries:
+        result.append(
+            metric("NormalizationSettlements", len(summaries), "Count", WORKER, at)
+        )
+        for stage, values in (("Summary", summaries), ("Commit", commits)):
+            prefix = f"Normalization{stage}"
+            result.append(
+                metric(prefix + "P95", p95(values), "Milliseconds", WORKER, at)
+            )
+            result.append(
+                metric(prefix + "Max", max(values), "Milliseconds", WORKER, at)
+            )
     if connections:
         result.append(
             metric(

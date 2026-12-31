@@ -145,7 +145,9 @@ errors、drift warning 皆 0，summary 與完整 reconcile 一致。當版計時
 - **P0 量測（已實作）**：`Plan summary refreshed` log 記錄 `scope`（`plan` 為整個 cohort、
   `part` 為單一 part）、`members`（本次分類的成員數）、`lock_wait_ms`、`reconcile_ms`、
   `total_ms`；`Canonical ingestion accepted` 記錄 `server_ms`；`Normalization settled` 記錄
-  `queue_wait_ms`（job 建立至 run started）、`normalize_ms` 與 `settle_ms`。API 角色
+  `queue_wait_ms`（job 建立至 run started）、`normalize_ms` 與 `settle_ms`。結算總耗時可依
+  `settle_prepare_ms`、`summary_ms`、`commit_ms` 區分狀態更新、摘要與告警處理、交易提交。
+  同一筆的量測邊界見[正規化取樣](monitoring.md#normalization-sampling)。API 角色
   （serve／ingest）在 FastAPI lifespan 期間以 INFO 輸出 `app.*` log，格式為
   `<UTC ISO 時間>Z <LEVEL> <logger>: <message>`；worker 沿用 Celery 的 root logging。
   先前 uvicorn 角色只輸出 WARNING 以上，`Canonical ingestion accepted` 不會出現；舊輪次的
