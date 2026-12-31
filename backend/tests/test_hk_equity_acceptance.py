@@ -296,7 +296,9 @@ async def test_serve_exposes_history_exception_until_exchange_verification(
 async def test_fmp_gap_escalates_only_after_five_expected_sessions(test_session, monkeypatch):
     from datetime import datetime, timezone
 
-    from app.models.registry import MissingDeliveryAlert
+    from app.config import get_settings
+    from app.execution_profiles import scheduler_key
+    from app.models.registry import MissingDeliveryAlert, SchedulerDataset
     from app.schemas.full_market import DeliveryPlanCreateRequest
     from app.services.delivery_monitor import _scan_full_market_feed
     from app.services.full_market import create_plan
@@ -309,7 +311,8 @@ async def test_fmp_gap_escalates_only_after_five_expected_sessions(test_session,
     monkeypatch.setattr("app.services.full_market.utc_now", lambda: now)
     monkeypatch.setattr("app.services.full_market_admission.utc_now", lambda: now)
     ds = await _dataset(db, HK_FMP)
-    await _calendar(db, "HK", open_dates=days)
+    await _calendar(db, "HK", open_dates=days + [date(2026, 10, d) for d in (27, 28, 29, 30)])
+    monkeypatch.setattr(get_settings(), "HK_T3_ALERT_MODE", "shadow")
     _, release = await _baseline(db, HK_FMP, 1, days[0])
     await historical_admission(db, ds, release, days[0], None)
     for day in days:
@@ -325,9 +328,23 @@ async def test_fmp_gap_escalates_only_after_five_expected_sessions(test_session,
             allowed_datasets=[HK_FMP],
         )
         await _block(db, plan, "fmp", (await _members(db, plan))["00001"], "no_source_row")
-    await _scan_full_market_feed(
-        db, dataset=ds, source="fmp", schema_id="market_eod", schema_version=2, evaluated_at=now
+    # Only the fifth gap has official trading evidence to allow a retry.
+    await seed_dataset(db)
+    db.add(SchedulerDataset(scheduler_key=scheduler_key("fmp"), dataset_key=HK_FMP))
+    await db.commit()
+    await deliver(
+        db,
+        stub_stores(monkeypatch),
+        [quote("00001", trade_date=days[-1].isoformat())],
+        day=days[-1],
     )
+
+    async def scan(at):
+        await _scan_full_market_feed(
+            db, dataset=ds, source="fmp", schema_id="market_eod", schema_version=2, evaluated_at=at
+        )
+
+    await scan(now)
     alerts = list(
         await db.scalars(
             select(MissingDeliveryAlert).order_by(MissingDeliveryAlert.expected_data_date)
@@ -336,5 +353,18 @@ async def test_fmp_gap_escalates_only_after_five_expected_sessions(test_session,
     assert [a.expected_data_date for a in alerts] == days
     assert [a.details["severity"] for a in alerts] == ["warning"] * 4 + ["error"]
     assert alerts[-1].details["long_gap_members"] == [
+        {"member_key": "00001", "consecutive_trading_days": 5}
+    ]
+
+    last = alerts[-1]
+    assert last.details["hk_t3"]["pending_t3_count"] == 1
+    monkeypatch.setattr(get_settings(), "HK_T3_ALERT_MODE", "active")
+    await scan(now)
+    await db.refresh(last)
+    assert last.status == "resolved"
+    await scan(datetime(2026, 10, 29, 16, tzinfo=timezone.utc))
+    await db.refresh(last)
+    assert last.status == "open" and last.details["severity"] == "error"
+    assert last.details["long_gap_members"] == [
         {"member_key": "00001", "consecutive_trading_days": 5}
     ]

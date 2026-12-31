@@ -40,6 +40,7 @@ from app.services.delivery_plan_queries import (
 from app.services.effective_calendar import AcquisitionRequest, acquisition_dates_many
 from app.services.feed_schedule import latest_due_date
 from app.services.full_market import plan_complete
+from app.services.hk_t3_status import stored_status
 from app.services.provider_metadata import dataset_calendar_market
 from app.services.scheduler_control import list_scheduler_controls, scheduler_dataset_keys
 from app.utils import ensure_utc, utc_now
@@ -212,7 +213,12 @@ async def completeness_matrix(
             )
         ).all():
             summary = stored_summary(plan, stored, mapping_gap, now=evaluated_at)
-            scheduled = apply_complement_wait(plan, summary, pending)
+            retry = stored_status(
+                stored.hk_t3 if stored else None,
+                gaps=summary.missing + summary.blocked,
+                now=evaluated_at,
+            )
+            scheduled = apply_complement_wait(plan, summary, pending, retry)
             plans[(plan.dataset_key, plan.provider, plan.trade_date)] = CompletenessCell(
                 trade_date=plan.trade_date,
                 state="complete"
@@ -224,6 +230,7 @@ async def completeness_matrix(
                 else "incomplete",
                 plan_id=plan.plan_id,
                 deadline_at=plan.deadline_at,
+                hk_t3=retry,
                 complement_at=scheduled,
                 counts=CompletenessCounts(
                     expected=summary.expected,

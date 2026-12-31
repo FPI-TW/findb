@@ -43,6 +43,12 @@ Runtime secret loader 嚴格拒絕 consumer catalog 外的欄位。新版移除�
 Backend 的日曆政策由每個 provider 的 `<PROVIDER>_SKIP_NON_TRADING_DAYS`（`true`／`false`，預設 `true`，略過非交易日）
 與 `EOD_LONG_GAP_TRADING_DAYS`（預設 5）控制；政策只在 Backend 保存，Fetcher 經 Source 決策，不持有 Serve calendar key。
 
+### 港股 T+3 告警
+
+1. Backend 由 `d5a1f7c38902` 升至 `b61e3a1c7f04`，新增可空的 `daily_delivery_plan_summary.hk_t3` JSONB 欄位，供輪詢查詢使用。毋須重建舊摘要、變更 Fetcher 或調整排程。
+2. 部署 Backend 與 Dashboard。Backend 的 `runtime/configuration` 可選填 `HK_T3_ALERT_MODE`，預設 `shadow`。先在 staging 用隔離樣本驗證混合缺漏、申請結案與過期。production 先試算，至少核對一個實際到期窗口與五個交易日的連續缺漏判定，再統一將 Backend 設定改為 `active` 並重新部署。
+3. 回退時將設定改為 `shadow` 恢復原告警，或用 `off` 一併停止試算，重新部署並核對下一輪監控。保留欄位、交付證據與既有申請。開關不會停止 [T+3 補缺](hkex.md#t3-自動補缺)。
+
 ### R2 credential 邊界
 
 兩環境使用相同角色模型，但每個 credential 僅限自己的 bucket，不可跨環境共用。Cloudflare token

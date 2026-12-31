@@ -17,7 +17,8 @@ import {
   SelectValue,
 } from "../../components/ui/select"
 import { loadDeliveryPlanSummary } from "../../lib/admin.functions"
-import type { GapStatus } from "../../lib/admin-api"
+import { t3Labels } from "./operations.shared"
+import type { GapStatus, DeliveryPlanSummary } from "../../lib/admin-api"
 import { withName } from "../../lib/vocabulary"
 
 export const reasonLabels: Record<string, string> = {
@@ -41,6 +42,8 @@ const statusLabels: Record<GapStatus, string> = {
   missing: "缺漏",
   blocked: "受阻",
   unavailable: "無法取得",
+  pending_t3: "T+3 待補",
+  actionable: "正式缺漏",
 }
 
 const PAGE_SIZE = 200
@@ -55,12 +58,14 @@ function reasonText(reason: string) {
  */
 export function PlanGapDetails({
   planId,
+  showT3 = false,
   missing,
   blocked,
   unavailable,
   unlisted,
 }: {
   planId: string
+  showT3?: boolean
   missing: number
   blocked: number
   unavailable: number
@@ -127,11 +132,15 @@ export function PlanGapDetails({
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">全部</SelectItem>
-            {(Object.keys(statusLabels) as GapStatus[]).map(key => (
-              <SelectItem key={key} value={key}>
-                {statusLabels[key]}
-              </SelectItem>
-            ))}
+            {(Object.keys(statusLabels) as GapStatus[])
+              .filter(
+                key => showT3 || (key !== "pending_t3" && key !== "actionable")
+              )
+              .map(key => (
+                <SelectItem key={key} value={key}>
+                  {statusLabels[key]}
+                </SelectItem>
+              ))}
           </SelectContent>
         </Select>
       </div>
@@ -148,12 +157,27 @@ export function PlanGapDetails({
           <p className="text-sm font-medium">
             共 {total} 筆{pages > 1 ? `，第 ${page}／${pages} 頁` : ""}
           </p>
+          {showT3 && details.data.gaps.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (details.data) exportPage(planId, page, details.data)
+              }}
+            >
+              匯出本頁 CSV
+            </Button>
+          )}
           {details.data.gaps.length > 0 ? (
             <ul className="max-h-72 space-y-1 overflow-auto text-xs">
               {details.data.gaps.map(gap => (
                 <li key={`${gap.member_key}:${gap.status}`}>
                   <span className="font-mono">{gap.member_key}</span>：
                   {statusLabels[gap.status as GapStatus] ?? gap.status}
+                  {gap.t3_reason && (
+                    <span> · {t3Labels[gap.t3_reason] ?? gap.t3_reason}</span>
+                  )}
                   {gap.reason && <span> · {reasonText(gap.reason)}</span>}
                 </li>
               ))}
@@ -200,4 +224,52 @@ export function PlanGapDetails({
       )}
     </div>
   )
+}
+
+function exportPage(
+  planId: string,
+  page: number,
+  summary: DeliveryPlanSummary
+) {
+  const rows = [
+    [
+      "member_key",
+      "status",
+      "reason",
+      "t3_pending",
+      "t3_reason",
+      "mode",
+      "retry_at",
+      "expires_at",
+    ],
+    ...summary.gaps.map(gap => [
+      gap.member_key,
+      gap.status,
+      gap.reason,
+      gap.t3_pending?.toString(),
+      gap.t3_reason,
+      summary.hk_t3 ? (summary.hk_t3.active ? "active" : "shadow") : "",
+      summary.hk_t3?.retry_at,
+      summary.hk_t3?.expires_at,
+    ]),
+  ]
+  const body = rows
+    .map(row =>
+      row
+        .map(field => {
+          const value = field ?? ""
+          const safe = /^[\s]*[=+@-]/.test(value) ? "'" + value : value
+          return '"' + safe.replaceAll('"', '""') + '"'
+        })
+        .join(",")
+    )
+    .join("\r\n")
+  const url = URL.createObjectURL(
+    new Blob(["\uFEFF", body], { type: "text/csv;charset=utf-8" })
+  )
+  const link = document.createElement("a")
+  link.href = url
+  link.download = `hk-t3-${planId}-p${page}.csv`
+  link.click()
+  URL.revokeObjectURL(url)
 }

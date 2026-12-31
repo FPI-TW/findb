@@ -146,6 +146,88 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe("completeness matrix", () => {
+  it("keeps mixed HK alerts visible and filters T+3 without implying a US fill", async () => {
+    const hk_t3 = {
+      active: false,
+      pending_t3_count: 52,
+      actionable_gap_count: 6,
+      retry_at: "2026-11-27T13:30:00Z",
+      expires_at: "2026-11-29T16:00:00Z",
+      evaluated_at: "2026-11-25T03:00:00Z",
+      phase: "scheduled",
+    }
+    mocks.loadCompleteness.mockResolvedValue(
+      completenessSchema.parse({
+        ...matrix,
+        rows: [
+          {
+            ...matrix.rows[1],
+            dataset_key: "hk_equity_fmp_eod",
+            market: "HK",
+            cells: [
+              cell("2026-11-24", "late", {
+                plan_id: PLAN,
+                open_alert: true,
+                hk_t3,
+                counts: {
+                  ...counts(0, 58),
+                  expected: 2820,
+                  data: 2144,
+                  no_data: 580,
+                  unavailable: 38,
+                },
+              }),
+            ],
+          },
+        ],
+      })
+    )
+    mocks.loadDeliveryPlanSummary.mockResolvedValue({
+      hk_t3,
+      gaps: [
+        {
+          member_key: "02994",
+          status: "blocked",
+          reason: "no_source_row",
+          t3_pending: false,
+          t3_reason: "temporary",
+        },
+      ],
+      unlisted: [],
+    })
+    renderPage({
+      dataset: "hk_equity_fmp_eod",
+      provider: "fmp",
+      date: "2026-11-24",
+    })
+    const region = await screen.findByRole("region", { name: "所選日期明細" })
+    expect(region).toHaveTextContent("試算 · T+3 待補 52 · 正式缺漏 6")
+    expect(region).toHaveTextContent("有未關閉告警")
+    expect(region).not.toHaveTextContent("Twelve Data")
+    fireEvent.click(
+      within(region).getByRole("button", { name: "載入缺口明細" })
+    )
+    await within(region).findByText("02994")
+    expect(region).toHaveTextContent("臨時櫃台，需人工核對")
+    expect(
+      within(region).getByRole("button", { name: "匯出本頁 CSV" })
+    ).toBeEnabled()
+    chooseSelectOption(
+      within(region).getByRole("combobox", { name: "缺口狀態" }),
+      "T+3 待補"
+    )
+    await waitFor(() =>
+      expect(mocks.loadDeliveryPlanSummary).toHaveBeenLastCalledWith({
+        data: {
+          planId: PLAN,
+          gapStatus: ["pending_t3"],
+          gapPage: 1,
+          gapPageSize: 200,
+        },
+      })
+    )
+  })
+
   it("shows the scheduled Taipei fill time and remaining gaps without an alert", async () => {
     mocks.loadCompleteness.mockResolvedValue(
       completenessSchema.parse({

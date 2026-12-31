@@ -241,6 +241,7 @@ from app.services.historical_backfill import (
 from app.services.historical_backfill import (
     preview_request as preview_historical_backfill,
 )
+from app.services.hk_t3_status import assess as assess_hk_t3
 from app.services.ingestion import IngestionService, RawPayloadNotFoundError
 from app.services.instrument_cache import (
     InstrumentCacheItemNotFoundError,
@@ -597,7 +598,8 @@ GAP_PAGE_LIMIT = 1000
 )
 async def get_full_market_delivery_summary(
     plan_id: UUID,
-    gap_status: list[Literal["missing", "blocked", "unavailable"]] | None = Query(default=None),
+    gap_status: list[Literal["missing", "blocked", "unavailable", "pending_t3", "actionable"]]
+    | None = Query(default=None),
     gap_page: int = Query(default=1, ge=1),
     gap_page_size: int = Query(default=GAP_PAGE_LIMIT, ge=1, le=GAP_PAGE_LIMIT),
     _: AdminPrincipal = Depends(require_viewer),
@@ -623,14 +625,27 @@ async def get_full_market_delivery_summary(
         raise HTTPException(status_code=404, detail="Delivery plan not found")
     plan, pending = row
     summary = await reconcile_plan(db, plan, now=now, gap_limit=None)
-    scheduled = apply_complement_wait(plan, summary, pending)
+    retry = await assess_hk_t3(db, plan, summary, now)
+    scheduled = apply_complement_wait(plan, summary, pending, retry)
     wanted = set(gap_status or ())
-    gaps = [gap for gap in summary.gaps if not wanted or gap.get("status") in wanted]
+    gaps = [
+        gap
+        for gap in summary.gaps
+        if not wanted
+        or gap.get("status") in wanted
+        or ("pending_t3" in wanted and gap.get("t3_pending"))
+        or (
+            "actionable" in wanted
+            and gap.get("status") != "unavailable"
+            and not gap.get("t3_pending")
+        )
+    ]
     start = (gap_page - 1) * gap_page_size
     return AdminDeliverySummaryResponse(
         **summary.model_dump(exclude={"gaps", "unlisted"}),
         gaps=gaps[start : start + gap_page_size],
         gaps_total=len(gaps),
+        hk_t3=retry,
         complement_at=scheduled,
         unlisted=summary.unlisted[:GAP_PAGE_LIMIT],
     )
@@ -1907,6 +1922,7 @@ async def list_market_freshness_endpoint(
                     "dataset_key": feed.dataset_key,
                     "source": feed.source,
                     "schedule": feed.schedule,
+                    "hk_t3": feed.hk_t3,
                     "complement_at": feed.complement_at,
                     "schema_id": feed.schema_id,
                     "schema_version": feed.schema_version,

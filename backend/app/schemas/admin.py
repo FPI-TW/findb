@@ -8,6 +8,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -753,7 +754,34 @@ class UniverseReleaseDiffResponse(BaseModel):
     unchanged_count: int
 
 
+HKT3Phase = Literal[
+    "scheduled", "reports_pending", "awaiting_dispatch", "queued", "running", "settled"
+]
+
+
+class HKT3Status(BaseModel):
+    """Hong Kong retry counts and deadline for one trade date.
+
+    單一交易日的港股補缺數量與期限。
+    """
+
+    active: bool
+    pending_t3_count: int = Field(ge=0)
+    actionable_gap_count: int = Field(ge=0)
+    retry_at: AwareDatetime
+    expires_at: AwareDatetime
+    evaluated_at: AwareDatetime
+    phase: HKT3Phase
+    request_status: str | None = None
+    dispatch_wait_scans: int = Field(default=0, ge=0)
+
+    @property
+    def defer(self) -> bool:
+        return self.active and self.pending_t3_count > 0 and self.actionable_gap_count == 0
+
+
 class MarketFreshnessFeedResponse(BaseModel):
+    hk_t3: HKT3Status | None = None
     complement_at: datetime | None = None
     schedule: FeedScheduleView | None = None
     dataset_key: str
@@ -1301,6 +1329,7 @@ class AdminDeliveryPlanResponse(DeliveryPlanResponse):
     """
 
     counts_synced: bool = True
+    hk_t3: HKT3Status | None = None
     complement_at: datetime | None = None
 
 
@@ -1311,6 +1340,7 @@ class AdminDeliverySummaryResponse(DeliverySummaryResponse):
     """
 
     gaps_total: int = 0
+    hk_t3: HKT3Status | None = None
     complement_at: datetime | None = None
 
 
@@ -1358,6 +1388,7 @@ class CompletenessCell(BaseModel):
 
     trade_date: date
     state: CompletenessState
+    hk_t3: HKT3Status | None = None
     complement_at: datetime | None = None
     plan_id: Optional[UUID] = None
     deadline_at: Optional[datetime] = None

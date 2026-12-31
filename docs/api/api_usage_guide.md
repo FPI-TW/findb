@@ -651,11 +651,13 @@ Admin 計畫查詢支援 `dataset_key` 與 `trade_date`；指定任一 `page/pag
 
 `GET /admin/delivery-plans/{plan_id}/summary` 是唯一會即時分類計畫成員的 Admin 讀取，Dashboard 只在使用者
 展開明細時才呼叫，不會輪詢它。
-- **篩選與分頁**：`gap_status`（可重複帶 missing、blocked、unavailable）篩選缺口，`gap_page`、`gap_page_size`
+- **篩選與分頁**：`gap_status`（可重複帶 missing、blocked、unavailable、pending_t3、actionable）篩選缺口，`gap_page`、`gap_page_size`
   （預設 1／1000，每頁上限 1000）分頁。
 - **`gaps_total`**：篩選後的缺口總數。
 - **計數**：仍是整個計畫的計數，不受篩選影響。
 - **`unlisted`**：最多 1000 筆。
+- **港股 FMP** 的 `hk_t3` 為可選摘要，列出 `active`、`pending_t3_count`、`actionable_gap_count`、`phase`、`retry_at`、`expires_at`、`evaluated_at`、`request_status` 及 `dispatch_wait_scans`。試算時 `active=false`，不影響原始逾期判定。已啟用且全數待補時，`complement_at` 為預定補缺時間。
+- **明細** 的 `gaps[].status` 維持原值，適用時另有 `t3_pending` 及 `t3_reason`。`pending_t3` 選待補成員，`actionable` 選非待補的 missing 與 blocked。多個條件取聯集後再分頁。
 
 `GET /admin/historical-backfills`（operator 以上）列出回補請求。
 - **`item_counts`**：每筆請求依 item 狀態的件數。
