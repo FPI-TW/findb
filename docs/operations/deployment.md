@@ -1178,6 +1178,9 @@ Migration `93eebf193729` 新增 `eod_split_restoration`（還原寫入的證據�
   回退到前一版 Backend 會恢復擋下與依序執行，已寫入的列不受影響。
 - **保留交易當時的值（2026-12-28）**：只改 Backend。回補遇到同一天已存、且在之後那次分割生效前抓到的 FMP 列時保留不寫（Twelve Data 的列照樣取代），
   成員照常以 data 結算；沒有 migration。
+- **保留的列記為成員證據（2026-12-31）**：只改 Backend。#1019 保留的列沒有寫入，原本也沒留下 `delivery_member_evidence`，
+  Source 結算時以「data 缺少本次寫入證據」回 409，Fetcher 會一直重試並占住 FMP `equity` 執行線（production 12-21 回補）。
+  現在保留的成員記一筆證據；已卡住的工作要取消後重建，或補上那幾筆證據後才能結算。沒有 migration。
 
 
 ## FMP 港股個股日線切換（#1012）

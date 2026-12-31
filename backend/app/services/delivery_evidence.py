@@ -45,8 +45,15 @@ def run_row_dates(run: IngestionRun) -> tuple[date, date] | None:
     return (min(dates), max(dates)) if dates else None
 
 
-async def record_delivery_evidence(db: AsyncSession, run: IngestionRun) -> None:
-    """Counts alone never establish delivery; record only rows actually upserted."""
+async def record_delivery_evidence(
+    db: AsyncSession, run: IngestionRun, *, kept: set[str] | frozenset[str] = frozenset()
+) -> None:
+    """Counts alone never establish delivery; record only rows actually upserted.
+
+    ``kept`` names EOD members whose delivered bar the split check found already
+    stored at its trade-time value and kept (#606): the run delivered them and the
+    stored row stands, as a repeated panel or index document does.
+    """
     if run.status not in {"completed", "completed_with_errors"}:
         return
     dates = run_row_dates(run)
@@ -70,7 +77,7 @@ async def record_delivery_evidence(db: AsyncSession, run: IngestionRun) -> None:
                 .where(MarketDataEOD.run_id == run.run_id, *on_run_dates(MarketDataEOD))
                 .distinct()
             )
-        )
+        ) | set(kept)
     elif run.schema_id == "market_minute":
         # Retired Shioaji minute bars: ingress does not tie their dates to the batch.
         written = set(

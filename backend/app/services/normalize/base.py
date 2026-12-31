@@ -76,6 +76,9 @@ class BaseNormalizer(ABC):
         self._identifier_exists_cache: set[tuple[str, str]] = set()
         self._trading_day_cache: set[tuple[str, date]] = set()
         self._eod_partition_cache: set[int] = set()
+        # Members whose stored trade-time bar the split check kept: delivered, not
+        # rewritten (#606). Recorded as this run's member evidence.
+        self._kept_members: set[str] = set()
 
     def _parse_decimal(self, value: Any) -> Optional[Decimal]:
         """Parse value into Decimal."""
@@ -709,7 +712,7 @@ class BaseNormalizer(ABC):
             if status in ("completed", "completed_with_errors"):
                 from app.services.delivery_evidence import record_delivery_evidence
 
-                await record_delivery_evidence(self.db, run)
+                await record_delivery_evidence(self.db, run, kept=self._kept_members)
             # Processing moves no summary field. A queue caller publishes the
             # terminal summary and resolves the alert once, after it settles the
             # run's final fields.
@@ -875,6 +878,7 @@ class BaseNormalizer(ABC):
                         issues.extend(split_outcome.issues)
                         if split_outcome.kept:
                             # The stored trade-time bar stays: the member has its data.
+                            self._kept_members.add(instrument.symbol)
                             for issue in issues:
                                 await self.record_dq_issue(
                                     issue,
