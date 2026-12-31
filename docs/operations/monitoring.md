@@ -44,7 +44,7 @@ within each sample. The remaining probes run once per minute.
 | `normalization-outbox` | `NormalizationUnpublished`, `NormalizationOldestWaitSeconds` | Pending or publishing, including delayed deliveries. The existing outbox alarm still uses the Admin health response |
 | `normalization-daily`, `normalization-historical`, `normalization-other` | `NormalizationWaiting`, `NormalizationOldestWaitSeconds` | Queued and retrying jobs since creation, including backoff. Kind comes from the work receipt. Maintenance, reruns and missing receipts group under other |
 | Same three work groups | `NormalizationFirstStarts`, `NormalizationWaitP95`, `NormalizationWaitMax` | First starts only. Milliseconds from job creation until first processing, including publication and lock acquisition |
-| `findb-worker` | `NormalizationConnectP95`, `NormalizationLockP95`, `NormalizationLockDeferrals` | Entry through engine creation and connection, then the advisory lock operation including transaction overhead, in ms. Lock samples include actual deferrals. A stale duplicate adds no deferral |
+| `findb-worker` | `NormalizationConnectP95`, `NormalizationLockP95`, `NormalizationLockDeferrals` | Time from delivery entry through connection checkout (including the liveness check on reuse), then the advisory lock operation including transaction overhead, in ms. Lock samples include actual deferrals. A stale duplicate adds no deferral |
 | `findb-nginx` | `ServeRequests`, `ServeRequestP95` | Request count and nginx total request time in ms for the /api/v1/serve/ prefix across HTTP statuses |
 | `host` | `NormalizationSamplerSuccess` | 1 when probes succeeded, 0 on partial failure. Missing samples can indicate a stopped timer or failed publication |
 

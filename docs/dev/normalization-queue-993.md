@@ -1,9 +1,22 @@
 # #993 正規化排隊的 production 分析與計畫
 
-2026-12-26 分析，12/28 補上監測實作，待部署驗收。對應 [GitHub #993](https://github.com/FPI-TW/findb/issues/993)。
-下文時間均為 UTC。22:30–23:00 對應台北隔日 06:30–07:00。這次只讀取既有資料，未觸發抓取、重送、部署或變更 controls。
+2026-12-26 分析，12/30 監測上線，12/31 驗證 Worker 連線重用。對應 [GitHub #993](https://github.com/FPI-TW/findb/issues/993)。
+下文時間均為 UTC。22:30–23:00 對應台北隔日 06:30–07:00。Production 數據取自唯讀觀測，效能實驗使用本機隔離資料庫。
 
-## 判斷
+## 12/31 更新與待驗收項目
+
+12/28、29、30 的 22:30–23:00 都只有 FMP 美股 daily，各 5,830、5,826、5,829 筆。
+等待 p95 分別為 267.65、277.10、284.43 秒。12/30 平均每 184 ms 進件，開工間隔卻達 235 ms。
+5,828 組相鄰工作都在前一筆結算結束前就開始取鎖。先降低相同 dataset 持鎖期間的處理成本，
+維持原排程與兩個 prefork 子程序。回補分流及增加並行度留待重測後判斷。
+
+本機以 5,849 個合成成員、117 個分組建立計畫，逐檔呼叫 Celery task，隨機交錯執行
+`f40dbe71` 基準與重用版本。每組暖身 4 筆，再量 100 筆。從取鎖 SQL 回傳至送出解鎖 SQL 的
+中位數由 70.2 降至 31.4 ms，兩組持鎖期間 SQL 中位數均為 52。這次沒有模擬 RabbitMQ 和
+RDS 網路，也沒有跑完整市場。待 staging 驗證子程序重啟、斷線與重送，再用下方門檻驗收完整
+daily 和回補重疊負載。[連線生命週期](../operations/ingestion.md#正規化-worker-的連線生命週期)
+
+## 12/26 初步判斷
 
 **Production 連續三個交易日出現分鐘級排隊，應處理。** 12/21–23 的 FMP 美股 daily 與 FinLab 日線、盤中回補重疊，
 最後一筆 daily 建立後還要 134–152 秒才全數結束。12/24 同時段沒有回補，只需 1.4 秒。主要延遲落在
@@ -86,7 +99,7 @@ outbox 記錄發布後到 worker 取得 dataset 鎖、首次開工之間。現�
 未逐日驗證歷史 image。以下邊界影響設計。
 
 - Dispatcher 依 available_at、created_at 取出 outbox，以同一 routing key 發布。Celery 用 late ack、prefetch multiplier 1。
-  每次 task 建立 pool_size 1、max_overflow 0 的 engine。取得 dataset advisory lock 並重驗 delivery 後才記 started_at。
+  當時每次 task 建立 pool_size 1、max_overflow 0 的 engine。取得 dataset advisory lock 並重驗 delivery 後才記 started_at。
   同 dataset 串行，鎖預設最多等 10 秒，逾時延後 5–15 秒重新交付。等待超過 10 秒本身不能證明鎖逾時。
 - 逐成員 historical 和 FactSet 路徑可保留 16 筆未確認 run，超過才讀最早一筆，結尾排空。單筆讀取等待上限
   30 秒自開始確認起算。其他 daily 路徑須依實作判讀，不能假設所有 Fetcher 都每檔同步阻塞。
