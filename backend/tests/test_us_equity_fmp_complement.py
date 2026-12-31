@@ -959,7 +959,7 @@ async def test_lookup_reads_the_two_feeds_without_probing_daily_rows(test_sessio
     from app.services.serve import list_datasets
     from tests.query_budget import assert_within_budget, count_statements
 
-    _, body, _ = await setup(test_session, monkeypatch, "twelve_data")
+    _, body, release = await setup(test_session, monkeypatch, "twelve_data")
     one, two = [member.symbol for member in body.members[:2]]
     await _fmp_row(test_session, one, SECOND, feed=PRIMARY)
     with count_statements(test_session) as small:
@@ -979,6 +979,21 @@ async def test_lookup_reads_the_two_feeds_without_probing_daily_rows(test_sessio
     assert current[COMPLEMENT[1]].coverage_start_date == FIRST
     assert current[COMPLEMENT[1]].coverage_end_date == SECOND
     assert_within_budget(small, large, ceiling=24)
+    # The same symbols now occur in both feeds' releases. Only the writing
+    # dataset owns coverage and repeated membership must not multiply its count.
+    await _fmp_release(test_session, release)
+    with count_statements(test_session) as overlap:
+        repeated = {
+            item.dataset_key: item.coverage for item in (await list_datasets(test_session)).data
+        }
+    assert repeated == current
+    assert_within_budget(large, overlap, ceiling=24)
+    probes = [q.lower() for q in overlap if "join lateral" in q.lower()]
+    assert len(probes) == 2
+    for probe in probes:
+        assert "universe_member.symbol = instruments.symbol" in probe
+        assert "universe_member.release_id in (select universe_release.release_id" in probe
+        assert "is true" in probe and "limit" in probe
     sql = " ".join(large).lower()
     assert "lookup_coverage" in sql
     for table in ("market_data_eod", "ingestion_run", "intraday_partition"):

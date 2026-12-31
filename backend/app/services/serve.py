@@ -759,33 +759,45 @@ async def _dataset_written_coverage(
     """Count only a dataset's current writes for its eligible universe."""
     from app.services.complement_feeds import release_datasets
 
-    # A complement dataset (#852) has no release of its own: it fills members of its
-    # primary dataset's releases.
+    # A complement feed can write a member of either feed's historical releases.
+    release_keys = release_datasets(dataset_key)
+    eligible = UniverseRelease.dataset_key.in_(release_keys)
     listed = (
         select(UniverseMember.symbol)
         .join(UniverseRelease, UniverseRelease.release_id == UniverseMember.release_id)
-        .where(UniverseRelease.dataset_key.in_(release_datasets(dataset_key)))
+        .where(eligible)
     )
 
     if table is MarketDataEOD:
-        first, latest, count = (
-            await db.execute(
-                select(
-                    func.min(LookupCoverage.first_date),
-                    func.max(LookupCoverage.latest_date),
-                    func.count(),
-                )
-                .select_from(LookupCoverage)
-                .join(
-                    Instrument, sql_cast(Instrument.instrument_id, String) == LookupCoverage.member
-                )
-                .where(
-                    LookupCoverage.dataset_key == dataset_key,
-                    *in_scope,
-                    Instrument.symbol.in_(listed),
-                )
+        coverage = (
+            select(
+                func.min(LookupCoverage.first_date),
+                func.max(LookupCoverage.latest_date),
+                func.count(),
             )
-        ).one()
+            .select_from(LookupCoverage)
+            .join(Instrument, sql_cast(Instrument.instrument_id, String) == LookupCoverage.member)
+            .where(LookupCoverage.dataset_key == dataset_key, *in_scope)
+        )
+        if len(release_keys) > 1:
+            # Probe by symbol and stop at the first match across both feeds.
+            # IS TRUE keeps the small release set as a separate PostgreSQL
+            # subplan, avoiding a release scan per instrument.
+            release_ids = select(UniverseRelease.release_id).where(eligible)
+            membership = (
+                select(UniverseMember.symbol)
+                .where(
+                    UniverseMember.symbol == Instrument.symbol,
+                    UniverseMember.release_id.in_(release_ids).is_(True),
+                )
+                .correlate(Instrument)
+                .limit(1)
+                .lateral("membership")
+            )
+            coverage = coverage.join(membership, true())
+        else:
+            coverage = coverage.where(Instrument.symbol.in_(listed))
+        first, latest, count = (await db.execute(coverage)).one()
         return first, latest, int(count)
 
     # Futures contracts use a different identity and are not in the EOD projection.
