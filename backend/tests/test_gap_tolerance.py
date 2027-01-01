@@ -1,4 +1,4 @@
-"""FMP US and HK equity daily gaps within 1% of the plan raise no alert but stay recorded (2027-01-01)."""
+"""FMP US (1%) and HK (2.5%) equity daily gaps within the share raise no alert but stay recorded."""
 
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
@@ -32,14 +32,15 @@ from tests.test_us_equity_fmp_complement import COMPLEMENT, PRIMARY, _fmp_releas
         # 1% of 5,849 members is 58.49.
         ("fmp", "us_equity_fmp_eod", 5849, 58, True),
         ("fmp", "us_equity_fmp_eod", 5849, 59, False),
-        # 1% of 2,820 HK members is 28.2.
-        ("fmp", "hk_equity_fmp_eod", 2820, 28, True),
-        ("fmp", "hk_equity_fmp_eod", 2820, 29, False),
+        # 2.5% of 2,820 HK members is 70.5; 2026-12-30 missed 58.
+        ("fmp", "hk_equity_fmp_eod", 2820, 58, True),
+        ("fmp", "hk_equity_fmp_eod", 2820, 70, True),
+        ("fmp", "hk_equity_fmp_eod", 2820, 71, False),
         ("factset", "hk_equity_eod", 2820, 1, False),
         ("twelve_data", "us_equity_eod", 5849, 1, False),
     ],
 )
-def test_only_fmps_us_and_hk_equity_feeds_tolerate_up_to_one_percent(
+def test_only_fmps_us_and_hk_equity_feeds_tolerate_their_share(
     provider, dataset_key, expected, gaps, tolerated
 ):
     assert within_gap_tolerance(provider, dataset_key, expected=expected, gaps=gaps) is tolerated
@@ -185,7 +186,7 @@ async def test_hk_gaps_within_the_tolerance_resolve_even_a_long_gap(test_session
         await db.commit()
         return result
 
-    # The one member is the whole plan, far above 1%: five alerts, the last an error.
+    # The one member is the whole plan, far above 2.5%: five alerts, the last an error.
     assert await scan() == (5, 0)
     # Allowing the whole plan shows the HK path honours the share, long gap included.
     monkeypatch.setitem(gap_tolerance.GAP_TOLERANCE, ("fmp", HK_FMP), Fraction(1))

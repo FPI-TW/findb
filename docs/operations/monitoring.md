@@ -548,7 +548,7 @@ production 的狀態；全市場健康以各環境實際 daily-plan coverage 判
 必須有 durable official/provider evidence。Quota、entitlement、mapping、source error 形成
 blocked；空 response 與缺結果不能歸為 no_data。
 
-FMP 美股個股的 daily plan 到期後尚有缺漏時，等台北次日 18:00 的 Twelve Data 補缺結算後再告警。等待期間仍需檢查補缺建立失敗紀錄及佇列健康。補缺結算後缺口不超過預期成員數的 1% 時不告警，已開的告警以 `WITHIN_GAP_TOLERANCE` 關閉，缺口仍列在 plan summary，見 [full_market.md](full_market.md#每個交易日的流程)。FMP 港股個股日線也適用 1%，在 T+3 不再暫緩告警之後判定，見 [hkex.md](hkex.md#t3-缺漏告警)。
+FMP 美股個股的 daily plan 到期後尚有缺漏時，等台北次日 18:00 的 Twelve Data 補缺結算後再告警。等待期間仍需檢查補缺建立失敗紀錄及佇列健康。補缺結算後缺口不超過預期成員數的 1% 時不告警，已開的告警以 `WITHIN_GAP_TOLERANCE` 關閉，缺口仍列在 plan summary，見 [full_market.md](full_market.md#每個交易日的流程)。FMP 港股個股日線的門檻是 2.5%，在 T+3 不再暫緩告警之後判定，見 [hkex.md](hkex.md#t3-缺漏告警)。
 
 Missing-delivery scan 只對 `full_market` scheduler control 為 `desired_state=running`、
 未 retired 時建立或刷新告警。Control 停止、退役或不存在時，既有同 dataset／provider

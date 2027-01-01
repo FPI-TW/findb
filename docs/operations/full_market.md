@@ -1571,7 +1571,7 @@ Twelve Data 每日抓取、FMP 補缺（#852）。兩個 dataset 寫入同一張
     Admin plan summary 回傳 `gap_tolerated=true`，`gaps` 照常逐檔列出。
   - 背景：2026-12-22～12-31 每天有 1～4 檔兩家都沒有資料，多為發行前交易代號（`KBR.V`、`TZIC.V`、
     `FLEXV`）或已停止交易的代號（`ENGY`、`IPXX`）。
-  - FMP 港股個股日線（`hk_equity_fmp_eod`）同樣容許 1%，規則見 [HKEX 核對與補缺](hkex.md#t3-缺漏告警)。其他 feed 不適用。
+  - FMP 港股個股日線（`hk_equity_fmp_eod`）容許 2.5%，規則見 [HKEX 核對與補缺](hkex.md#t3-缺漏告警)。其他 feed 不適用。
 
 ### Twelve Data 的角色
 
