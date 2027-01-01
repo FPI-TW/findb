@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.canonical import ExchangeDailyQuote, Instrument, MarketDataEOD, MarketDataEODFlag
+from app.models.provider_work import ProviderWork, ProviderWorkReceipt
 from app.services.dq.validators import DQIssueRecord
 from app.services.normalize.types import MappedRecord
 from app.services.official_halts import (
@@ -25,6 +26,34 @@ SCALE = Decimal("1.8")
 
 def different_scale(a: Decimal, b: Decimal) -> bool:
     return min(a, b) <= 0 or max(a, b) >= SCALE * min(a, b)
+
+
+async def historical_policy(
+    db: AsyncSession, run_id: UUID
+) -> tuple[list[date] | None, date | None]:
+    """Return the T+3 window or the date authorized for legacy replacement by Source.
+
+    Only a server-owned historical work receipt grants either policy. Older
+    work and unbound runs cannot opt in through provider payload metadata.
+    """
+    work = (
+        await db.execute(
+            select(ProviderWork.trade_date, ProviderWork.scope)
+            .join(ProviderWorkReceipt, ProviderWorkReceipt.work_id == ProviderWork.work_id)
+            .where(
+                ProviderWorkReceipt.run_id == run_id,
+                ProviderWork.kind == "historical",
+                ProviderWork.provider == "fmp",
+                ProviderWork.dataset_key == HK_FMP,
+            )
+        )
+    ).one_or_none()
+    if work is None:
+        return None, None
+    days = work.scope.get("hk_t3_days")
+    if days is not None:
+        return [date.fromisoformat(day) for day in days], None
+    return None, work.trade_date if work.scope.get("hk_replace_factset") is True else None
 
 
 async def check_bar(

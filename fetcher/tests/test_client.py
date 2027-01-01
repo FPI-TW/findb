@@ -336,6 +336,7 @@ def test_run_status_is_typed_and_identity_checked(
 
     assert status.run_id == UUID(RUN_ID)
     assert status.dataset_key == "tw_market_eod"
+    assert not status.precedence_rejected
     assert status.started_at == datetime(2026, 7, 24, tzinfo=timezone.utc)
     assert status.total_records == 1
 
@@ -473,6 +474,8 @@ def test_invalid_delivery_receipt_is_rejected(
         ("completed_at", "not-a-timestamp"),
         ("next_retry_at", 123),
         ("failure_code", "not stable"),
+        ("precedence_rejected", "true"),
+        ("precedence_rejected", True),
     ],
 )
 def test_invalid_run_status_is_rejected(
@@ -963,3 +966,23 @@ def test_expired_deadline_sends_no_request(
             monotonic=lambda: 10.0,
         )
     assert requests == 0
+
+
+def test_precedence_rejection_is_explicit_on_a_terminal_run(
+    contracts_dir: Path, market_request: dict[str, Any]
+) -> None:
+    payload = _run_payload(
+        status="completed", completed_at="2026-07-24T00:00:01Z", precedence_rejected=True
+    )
+    client = SourceAPIClient(
+        _config(),
+        ContractRegistry(contracts_dir),
+        client=httpx.Client(
+            transport=httpx.MockTransport(
+                lambda req: httpx.Response(200, json=payload, request=req)
+            )
+        ),
+    )
+    assert client.get_run_status(
+        UUID(RUN_ID), expected=client.prepare(market_request)
+    ).precedence_rejected

@@ -2191,6 +2191,12 @@ async def create_request(
                 "item_id": str(item.item_id),
                 "request_id": str(row.request_id),
                 **({"hk_t3_days": [day.isoformat() for day in hk_t3_days]} if hk_t3_days else {}),
+                # Only newly requested full HK refetches can replace legacy bars.
+                **(
+                    {"hk_replace_factset": True}
+                    if (provider, dataset_key, member_scope) == ("fmp", "hk_equity_fmp_eod", "all")
+                    else {}
+                ),
             },
             not_before=max(ready, not_before) if not_before else ready,
         )

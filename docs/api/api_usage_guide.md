@@ -135,6 +135,7 @@ GET  /api/v1/source/datasets
 
 - Attempt記錄通過auth／rate-limit gate的呼叫，包括contract rejection。
 - Run代表已durable accept並排入normalization的工作。
+- `GET /api/v1/source/runs/{run_id}` 回傳的 `precedence_rejected` 預設為 false。單列工作已完成、成功與失敗數均為 0 且有來源優先權拒寫警示時為 true。該次 run 未寫入行情。
 - Rerun從仍保存的raw建立新run，不修改原run，也不算新的delivery arrival。
 - 已認證 Admin 可使用 `POST /api/v1/admin/runs/{run_id}/rerun` 或既有
   `POST /api/v1/admin/runs/bulk-rerun`，每個新 run 保留原 raw 與 lineage，並原子記錄具名 audit。
@@ -669,7 +670,8 @@ Admin 計畫查詢支援 `dataset_key` 與 `trade_date`；指定任一 `page/pag
 先預覽每個日期是否可執行。
 - **`member_scope`**（選填：`gaps`、`symbols`、`all`）：TAIFEX 期貨以外的 feed 每個日期要抓哪些成員。
   - 不帶時是 `gaps`，只抓缺口；帶 `symbols` 清單時就是 `symbols`。
-  - `all` 抓全部成員以取代已存的值，只限日線；FMP 前一交易日重抓（#680）固定用 `all`。
+  - `all` 抓全部成員以取代已存的值，只限日線。FMP 前一交易日重抓（#680）固定用 `all`。
+  - 港股 `hk_equity_fmp_eod` 僅新建的 `all` 申請可在 HKEX 核對後取代既有 FactSet 日線。人工修正仍受保護。見[港股歷史重抓](../operations/hkex.md#fmp-歷史全部重抓)。
   - 規則見 [盤中回補](../operations/full_market.md#盤中回補) 與
     [以 historical 回補 Full 缺漏](../operations/full_market.md#以-historical-回補-full-缺漏twelve-datafinlab)；
     FactSet、HKEX、FMP、TWSE／TPEx 以建立時的現行名單為準，每個日期一樣只抓該日的缺口。

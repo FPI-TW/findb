@@ -971,6 +971,29 @@ class IngestionService:
         )
         return run.run_id, run.status, False
 
+    async def single_row_precedence_rejected(self, run: IngestionRun) -> bool:
+        """Confirm a skipped single-row delivery from its own persisted DQ warning."""
+        if (
+            run.status != "completed"
+            or run.total_records != 1
+            or run.success_records != 0
+            or run.failed_records != 0
+        ):
+            return False
+        return bool(
+            await self.db.scalar(
+                select(
+                    select(DQIssue.id)
+                    .where(
+                        DQIssue.run_id == run.run_id,
+                        DQIssue.severity == "warning",
+                        DQIssue.issue_type == "SOURCE_PRECEDENCE_REJECTED",
+                    )
+                    .exists()
+                )
+            )
+        )
+
     async def get_run_status(self, run_id: UUID) -> Optional[IngestionRun]:
         """Get ingestion run status."""
         stmt = select(IngestionRun).where(IngestionRun.run_id == run_id)
