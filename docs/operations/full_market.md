@@ -237,7 +237,7 @@ FMP 的清單會漏掉一些改代號（2026-10～12 漏了 ATII→NANO、EZRA�
 它們不算 missing 或 blocked，不讓 plan 逾時、不開缺漏告警、不影響 freshness，也不計入 FactSet
 連續缺漏；summary 的 `unavailable` 與 `mapping_gap` 分別是總數與其中 mapping gap 的數量，`gaps` 以
 `status = unavailable` 列出這些成員。`is_late` 只看抓取進度：超過 deadline 時仍有 missing 或 blocked。Admin 對待補缺的 FMP 美股個股暫時回傳 `is_late=false`。
-缺口在容許比例內時 `gap_tolerated=true`、`is_late=false`，見下方美股日線的「缺口容許」。
+缺口在容許比例內時 `gap_tolerated=true`、`is_late=false`，見下方美股日線的「缺口容許」（FMP 美股與港股個股日線）。
 
 ## 啟動契約
 
@@ -1571,7 +1571,7 @@ Twelve Data 每日抓取、FMP 補缺（#852）。兩個 dataset 寫入同一張
     Admin plan summary 回傳 `gap_tolerated=true`，`gaps` 照常逐檔列出。
   - 背景：2026-12-22～12-31 每天有 1～4 檔兩家都沒有資料，多為發行前交易代號（`KBR.V`、`TZIC.V`、
     `FLEXV`）或已停止交易的代號（`ENGY`、`IPXX`）。
-  - 其他 feed 不適用。
+  - FMP 港股個股日線（`hk_equity_fmp_eod`）同樣容許 1%，規則見 [HKEX 核對與補缺](hkex.md#t3-缺漏告警)。其他 feed 不適用。
 
 ### Twelve Data 的角色
 
