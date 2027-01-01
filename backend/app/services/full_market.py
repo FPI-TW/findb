@@ -83,6 +83,7 @@ from app.services.effective_calendar import (
     market_timezone,
 )
 from app.services.eod_completion import MEMBER_COMPLETION_SCHEMAS
+from app.services.gap_tolerance import within_gap_tolerance
 from app.services.ingress_contracts import parse_dataset_contract_declaration
 from app.services.no_record_corroboration import NO_RECORD, corroborate_no_record
 from app.services.provider_metadata import (
@@ -1534,6 +1535,9 @@ def summary_response(
     unlisted: list[str] | None = None,
 ) -> DeliverySummaryResponse:
     evaluated_at = now or utc_now()
+    tolerated = within_gap_tolerance(
+        plan.provider, plan.dataset_key, expected=expected, gaps=missing + blocked
+    )
     return DeliverySummaryResponse(
         execution_profile=execution_profile(plan.execution_profile),
         expected=expected,
@@ -1545,7 +1549,9 @@ def summary_response(
         mapping_gap=mapping_gap,
         deadline_at=plan.deadline_at,
         # Lateness tracks acquisition progress; an unavailable member cannot be fetched.
-        is_late=evaluated_at > plan.deadline_at and missing + blocked > 0,
+        # Gaps within the feed's accepted share are reported, not late.
+        is_late=evaluated_at > plan.deadline_at and missing + blocked > 0 and not tolerated,
+        gap_tolerated=tolerated,
         gaps=gaps,
         unlisted_data=unlisted_data,
         unlisted=unlisted or [],

@@ -237,6 +237,7 @@ FMP 的清單會漏掉一些改代號（2026-10～12 漏了 ATII→NANO、EZRA�
 它們不算 missing 或 blocked，不讓 plan 逾時、不開缺漏告警、不影響 freshness，也不計入 FactSet
 連續缺漏；summary 的 `unavailable` 與 `mapping_gap` 分別是總數與其中 mapping gap 的數量，`gaps` 以
 `status = unavailable` 列出這些成員。`is_late` 只看抓取進度：超過 deadline 時仍有 missing 或 blocked。Admin 對待補缺的 FMP 美股個股暫時回傳 `is_late=false`。
+缺口在容許比例內時 `gap_tolerated=true`、`is_late=false`，見下方美股日線的「缺口容許」。
 
 ## 啟動契約
 
@@ -1561,6 +1562,16 @@ Twelve Data 每日抓取、FMP 補缺（#852）。兩個 dataset 寫入同一張
   `twelve_data_complement`；成員原本記錄的 outcome 不變），Twelve Data 的 run 寫入後重算該 plan 的摘要。
   兩家都沒有資料的成員，Twelve Data 的回補交出無資料證明（含它讀到的 Nasdaq 停牌紀錄）時記為 `no_data`，
   其餘維持 `missing`。
+- **缺口容許**（`app/services/gap_tolerance.py`，Owner 2027-01-01 決定）：
+  - 規則：Twelve Data 補缺結算後，missing 加 blocked 不超過 plan 預期成員數的 1%（約 5,850 檔時最多 58 檔）時，
+    不開缺漏告警，feed 也不算逾期，所以 `FeedFreshnessHealthy` 不會觸發。已開的告警在下一輪掃描時關閉，
+    `details.code=WITHIN_GAP_TOLERANCE`，並記下關閉當下的 expected、missing 與 blocked。
+  - 缺口仍然保留：補不到的成員保有各自的 outcome 與原因（例如 `no_source_row`、`normalization_failed`），
+    plan 仍算未完成（Dashboard 完整度顯示「未完成」而不是「逾時」，freshness 為 `partial`）。
+    Admin plan summary 回傳 `gap_tolerated=true`，`gaps` 照常逐檔列出。
+  - 背景：2026-12-22～12-31 每天有 1～4 檔兩家都沒有資料，多為發行前交易代號（`KBR.V`、`TZIC.V`、
+    `FLEXV`）或已停止交易的代號（`ENGY`、`IPXX`）。
+  - 其他 feed 不適用。
 
 ### Twelve Data 的角色
 

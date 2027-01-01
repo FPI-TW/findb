@@ -1181,6 +1181,8 @@ Migration `93eebf193729` 新增 `eod_split_restoration`（還原寫入的證據�
 - **保留的列記為成員證據（2026-12-31）**：只改 Backend。#1019 保留的列沒有寫入，原本也沒留下 `delivery_member_evidence`，
   Source 結算時以「data 缺少本次寫入證據」回 409，Fetcher 會一直重試並占住 FMP `equity` 執行線（production 12-21 回補）。
   現在保留的成員記一筆證據；已卡住的工作要取消後重建，或補上那幾筆證據後才能結算。沒有 migration。
+- **美股日線缺口容許 1%（2027-01-01）**：只改 Backend，沒有 migration、secret 或 bundle 版號。部署後第一輪掃描
+  會把 1% 以內的既有缺漏告警以 `WITHIN_GAP_TOLERANCE` 關閉；回退到前一版 Backend 時，下一輪掃描會重開這些告警。
 
 
 ## FMP 港股個股日線切換（#1012）
