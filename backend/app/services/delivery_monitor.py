@@ -634,6 +634,37 @@ async def _scan_full_market_feed(
             )
             resolved += len(resolution.scalars().all())
             continue
+        if summary and summary.gap_tolerated:
+            # Gaps within the feed's accepted share (`gap_tolerance`) stay recorded on
+            # the plan's members; an alert raised before they settled there closes
+            # with the counts it was resolved at.
+            tolerated = await db.execute(
+                update(MissingDeliveryAlert)
+                .where(
+                    MissingDeliveryAlert.dataset_key == dataset.dataset_key,
+                    MissingDeliveryAlert.source == source,
+                    MissingDeliveryAlert.execution_profile == profile,
+                    MissingDeliveryAlert.schema_id == schema_id,
+                    MissingDeliveryAlert.schema_version == schema_version,
+                    MissingDeliveryAlert.expected_data_date == trade_date,
+                    MissingDeliveryAlert.status == "open",
+                )
+                .values(
+                    status="resolved",
+                    resolved_at=evaluated_at,
+                    details={
+                        "code": "WITHIN_GAP_TOLERANCE",
+                        "execution_profile": profile,
+                        "plan_id": str(plan.plan_id) if plan else None,
+                        "expected": summary.expected,
+                        "missing": summary.missing,
+                        "blocked": summary.blocked,
+                    },
+                )
+                .returning(MissingDeliveryAlert.alert_id)
+            )
+            resolved += len(tolerated.scalars().all())
+            continue
         details: dict[str, Any] = {
             "code": "FULL_MARKET_INCOMPLETE",
             "execution_profile": profile,

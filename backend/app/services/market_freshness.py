@@ -41,6 +41,7 @@ from app.services.feed_schedule import feed_schedule_view
 from app.services.full_market_governance import (
     full_market_configuration as _full_market_configuration,
 )
+from app.services.gap_tolerance import within_gap_tolerance
 from app.services.hk_t3_status import stored_status
 from app.services.provider_metadata import acquisition_feed, catalog_feed
 from app.services.scheduler_control import (
@@ -737,10 +738,17 @@ def _profile_feed_row(
     )
     if state != "fresh" and (snapshot.get("pending_complement") or (retry and retry.defer)):
         state = "pending_complement"
+    # Gaps within the feed's accepted share stay ``partial`` without being overdue.
+    tolerated = has_current and within_gap_tolerance(
+        feed.source,
+        feed.dataset.dataset_key,
+        expected=snapshot["expected_count"],
+        gaps=(snapshot.get("missing_count") or 0) + (snapshot.get("blocked_count") or 0),
+    )
     # ``partial`` also covers a daily still delivering; it is overdue only once the
     # deadline passes. ``late`` and ``never_received`` already imply a passed deadline.
     overdue = state in {"late", "never_received", "failed"} or (
-        state == "partial" and (deadline is None or evaluated_at >= deadline)
+        state == "partial" and not tolerated and (deadline is None or evaluated_at >= deadline)
     )
     return FreshnessFeed(
         dataset_key=feed.dataset.dataset_key,

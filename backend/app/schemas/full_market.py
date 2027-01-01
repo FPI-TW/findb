@@ -245,6 +245,9 @@ class DeliverySummaryResponse(FullMarketModel):
     mapping_gap: int = 0
     deadline_at: datetime
     is_late: bool
+    # Missing plus blocked members within the feed's accepted share
+    # (`app.services.gap_tolerance`): the gaps stay listed but raise no alert.
+    gap_tolerated: bool = False
     gaps: list[dict]
     # Served symbols outside the frozen list that the plan wrote; never in expected.
     unlisted_data: int = 0
