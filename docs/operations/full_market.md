@@ -966,7 +966,7 @@ mapped 成員時拒絕建立。
 機制：選中的成員記在 binding 的 `selected`，request 的 `universe_snapshot.selection` 記模式；claim 時只交出
 選中的成員，`expected` 與成員證據也只算它們。
 - **缺口**（`gaps`，預設）：該日期還沒有結果的成員。有下列任一項就不算缺口：
-  - 該日 `market_data_eod` 有同一 provider 寫入的列（其他 provider 寫的不算）；
+  - 該日 `market_data_eod` 有同一 provider 寫入的列（港股個股接受任一來源的既有日線）；
   - 同日 Full plan 的分類為 `data`、`no_data` 或 `unavailable`（含 historical 修補、停牌與無成交佐證、
     對應缺口、新掛牌）；
   - 之前回補留下的 no_data 證據。
@@ -985,6 +985,7 @@ FMP `hk_equity_fmp_eod`、FactSet `hk_equity_eod`、HKEX `hk_equity_official_eod
 （`corporate_action_publication`）。整天沒有缺口的日期直接 `skipped_no_members`；有缺口的日期照常下載整表或報表，
 但只送缺口成員。TWSE／TPEx 每個日期只有一個成員、公司行動的成員是兩張表，都不接受代號清單。FMP 前一交易日重抓（#680）
 固定全部重抓以更新成交量。TAIFEX 期貨（`daily_report`）的成員來自當日報表，一律整份回補。
+新建港股 FMP「全部重抓」可在 HKEX 核對後取代舊 FactSet 日線，保留人工修正。詳見[港股歷史重抓](hkex.md#fmp-歷史全部重抓)。
 FMP 及 FactSet 港股的缺口另外排除 HKEX 已證明當天停牌或無成交的成員：也就是 FactSet 結算時會引用的同一份 HKEX 證據
 （daily plan 的 `no_data/halted`、`no_data/no_trade`，或 HKEX 回補日期引用日報的 `no_data`，#849）。
 兩者誰先跑都可以：FactSet 日期結算時引用當下已有的 HKEX 證據；HKEX 之後才寫入同日的停牌或無成交紀錄時

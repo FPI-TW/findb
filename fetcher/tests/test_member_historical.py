@@ -1164,3 +1164,46 @@ def test_a_symbol_listed_twice_is_fetched_from_its_nasdaq_segment(monkeypatch, t
     # SVA is listed once and stays halted; only WCCB is asked again, from XNCM.
     assert evidence == {"SVA": "no_data", "WCCB": "data"}
     assert listed == [("WCCB", "XNCM")]
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_hk_history_retained_bars_do_not_abort_the_seventeenth_delivery(
+    monkeypatch, tmp_path, confirmed
+):
+    class Retained(_QueuedDelivery):
+        def get_run_status(self, run_id, *, expected):
+            status = super().get_run_status(run_id, expected=expected)
+            status.dataset_key = "hk_equity_fmp_eod"
+            status.success_records = int(run_id.int > 17)
+            status.precedence_rejected = not status.success_records and confirmed
+            return status
+
+    members = [_member(f"{n:05d}", "HKD", f"{n:04d}.HK") for n in range(1, 19)]
+    item = _item("fmp", "hk_equity_fmp_eod", members)
+    item = replace(
+        item,
+        market="HK",
+        universe_snapshot={
+            **item.universe_snapshot,
+            "cohort": member_historical.CURRENT_RELEASE_COHORT,
+        },
+    )
+    delivery = Retained()
+    runner, owner, _ = _runner(monkeypatch, tmp_path, "fmp", item, delivery)
+    runner.adapter = _RowAdapter()
+    owner.request = lambda action: {"statuses": {m["member_key"]: "traded" for m in members}}
+    try:
+        if not confirmed:
+            with pytest.raises(ValueError, match="did not produce a row outcome"):
+                runner.run(item)
+            assert len(delivery.prepared) == 17
+            return
+        result = runner.run(item)
+        assert result.status == "partial"
+        assert [row["outcome"] for row in result.result_evidence["members"]] == ["missing"] * 17 + [
+            "data"
+        ]
+        assert runner.run(item).result_evidence == result.result_evidence
+        assert len(delivery.prepared) == 18
+    finally:
+        runner.close()

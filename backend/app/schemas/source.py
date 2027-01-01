@@ -166,6 +166,14 @@ class RunStatusResponse(BaseModel):
     attempt_count: int = 0
     max_attempts: int = 5
     next_retry_at: datetime | None = None
+    precedence_rejected: bool = Field(
+        default=False,
+        description=(
+            "Source precedence retained the existing row for this single-record run. "
+            "The run made no canonical write.\n\n"
+            "這筆單列匯入依來源優先規則保留了既有資料，未寫入標準行情。"
+        ),
+    )
     dq_error_types: list[str] = Field(
         default_factory=list,
         description=(

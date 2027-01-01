@@ -365,6 +365,7 @@ class BaseNormalizer(ABC):
         run_id: UUID,
         *,
         insert_only: bool = False,
+        replace_factset: bool = False,
     ) -> bool:
         """
         Upsert EOD data record.
@@ -418,9 +419,13 @@ class BaseNormalizer(ABC):
         wins = self._incoming_source_wins(t, stmt.excluded)
         if insert_only:
             wins = false()
-        if record.market == "HK" and record.asset_class == "equity":
-            # Neither provider can silently replace the other's history.
+        elif record.market == "HK" and record.asset_class == "equity":
             wins = wins & (t.c.source == stmt.excluded.source)
+            if replace_factset and record.source == "fmp":
+                # Recheck the current row atomically, including a concurrent manual edit.
+                wins = wins | (
+                    (t.c.source == "factset") & (t.c.source_priority != MANUAL_CORRECTION_PRIORITY)
+                )
         stmt = stmt.on_conflict_do_update(
             index_elements=["instrument_id", "trade_date"],
             set_={
@@ -807,10 +812,11 @@ class BaseNormalizer(ABC):
             )
             historical = run is not None and run.delivery_mode == "backfill"
             retry_days = None
+            replace_factset_on = None
             if historical and run is not None and run.dataset_key == "hk_equity_fmp_eod":
-                from app.services.hk_t3 import retry_window
+                from app.services.hk_equity import historical_policy
 
-                retry_days = await retry_window(self.db, run_id)
+                retry_days, replace_factset_on = await historical_policy(self.db, run_id)
             hk_gate = run is not None and (
                 run.dataset_key == "hk_equity_fmp_eod"
                 or (
@@ -950,7 +956,13 @@ class BaseNormalizer(ABC):
                             result.failed_records += 1
                             continue
                     applied = await self.upsert_eod(
-                        instrument_id, record, run_id, insert_only=retry_days is not None
+                        instrument_id,
+                        record,
+                        run_id,
+                        insert_only=retry_days is not None,
+                        replace_factset=hk_gate
+                        and not unverified
+                        and trade_day == replace_factset_on,
                     )
                     if applied and unverified:
                         await mark_unverified(self.db, instrument_id, trade_day, run_id)

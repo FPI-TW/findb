@@ -72,10 +72,18 @@ HKEX 排程為香港時間 21:05，完成期限為次日 03:05。FMP 排程為 2
 2. 每輪先以工作憑證查詢 `POST /api/v1/source/provider-work/{work_id}/official-status`。Source 只回傳該工作已凍結的成員。停牌、兩份報表均無此代號或官方列為零成交量時，以官方證據結算 `no_data`。近期缺證據時等待，逾時記 `hkex_pending`。
 3. 有成交才逐檔讀 FMP `historical-price-eod/non-split-adjusted` 的 `adjOpen/adjHigh/adjLow/adjClose` 與 `volume`，原始回應留在 Raw R2。FMP 若回傳小數股數，契約成交量留空，由 HKEX 補上整股數。沒有官方值的歷史補缺會因缺量被拒收。空結果重試到期限，仍缺列記 `no_source_row`。**官方表單獨有資料時，Serve 日線維持缺漏**。
 4. Backend 在相同交易日的 advisory lock 下重查官方成交、代號及幣別。開盤超出官方高低區間且與最近邊界相差達 1.8 倍時拒收，缺高低時用官方收盤檢查。一般的小幅越界仍依港股規則記 warning。
-5. 同一 transaction 套用官方欄位並寫入交付證據。`source` 保留原供應商，`field_sources` 標示官方欄位，取代前後值記在 `eod_field_correction`。收盤不同或量差超過 1% 記 DQ warning。人工修正優先，兩個供應商不能互相覆寫既有日線。
+5. 同一 transaction 套用官方欄位並寫入交付證據。`source` 保留原供應商，`field_sources` 標示官方欄位，取代前後值記在 `eod_field_correction`。收盤不同或量差超過 1% 記 DQ warning。人工修正優先。跨來源替換只限下述 FMP 歷史「全部重抓」。
 6. 早於 **2026-09-29** 的歷史回補，只有在當天無官方報表歸檔且該檔無官方證據時才可走獨立 DQ。要求價量為正、高低合理，檢查當日價格倍數及前後七日內最近無旗標收盤的跳價。通過者在 Serve 標記 `hkex_unverified`，後續官方成交列核對後解除。近期延遲、缺檔或部分匯入均不得放行。
 
 歷史回補以申請時凍結的 HKEX 名單判定代號對應。標為 `gap` 的成員不向 FMP 查價，結算為 `mapping_gap`。重播舊工作時，若這類成員只有無理由的 `missing` 或 `invalid / row_structure_invalid`，且沒有原始行情證據與交付收據，Fetcher 只在結算時修正分類，保留原始日誌。已有交付或其他 DQ 證據的結果照原紀錄送驗。
+
+### FMP 歷史全部重抓
+
+對 `hk_equity_fmp_eod` 新建「全部重抓」（`member_scope=all`）時，Backend 在各日期的工作範圍記錄 `hk_replace_factset`。Normalizer 以當日歷史工作收據確認授權。通過 HKEX 成交、代號、幣別、價格與 DQ 檢查後，FMP 可取代當日舊 FactSet 日線。寫入時再次檢查當前來源與人工修正優先權，成功後將 `source` 改為 `fmp`，並套用 HKEX 官方欄位。
+
+- 日常抓取、只補缺口、指定代號、舊工作重播與 `hkex_unverified` 歷史例外均不取得這項跨來源覆寫權。T+3 只新增日線。人工修正始終保留。
+- 單列回補因來源優先權保留既有值時，Source 以該次 run 的 `SOURCE_PRECEDENCE_REJECTED` 警示回報 `precedence_rejected=true`。Fetcher 將該成員回報為 `missing`，繼續後續成員。Backend 依既有交付證據結算，不把未寫入的列當成 FMP 成功或官方無成交。缺少明確警示的異常計數仍會報錯。
+- 先部署 Backend（含 Source 與 normalizer worker），再部署 Fetcher。要重新執行已失敗的歷史回補，須以新 `request_key` 建立「全部重抓」。舊申請保留原結案紀錄。若只需要補缺，維持預設 `gaps`。
 
 ### T+3 自動補缺
 

@@ -1058,6 +1058,15 @@ class MemberHistoricalRunner:
             outcome = {"member_key": key, "outcome": "data"}
         elif terminal.failed_records == 1 and terminal.success_records == 0:
             outcome = {"member_key": key, "outcome": "invalid", "reason": _invalid_reason(terminal)}
+        elif (
+            terminal.status == "completed"
+            and terminal.success_records == terminal.failed_records == 0
+            and terminal.dataset_key == "hk_equity_fmp_eod"
+            and terminal.precedence_rejected
+        ):
+            # No write by this work. Only Backend can credit a retained bar
+            # against the gap using independent canonical evidence.
+            outcome = {"member_key": key, "outcome": "missing"}
         else:
             raise ValueError("historical member normalization did not produce a row outcome")
         owner.journal.response(_JOURNAL + "outcome:" + key, canonical_bytes(outcome))

@@ -145,6 +145,7 @@ class RunStatus:
     next_retry_at: datetime | None
     # Distinct DQ error types of the run; an older Backend sends none.
     dq_error_types: tuple[str, ...] = ()
+    precedence_rejected: bool = False
 
 
 class SourceAPIClient:
@@ -287,6 +288,12 @@ class SourceAPIClient:
             raise SourceAPIProtocolError("Source API run failure code was invalid")
 
         dq_error_types = _dq_error_types(payload)
+        precedence_rejected = payload.get("precedence_rejected", False)
+        if not isinstance(precedence_rejected, bool) or (
+            precedence_rejected
+            and (status, total_records, success_records, failed_records) != ("completed", 1, 0, 0)
+        ):
+            raise SourceAPIProtocolError("Source API run precedence flag was invalid")
 
         run_status = RunStatus(
             run_id=response_run_id,
@@ -304,6 +311,7 @@ class SourceAPIClient:
             max_attempts=max_attempts,
             next_retry_at=next_retry_at,
             dq_error_types=dq_error_types,
+            precedence_rejected=precedence_rejected,
         )
         _check_deadline(deadline, monotonic)
         return run_status

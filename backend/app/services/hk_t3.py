@@ -21,7 +21,6 @@ from app.models.canonical import (
     Instrument,
     MarketDataEOD,
 )
-from app.models.provider_work import ProviderWork, ProviderWorkReceipt
 from app.models.registry import (
     DailyDeliveryMember,
     DailyDeliveryPlan,
@@ -282,21 +281,6 @@ async def schedule_due_hk_t3(
         return None
     await db.commit()
     return None if existing else request
-
-
-async def retry_window(db: AsyncSession, run_id: UUID) -> list[date] | None:
-    """Use the server's work receipt, never a provider-supplied flag."""
-    days = await db.scalar(
-        select(ProviderWork.scope["hk_t3_days"])
-        .join(ProviderWorkReceipt, ProviderWorkReceipt.work_id == ProviderWork.work_id)
-        .where(
-            ProviderWorkReceipt.run_id == run_id,
-            ProviderWork.kind == "historical",
-            ProviderWork.provider == "fmp",
-            ProviderWork.dataset_key == HK_FMP,
-        )
-    )
-    return [date.fromisoformat(day) for day in days] if days is not None else None
 
 
 async def safe_to_publish(

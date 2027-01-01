@@ -879,7 +879,8 @@ async def get_run_status(
 
     取得資料匯入執行狀態。
     """
-    run = await IngestionService(db).get_run_status(run_id)
+    ingestion = IngestionService(db)
+    run = await ingestion.get_run_status(run_id)
     if not run:
         raise HTTPException(
             status_code=http_status.HTTP_404_NOT_FOUND,
@@ -902,6 +903,7 @@ async def get_run_status(
         attempt_count=run.attempt_count,
         max_attempts=run.max_attempts,
         next_retry_at=run.next_retry_at,
+        precedence_rejected=await ingestion.single_row_precedence_rejected(run),
         dq_error_types=list(
             (
                 await db.scalars(
